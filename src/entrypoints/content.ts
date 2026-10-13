@@ -1,4 +1,4 @@
-import { ExtractionError, extractAudiobookUrl } from "../lib/audiobook";
+import { ExtractionError, extractAudiobook } from "../lib/audiobook";
 
 interface PortRequest {
   readonly type?: unknown;
@@ -21,9 +21,9 @@ export default defineContentScript({
       });
       const sendExtractionResult = async () => {
         try {
-          const url = await extractAudiobookUrl(document, controller.signal);
+          const data = await extractAudiobook(document, controller.signal);
           if (!disconnected) {
-            port.postMessage({ data: { url }, type: "result" });
+            port.postMessage({ data, type: "result" });
           }
         } catch (error: unknown) {
           if (disconnected) {
