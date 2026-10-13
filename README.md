@@ -38,6 +38,6 @@ Open a material page while signed in if the site requires it, then click the too
 - One extraction per popup opening; there is no automatic retry loop.
 - The result is discarded when the popup closes. Nothing is persisted.
 - The extension does not download audio or fetch the HLS playlist.
-- Already-open players are not reused: extraction fails closed rather than risk a stale URL.
-- If a cancelled activation remains quarantined, reload the page to recover.
+- An unambiguous already-open player is read without clicking; otherwise the site player is activated once and observed for a new modal.
+- If an activation was dispatched but no result was delivered, further extraction is blocked until the helsbib.dk document is reloaded.
 - The extension does not close the player. Modal closure and whether it stops audio have not been verified.

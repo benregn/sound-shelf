@@ -3,7 +3,6 @@ import {
   ExtractionError,
   extractAudiobook,
   getValidPlayerModalIdentifier,
-  hasValidPlayerModalIdentifier,
   isVisiblePlayerModal,
   extractAudiobookMetadata,
   isExtractRequest,
@@ -43,12 +42,7 @@ interface ContentScriptLifecycle {
 
 interface ActivationQuarantineState {
   activationInFlight: boolean;
-  activationStartedAt: number | undefined;
-  modalObserver: MutationObserver | undefined;
-  quarantineBaseline: Set<Element>;
-  quarantineStaleBaseline: Set<Element>;
   quarantined: boolean;
-  staleModals: Set<Element>;
 }
 
 interface WindowWithActivationQuarantine extends Window {
@@ -75,123 +69,13 @@ const getActivationQuarantineState = (): ActivationQuarantineState => {
   }
   const newState: ActivationQuarantineState = {
     activationInFlight: false,
-    activationStartedAt: undefined,
-    modalObserver: undefined,
-    quarantineBaseline: new Set(),
-    quarantineStaleBaseline: new Set(),
     quarantined: false,
-    staleModals: new Set(),
   };
   Object.defineProperty(isolatedWindow, "__bibGrabberActivationQuarantine", {
     configurable: true,
     value: newState,
   });
   return newState;
-};
-
-const observeQuarantinedActivation = (
-  state: ActivationQuarantineState,
-  doc: Document,
-  log: Logger
-) => {
-  if (!state.quarantined) {
-    return;
-  }
-  const view = doc.defaultView;
-  if (view === null || view.MutationObserver === undefined) {
-    log.error("quarantine observer unavailable", { reason: "missing-window" });
-    return;
-  }
-
-  state.modalObserver?.disconnect();
-  const inspectForLateModals = () => {
-    try {
-      const lateModals = [
-        ...doc.querySelectorAll(PLAYER_MODAL_SELECTOR),
-      ].filter((modal) => !state.quarantineBaseline.has(modal));
-      if (lateModals.length === 0) {
-        return;
-      }
-      // Live helsbib.dk inserts duplicate elements with one UUID
-      // (see docs/verification.md); mark every observed late element stale.
-      for (const modal of lateModals) {
-        const identifier =
-          /^modal-player-modal-(?<identifier>.+)$/iu.exec(modal.id)?.groups
-            ?.identifier ?? null;
-        const visible = isVisiblePlayerModal(modal, view);
-        state.staleModals.add(modal);
-        log.debug("quarantine modal candidate observed", {
-          id: modal.id,
-          identifier,
-          reason:
-            visible && hasValidPlayerModalIdentifier(modal)
-              ? "terminal-and-stale"
-              : "stale",
-          tabUrl: doc.location.href,
-          uuid: getValidPlayerModalIdentifier(modal),
-          visible,
-        });
-      }
-      // A visible modal with a valid UUID is the site's terminal response to the
-      // cancelled click. Hidden or malformed precursors are stale, not terminal;
-      // if no terminal response ever appears, reloading the page remains recovery.
-      const terminalModals = lateModals.filter(
-        (modal) =>
-          !state.quarantineStaleBaseline.has(modal) &&
-          isVisiblePlayerModal(modal, view) &&
-          hasValidPlayerModalIdentifier(modal)
-      );
-      if (terminalModals.length === 0) {
-        return;
-      }
-      state.quarantined = false;
-      state.modalObserver?.disconnect();
-      state.modalObserver = undefined;
-      log.info("activation quarantine lifted", {
-        identifiers: terminalModals.map(getValidPlayerModalIdentifier),
-        modalCount: terminalModals.length,
-        modalIds: terminalModals.map((modal) => modal.id),
-        reason: "visible-valid-terminal-modal",
-        tabUrl: doc.location.href,
-      });
-    } catch (error: unknown) {
-      log.error("quarantine observer inspection failed", {
-        error: error instanceof Error ? error : String(error),
-        message: error instanceof Error ? error.message : undefined,
-        reason: "page-access",
-        tabUrl: doc.location.href,
-      });
-      // Unreadable page state cannot establish that the cancelled work settled.
-    }
-  };
-  const observer = new view.MutationObserver(inspectForLateModals);
-  state.modalObserver = observer;
-  try {
-    const root = doc.documentElement;
-    if (root === null) {
-      log.error("quarantine observer unavailable", { reason: "missing-root" });
-      return;
-    }
-    observer.observe(root, {
-      attributeFilter: ["aria-hidden", "class", "hidden", "id", "style"],
-      attributes: true,
-      childList: true,
-      subtree: true,
-    });
-    inspectForLateModals();
-  } catch (error: unknown) {
-    observer.disconnect();
-    if (state.modalObserver === observer) {
-      state.modalObserver = undefined;
-    }
-    log.error("quarantine observer setup failed", {
-      error: error instanceof Error ? error : String(error),
-      message: error instanceof Error ? error.message : undefined,
-      reason: "page-access",
-      tabUrl: doc.location.href,
-    });
-    // Remain quarantined when page access is unavailable.
-  }
 };
 
 const quarantineActivation = (
@@ -204,32 +88,49 @@ const quarantineActivation = (
   }
   state.activationInFlight = false;
   state.quarantined = true;
-  log.debug("activation quarantined", {
-    elapsedMs:
-      state.activationStartedAt === undefined
-        ? 0
-        : Math.max(0, Date.now() - state.activationStartedAt),
-    staleModalIds: [...state.staleModals].map((modal) => modal.id),
+  log.warn("activation quarantine latched until document reload", {
+    reason: "dispatched-activation-did-not-deliver-result",
     tabUrl: doc.location.href,
   });
-  state.activationStartedAt = undefined;
-  state.quarantineStaleBaseline = new Set(state.staleModals);
+};
+
+const resultStillMatchesVisibleRoot = (
+  data: Awaited<ReturnType<typeof extractAudiobook>>,
+  log: Logger
+): boolean => {
   try {
-    state.quarantineBaseline = new Set(
-      doc.querySelectorAll(PLAYER_MODAL_SELECTOR)
-    );
-    for (const modal of state.quarantineBaseline) {
-      state.staleModals.add(modal);
+    const view = document.defaultView;
+    if (view === null) {
+      return false;
     }
+    const expectedUuid = /\/hls\/(?<uuid>[\da-f-]{36})\/playlist\.m3u8$/iu
+      .exec(data.url)
+      ?.groups?.uuid?.toLowerCase();
+    if (expectedUuid === undefined) {
+      return false;
+    }
+    const identifiers = new Set(
+      [...document.querySelectorAll(PLAYER_MODAL_SELECTOR)]
+        .filter((modal) => {
+          const identifier = getValidPlayerModalIdentifier(modal);
+          return (
+            identifier !== null &&
+            modal.id.toLowerCase() === `modal-player-modal-${identifier}` &&
+            isVisiblePlayerModal(modal, view)
+          );
+        })
+        .map(getValidPlayerModalIdentifier)
+        .filter((identifier): identifier is string => identifier !== null)
+    );
+    return identifiers.size === 1 && identifiers.has(expectedUuid);
   } catch (error: unknown) {
-    state.quarantineBaseline = new Set();
-    log.error("quarantine baseline inspection failed", {
+    log.error("result modal revalidation failed", {
       error: error instanceof Error ? error : String(error),
       message: error instanceof Error ? error.message : undefined,
-      tabUrl: doc.location.href,
+      tabUrl: window.location.href,
     });
+    return false;
   }
-  observeQuarantinedActivation(state, doc, log);
 };
 
 const isPlayerButtonFound = (log: Logger): boolean => {
@@ -291,8 +192,6 @@ export const initializeContentScript = (
   const activationQuarantine = getActivationQuarantineState();
   if (activationQuarantine.activationInFlight) {
     quarantineActivation(activationQuarantine, document, log);
-  } else if (activationQuarantine.quarantined) {
-    observeQuarantinedActivation(activationQuarantine, document, log);
   }
   type RuntimePort = Parameters<
     Parameters<typeof browser.runtime.onConnect.addListener>[0]
@@ -583,27 +482,31 @@ export const initializeContentScript = (
         try {
           extractionStartedAt = Date.now();
           abortReasonLogged = false;
-          activationQuarantine.activationStartedAt = extractionStartedAt;
           log.info("extraction started", {
             materialIdentity: startingMaterialIdentity,
             metadata: extractAudiobookMetadata(document, log),
             payload,
             tabUrl: startingUrl,
           });
-          if (startingButton !== null) {
-            activationQuarantine.activationInFlight = true;
-          }
           const data = await runExtraction(
             document,
             controller.signal,
             EXTRACTION_TIMEOUT_MS,
-            activationQuarantine.staleModals,
-            log
+            new Set(),
+            log,
+            () => {
+              activationQuarantine.activationInFlight = true;
+            }
           );
           if (isRequestStale()) {
             return;
           }
           checkLocation();
+          if (!resultStillMatchesVisibleRoot(data, log)) {
+            quarantineActivation(activationQuarantine, document, log);
+            postError("page-access", PAGE_CHANGED_MESSAGE);
+            return;
+          }
           if (controller.signal.aborted || navigationDetected) {
             quarantineActivation(activationQuarantine, document, log);
             postError("page-access", PAGE_CHANGED_MESSAGE);
@@ -618,7 +521,6 @@ export const initializeContentScript = (
                 tabUrl: startingUrl,
               });
               activationQuarantine.activationInFlight = false;
-              activationQuarantine.activationStartedAt = undefined;
             } catch (error: unknown) {
               log.error("extraction result could not be delivered", {
                 elapsedMs: elapsedMs(),

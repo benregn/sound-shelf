@@ -32,6 +32,22 @@ const createSpyLogger = () => ({
   warn: vi.fn<Logger["warn"]>(),
 });
 
+const hasCensusEntry = (
+  log: ReturnType<typeof createSpyLogger>,
+  id: string,
+  kind: string,
+  visible?: boolean
+): boolean =>
+  log.debug.mock.calls.some(([message, context]) => {
+    const serialized = JSON.stringify(context);
+    return (
+      message === "player modal census" &&
+      serialized?.includes(`"id":"${id}"`) &&
+      serialized.includes(`"kind":"${kind}"`) &&
+      (visible === undefined || serialized.includes(`"visible":${visible}`))
+    );
+  });
+
 const addButton = (doc: Document): HTMLButtonElement => {
   const button = doc.createElement("button");
   button.dataset.cy = "material-header-buttons-online-internal-player";
@@ -150,18 +166,22 @@ describe("extractAudiobook", () => {
       title: "Dune Messiah",
       url: streamUrl,
     });
-    expect(log.info).toHaveBeenCalledWith("player stream extracted", {
-      filename: "Frank Herbert - Dune 3 - Dune Messiah.ts",
-      identifier: uuid,
-      metadata: {
-        author: "Frank Herbert",
-        series: { name: "Dune", number: "3" },
-        title: "Dune Messiah",
-      },
-      modalId,
-      url: streamUrl,
-      uuid,
-    });
+    expect(log.info).toHaveBeenCalledWith(
+      "player stream extracted",
+      expect.objectContaining({
+        filename: "Frank Herbert - Dune 3 - Dune Messiah.ts",
+        identifier: uuid,
+        metadata: {
+          author: "Frank Herbert",
+          series: { name: "Dune", number: "3" },
+          title: "Dune Messiah",
+        },
+        modalId,
+        source: "activated",
+        url: streamUrl,
+        uuid,
+      })
+    );
     expect(log.warn).not.toHaveBeenCalled();
   });
 
@@ -240,60 +260,138 @@ describe("extractAudiobook", () => {
     });
   });
 
-  it("logs stale modal id and visibility before timing out", async () => {
-    vi.useFakeTimers();
+  it("reads an already-open root without classifying it as stale", async () => {
     const log = createSpyLogger();
     const modal = document.createElement("div");
     modal.id = modalId;
     document.body.append(modal);
     addButton(document);
-    const extraction = extractAudiobook(
-      document,
-      new AbortController().signal,
-      10_000,
-      new Set(),
-      log
+
+    await expect(
+      extractAudiobook(
+        document,
+        new AbortController().signal,
+        10_000,
+        new Set(),
+        log
+      )
+    ).resolves.toMatchObject({ url: streamUrl });
+    expect(log.debug).not.toHaveBeenCalledWith(
+      "player modal candidate rejected",
+      expect.anything()
     );
+  });
+
+  it("reuses one visible authoritative root without dispatching events", async () => {
+    const button = addButton(document);
+    const events = vi.fn<() => void>(() => {});
+    button.addEventListener("mousedown", events);
+    button.addEventListener("mouseup", events);
+    button.addEventListener("click", events);
+    const root = document.createElement("div");
+    root.id = modalId;
+    document.body.append(root);
+    const log = createSpyLogger();
+
+    await expect(
+      extractAudiobook(
+        document,
+        new AbortController().signal,
+        10_000,
+        new Set(),
+        log
+      )
+    ).resolves.toMatchObject({ url: streamUrl });
+    expect(events).not.toHaveBeenCalled();
+    expect(log.debug).toHaveBeenCalledWith(
+      "player activation click sequence dispatched",
+      { eventCount: 0, source: "already-open" }
+    );
+  });
+
+  it("normalizes uppercase root UUIDs for grouping and URL output", async () => {
+    addButton(document);
+    const root = document.createElement("div");
+    root.id = `modal-player-modal-${uuid.toUpperCase()}`;
+    document.body.append(root);
+
+    await expect(
+      extractAudiobook(document, new AbortController().signal)
+    ).resolves.toMatchObject({ url: streamUrl });
+  });
+
+  it("reuses duplicate visible roots with the same UUID without dispatching", async () => {
+    const button = addButton(document);
+    const events = vi.fn<() => void>(() => {});
+    button.addEventListener("click", events);
+    for (let index = 0; index < 2; index += 1) {
+      const root = document.createElement("div");
+      root.id =
+        index === 0 ? modalId : `modal-player-modal-${uuid.toUpperCase()}`;
+      document.body.append(root);
+    }
+
+    await expect(
+      extractAudiobook(document, new AbortController().signal)
+    ).resolves.toMatchObject({ url: streamUrl });
+    expect(events).not.toHaveBeenCalled();
+  });
+
+  it("rejects distinct visible UUIDs without dispatching", async () => {
+    const button = addButton(document);
+    const events = vi.fn<() => void>(() => {});
+    button.addEventListener("click", events);
+    for (const identifier of [uuid, uuid.replace("123e", "223e")]) {
+      const root = document.createElement("div");
+      root.id = `modal-player-modal-${identifier}`;
+      document.body.append(root);
+    }
+
+    await expect(
+      extractAudiobook(document, new AbortController().signal)
+    ).rejects.toMatchObject({ code: "ambiguous-identifier" });
+    expect(events).not.toHaveBeenCalled();
+  });
+
+  it("does not resolve from a description-only match", async () => {
+    vi.useFakeTimers();
+    const button = addButton(document);
+    const events = vi.fn<() => void>(() => {});
+    button.addEventListener("click", events);
+    const description = document.createElement("div");
+    description.id = `${modalId}-description`;
+    document.body.append(description);
+    const extraction = extractAudiobook(document, new AbortController().signal);
     const rejection = expect(extraction).rejects.toMatchObject({
       code: "timeout",
     });
 
-    expect(log.debug).toHaveBeenCalledWith("player modal candidate rejected", {
-      id: modalId,
-      identifier: uuid,
-      reason: "stale",
-      uuid,
-      visible: true,
-    });
     await vi.advanceTimersByTimeAsync(10_000);
     await rejection;
+    expect(events).toHaveBeenCalledTimes(1);
   });
 
-  it("times out rather than reusing an uncorrelated pre-existing player", async () => {
-    vi.useFakeTimers();
-    const modal = document.createElement("div");
-    modal.id = modalId;
-    modal.style.display = "block";
-    document.body.append(modal);
-    addButton(document);
-    const extraction = extractAudiobook(document, new AbortController().signal);
-    const settled = extraction.then(
-      () => true,
-      () => true
-    );
+  it("rechecks a newly inserted root's current UUID before resolving", async () => {
+    const button = addButton(document);
+    button.addEventListener("click", () => {
+      const root = document.createElement("div");
+      root.id = `modal-player-modal-${uuid}`;
+      document.body.append(root);
+      root.id = `modal-player-modal-${uuid.replace("123e", "223e")}`;
+    });
 
-    await vi.advanceTimersByTimeAsync(9999);
-    expect(await Promise.race([settled, Promise.resolve(false)])).toBe(false);
-    await vi.advanceTimersByTimeAsync(1);
-    await expect(extraction).rejects.toMatchObject({ code: "timeout" });
-    expect(vi.getTimerCount()).toBe(0);
+    await expect(
+      extractAudiobook(document, new AbortController().signal)
+    ).resolves.toMatchObject({
+      url: `https://audio.api.streaming.pubhub.dk/v1/stream/hls/${uuid.replace("123e", "223e")}/playlist.m3u8`,
+    });
   });
 
   it("waits past stale candidates for a delayed new modal", async () => {
     vi.useFakeTimers();
     const staleModal = document.createElement("div");
     staleModal.id = `modal-player-modal-${uuid.replace("123e", "223e")}`;
-    staleModal.style.display = "block";
+    staleModal.hidden = true;
     document.body.append(staleModal);
     addButton(document).addEventListener("click", () => {
       window.setTimeout(() => {
@@ -310,7 +408,7 @@ describe("extractAudiobook", () => {
     });
   });
 
-  it("prefers the new modal over a visible pre-existing player", async () => {
+  it("reuses a visible pre-existing player instead of toggling it", async () => {
     const staleId = `modal-player-modal-${uuid.replace("123e", "223e")}`;
     const staleModal = document.createElement("div");
     staleModal.id = staleId;
@@ -324,7 +422,7 @@ describe("extractAudiobook", () => {
     await expect(
       extractAudiobook(document, new AbortController().signal)
     ).resolves.toMatchObject({
-      url: `https://audio.api.streaming.pubhub.dk/v1/stream/hls/${uuid.replace("123e", "323e")}/playlist.m3u8`,
+      url: `https://audio.api.streaming.pubhub.dk/v1/stream/hls/${uuid.replace("123e", "223e")}/playlist.m3u8`,
     });
   });
 
@@ -347,8 +445,7 @@ describe("extractAudiobook", () => {
     await expect(extraction).rejects.toMatchObject({ code: "timeout" });
   });
 
-  it("times out rather than selecting among multiple pre-existing players", async () => {
-    vi.useFakeTimers();
+  it("rejects distinct visible pre-existing players without dispatching", async () => {
     for (const id of [
       modalId,
       `modal-player-modal-${uuid.replace("123e", "223e")}`,
@@ -360,10 +457,97 @@ describe("extractAudiobook", () => {
     }
     addButton(document);
 
+    await expect(
+      extractAudiobook(document, new AbortController().signal)
+    ).rejects.toMatchObject({ code: "ambiguous-identifier" });
+  });
+
+  it("does not accept a pre-existing hidden modal when the click makes it visible", async () => {
+    vi.useFakeTimers();
+    const ancestor = document.createElement("section");
+    ancestor.hidden = true;
+    const modal = document.createElement("div");
+    modal.id = modalId;
+    ancestor.append(modal);
+    document.body.append(ancestor);
+    addButton(document).addEventListener("click", () => {
+      window.setTimeout(() => {
+        ancestor.hidden = false;
+      }, 25);
+    });
+
     const extraction = extractAudiobook(document, new AbortController().signal);
     const rejection = expect(extraction).rejects.toMatchObject({
       code: "timeout",
     });
+    await vi.advanceTimersByTimeAsync(10_000);
+    await rejection;
+  });
+
+  it("reuses a pre-existing visible modal before any activation", async () => {
+    vi.useFakeTimers();
+    const modal = document.createElement("div");
+    modal.id = modalId;
+    document.body.append(modal);
+    addButton(document);
+    await expect(
+      extractAudiobook(document, new AbortController().signal)
+    ).resolves.toMatchObject({ url: streamUrl });
+  });
+
+  it("does not accept multiple pre-existing hidden roots after activation", async () => {
+    vi.useFakeTimers();
+    const otherUuid = uuid.replace("123e", "223e");
+    const modals = [uuid, otherUuid].map((identifier) => {
+      const modal = document.createElement("div");
+      modal.id = `modal-player-modal-${identifier}`;
+      modal.hidden = true;
+      document.body.append(modal);
+      return modal;
+    });
+    addButton(document).addEventListener("click", () => {
+      for (const modal of modals) {
+        modal.hidden = false;
+      }
+    });
+
+    const extraction = extractAudiobook(document, new AbortController().signal);
+    const rejection = expect(extraction).rejects.toMatchObject({
+      code: "timeout",
+    });
+    await vi.advanceTimersByTimeAsync(10_000);
+    await rejection;
+  });
+
+  it("prefers a new visible modal over a pre-existing hidden modal that stays hidden", async () => {
+    const oldModal = document.createElement("div");
+    oldModal.id = modalId;
+    oldModal.hidden = true;
+    document.body.append(oldModal);
+    addModalOnClick(
+      addButton(document),
+      `modal-player-modal-${uuid.replace("123e", "223e")}`
+    );
+
+    await expect(
+      extractAudiobook(document, new AbortController().signal)
+    ).resolves.toMatchObject({
+      url: `https://audio.api.streaming.pubhub.dk/v1/stream/hls/${uuid.replace("123e", "223e")}/playlist.m3u8`,
+    });
+  });
+
+  it("times out when a pre-existing hidden modal does not transition", async () => {
+    vi.useFakeTimers();
+    const modal = document.createElement("div");
+    modal.id = modalId;
+    modal.hidden = true;
+    document.body.append(modal);
+    addButton(document);
+    const extraction = extractAudiobook(document, new AbortController().signal);
+    const rejection = expect(extraction).rejects.toMatchObject({
+      code: "timeout",
+    });
+
     await vi.advanceTimersByTimeAsync(10_000);
     await rejection;
   });
@@ -392,13 +576,7 @@ describe("extractAudiobook", () => {
 
     await vi.advanceTimersByTimeAsync(250);
     await expect(extraction).resolves.toMatchObject({ url: streamUrl });
-    expect(log.debug).toHaveBeenCalledWith("player modal candidate rejected", {
-      id: modalId,
-      identifier: uuid,
-      reason: "hidden",
-      uuid,
-      visible: false,
-    });
+    expect(hasCensusEntry(log, modalId, "root", false)).toBe(true);
     expect(log.warn).not.toHaveBeenCalled();
   });
 
@@ -428,16 +606,10 @@ describe("extractAudiobook", () => {
     expect(await Promise.race([settled, Promise.resolve(false)])).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
     await expect(extraction).rejects.toMatchObject({ code: "timeout" });
-    expect(log.debug).toHaveBeenCalledWith("player modal candidate rejected", {
-      id: modalId,
-      identifier: uuid,
-      reason: "hidden",
-      uuid,
-      visible: false,
-    });
+    expect(hasCensusEntry(log, modalId, "root", false)).toBe(true);
   });
 
-  it("accepts a suffixed modal candidate before the real modal root appears", async () => {
+  it("ignores a suffixed auxiliary until its authoritative root appears", async () => {
     vi.useFakeTimers();
     addButton(document).addEventListener("click", () => {
       window.setTimeout(() => {
@@ -454,8 +626,17 @@ describe("extractAudiobook", () => {
     const extraction = extractAudiobook(document, new AbortController().signal);
 
     await vi.advanceTimersByTimeAsync(25);
-    await expect(extraction).resolves.toMatchObject({ url: streamUrl });
+    expect(
+      await Promise.race([
+        extraction.then(
+          () => true,
+          () => true
+        ),
+        Promise.resolve(false),
+      ])
+    ).toBe(false);
     await vi.advanceTimersByTimeAsync(25);
+    await expect(extraction).resolves.toMatchObject({ url: streamUrl });
   });
 
   it("accepts a real modal root and its suffixed description arriving together", async () => {
@@ -479,8 +660,8 @@ describe("extractAudiobook", () => {
       )
     ).resolves.toMatchObject({ url: streamUrl });
     expect(log.debug).toHaveBeenCalledWith("player modal candidate accepted", {
-      candidateCount: 2,
-      id: `${modalId}-description`,
+      candidateCount: 1,
+      id: modalId,
       identifier: uuid,
       uuid,
       visible: true,
@@ -509,13 +690,9 @@ describe("extractAudiobook", () => {
       () => true
     );
 
-    expect(log.warn).toHaveBeenCalledWith("player modal candidate rejected", {
-      id: "modal-player-modal-not-a-uuid",
-      identifier: "not-a-uuid",
-      reason: "invalid-uuid",
-      uuid: null,
-      visible: true,
-    });
+    expect(
+      hasCensusEntry(log, "modal-player-modal-not-a-uuid", "malformed", true)
+    ).toBe(true);
     await vi.advanceTimersByTimeAsync(9999);
     expect(await Promise.race([settled, Promise.resolve(false)])).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
@@ -658,11 +835,40 @@ describe("extractAudiobook", () => {
     expect(await Promise.race([settled, Promise.resolve(false)])).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
     await expect(extraction).rejects.toMatchObject({ code: "timeout" });
-    expect(log.warn).toHaveBeenCalledWith("player activation timed out", {
-      invalidCandidateIds: [],
-      reason: "timeout",
-      timeoutMs: 1000,
-    });
+    expect(log.warn).toHaveBeenCalledWith(
+      "player activation timed out",
+      expect.objectContaining({
+        invalidCandidateIds: [],
+        mutationSummary: { insertions: 0, removals: 0 },
+        reason: "timeout",
+        timeoutMs: 1000,
+      })
+    );
+    const dispatchDiagnostic = JSON.stringify(
+      log.info.mock.calls.find(
+        ([message]) => message === "player activation dispatching"
+      )?.[1]
+    );
+    expect(dispatchDiagnostic).toContain('"documentReadyState":"complete"');
+    expect(dispatchDiagnostic).toContain('"matchingButtonCount":1');
+    expect(dispatchDiagnostic).toContain('"rawPrefixMatchCount":0');
+    expect(dispatchDiagnostic).toContain('"connected":true');
+    expect(dispatchDiagnostic).toContain('"disabled":false');
+    expect(dispatchDiagnostic).toContain('"visible":true');
+    expect(
+      log.info.mock.calls.some(
+        ([message, context]) =>
+          message === "player activation dispatch outcomes" &&
+          (JSON.stringify(context)?.includes('"type":"click"') ?? false)
+      )
+    ).toBe(true);
+    expect(
+      log.debug.mock.calls.some(
+        ([message, context]) =>
+          message === "player modal census" &&
+          (JSON.stringify(context)?.includes('"rawMatches":0') ?? false)
+      )
+    ).toBe(true);
   });
 
   it("still times out and cleans up when the logger sink throws", async () => {
@@ -699,13 +905,13 @@ describe("extractAudiobook", () => {
         log
       )
     ).rejects.toMatchObject({ code: "missing-button" });
-    expect(log.warn).toHaveBeenCalledWith("player button not found", {
-      buttonFound: false,
-      reason: "missing-button",
-    });
+    expect(log.warn).toHaveBeenCalledWith(
+      "player button not found",
+      expect.objectContaining({ buttonFound: false, reason: "missing-button" })
+    );
   });
 
-  it("treats any pre-existing modal as stale until the ten-second timeout", async () => {
+  it("never accepts a pre-existing hidden root on the activation path", async () => {
     vi.useFakeTimers();
     const staleModal = document.createElement("div");
     staleModal.id = modalId;
@@ -721,26 +927,26 @@ describe("extractAudiobook", () => {
     await rejection;
   });
 
-  it("accepts a UUID prefix followed by a modal child suffix", async () => {
+  it("does not accept a UUID-prefixed auxiliary without its root", async () => {
+    vi.useFakeTimers();
     const log = createSpyLogger();
     addModalOnClick(addButton(document), `${modalId}-description`);
-
-    await expect(
-      extractAudiobook(
-        document,
-        new AbortController().signal,
-        10_000,
-        new Set(),
-        log
-      )
-    ).resolves.toMatchObject({ url: streamUrl });
-    expect(log.debug).toHaveBeenCalledWith("player modal candidate accepted", {
-      candidateCount: 1,
-      id: `${modalId}-description`,
-      identifier: uuid,
-      uuid,
-      visible: true,
+    const extraction = extractAudiobook(
+      document,
+      new AbortController().signal,
+      100,
+      new Set(),
+      log
+    );
+    const rejection = expect(extraction).rejects.toMatchObject({
+      code: "timeout",
     });
+    await vi.advanceTimersByTimeAsync(100);
+    await rejection;
+    expect(log.debug).not.toHaveBeenCalledWith(
+      "player modal candidate accepted",
+      expect.anything()
+    );
   });
 
   it("prefers the only visible candidate when another new candidate is hidden", async () => {
@@ -860,19 +1066,14 @@ describe("extractAudiobook", () => {
         log
       )
     ).rejects.toMatchObject({ code: "ambiguous-identifier" });
-    expect(log.warn).toHaveBeenCalledWith("player modal candidates rejected", {
-      candidateCount: 2,
-      identifiers: [uuid, uuid.replace("123e", "223e")],
-      ids: [modalId, `modal-player-modal-${uuid.replace("123e", "223e")}`],
-      reason: "ambiguous",
-    });
-    expect(log.warn).toHaveBeenCalledWith("player modal candidate rejected", {
-      id: modalId,
-      identifier: uuid,
-      reason: "ambiguous",
-      uuid,
-      visible: true,
-    });
+    expect(log.warn).toHaveBeenCalledWith(
+      "player modal candidates rejected",
+      expect.objectContaining({
+        identifiers: [uuid, uuid.replace("123e", "223e")],
+        reason: "ambiguous",
+      })
+    );
+    expect(hasCensusEntry(log, modalId, "root", true)).toBe(true);
   });
 
   it("logs an already-cancelled extraction without dispatching events", async () => {
@@ -888,9 +1089,10 @@ describe("extractAudiobook", () => {
       extractAudiobook(document, controller.signal, 10_000, new Set(), log)
     ).rejects.toMatchObject({ code: "page-access" });
     expect(clickCount).toBe(0);
-    expect(log.warn).toHaveBeenCalledWith("extraction aborted", {
-      reason: "already-aborted",
-    });
+    expect(log.warn).toHaveBeenCalledWith(
+      "extraction aborted",
+      expect.objectContaining({ reason: "already-aborted" })
+    );
   });
 
   it("still aborts and cleans up when the logger sink throws", async () => {
@@ -933,9 +1135,10 @@ describe("extractAudiobook", () => {
     );
     controller.abort();
     await expect(result).rejects.toMatchObject({ code: "page-access" });
-    expect(log.warn).toHaveBeenCalledWith("extraction aborted", {
-      reason: "signal-aborted",
-    });
+    expect(log.warn).toHaveBeenCalledWith(
+      "extraction aborted",
+      expect.objectContaining({ reason: "signal-aborted" })
+    );
     expect(vi.getTimerCount()).toBe(0);
     expect(disconnect).toHaveBeenCalledOnce();
     expect(removeAbortListener).toHaveBeenCalledWith(

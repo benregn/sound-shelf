@@ -45,8 +45,8 @@ Close the site's player after extraction if practical. Cleanup failure must not 
 2. The user clicks the extension's toolbar icon.
 3. The popup shows a loading state while checking the active tab and extracting data.
 4. If the player button is absent, show “No audiobook player button found on this page.”
-5. If present, dispatch `mousedown`, `mouseup`, and `click`, in that order, using `MouseEvent` with `bubbles: true`, `cancelable: true`, and the page's `window` as `view`.
-6. Wait for the matching player modal rather than reading immediately after the click.
+5. Census matching player modal elements before activation. If a visible authoritative root identifies exactly one UUID and there is no ownership conflict, read and revalidate that already-open player without dispatching events. This no-click path is a deliberate spec amendment based on live evidence that an open player is readable and clicking it could toggle it.
+6. Only when no visible authoritative root exists, dispatch `mousedown`, `mouseup`, and `click`, in that order, using `MouseEvent` with `bubbles: true`, `cancelable: true`, and the page's `window` as `view`; observe new roots and wait for the matching player modal.
 7. Display the extracted information. Enable Copy URL only when a valid result exists.
 8. Copy URL copies only the stream URL, without labels, filename, or extra whitespace. Report “URL copied” only after the clipboard write succeeds. On failure, keep the URL visible and selectable and report the copy error.
 
@@ -61,7 +61,8 @@ The selectors below come from the user's working snippets. Their behavior on the
 - Button: `[data-cy="material-header-buttons-online-internal-player"]`.
 - Modal: `[id^="modal-player-modal-"]`.
 - Extract and validate the UUID from `modal-player-modal-<UUID>` as hexadecimal groups of lengths `8-4-4-4-12`.
-- Use the modal associated with the current player activation. Do not blindly use a hidden or stale modal if multiple matches exist; ambiguous results are an extraction error.
+- Treat only an exact `modal-player-modal-<UUID>` ID as an authoritative root. UUID-prefixed suffix matches are auxiliaries and malformed matches never resolve extraction.
+- Reuse one distinct visible authoritative UUID without clicking; group duplicate roots by case-normalized UUID. On activation, exclude all root references present before dispatch and accept only new visible roots.
 - Build the URL exactly as:
 
 ```text
@@ -99,7 +100,7 @@ Distinguish at least these cases:
 - Missing player button: report that no audiobook player button was found.
 - Modal not available within 10 seconds: report a timeout and suggest checking whether the player opened or sign-in is required.
 - Invalid or ambiguous modal UUID: report that the stream identifier could not be extracted.
-- Page access or script execution failure: report that the page could not be read.
+- Page access or script execution failure: report that the page could not be read. If an activation was dispatched without delivering a result, latch extraction until the user reloads the helsbib.dk document.
 - Clipboard failure: report a copy error without discarding the result.
 
 The popup has loading, result, and error states. It must not display a previous tab's result while extracting a new one. Long titles, filenames, and URLs must wrap or remain accessible without horizontal layout overflow. Buttons must be keyboard accessible and loading/error/copy feedback must be exposed to assistive technology.
@@ -161,7 +162,7 @@ No numerical coverage threshold is proposed for this small personal extension; e
 
 ## Acceptance Criteria
 
-1. Opening the popup on a supported audiobook page triggers the supplied mouse events once and displays a result after the correct modal becomes available.
+1. Opening the popup on a supported audiobook page reads and displays an unambiguous already-open player without clicking, or—when no visible player root exists—triggers the supplied mouse events once and displays a result after a new correct modal becomes available.
 2. The displayed URL ends in `/playlist.m3u8` and contains the validated UUID from that player modal.
 3. Title, author, series when available, and suggested filename are displayed from the current page.
 4. A book without series succeeds and uses `Author - Title.ts` when both fields exist.

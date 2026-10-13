@@ -123,14 +123,6 @@ afterEach(() => {
   vi.useRealTimers();
   contentContext?.abort();
   // SAFETY: initializeContentScript installs this extension-owned window property.
-  const quarantineState = (
-    window as Window & {
-      __bibGrabberActivationQuarantine?: {
-        modalObserver?: MutationObserver;
-      };
-    }
-  ).__bibGrabberActivationQuarantine;
-  quarantineState?.modalObserver?.disconnect();
   Reflect.deleteProperty(window, "__bibGrabberActivationQuarantine");
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -369,171 +361,120 @@ describe("content script connection lifetime", () => {
     const recoveredPort = createFakePort();
     await connect(recoveredPort);
     recoveredPort.send({ type: "extract" });
-    await vi.advanceTimersByTimeAsync(100);
-    expect(clickCount).toBe(2);
+    expect(clickCount).toBe(1);
     expect(recoveredPort.postedMessages).toEqual([
-      expect.objectContaining({ type: "result" }),
+      expect.objectContaining({ code: "page-access", type: "error" }),
     ]);
   });
 
-  it("keeps quarantine through a hidden precursor until a visible valid modal arrives", async () => {
+  it("does not quarantine a cancelled no-click read of an already-open player", async () => {
     vi.useFakeTimers();
-    let clickCount = 0;
-    addPlayerButton().addEventListener("click", () => {
-      clickCount += 1;
-      if (clickCount === 1) {
-        window.setTimeout(() => {
-          const precursor = document.createElement("div");
-          precursor.id =
-            "modal-player-modal-323e4567-e89b-12d3-a456-426614174000";
-          const hiddenAncestor = document.createElement("section");
-          hiddenAncestor.hidden = true;
-          hiddenAncestor.append(precursor);
-          document.body.append(hiddenAncestor);
-        }, 40);
-        window.setTimeout(() => {
-          const malformedModal = document.createElement("div");
-          malformedModal.id = "modal-player-modal-not-a-uuid";
-          document.body.append(malformedModal);
-        }, 80);
-        window.setTimeout(() => {
-          const cancelledModal = document.createElement("div");
-          cancelledModal.id =
-            "modal-player-modal-123e4567-e89b-12d3-a456-426614174000";
-          document.body.append(cancelledModal);
-        }, 100);
-      } else {
-        window.setTimeout(() => {
-          const currentModal = document.createElement("div");
-          currentModal.id =
-            "modal-player-modal-223e4567-e89b-12d3-a456-426614174000";
-          document.body.append(currentModal);
-        }, 150);
-      }
-    });
+    const modal = document.createElement("div");
+    modal.id = "modal-player-modal-123e4567-e89b-12d3-a456-426614174000";
+    document.body.append(modal);
+    const button = addPlayerButton();
+    const click = vi.fn<() => void>(() => {});
+    button.addEventListener("click", click);
     const firstPort = createFakePort();
     await connect(firstPort);
     firstPort.send({ type: "extract" });
     firstPort.disconnect();
-
-    await vi.advanceTimersByTimeAsync(60);
-    const earlyRetry = createFakePort();
-    await connect(earlyRetry);
-    earlyRetry.send({ type: "extract" });
-
-    expect(clickCount).toBe(1);
-    expect(earlyRetry.postedMessages).toEqual([
-      expect.objectContaining({ code: "page-access", type: "error" }),
-    ]);
-    expect(contentLogger.info).not.toHaveBeenCalledWith(
-      "activation quarantine lifted",
-      expect.anything()
-    );
-
-    await vi.advanceTimersByTimeAsync(20);
-    const invalidRetry = createFakePort();
-    await connect(invalidRetry);
-    invalidRetry.send({ type: "extract" });
-    expect(clickCount).toBe(1);
-    expect(invalidRetry.postedMessages).toEqual([
-      expect.objectContaining({ code: "page-access", type: "error" }),
-    ]);
-    expect(contentLogger.info).not.toHaveBeenCalledWith(
-      "activation quarantine lifted",
-      expect.anything()
-    );
-
-    await vi.advanceTimersByTimeAsync(20);
-    expect(contentLogger.info).toHaveBeenCalledWith(
-      "activation quarantine lifted",
-      expect.objectContaining({ reason: "visible-valid-terminal-modal" })
-    );
-    const currentPort = createFakePort();
-    await connect(currentPort);
-    currentPort.send({ type: "extract" });
-    await vi.advanceTimersByTimeAsync(150);
-
-    expect(clickCount).toBe(2);
-    expect(currentPort.postedMessages[0]).toMatchObject({
-      data: {
-        url: "https://audio.api.streaming.pubhub.dk/v1/stream/hls/223e4567-e89b-12d3-a456-426614174000/playlist.m3u8",
-      },
-      type: "result",
-    });
-  });
-
-  it("lifts quarantine on a suffixed terminal modal and marks same-UUID elements stale", async () => {
-    vi.useFakeTimers();
-    let clickCount = 0;
-    const duplicateModals: HTMLDivElement[] = [];
-    addPlayerButton().addEventListener("click", () => {
-      clickCount += 1;
-      if (clickCount === 1) {
-        window.setTimeout(() => {
-          const description = document.createElement("div");
-          description.id =
-            "modal-player-modal-123e4567-e89b-12d3-a456-426614174000-description";
-          duplicateModals.push(description);
-          document.body.append(description);
-          const modal = document.createElement("div");
-          modal.id = "modal-player-modal-123e4567-e89b-12d3-a456-426614174000";
-          duplicateModals.push(modal);
-          document.body.append(modal);
-        }, 100);
-      } else {
-        const currentModal = document.createElement("div");
-        currentModal.id =
-          "modal-player-modal-223e4567-e89b-12d3-a456-426614174000";
-        document.body.append(currentModal);
-      }
-    });
-    const firstPort = createFakePort();
-    await connect(firstPort);
-    firstPort.send({ type: "extract" });
-    firstPort.disconnect();
-
-    await vi.advanceTimersByTimeAsync(100);
-
-    // SAFETY: initializeContentScript installs this quarantine property on the test window.
-    const quarantineState = (
-      window as Window & {
-        __bibGrabberActivationQuarantine?: {
-          quarantined: boolean;
-          staleModals: Set<Element>;
-        };
-      }
-    ).__bibGrabberActivationQuarantine;
-    expect(quarantineState?.quarantined).toBe(false);
-    expect(duplicateModals).toHaveLength(2);
-    expect(quarantineState?.staleModals).toBeDefined();
-    for (const modal of duplicateModals) {
-      expect(quarantineState?.staleModals.has(modal)).toBe(true);
-    }
-    expect(contentLogger.info).toHaveBeenCalledWith(
-      "activation quarantine lifted",
-      expect.objectContaining({ reason: "visible-valid-terminal-modal" })
-    );
+    await vi.advanceTimersByTimeAsync(0);
 
     const retryPort = createFakePort();
     await connect(retryPort);
     retryPort.send({ type: "extract" });
+    await vi.advanceTimersByTimeAsync(0);
 
-    expect(clickCount).toBe(2);
-    await vi.waitFor(() => {
-      expect(retryPort.postedMessages).toHaveLength(1);
-    });
+    expect(click).not.toHaveBeenCalled();
     expect(retryPort.postedMessages).toEqual([
-      expect.objectContaining({
-        data: {
-          author: null,
-          filename: "Audiobook.ts",
-          series: null,
-          title: null,
-          url: "https://audio.api.streaming.pubhub.dk/v1/stream/hls/223e4567-e89b-12d3-a456-426614174000/playlist.m3u8",
-        },
-        type: "result",
-      }),
+      expect.objectContaining({ type: "result" }),
     ]);
+    expect(retryPort.postedMessages).not.toContainEqual(
+      expect.objectContaining({ code: "page-access", type: "error" })
+    );
+  });
+
+  it("keeps quarantine latched after a dispatched activation fails", async () => {
+    vi.useFakeTimers();
+    let clickCount = 0;
+    addPlayerButton().addEventListener("click", () => {
+      clickCount += 1;
+      const description = document.createElement("div");
+      description.id =
+        "modal-player-modal-123e4567-e89b-12d3-a456-426614174000-description";
+      document.body.append(description);
+    });
+    const firstPort = createFakePort();
+    await connect(firstPort);
+    firstPort.send({ type: "extract" });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(firstPort.postedMessages).toEqual([
+      expect.objectContaining({ code: "timeout", type: "error" }),
+    ]);
+
+    const descriptionOnlyRetry = createFakePort();
+    await connect(descriptionOnlyRetry);
+    descriptionOnlyRetry.send({ type: "extract" });
+    expect(clickCount).toBe(1);
+    expect(descriptionOnlyRetry.postedMessages).toEqual([
+      expect.objectContaining({ code: "page-access", type: "error" }),
+    ]);
+
+    contentContext?.abort();
+    Reflect.deleteProperty(window, "__bibGrabberActivationQuarantine");
+    contentMounted = false;
+    document.body.replaceChildren();
+    addPlayerButton().addEventListener("click", () => {
+      clickCount += 1;
+      const root = document.createElement("div");
+      root.id = "modal-player-modal-223e4567-e89b-12d3-a456-426614174000";
+      document.body.append(root);
+    });
+    const afterReloadPort = createFakePort();
+    await connect(afterReloadPort);
+    afterReloadPort.send({ type: "extract" });
+    await vi.waitFor(() => {
+      expect(afterReloadPort.postedMessages).toHaveLength(1);
+    });
+    expect(clickCount).toBe(2);
+    expect(afterReloadPort.postedMessages).toEqual([
+      expect.objectContaining({ type: "result" }),
+    ]);
+  });
+
+  it("does not lift the reload latch for an auxiliary or late visible root", async () => {
+    vi.useFakeTimers();
+    let clickCount = 0;
+    addPlayerButton().addEventListener("click", () => {
+      clickCount += 1;
+      window.setTimeout(() => {
+        const description = document.createElement("div");
+        description.id =
+          "modal-player-modal-123e4567-e89b-12d3-a456-426614174000-description";
+        document.body.append(description);
+        const root = document.createElement("div");
+        root.id = "modal-player-modal-123e4567-e89b-12d3-a456-426614174000";
+        document.body.append(root);
+      }, 100);
+    });
+    const firstPort = createFakePort();
+    await connect(firstPort);
+    firstPort.send({ type: "extract" });
+    firstPort.disconnect();
+    await vi.advanceTimersByTimeAsync(100);
+
+    const retryPort = createFakePort();
+    await connect(retryPort);
+    retryPort.send({ type: "extract" });
+    expect(clickCount).toBe(1);
+    expect(retryPort.postedMessages).toEqual([
+      expect.objectContaining({ code: "page-access", type: "error" }),
+    ]);
+    expect(contentLogger.info).not.toHaveBeenCalledWith(
+      "activation quarantine lifted",
+      expect.anything()
+    );
   });
 
   it("never expires quarantine without observing a late player modal", async () => {
@@ -643,78 +584,36 @@ describe("content script connection lifetime", () => {
     );
   });
 
-  it("keeps quarantine until the late modal is stale, then accepts a new activation", async () => {
+  it("keeps the reload latch after late work appears and refuses all retries", async () => {
     vi.useFakeTimers();
     let clickCount = 0;
-    const lateModal = document.createElement("div");
-    lateModal.id = "modal-player-modal-123e4567-e89b-12d3-a456-426614174000";
     addPlayerButton().addEventListener("click", () => {
       clickCount += 1;
-      if (clickCount === 1) {
-        window.setTimeout(() => {
-          document.body.append(lateModal);
-        }, 10_400);
-      } else {
-        // Reinsert the exact observed stale element after the next request's snapshot.
+      window.setTimeout(() => {
+        const lateModal = document.createElement("div");
+        lateModal.id =
+          "modal-player-modal-123e4567-e89b-12d3-a456-426614174000";
         document.body.append(lateModal);
-        window.setTimeout(() => {
-          const currentModal = document.createElement("div");
-          currentModal.id =
-            "modal-player-modal-223e4567-e89b-12d3-a456-426614174000";
-          document.body.append(currentModal);
-        }, 1000);
-      }
+      }, 100);
     });
     const firstPort = createFakePort();
     await connect(firstPort);
     firstPort.send({ type: "extract" });
     firstPort.disconnect();
+    await vi.advanceTimersByTimeAsync(100);
 
-    await vi.advanceTimersByTimeAsync(10_154);
-    const refusedPort = createFakePort();
-    await connect(refusedPort);
-    refusedPort.send({ type: "extract" });
+    const retryPort = createFakePort();
+    await connect(retryPort);
+    retryPort.send({ type: "extract" });
+
     expect(clickCount).toBe(1);
-    expect(refusedPort.postedMessages).toEqual([
-      {
-        code: "page-access",
-        message:
-          "A cancelled player activation may still change this page. Reload the page, then try again.",
-        type: "error",
-      },
+    expect(retryPort.postedMessages).toEqual([
+      expect.objectContaining({ code: "page-access", type: "error" }),
     ]);
-
-    await vi.advanceTimersByTimeAsync(246);
-    expect(lateModal.isConnected).toBe(true);
-    expect(refusedPort.postedMessages).toHaveLength(1);
-    lateModal.remove();
-
-    const currentPort = createFakePort();
-    await connect(currentPort);
-    currentPort.send({ type: "extract" });
-    await vi.advanceTimersByTimeAsync(1000);
-
-    expect(clickCount).toBe(2);
-    expect(contentLogger.warn).toHaveBeenCalledWith(
-      "activation refused during quarantine",
-      expect.objectContaining({ reason: "prior-activation-pending" })
-    );
-    expect(contentLogger.info).toHaveBeenCalledWith(
+    expect(contentLogger.info).not.toHaveBeenCalledWith(
       "activation quarantine lifted",
-      expect.objectContaining({ reason: "visible-valid-terminal-modal" })
+      expect.anything()
     );
-    expect(currentPort.postedMessages).toEqual([
-      expect.objectContaining({
-        data: {
-          author: null,
-          filename: "Audiobook.ts",
-          series: null,
-          title: null,
-          url: "https://audio.api.streaming.pubhub.dk/v1/stream/hls/223e4567-e89b-12d3-a456-426614174000/playlist.m3u8",
-        },
-        type: "result",
-      }),
-    ]);
   });
 
   it("keeps quarantine after replacement rejection so a third port cannot claim late work", async () => {
@@ -807,6 +706,37 @@ describe("content script connection lifetime", () => {
       },
     ]);
     expect(secondPort.postedMessages).not.toContainEqual(
+      expect.objectContaining({ type: "result" })
+    );
+  });
+
+  it("rejects a result if the visible root UUID changes before port delivery", async () => {
+    contentExtractor = async () => {
+      await Promise.resolve();
+      return {
+        author: null,
+        filename: "Audiobook.ts",
+        series: null,
+        title: null,
+        url: "https://audio.api.streaming.pubhub.dk/v1/stream/hls/123e4567-e89b-12d3-a456-426614174000/playlist.m3u8",
+      };
+    };
+    const button = addPlayerButton();
+    const root = document.createElement("div");
+    root.id = "modal-player-modal-223e4567-e89b-12d3-a456-426614174000";
+    document.body.append(root);
+    const port = createFakePort();
+    await connect(port);
+    port.send({ type: "extract" });
+    await vi.waitFor(() => {
+      expect(port.postedMessages).toHaveLength(1);
+    });
+
+    expect(button.isConnected).toBe(true);
+    expect(port.postedMessages).toEqual([
+      expect.objectContaining({ code: "page-access", type: "error" }),
+    ]);
+    expect(port.postedMessages).not.toContainEqual(
       expect.objectContaining({ type: "result" })
     );
   });

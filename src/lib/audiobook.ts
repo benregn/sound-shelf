@@ -318,46 +318,183 @@ export const getValidPlayerModalIdentifier = (
   ) {
     return null;
   }
-  return uuid;
+  return uuid.toLowerCase();
 };
 
 export const hasValidPlayerModalIdentifier = (modal: Element): boolean =>
   getValidPlayerModalIdentifier(modal) !== null;
 
-const logRejectedModalCandidate = (
-  log: Logger,
-  modal: Element,
-  reason: "ambiguous" | "hidden" | "invalid-uuid" | "stale",
-  visible: boolean
-) => {
-  const identifier = getPlayerModalIdentifier(modal);
-  const uuid = getValidPlayerModalIdentifier(modal);
-  const context = {
-    id: modal.id,
-    identifier,
-    reason,
-    uuid,
-    visible,
-  };
-  if (reason === "ambiguous" || reason === "invalid-uuid") {
-    log.warn("player modal candidate rejected", context);
-  } else {
-    log.debug("player modal candidate rejected", context);
-  }
+const isAuthoritativePlayerModal = (modal: Element): boolean => {
+  const identifier = getValidPlayerModalIdentifier(modal);
+  return (
+    identifier !== null &&
+    modal.id.toLowerCase() === `modal-player-modal-${identifier}`
+  );
 };
+
+interface PlayerModalCandidate {
+  readonly id: string;
+  readonly kind: "auxiliary" | "malformed" | "root";
+  readonly modal: Element;
+  readonly uuid: string | null;
+  readonly visible: boolean;
+}
+
+const censusPlayerModals = (
+  doc: Document,
+  view: Window
+): PlayerModalCandidate[] =>
+  [...doc.querySelectorAll(MODAL_SELECTOR)].map((modal) => {
+    const uuid = getValidPlayerModalIdentifier(modal);
+    let kind: PlayerModalCandidate["kind"] = "malformed";
+    if (uuid !== null) {
+      kind = isAuthoritativePlayerModal(modal) ? "root" : "auxiliary";
+    }
+    return {
+      id: modal.id,
+      kind,
+      modal,
+      uuid,
+      visible: isVisiblePlayerModal(modal, view),
+    };
+  });
+
+const groupVisibleRoots = (
+  census: PlayerModalCandidate[],
+  excluded: ReadonlySet<Element> = new Set()
+): Map<string, Element[]> => {
+  const groups = new Map<string, Element[]>();
+  for (const candidate of census) {
+    if (
+      candidate.kind !== "root" ||
+      !candidate.visible ||
+      excluded.has(candidate.modal) ||
+      candidate.uuid === null
+    ) {
+      continue;
+    }
+    const group = groups.get(candidate.uuid) ?? [];
+    group.push(candidate.modal);
+    groups.set(candidate.uuid, group);
+  }
+  return groups;
+};
+
+const countPrefixMatches = (node: Node): number => {
+  if (!(node instanceof Element)) {
+    return 0;
+  }
+  return (
+    (node.matches(MODAL_SELECTOR) ? 1 : 0) +
+    node.querySelectorAll(MODAL_SELECTOR).length
+  );
+};
+
+interface RootSelection {
+  readonly ambiguous: boolean;
+  readonly roots: Element[];
+  readonly selected: Element | undefined;
+}
+
+const selectCurrentRoot = (
+  doc: Document,
+  view: Window,
+  identifier: string,
+  excluded: ReadonlySet<Element>
+): RootSelection => {
+  const groups = groupVisibleRoots(censusPlayerModals(doc, view), excluded);
+  if (groups.size > 1) {
+    return { ambiguous: true, roots: [], selected: undefined };
+  }
+  const roots = groups.get(identifier) ?? [];
+  const [selected] = roots;
+  if (
+    selected === undefined ||
+    getValidPlayerModalIdentifier(selected) !== identifier ||
+    !isAuthoritativePlayerModal(selected)
+  ) {
+    return { ambiguous: false, roots, selected: undefined };
+  }
+  return { ambiguous: false, roots, selected };
+};
+
+interface InitialRootDecision {
+  readonly ambiguous: boolean;
+  readonly identifier: string | null;
+  readonly roots: Element[];
+}
+
+const getInitialRootDecision = (
+  census: PlayerModalCandidate[]
+): InitialRootDecision => {
+  const groups = groupVisibleRoots(census);
+  if (groups.size > 1) {
+    return { ambiguous: true, identifier: null, roots: [] };
+  }
+  const firstGroup = groups.entries().next().value;
+  return firstGroup === undefined
+    ? { ambiguous: false, identifier: null, roots: [] }
+    : { ambiguous: false, identifier: firstGroup[0], roots: firstGroup[1] };
+};
+
+const collectVisibleCandidates = (
+  census: PlayerModalCandidate[],
+  excluded: ReadonlySet<Element>,
+  invalidCandidateIds: Set<string>
+): Map<string, Element[]> => {
+  for (const candidate of census) {
+    if (candidate.kind === "malformed" && candidate.visible) {
+      invalidCandidateIds.add(candidate.id);
+    }
+  }
+  return groupVisibleRoots(census, excluded);
+};
+
+const dispatchClickSequence = (
+  button: HTMLButtonElement,
+  view: Window & typeof globalThis,
+  signal: AbortSignal,
+  anchorsUnchanged: () => boolean,
+  onDispatch: () => void
+): { accepted: boolean; type: string }[] => {
+  const results: { accepted: boolean; type: string }[] = [];
+  for (const type of ["mousedown", "mouseup", "click"] as const) {
+    if (signal.aborted || !anchorsUnchanged()) {
+      break;
+    }
+    if (results.length === 0) {
+      onDispatch();
+    }
+    results.push({
+      accepted: button.dispatchEvent(
+        new view.MouseEvent(type, { bubbles: true, cancelable: true, view })
+      ),
+      type,
+    });
+  }
+  return results;
+};
+
+let extractionSequence = 0;
 
 export const extractAudiobook = async (
   doc: Document,
   signal: AbortSignal,
   timeoutMs = EXTRACTION_TIMEOUT_MS,
-  permanentlyStaleModals: ReadonlySet<Element> = new Set(),
-  log: Logger = defaultLogger
+  _permanentlyStaleModals: ReadonlySet<Element> = new Set(),
+  log: Logger = defaultLogger,
+  onActivationDispatched?: () => void
 ): Promise<AudiobookResult> => {
   const { promise, reject, resolve } = Promise.withResolvers<AudiobookResult>();
+  extractionSequence += 1;
+  const correlationId = extractionSequence;
+  const startedAt = Date.now();
   let deadlineTimer: number | undefined;
   let observer: MutationObserver | undefined;
   let settled = false;
+  let dispatchBegan = false;
   const invalidCandidateIds = new Set<string>();
+  const mutationSummary = { insertions: 0, removals: 0 };
   let onAbort: () => void = () => {
     signal.throwIfAborted();
   };
@@ -369,6 +506,10 @@ export const extractAudiobook = async (
     }
     observer?.disconnect();
     signal.removeEventListener("abort", onAbort);
+    log.debug("player activation cleanup complete", {
+      correlationId,
+      elapsedMs: Date.now() - startedAt,
+    });
   };
   const fail = (error: ExtractionError) => {
     if (settled) {
@@ -387,12 +528,15 @@ export const extractAudiobook = async (
     resolve(result);
   };
   onAbort = () => {
-    log.warn("extraction aborted", { reason: "signal-aborted" });
+    log.warn("extraction aborted", { correlationId, reason: "signal-aborted" });
     fail(new ExtractionError("page-access", "Page access was cancelled."));
   };
 
   if (signal.aborted) {
-    log.warn("extraction aborted", { reason: "already-aborted" });
+    log.warn("extraction aborted", {
+      correlationId,
+      reason: "already-aborted",
+    });
     fail(new ExtractionError("page-access", "Page access was cancelled."));
     return await promise;
   }
@@ -401,43 +545,122 @@ export const extractAudiobook = async (
     return await promise;
   }
 
-  const resolveModal = (
-    modal: Element,
-    identifier: string,
-    candidateCount: number
+  let selectedButton: HTMLButtonElement | null = null;
+  let initialUrl = "";
+  let initialHeader: Element | null = null;
+  let initialHeaderText: string | null = null;
+  let baselineRoots = new Set<Element>();
+
+  const getCensus = () => censusPlayerModals(doc, view);
+  const logCensus = (
+    phase: string,
+    census: PlayerModalCandidate[],
+    excludedRoots: ReadonlySet<Element> = new Set()
   ) => {
-    const modalId = modal.id;
-    log.debug("player modal candidate accepted", {
-      candidateCount,
-      id: modalId,
-      identifier,
-      uuid: identifier,
-      visible: true,
+    const eligibleRoots = census.filter(
+      ({ kind, modal, visible }) =>
+        kind === "root" && visible && !excludedRoots.has(modal)
+    );
+    log.debug("player modal census", {
+      auxiliaryCount: census.filter(({ kind }) => kind === "auxiliary").length,
+      candidates: census.map(({ id, kind, uuid, visible }) => ({
+        id,
+        kind,
+        uuid,
+        visible,
+      })),
+      correlationId,
+      eligibleRootCount: eligibleRoots.length,
+      eligibleUuids: [...new Set(eligibleRoots.map(({ uuid }) => uuid))],
+      excludedBaselineRootCount: census.filter(
+        ({ kind, modal }) => kind === "root" && excludedRoots.has(modal)
+      ).length,
+      malformedCount: census.filter(({ kind }) => kind === "malformed").length,
+      phase,
+      rawMatches: census.length,
+      rootCount: census.filter(({ kind }) => kind === "root").length,
     });
+  };
+  const anchorsUnchanged = () =>
+    selectedButton !== null &&
+    selectedButton.isConnected &&
+    doc.querySelector(
+      '[data-cy="material-header-buttons-online-internal-player"]'
+    ) === selectedButton &&
+    doc.location.href === initialUrl &&
+    doc.querySelector(HEADER_SELECTOR) === initialHeader &&
+    (initialHeader?.textContent?.replaceAll(/\s+/gu, " ").trim() ?? null) ===
+      initialHeaderText;
+
+  const resolveModal = (
+    selectedUuid: string,
+    source: "activated" | "already-open",
+    previousCandidateCount: number
+  ) => {
+    const excludedRoots =
+      source === "activated" ? baselineRoots : new Set<Element>();
+    const current = selectCurrentRoot(doc, view, selectedUuid, excludedRoots);
+    if (signal.aborted || !anchorsUnchanged()) {
+      fail(createPageAccessError());
+      return;
+    }
+    if (current.selected === undefined) {
+      fail(
+        current.ambiguous
+          ? createAmbiguousIdentifierError()
+          : createPageAccessError()
+      );
+      return;
+    }
     const metadata = extractAudiobookMetadata(doc, log);
     const result: AudiobookResult = {
       ...metadata,
       filename: buildFilename(metadata),
-      url: `https://audio.api.streaming.pubhub.dk/v1/stream/hls/${identifier}/playlist.m3u8`,
+      url: `https://audio.api.streaming.pubhub.dk/v1/stream/hls/${selectedUuid}/playlist.m3u8`,
     };
+    // Re-census immediately before delivery; never publish a snapshot UUID.
+    const final = selectCurrentRoot(doc, view, selectedUuid, excludedRoots);
+    if (signal.aborted || !anchorsUnchanged() || final.selected === undefined) {
+      fail(
+        final.ambiguous
+          ? createAmbiguousIdentifierError()
+          : createPageAccessError()
+      );
+      return;
+    }
+    const currentModal = final.selected;
+    log.debug("player modal candidate accepted", {
+      candidateCount: Math.max(previousCandidateCount, final.roots.length),
+      id: currentModal.id,
+      identifier: selectedUuid,
+      uuid: selectedUuid,
+      visible: true,
+    });
     log.info("player stream extracted", {
+      correlationId,
       filename: result.filename,
-      identifier,
+      identifier: selectedUuid,
       metadata,
-      modalId,
+      modalId: currentModal.id,
+      source,
       url: result.url,
-      uuid: identifier,
+      uuid: selectedUuid,
     });
     succeed(result);
   };
 
   try {
-    const button = doc.querySelector<HTMLButtonElement>(
-      '[data-cy="material-header-buttons-online-internal-player"]'
-    );
-    if (button === null) {
+    initialUrl = doc.location.href;
+    const buttons = [
+      ...doc.querySelectorAll<HTMLButtonElement>(
+        '[data-cy="material-header-buttons-online-internal-player"]'
+      ),
+    ];
+    selectedButton = buttons[0] ?? null;
+    if (selectedButton === null) {
       log.warn("player button not found", {
         buttonFound: false,
+        correlationId,
         reason: "missing-button",
       });
       fail(
@@ -448,90 +671,119 @@ export const extractAudiobook = async (
       );
       return await promise;
     }
-
-    const existingModals = [...doc.querySelectorAll(MODAL_SELECTOR)];
-    const existingModalSet = new Set([
-      ...existingModals,
-      ...permanentlyStaleModals,
-    ]);
-    for (const modal of existingModalSet) {
-      logRejectedModalCandidate(
-        log,
-        modal,
-        "stale",
-        isVisiblePlayerModal(modal, view)
-      );
-    }
+    initialHeader = doc.querySelector(HEADER_SELECTOR);
+    initialHeaderText =
+      initialHeader?.textContent?.replaceAll(/\s+/gu, " ").trim() ?? null;
     log.debug("player button found", { buttonFound: true });
-    const inspectNewModals = () => {
+
+    const initialCensus = getCensus();
+    logCensus("initial", initialCensus);
+    const initialDecision = getInitialRootDecision(initialCensus);
+    if (initialDecision.ambiguous) {
+      log.warn("player modal candidates rejected", {
+        correlationId,
+        identifiers: [...groupVisibleRoots(initialCensus).keys()],
+        reason: "ambiguous",
+      });
+      fail(createAmbiguousIdentifierError());
+      return await promise;
+    }
+    if (initialDecision.identifier !== null) {
+      log.debug("player activation click sequence dispatched", {
+        eventCount: 0,
+        source: "already-open",
+      });
+      resolveModal(
+        initialDecision.identifier,
+        "already-open",
+        initialDecision.roots.length
+      );
+      return await promise;
+    }
+
+    baselineRoots = new Set(
+      initialCensus
+        .filter(({ kind }) => kind === "root")
+        .map(({ modal }) => modal)
+    );
+    collectVisibleCandidates(initialCensus, baselineRoots, invalidCandidateIds);
+    const allButtons = buttons.map((button) => ({
+      ariaDisabled: button.getAttribute("aria-disabled"),
+      connected: button.isConnected,
+      disabled: button.disabled,
+      id: button.id,
+      visible: isVisiblePlayerModal(button, view),
+    }));
+    log.info("player activation dispatching", {
+      allButtons,
+      correlationId,
+      documentHasFocus: doc.hasFocus(),
+      documentReadyState: doc.readyState,
+      eligibleRootCount: 0,
+      matchingButtonCount: buttons.length,
+      rawPrefixMatchCount: initialCensus.length,
+      selectedButton: {
+        ariaDisabled: selectedButton.getAttribute("aria-disabled"),
+        connected: selectedButton.isConnected,
+        disabled: selectedButton.disabled,
+        id: selectedButton.id,
+        visible: isVisiblePlayerModal(selectedButton, view),
+      },
+    });
+
+    const recordMutations = (records: MutationRecord[]) => {
+      for (const record of records) {
+        if (record.type === "childList") {
+          for (const node of record.addedNodes) {
+            mutationSummary.insertions += countPrefixMatches(node);
+          }
+          for (const node of record.removedNodes) {
+            mutationSummary.removals += countPrefixMatches(node);
+          }
+        } else if (
+          record.type === "attributes" &&
+          record.attributeName === "id" &&
+          record.target instanceof Element
+        ) {
+          const hadPrefix =
+            record.oldValue?.startsWith("modal-player-modal-") ?? false;
+          const hasPrefix = record.target.matches(MODAL_SELECTOR);
+          if (hasPrefix && !hadPrefix) {
+            mutationSummary.insertions += 1;
+          } else if (hadPrefix && !hasPrefix) {
+            mutationSummary.removals += 1;
+          }
+        }
+      }
+    };
+    const inspect = (records: MutationRecord[] = []) => {
       try {
-        const candidates = [...doc.querySelectorAll(MODAL_SELECTOR)];
-        const staleModals = candidates.filter((modal) =>
-          existingModalSet.has(modal)
+        recordMutations(records);
+        const census = getCensus();
+        logCensus("wait", census, baselineRoots);
+        const groups = collectVisibleCandidates(
+          census,
+          baselineRoots,
+          invalidCandidateIds
         );
-        for (const modal of staleModals) {
-          logRejectedModalCandidate(
-            log,
-            modal,
-            "stale",
-            isVisiblePlayerModal(modal, view)
-          );
-        }
-        const newModals = candidates.filter(
-          (modal) => !existingModalSet.has(modal)
-        );
-        const visibleNewModals: Element[] = [];
-        for (const modal of newModals) {
-          const visible = isVisiblePlayerModal(modal, view);
-          if (visible) {
-            visibleNewModals.push(modal);
-          } else {
-            logRejectedModalCandidate(log, modal, "hidden", visible);
-          }
-        }
-        const candidatesByIdentifier = new Map<string, Element[]>();
-        for (const modal of visibleNewModals) {
-          const identifier = getValidPlayerModalIdentifier(modal);
-          if (identifier === null) {
-            invalidCandidateIds.add(modal.id);
-            logRejectedModalCandidate(log, modal, "invalid-uuid", true);
-            continue;
-          }
-          const matchingModals = candidatesByIdentifier.get(identifier) ?? [];
-          matchingModals.push(modal);
-          candidatesByIdentifier.set(identifier, matchingModals);
-        }
-        if (candidatesByIdentifier.size > 1) {
-          for (const modals of candidatesByIdentifier.values()) {
-            for (const modal of modals) {
-              logRejectedModalCandidate(log, modal, "ambiguous", true);
-            }
-          }
+        if (groups.size > 1) {
           log.warn("player modal candidates rejected", {
-            candidateCount: visibleNewModals.length,
-            identifiers: [...candidatesByIdentifier.keys()],
-            ids: visibleNewModals.map((modal) => modal.id),
+            correlationId,
+            identifiers: [...groups.keys()],
             reason: "ambiguous",
           });
           fail(createAmbiguousIdentifierError());
           return;
         }
-        const [identifier, matchingCandidates] =
-          candidatesByIdentifier.entries().next().value ?? [];
-        if (identifier !== undefined && matchingCandidates !== undefined) {
-          // Live helsbib.dk inserts duplicate modal elements with the same id
-          // (see docs/verification.md); choose the first in document order.
-          const [matchingCandidate] = matchingCandidates;
-          if (matchingCandidate) {
-            resolveModal(
-              matchingCandidate,
-              identifier,
-              matchingCandidates.length
-            );
+        if (groups.size === 1) {
+          const [identifier, roots] = groups.entries().next().value ?? [];
+          if (identifier !== undefined && roots !== undefined) {
+            resolveModal(identifier, "activated", roots.length);
           }
         }
       } catch (error: unknown) {
         log.error("player modal inspection failed", {
+          correlationId,
           error: error instanceof Error ? error : String(error),
           message: error instanceof Error ? error.message : undefined,
           reason: "page-access",
@@ -541,19 +793,31 @@ export const extractAudiobook = async (
       }
     };
 
-    observer = new view.MutationObserver(inspectNewModals);
+    observer = new view.MutationObserver((records) => {
+      inspect(records);
+    });
     observer.observe(doc.documentElement, {
       attributeFilter: ["aria-hidden", "class", "hidden", "id", "style"],
+      attributeOldValue: true,
       attributes: true,
       childList: true,
       subtree: true,
     });
     signal.addEventListener("abort", onAbort, { once: true });
     deadlineTimer = view.setTimeout(() => {
-      const invalidIds = [...invalidCandidateIds];
-      const code = invalidIds.length > 0 ? "invalid-identifier" : "timeout";
+      recordMutations(observer?.takeRecords() ?? []);
+      const finalCensus = getCensus();
+      logCensus("deadline", finalCensus, baselineRoots);
+      collectVisibleCandidates(finalCensus, baselineRoots, invalidCandidateIds);
+      const code =
+        invalidCandidateIds.size > 0 ? "invalid-identifier" : "timeout";
       log.warn("player activation timed out", {
-        invalidCandidateIds: invalidIds,
+        correlationId,
+        dispatchBegan,
+        elapsedMs: Date.now() - startedAt,
+        invalidCandidateIds: [...invalidCandidateIds],
+        mutationSummary,
+        rawPrefixMatchCount: finalCensus.length,
         reason: code,
         timeoutMs,
       });
@@ -567,25 +831,38 @@ export const extractAudiobook = async (
       );
     }, timeoutMs);
 
-    let dispatchedEventCount = 0;
-    for (const type of ["mousedown", "mouseup", "click"] as const) {
+    const dispatchResults = dispatchClickSequence(
+      selectedButton,
+      view,
+      signal,
+      anchorsUnchanged,
+      () => {
+        dispatchBegan = true;
+        onActivationDispatched?.();
+      }
+    );
+    if (dispatchResults.length === 0) {
       if (signal.aborted) {
         onAbort();
-        break;
+      } else {
+        fail(createPageAccessError());
       }
-      button.dispatchEvent(
-        new view.MouseEvent(type, { bubbles: true, cancelable: true, view })
-      );
-      dispatchedEventCount += 1;
     }
-    if (dispatchedEventCount > 0) {
-      log.debug("player activation click sequence dispatched", {
-        eventCount: dispatchedEventCount,
-      });
-    }
-    inspectNewModals();
+    log.debug("player activation click sequence dispatched", {
+      eventCount: dispatchResults.length,
+    });
+    log.info("player activation dispatch outcomes", {
+      correlationId,
+      dispatchResults,
+      selectedButtonConnectedAfterDispatch: selectedButton.isConnected,
+    });
+    inspect();
   } catch (error: unknown) {
+    if (settled) {
+      return await promise;
+    }
     log.error("player activation setup failed", {
+      correlationId,
       error: error instanceof Error ? error : String(error),
       message: error instanceof Error ? error.message : undefined,
       reason: "page-access",
