@@ -98,7 +98,10 @@ const getVisibleText = (element: Element): string => {
   return parts.join("");
 };
 
-export const extractAudiobookMetadata = (doc: Document): AudiobookMetadata => {
+export const extractAudiobookMetadata = (
+  doc: Document,
+  log: Logger = defaultLogger
+): AudiobookMetadata => {
   try {
     const header = doc.querySelector(HEADER_SELECTOR);
     const seriesContainer = doc.querySelector(SERIES_SELECTOR);
@@ -115,7 +118,11 @@ export const extractAudiobookMetadata = (doc: Document): AudiobookMetadata => {
       series,
       title: normalizeText(header?.querySelector("h1")?.textContent),
     };
-  } catch {
+  } catch (error: unknown) {
+    log.error("metadata extraction failed", {
+      error: error instanceof Error ? error : String(error),
+      message: error instanceof Error ? error.message : undefined,
+    });
     return { author: null, series: null, title: null };
   }
 };
@@ -292,16 +299,42 @@ export const isVisiblePlayerModal = (modal: Element, view: Window): boolean => {
   return true;
 };
 
+const getPlayerModalIdentifier = (modal: Element): string | null =>
+  /^modal-player-modal-(?<identifier>.+)$/iu.exec(modal.id)?.groups
+    ?.identifier ?? null;
+
 const getValidPlayerModalIdentifier = (modal: Element): string | null => {
-  const match = /^modal-player-modal-(?<identifier>.+)$/iu.exec(modal.id);
-  const identifier = match?.groups?.identifier;
-  return identifier !== undefined && UUID_PATTERN.test(identifier)
+  const identifier = getPlayerModalIdentifier(modal);
+  return identifier !== null && UUID_PATTERN.test(identifier)
     ? identifier
     : null;
 };
 
 export const hasValidPlayerModalIdentifier = (modal: Element): boolean =>
   getValidPlayerModalIdentifier(modal) !== null;
+
+const logRejectedModalCandidate = (
+  log: Logger,
+  modal: Element,
+  reason: "ambiguous" | "hidden" | "invalid-uuid" | "stale",
+  visible: boolean
+) => {
+  const identifier = getPlayerModalIdentifier(modal);
+  const uuid =
+    identifier !== null && UUID_PATTERN.test(identifier) ? identifier : null;
+  const context = {
+    id: modal.id,
+    identifier,
+    reason,
+    uuid,
+    visible,
+  };
+  if (reason === "ambiguous" || reason === "invalid-uuid") {
+    log.warn("player modal candidate rejected", context);
+  } else {
+    log.debug("player modal candidate rejected", context);
+  }
+};
 
 export const extractAudiobook = async (
   doc: Document,
@@ -357,25 +390,34 @@ export const extractAudiobook = async (
     return await promise;
   }
 
-  const resolveModal = (modal: Element, candidateCount = 1) => {
-    const identifier = getValidPlayerModalIdentifier(modal);
-    if (identifier === null) {
-      log.warn("player modal candidate rejected", { reason: "invalid-uuid" });
-      fail(
-        new ExtractionError(
-          "invalid-identifier",
-          "The stream identifier could not be extracted."
-        )
-      );
-      return;
-    }
-    log.debug("player modal candidate accepted", { candidateCount });
-    const metadata = extractAudiobookMetadata(doc);
-    succeed({
+  const resolveModal = (
+    modal: Element,
+    identifier: string,
+    candidateCount: number
+  ) => {
+    const modalId = modal.id;
+    log.debug("player modal candidate accepted", {
+      candidateCount,
+      id: modalId,
+      identifier,
+      uuid: identifier,
+      visible: true,
+    });
+    const metadata = extractAudiobookMetadata(doc, log);
+    const result: AudiobookResult = {
       ...metadata,
       filename: buildFilename(metadata),
       url: `https://audio.api.streaming.pubhub.dk/v1/stream/hls/${identifier}/playlist.m3u8`,
+    };
+    log.info("player stream extracted", {
+      filename: result.filename,
+      identifier,
+      metadata,
+      modalId,
+      url: result.url,
+      uuid: identifier,
     });
+    succeed(result);
   };
 
   try {
@@ -401,44 +443,48 @@ export const extractAudiobook = async (
       ...existingModals,
       ...permanentlyStaleModals,
     ]);
-    if (existingModalSet.size > 0) {
-      log.debug("player modal candidates rejected", {
-        count: existingModalSet.size,
-        reason: "stale",
-      });
+    for (const modal of existingModalSet) {
+      logRejectedModalCandidate(
+        log,
+        modal,
+        "stale",
+        isVisiblePlayerModal(modal, view)
+      );
     }
     log.debug("player button found", { buttonFound: true });
     const inspectNewModals = () => {
       try {
         const candidates = [...doc.querySelectorAll(MODAL_SELECTOR)];
-        const staleCount = candidates.filter((modal) =>
+        const staleModals = candidates.filter((modal) =>
           existingModalSet.has(modal)
-        ).length;
-        if (staleCount > 0) {
-          log.debug("player modal candidates rejected", {
-            count: staleCount,
-            reason: "stale",
-          });
+        );
+        for (const modal of staleModals) {
+          logRejectedModalCandidate(
+            log,
+            modal,
+            "stale",
+            isVisiblePlayerModal(modal, view)
+          );
         }
         const newModals = candidates.filter(
           (modal) => !existingModalSet.has(modal)
         );
-        const visibleNewModals = newModals.filter((modal) =>
-          isVisiblePlayerModal(modal, view)
-        );
-        const hiddenCount = newModals.length - visibleNewModals.length;
-        if (hiddenCount > 0) {
-          log.debug("player modal candidate rejected", {
-            count: hiddenCount,
-            reason: "hidden",
-          });
+        const visibleNewModals: Element[] = [];
+        for (const modal of newModals) {
+          const visible = isVisiblePlayerModal(modal, view);
+          if (visible) {
+            visibleNewModals.push(modal);
+          } else {
+            logRejectedModalCandidate(log, modal, "hidden", visible);
+          }
         }
         const candidatesByIdentifier = new Map<string, Element[]>();
         const invalidCandidates: Element[] = [];
         for (const modal of visibleNewModals) {
-          const identifier = getValidPlayerModalIdentifier(modal);
-          if (identifier === null) {
+          const identifier = getPlayerModalIdentifier(modal);
+          if (identifier === null || !UUID_PATTERN.test(identifier)) {
             invalidCandidates.push(modal);
+            logRejectedModalCandidate(log, modal, "invalid-uuid", true);
             continue;
           }
           const matchingModals = candidatesByIdentifier.get(identifier) ?? [];
@@ -446,11 +492,27 @@ export const extractAudiobook = async (
           candidatesByIdentifier.set(identifier, matchingModals);
         }
         if (candidatesByIdentifier.size > 1) {
+          for (const modals of candidatesByIdentifier.values()) {
+            for (const modal of modals) {
+              logRejectedModalCandidate(log, modal, "ambiguous", true);
+            }
+          }
           log.warn("player modal candidates rejected", {
             candidateCount: visibleNewModals.length,
+            identifiers: [...candidatesByIdentifier.keys()],
+            ids: visibleNewModals.map((modal) => modal.id),
             reason: "ambiguous",
           });
           fail(createAmbiguousIdentifierError());
+          return;
+        }
+        if (invalidCandidates.length > 0) {
+          fail(
+            new ExtractionError(
+              "invalid-identifier",
+              "The stream identifier could not be extracted."
+            )
+          );
           return;
         }
         const [identifier, matchingCandidates] =
@@ -458,23 +520,22 @@ export const extractAudiobook = async (
         if (identifier !== undefined && matchingCandidates !== undefined) {
           // Live helsbib.dk inserts duplicate modal elements with the same id
           // (see docs/verification.md); choose the first in document order.
-          const [invalidCandidate] = invalidCandidates;
-          if (invalidCandidate) {
-            resolveModal(invalidCandidate);
-            return;
-          }
           const [matchingCandidate] = matchingCandidates;
           if (matchingCandidate) {
-            resolveModal(matchingCandidate, matchingCandidates.length);
-            return;
+            resolveModal(
+              matchingCandidate,
+              identifier,
+              matchingCandidates.length
+            );
           }
         }
-        const [invalidModal] = invalidCandidates;
-        if (invalidModal) {
-          resolveModal(invalidModal);
-        }
-      } catch {
-        log.error("player modal inspection failed", { reason: "page-access" });
+      } catch (error: unknown) {
+        log.error("player modal inspection failed", {
+          error: error instanceof Error ? error : String(error),
+          message: error instanceof Error ? error.message : undefined,
+          reason: "page-access",
+          tabUrl: doc.location.href,
+        });
         fail(createPageAccessError());
       }
     };
@@ -514,8 +575,13 @@ export const extractAudiobook = async (
       });
     }
     inspectNewModals();
-  } catch {
-    log.error("player activation setup failed", { reason: "page-access" });
+  } catch (error: unknown) {
+    log.error("player activation setup failed", {
+      error: error instanceof Error ? error : String(error),
+      message: error instanceof Error ? error.message : undefined,
+      reason: "page-access",
+      tabUrl: doc.location.href,
+    });
     fail(createPageAccessError());
   }
   return await promise;

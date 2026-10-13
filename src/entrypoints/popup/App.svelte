@@ -54,23 +54,35 @@
     if (!mounted) {
       return;
     }
+    logger.debug("content script message received", { payload });
     const message = parseExtractionMessage(payload);
     if (!message) {
-      logger.warn("rejected malformed extraction message");
+      logger.warn("rejected malformed extraction message", { payload });
       showError(PAGE_ACCESS_MESSAGE);
       return;
     }
     if (message.type === "result") {
       if (!isValidAudiobookUrl(message.data.url)) {
-        logger.warn("rejected invalid stream URL");
+        logger.warn("rejected invalid stream URL", {
+          data: message.data,
+          payload,
+          url: message.data.url,
+        });
         showError(IDENTIFIER_MESSAGE);
         return;
       }
       copyStatus = "idle";
       state = { data: message.data, status: "result" };
+      logger.info("extraction result received", {
+        data: message.data,
+        payload,
+        url: message.data.url,
+      });
     } else {
       logger.warn("content script reported extraction failure", {
         code: message.code,
+        message: message.message,
+        payload,
       });
       showError(message.message || PAGE_ACCESS_MESSAGE);
     }
@@ -89,8 +101,13 @@
       if (mounted) {
         copyStatus = "copied";
       }
-    } catch {
-      logger.warn("clipboard write failed");
+    } catch (error: unknown) {
+      logger.warn("clipboard write failed", {
+        data,
+        error: error instanceof Error ? error : String(error),
+        message: error instanceof Error ? error.message : undefined,
+        url,
+      });
       if (mounted) {
         copyStatus = "failed";
       }
@@ -99,10 +116,16 @@
 
   const startExtraction = async () => {
     let failureStage = "active-tab-query";
+    let tabUrl: string | undefined;
     try {
       const [tab] = await browser.tabs.query({
         active: true,
         currentWindow: true,
+      });
+      tabUrl = tab?.url;
+      logger.debug("active tab queried", {
+        tabId: tab?.id,
+        tabUrl,
       });
       if (!mounted) {
         return;
@@ -110,6 +133,8 @@
       if (!tab?.id || !tab.url) {
         logger.warn("active tab validation failed", {
           reason: "missing-tab-id-or-url",
+          tabId: tab?.id,
+          tabUrl: tab?.url,
         });
         showError(UNSUPPORTED_TAB_MESSAGE);
         return;
@@ -119,9 +144,12 @@
       let pageUrl: URL;
       try {
         pageUrl = new URL(tab.url);
-      } catch {
+      } catch (error: unknown) {
         logger.warn("active tab validation failed", {
+          error: error instanceof Error ? error : String(error),
+          message: error instanceof Error ? error.message : undefined,
           reason: "invalid-url",
+          tabUrl: tab.url,
         });
         showError(UNSUPPORTED_TAB_MESSAGE);
         return;
@@ -131,14 +159,20 @@
         !["helsbib.dk", "www.helsbib.dk"].includes(pageUrl.hostname)
       ) {
         logger.warn("active tab validation failed", {
+          origin: pageUrl.origin,
           reason: "unsupported-origin",
           secure: pageUrl.protocol === "https:",
+          tabUrl: tab.url,
         });
         showError(UNSUPPORTED_TAB_MESSAGE);
         return;
       }
 
       failureStage = "content-script-connection";
+      logger.debug("connecting to content script", {
+        tabId: tab.id,
+        tabUrl: tab.url,
+      });
       port = browser.tabs.connect(tab.id, {
         frameId: 0,
         name: "audiobook-extractor",
@@ -149,15 +183,25 @@
           return;
         }
         const whileLoading = state.status === "loading";
-        logger.warn("content script port disconnected", { whileLoading });
+        logger.warn("content script port disconnected", {
+          tabUrl: tab.url,
+          whileLoading,
+        });
         if (whileLoading) {
           showError(PAGE_ACCESS_MESSAGE);
         }
       });
       failureStage = "request-send";
-      port.postMessage({ type: "extract" });
-    } catch {
-      logger.error("popup extraction setup failed", { stage: failureStage });
+      const payload = { type: "extract" } as const;
+      logger.debug("sending extraction request", { payload, tabUrl: tab.url });
+      port.postMessage(payload);
+    } catch (error: unknown) {
+      logger.error("popup extraction setup failed", {
+        error: error instanceof Error ? error : String(error),
+        message: error instanceof Error ? error.message : undefined,
+        stage: failureStage,
+        tabUrl,
+      });
       if (mounted) {
         showError(PAGE_ACCESS_MESSAGE);
       }
@@ -171,8 +215,11 @@
       mounted = false;
       try {
         port?.disconnect();
-      } catch {
-        logger.warn("content script port disconnect failed");
+      } catch (error: unknown) {
+        logger.warn("content script port disconnect failed", {
+          error: error instanceof Error ? error : String(error),
+          message: error instanceof Error ? error.message : undefined,
+        });
       }
     };
   });

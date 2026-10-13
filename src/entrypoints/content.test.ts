@@ -153,7 +153,12 @@ describe("content script connection lifetime", () => {
     expect(port.onMessage.listenerCount).toBe(1);
   });
 
-  it("ignores malformed requests and handles one valid extract request", async () => {
+  it("logs full page URLs and extraction message payloads", async () => {
+    history.replaceState({}, "", "/material/book?session=diagnostic-value");
+    document.body.innerHTML = `
+      <div data-cy="material-header-content">
+        <h1>Logged title</h1><a href="/author">Logged author</a>
+      </div>`;
     const button = addPlayerButton();
     let clickCount = 0;
     button.addEventListener("click", () => {
@@ -175,16 +180,38 @@ describe("content script connection lifetime", () => {
     });
     expect(clickCount).toBe(1);
     expect(port.postedMessages[0]).toMatchObject({ type: "result" });
-    expect(contentLogger.warn).not.toHaveBeenCalled();
-    expect(contentLogger.error).not.toHaveBeenCalled();
-    expect(
-      JSON.stringify([
-        contentLogger.debug.mock.calls,
-        contentLogger.info.mock.calls,
-        contentLogger.warn.mock.calls,
-        contentLogger.error.mock.calls,
-      ])
-    ).not.toContain("123e4567-e89b-12d3-a456-426614174000");
+    expect(contentLogger.warn).toHaveBeenCalledWith(
+      "ignored extraction request",
+      { payload: null, tabUrl: window.location.href }
+    );
+    expect(contentLogger.debug).toHaveBeenCalledWith(
+      "extraction request received",
+      { payload: { type: "extract" }, tabUrl: window.location.href }
+    );
+    expect(contentLogger.info).toHaveBeenCalledWith("extraction started", {
+      materialIdentity:
+        '{"author":"Logged author","hasPlayerButton":true,"headerText":"Logged titleLogged author","series":null,"title":"Logged title"}',
+      metadata: {
+        author: "Logged author",
+        series: null,
+        title: "Logged title",
+      },
+      payload: { type: "extract" },
+      tabUrl: "http://localhost:3000/material/book?session=diagnostic-value",
+    });
+    expect(contentLogger.info).toHaveBeenCalledWith("extraction result sent", {
+      payload: {
+        data: {
+          author: "Logged author",
+          filename: "Logged author - Logged title.ts",
+          series: null,
+          title: "Logged title",
+          url: "https://audio.api.streaming.pubhub.dk/v1/stream/hls/123e4567-e89b-12d3-a456-426614174000/playlist.m3u8",
+        },
+        type: "result",
+      },
+      tabUrl: "http://localhost:3000/material/book?session=diagnostic-value",
+    });
     expect(port.onMessage.listenerCount).toBe(0);
   });
 
@@ -867,10 +894,13 @@ describe("content script connection lifetime", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it("logs unexpected extraction throws without logging the thrown message", async () => {
+  it("logs unexpected extraction exceptions with the actual error", async () => {
+    const extractionError = new Error(
+      "extractor failed with diagnostic details"
+    );
     contentExtractor = async () => {
       await Promise.resolve();
-      throw new Error("private UUID or metadata must not appear");
+      throw extractionError;
     };
     addPlayerButton();
     const port = createFakePort();
@@ -882,14 +912,19 @@ describe("content script connection lifetime", () => {
 
     expect(contentLogger.error).toHaveBeenCalledWith(
       "unexpected extraction exception",
-      expect.objectContaining({ buttonFound: true, thrownKind: "error-object" })
+      expect.objectContaining({
+        buttonFound: true,
+        error: extractionError,
+        message: extractionError.message,
+        thrownKind: "error-object",
+      })
     );
     expect(contentLogger.warn).toHaveBeenCalledWith(
       "extraction failed",
       expect.objectContaining({ code: "page-access" })
     );
-    expect(JSON.stringify(contentLogger.error.mock.calls)).not.toContain(
-      "private UUID or metadata"
+    expect(JSON.stringify(contentLogger.error.mock.calls)).toContain(
+      "extractor failed with diagnostic details"
     );
   });
 

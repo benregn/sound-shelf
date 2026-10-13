@@ -1,6 +1,18 @@
-export type LogContext = Readonly<
-  Record<string, string | number | boolean | null>
->;
+import type {
+  AudiobookMetadata,
+  AudiobookResult,
+  ExtractionMessage,
+  SerializedValue,
+} from "./audiobook";
+
+export type LogContextValue =
+  | SerializedValue
+  | AudiobookMetadata
+  | AudiobookResult
+  | ExtractionMessage
+  | Error;
+
+export type LogContext = Readonly<Record<string, LogContextValue>>;
 
 export interface Logger {
   debug: (message: string, context?: LogContext) => void;

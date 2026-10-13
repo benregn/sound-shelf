@@ -97,8 +97,22 @@ describe("extractAudiobook", () => {
     );
     expect(log.debug).toHaveBeenCalledWith("player modal candidate accepted", {
       candidateCount: 1,
+      id: modalId,
+      identifier: uuid,
+      uuid,
+      visible: true,
     });
-    expect(JSON.stringify(log.debug.mock.calls)).not.toContain(uuid);
+    expect(log.info).toHaveBeenCalledWith(
+      "player stream extracted",
+      expect.objectContaining({
+        filename: "Audiobook.ts",
+        identifier: uuid,
+        metadata: { author: null, series: null, title: null },
+        modalId,
+        url: streamUrl,
+        uuid,
+      })
+    );
     expect(events).toEqual(
       ["mousedown", "mouseup", "click"].map((type) => ({
         bubbles: true,
@@ -109,7 +123,7 @@ describe("extractAudiobook", () => {
     );
   });
 
-  it("returns metadata without logging private page data", async () => {
+  it("logs extracted metadata, UUID, and stream URL on success", async () => {
     const log = createSpyLogger();
     document.body.innerHTML = `
       <div data-cy="material-header-content">
@@ -136,21 +150,18 @@ describe("extractAudiobook", () => {
       title: "Dune Messiah",
       url: streamUrl,
     });
-    const safeLogs = JSON.stringify([
-      log.debug.mock.calls,
-      log.info.mock.calls,
-      log.warn.mock.calls,
-      log.error.mock.calls,
-    ]);
-    for (const privateValue of [
-      "Dune Messiah",
-      "Frank Herbert",
-      "Dune 3",
-      streamUrl,
+    expect(log.info).toHaveBeenCalledWith("player stream extracted", {
+      filename: "Frank Herbert - Dune 3 - Dune Messiah.ts",
+      identifier: uuid,
+      metadata: {
+        author: "Frank Herbert",
+        series: { name: "Dune", number: "3" },
+        title: "Dune Messiah",
+      },
+      modalId,
+      url: streamUrl,
       uuid,
-    ]) {
-      expect(safeLogs).not.toContain(privateValue);
-    }
+    });
     expect(log.warn).not.toHaveBeenCalled();
   });
 
@@ -173,7 +184,9 @@ describe("extractAudiobook", () => {
     });
   });
 
-  it("returns a valid URL with null metadata when a metadata getter throws", async () => {
+  it("logs a metadata getter error without blocking a valid URL", async () => {
+    const log = createSpyLogger();
+    const metadataError = new Error("metadata getter failed");
     document.body.innerHTML = `
       <div data-cy="material-header-content">
         <h1>Unreadable title</h1><a href="/author">Unreadable author</a>
@@ -185,12 +198,18 @@ describe("extractAudiobook", () => {
       throw new Error("Expected material header fixture");
     }
     vi.spyOn(header, "querySelector").mockImplementation(() => {
-      throw new Error("metadata getter failed");
+      throw metadataError;
     });
     addModalOnClick(addButton(document));
 
     await expect(
-      extractAudiobook(document, new AbortController().signal)
+      extractAudiobook(
+        document,
+        new AbortController().signal,
+        10_000,
+        new Set(),
+        log
+      )
     ).resolves.toEqual({
       author: null,
       filename: "Audiobook.ts",
@@ -198,6 +217,13 @@ describe("extractAudiobook", () => {
       title: null,
       url: streamUrl,
     });
+    expect(log.error).toHaveBeenCalledWith(
+      "metadata extraction failed",
+      expect.objectContaining({
+        error: metadataError,
+        message: metadataError.message,
+      })
+    );
   });
 
   it("returns a valid URL with null metadata when the page has no metadata", async () => {
@@ -212,6 +238,35 @@ describe("extractAudiobook", () => {
       title: null,
       url: streamUrl,
     });
+  });
+
+  it("logs stale modal id and visibility before timing out", async () => {
+    vi.useFakeTimers();
+    const log = createSpyLogger();
+    const modal = document.createElement("div");
+    modal.id = modalId;
+    document.body.append(modal);
+    addButton(document);
+    const extraction = extractAudiobook(
+      document,
+      new AbortController().signal,
+      10_000,
+      new Set(),
+      log
+    );
+    const rejection = expect(extraction).rejects.toMatchObject({
+      code: "timeout",
+    });
+
+    expect(log.debug).toHaveBeenCalledWith("player modal candidate rejected", {
+      id: modalId,
+      identifier: uuid,
+      reason: "stale",
+      uuid,
+      visible: true,
+    });
+    await vi.advanceTimersByTimeAsync(10_000);
+    await rejection;
   });
 
   it("times out rather than reusing an uncorrelated pre-existing player", async () => {
@@ -338,8 +393,11 @@ describe("extractAudiobook", () => {
     await vi.advanceTimersByTimeAsync(250);
     await expect(extraction).resolves.toMatchObject({ url: streamUrl });
     expect(log.debug).toHaveBeenCalledWith("player modal candidate rejected", {
-      count: 1,
+      id: modalId,
+      identifier: uuid,
       reason: "hidden",
+      uuid,
+      visible: false,
     });
     expect(log.warn).not.toHaveBeenCalled();
   });
@@ -371,8 +429,11 @@ describe("extractAudiobook", () => {
     await vi.advanceTimersByTimeAsync(1);
     await expect(extraction).rejects.toMatchObject({ code: "timeout" });
     expect(log.debug).toHaveBeenCalledWith("player modal candidate rejected", {
-      count: 1,
+      id: modalId,
+      identifier: uuid,
       reason: "hidden",
+      uuid,
+      visible: false,
     });
   });
 
@@ -386,21 +447,36 @@ describe("extractAudiobook", () => {
     ).rejects.toMatchObject({ code: "invalid-identifier" });
   });
 
-  it("converts a throwing modal id getter into a page-access error", async () => {
+  it("logs a throwing modal id getter and returns a page-access error", async () => {
+    const log = createSpyLogger();
+    const getterError = new Error("malformed id getter");
     addButton(document).addEventListener("click", () => {
       const modal = document.createElement("div");
       modal.id = modalId;
       Object.defineProperty(modal, "id", {
         get() {
-          throw new Error("malformed id getter");
+          throw getterError;
         },
       });
       document.body.append(modal);
     });
 
     await expect(
-      extractAudiobook(document, new AbortController().signal)
+      extractAudiobook(
+        document,
+        new AbortController().signal,
+        10_000,
+        new Set(),
+        log
+      )
     ).rejects.toMatchObject({ code: "page-access" });
+    expect(log.error).toHaveBeenCalledWith(
+      "player modal inspection failed",
+      expect.objectContaining({
+        error: getterError,
+        message: getterError.message,
+      })
+    );
   });
 
   it("reaches observer setup with a window-backed document whose root is unavailable", async () => {
@@ -566,7 +642,7 @@ describe("extractAudiobook", () => {
     await rejection;
   });
 
-  it("rejects an invalid UUID without logging it", async () => {
+  it("logs the raw modal id and invalid identifier", async () => {
     const log = createSpyLogger();
     addModalOnClick(addButton(document), "modal-player-modal-not-a-uuid");
 
@@ -580,9 +656,12 @@ describe("extractAudiobook", () => {
       )
     ).rejects.toMatchObject({ code: "invalid-identifier" });
     expect(log.warn).toHaveBeenCalledWith("player modal candidate rejected", {
+      id: "modal-player-modal-not-a-uuid",
+      identifier: "not-a-uuid",
       reason: "invalid-uuid",
+      uuid: null,
+      visible: true,
     });
-    expect(JSON.stringify(log.warn.mock.calls)).not.toContain("not-a-uuid");
   });
 
   it("prefers the only visible candidate when another new candidate is hidden", async () => {
@@ -628,6 +707,10 @@ describe("extractAudiobook", () => {
     ).resolves.toMatchObject({ url: streamUrl });
     expect(log.debug).toHaveBeenCalledWith("player modal candidate accepted", {
       candidateCount: 2,
+      id: modalId,
+      identifier: uuid,
+      uuid,
+      visible: true,
     });
     expect(log.warn).not.toHaveBeenCalledWith(
       "player modal candidates rejected",
@@ -676,7 +759,7 @@ describe("extractAudiobook", () => {
     ]);
   });
 
-  it("logs ambiguous candidates without exposing their ids", async () => {
+  it("logs each ambiguous candidate with its id and UUID", async () => {
     const log = createSpyLogger();
     addButton(document).addEventListener("click", () => {
       for (const id of [
@@ -700,9 +783,17 @@ describe("extractAudiobook", () => {
     ).rejects.toMatchObject({ code: "ambiguous-identifier" });
     expect(log.warn).toHaveBeenCalledWith("player modal candidates rejected", {
       candidateCount: 2,
+      identifiers: [uuid, uuid.replace("123e", "223e")],
+      ids: [modalId, `modal-player-modal-${uuid.replace("123e", "223e")}`],
       reason: "ambiguous",
     });
-    expect(JSON.stringify(log.warn.mock.calls)).not.toContain(uuid);
+    expect(log.warn).toHaveBeenCalledWith("player modal candidate rejected", {
+      id: modalId,
+      identifier: uuid,
+      reason: "ambiguous",
+      uuid,
+      visible: true,
+    });
   });
 
   it("logs an already-cancelled extraction without dispatching events", async () => {
