@@ -100,6 +100,15 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   contentContext?.abort();
+  // SAFETY: initializeContentScript installs this extension-owned window property.
+  const quarantineState = (
+    window as Window & {
+      __bibGrabberActivationQuarantine?: {
+        modalObserver?: MutationObserver;
+      };
+    }
+  ).__bibGrabberActivationQuarantine;
+  quarantineState?.modalObserver?.disconnect();
   Reflect.deleteProperty(window, "__bibGrabberActivationQuarantine");
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -254,16 +263,52 @@ describe("content script connection lifetime", () => {
       {
         code: "page-access",
         message:
-          "A previous player activation may still open the player. Wait a few seconds, then reopen the popup.",
+          "A cancelled player activation may still change this page. Reload the page, then try again.",
         type: "error",
       },
     ]);
     expect(reopenedPort.postedMessages).not.toContainEqual(
       expect.objectContaining({ type: "result" })
     );
+
+    const recoveredPort = createFakePort();
+    await connect(recoveredPort);
+    recoveredPort.send({ type: "extract" });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(clickCount).toBe(2);
+    expect(recoveredPort.postedMessages).toEqual([
+      expect.objectContaining({ type: "result" }),
+    ]);
   });
 
-  it("quarantines after an activation error until the original latency budget expires", async () => {
+  it("never expires quarantine without observing a late player modal", async () => {
+    vi.useFakeTimers();
+    let clickCount = 0;
+    addPlayerButton().addEventListener("click", () => {
+      clickCount += 1;
+    });
+    const firstPort = createFakePort();
+    await connect(firstPort);
+    firstPort.send({ type: "extract" });
+    firstPort.disconnect();
+
+    await vi.advanceTimersByTimeAsync(20_000);
+    const retryPort = createFakePort();
+    await connect(retryPort);
+    retryPort.send({ type: "extract" });
+
+    expect(clickCount).toBe(1);
+    expect(retryPort.postedMessages).toEqual([
+      {
+        code: "page-access",
+        message:
+          "A cancelled player activation may still change this page. Reload the page, then try again.",
+        type: "error",
+      },
+    ]);
+  });
+
+  it("quarantines after an activation error until its late modal is observed", async () => {
     let clickCount = 0;
     addPlayerButton().addEventListener("click", () => {
       clickCount += 1;
@@ -291,7 +336,7 @@ describe("content script connection lifetime", () => {
       {
         code: "page-access",
         message:
-          "A previous player activation may still open the player. Wait a few seconds, then reopen the popup.",
+          "A cancelled player activation may still change this page. Reload the page, then try again.",
         type: "error",
       },
     ]);
@@ -330,7 +375,7 @@ describe("content script connection lifetime", () => {
       {
         code: "page-access",
         message:
-          "A previous player activation may still open the player. Wait a few seconds, then reopen the popup.",
+          "A cancelled player activation may still change this page. Reload the page, then try again.",
         type: "error",
       },
     ]);
@@ -339,39 +384,70 @@ describe("content script connection lifetime", () => {
     );
   });
 
-  it("expires quarantine ten seconds after the cancelled activation was dispatched", async () => {
+  it("keeps quarantine until the late modal is stale, then accepts a new activation", async () => {
     vi.useFakeTimers();
     let clickCount = 0;
+    const lateModal = document.createElement("div");
+    lateModal.id = "modal-player-modal-123e4567-e89b-12d3-a456-426614174000";
     addPlayerButton().addEventListener("click", () => {
       clickCount += 1;
-      if (clickCount === 2) {
-        const modal = document.createElement("div");
-        modal.id = "modal-player-modal-223e4567-e89b-12d3-a456-426614174000";
-        document.body.append(modal);
+      if (clickCount === 1) {
+        window.setTimeout(() => {
+          document.body.append(lateModal);
+        }, 10_400);
+      } else {
+        // Reinsert the exact observed stale element after the next request's snapshot.
+        document.body.append(lateModal);
+        window.setTimeout(() => {
+          const currentModal = document.createElement("div");
+          currentModal.id =
+            "modal-player-modal-223e4567-e89b-12d3-a456-426614174000";
+          document.body.append(currentModal);
+        }, 1000);
       }
     });
     const firstPort = createFakePort();
     await connect(firstPort);
     firstPort.send({ type: "extract" });
-    await vi.advanceTimersByTimeAsync(9000);
     firstPort.disconnect();
 
-    const earlyRetry = createFakePort();
-    await connect(earlyRetry);
-    earlyRetry.send({ type: "extract" });
-    expect(earlyRetry.postedMessages).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(10_154);
+    const refusedPort = createFakePort();
+    await connect(refusedPort);
+    refusedPort.send({ type: "extract" });
     expect(clickCount).toBe(1);
+    expect(refusedPort.postedMessages).toEqual([
+      {
+        code: "page-access",
+        message:
+          "A cancelled player activation may still change this page. Reload the page, then try again.",
+        type: "error",
+      },
+    ]);
 
+    await vi.advanceTimersByTimeAsync(246);
+    expect(lateModal.isConnected).toBe(true);
+    expect(refusedPort.postedMessages).toHaveLength(1);
+    lateModal.remove();
+
+    const currentPort = createFakePort();
+    await connect(currentPort);
+    currentPort.send({ type: "extract" });
     await vi.advanceTimersByTimeAsync(1000);
-    const expiredRetry = createFakePort();
-    await connect(expiredRetry);
-    expiredRetry.send({ type: "extract" });
-    await vi.waitFor(() => {
-      expect(expiredRetry.postedMessages).toHaveLength(1);
-    });
 
     expect(clickCount).toBe(2);
-    expect(expiredRetry.postedMessages[0]).toMatchObject({ type: "result" });
+    expect(currentPort.postedMessages).toEqual([
+      expect.objectContaining({
+        data: {
+          author: null,
+          filename: "Audiobook.ts",
+          series: null,
+          title: null,
+          url: "https://audio.api.streaming.pubhub.dk/v1/stream/hls/223e4567-e89b-12d3-a456-426614174000/playlist.m3u8",
+        },
+        type: "result",
+      }),
+    ]);
   });
 
   it("keeps quarantine after replacement rejection so a third port cannot claim late work", async () => {
@@ -406,7 +482,7 @@ describe("content script connection lifetime", () => {
       {
         code: "page-access",
         message:
-          "A previous player activation may still open the player. Wait a few seconds, then reopen the popup.",
+          "A cancelled player activation may still change this page. Reload the page, then try again.",
         type: "error",
       },
     ]);
@@ -455,7 +531,7 @@ describe("content script connection lifetime", () => {
       {
         code: "page-access",
         message:
-          "A previous player activation is still pending. Wait a few seconds, then reopen the popup.",
+          "A cancelled player activation may still change this page. Reload the page, then try again.",
         type: "error",
       },
     ]);
@@ -488,6 +564,32 @@ describe("content script connection lifetime", () => {
     expect(port.postedMessages).toEqual([
       expect.objectContaining({ code: "page-access", type: "error" }),
     ]);
+  });
+
+  it("detects button-only replacement when both material fingerprints are null", async () => {
+    vi.useFakeTimers();
+    const originalButton = addPlayerButton();
+    originalButton.addEventListener("click", () => {
+      window.setTimeout(() => {
+        const modal = document.createElement("div");
+        modal.id = "modal-player-modal-123e4567-e89b-12d3-a456-426614174000";
+        document.body.append(modal);
+      }, 100);
+    });
+    const port = createFakePort();
+    await connect(port);
+    port.send({ type: "extract" });
+
+    originalButton.remove();
+    addPlayerButton();
+    await vi.advanceTimersByTimeAsync(100);
+
+    expect(port.postedMessages).toEqual([
+      expect.objectContaining({ code: "page-access", type: "error" }),
+    ]);
+    expect(port.postedMessages).not.toContainEqual(
+      expect.objectContaining({ type: "result" })
+    );
   });
 
   it("detects player and material replacement from a null starting fingerprint", async () => {

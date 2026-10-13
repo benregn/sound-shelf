@@ -292,7 +292,8 @@ const isVisibleModal = (modal: Element, view: Window): boolean => {
 export const extractAudiobook = async (
   doc: Document,
   signal: AbortSignal,
-  timeoutMs = EXTRACTION_TIMEOUT_MS
+  timeoutMs = EXTRACTION_TIMEOUT_MS,
+  permanentlyStaleModals: ReadonlySet<Element> = new Set()
 ): Promise<AudiobookResult> => {
   const { promise, reject, resolve } = Promise.withResolvers<AudiobookResult>();
   let deadlineTimer: number | undefined;
@@ -374,7 +375,10 @@ export const extractAudiobook = async (
     }
 
     const existingModals = [...doc.querySelectorAll(MODAL_SELECTOR)];
-    const existingModalSet = new Set(existingModals);
+    const existingModalSet = new Set([
+      ...existingModals,
+      ...permanentlyStaleModals,
+    ]);
     const inspectNewModals = () => {
       try {
         const visibleNewModals = [...doc.querySelectorAll(MODAL_SELECTOR)]

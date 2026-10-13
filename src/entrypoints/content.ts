@@ -25,7 +25,11 @@ interface ContentScriptLifecycle {
 }
 
 interface ActivationQuarantineState {
-  dispatchedAt: number | undefined;
+  activationInFlight: boolean;
+  modalObserver: MutationObserver | undefined;
+  quarantineBaseline: Set<Element>;
+  quarantined: boolean;
+  staleModals: Set<Element>;
 }
 
 interface WindowWithActivationQuarantine extends Window {
@@ -40,7 +44,8 @@ const MATERIAL_HEADER_SELECTOR = '[data-cy="material-header-content"]';
 const PLAYER_BUTTON_SELECTOR =
   '[data-cy="material-header-buttons-online-internal-player"]';
 const PLAYER_MODAL_SELECTOR = '[id^="modal-player-modal-"]';
-const ACTIVATION_QUARANTINE_MS = EXTRACTION_TIMEOUT_MS;
+const QUARANTINE_MESSAGE =
+  "A cancelled player activation may still change this page. Reload the page, then try again.";
 
 const getActivationQuarantineState = (): ActivationQuarantineState => {
   // SAFETY: WXT contexts for this extension share this isolated-world window.
@@ -49,12 +54,97 @@ const getActivationQuarantineState = (): ActivationQuarantineState => {
   if (existingState !== undefined) {
     return existingState;
   }
-  const newState = { dispatchedAt: undefined };
+  const newState: ActivationQuarantineState = {
+    activationInFlight: false,
+    modalObserver: undefined,
+    quarantineBaseline: new Set(),
+    quarantined: false,
+    staleModals: new Set(),
+  };
   Object.defineProperty(isolatedWindow, "__bibGrabberActivationQuarantine", {
     configurable: true,
     value: newState,
   });
   return newState;
+};
+
+const observeQuarantinedActivation = (
+  state: ActivationQuarantineState,
+  doc: Document
+) => {
+  if (!state.quarantined) {
+    return;
+  }
+  const view = doc.defaultView;
+  if (view === null || view.MutationObserver === undefined) {
+    return;
+  }
+
+  state.modalObserver?.disconnect();
+  const inspectForLateModals = () => {
+    try {
+      const lateModals = [
+        ...doc.querySelectorAll(PLAYER_MODAL_SELECTOR),
+      ].filter(
+        (modal) =>
+          !state.quarantineBaseline.has(modal) && !state.staleModals.has(modal)
+      );
+      if (lateModals.length === 0) {
+        return;
+      }
+      for (const modal of lateModals) {
+        state.staleModals.add(modal);
+      }
+      state.quarantined = false;
+      state.modalObserver?.disconnect();
+      state.modalObserver = undefined;
+    } catch {
+      // Unreadable page state cannot establish that the cancelled work settled.
+    }
+  };
+  const observer = new view.MutationObserver(inspectForLateModals);
+  state.modalObserver = observer;
+  try {
+    const root = doc.documentElement;
+    if (root === null) {
+      return;
+    }
+    observer.observe(root, {
+      attributeFilter: ["id"],
+      attributes: true,
+      childList: true,
+      subtree: true,
+    });
+    inspectForLateModals();
+  } catch {
+    observer.disconnect();
+    if (state.modalObserver === observer) {
+      state.modalObserver = undefined;
+    }
+    // Remain quarantined when page access is unavailable.
+  }
+};
+
+const quarantineActivation = (
+  state: ActivationQuarantineState,
+  doc: Document
+) => {
+  if (!state.activationInFlight) {
+    return;
+  }
+  state.activationInFlight = false;
+  state.quarantined = true;
+  try {
+    state.quarantineBaseline = new Set(
+      doc.querySelectorAll(PLAYER_MODAL_SELECTOR)
+    );
+    for (const modal of state.quarantineBaseline) {
+      state.staleModals.add(modal);
+    }
+  } catch {
+    state.quarantineBaseline = new Set();
+  }
+  observeQuarantinedActivation(state, doc);
 };
 
 const getMaterialIdentity = (): string | null => {
@@ -88,9 +178,14 @@ const getMaterialIdentity = (): string | null => {
 
 export const initializeContentScript = (ctx: ContentScriptLifecycle) => {
   let activeRequest: ActiveRequest | undefined;
-  // Keep the timestamp in this extension isolated-world window so a WXT context
-  // reinitialization cannot forget site work that is still pending.
+  // Keep activation ownership in this extension isolated-world window so a WXT
+  // context reinitialization cannot forget site work that is still pending.
   const activationQuarantine = getActivationQuarantineState();
+  if (activationQuarantine.activationInFlight) {
+    quarantineActivation(activationQuarantine, document);
+  } else if (activationQuarantine.quarantined) {
+    observeQuarantinedActivation(activationQuarantine, document);
+  }
   type RuntimePort = Parameters<
     Parameters<typeof browser.runtime.onConnect.addListener>[0]
   >[0];
@@ -180,22 +275,13 @@ export const initializeContentScript = (ctx: ContentScriptLifecycle) => {
       handled = true;
       port.onMessage.removeListener(onMessage);
       const replacingRequest = activeRequest !== undefined;
-      const staleModalCandidates = new Set(
-        document.querySelectorAll(PLAYER_MODAL_SELECTOR)
-      );
       activeRequest?.cancelForReplacement();
       if (replacingRequest) {
-        // The site cannot cancel work from the superseded activation. Treat every
-        // modal visible at replacement time as stale and fail closed because a
-        // later modal cannot be attributed to either activation.
-        const staleCount = staleModalCandidates.size;
+        // Site-side work cannot be cancelled or attributed to a replacement.
         try {
           port.postMessage({
             code: "page-access",
-            message:
-              staleCount > 0
-                ? "A previous player activation is still pending. Wait a few seconds, then reopen the popup."
-                : "A previous player activation may still be pending. Wait a few seconds, then reopen the popup.",
+            message: QUARANTINE_MESSAGE,
             type: "error",
           });
         } catch {
@@ -205,29 +291,21 @@ export const initializeContentScript = (ctx: ContentScriptLifecycle) => {
         return;
       }
 
-      if (activationQuarantine.dispatchedAt !== undefined) {
-        const remainingMs =
-          activationQuarantine.dispatchedAt +
-          ACTIVATION_QUARANTINE_MS -
-          Date.now();
-        if (remainingMs > 0) {
-          // Keep quarantine for the full original latency budget. No observer remains
-          // to accept late DOM work, and later extraction snapshots it as stale; seeing
-          // the modal alone cannot prove it is safe to release quarantine early.
-          try {
-            port.postMessage({
-              code: "page-access",
-              message:
-                "A previous player activation may still open the player. Wait a few seconds, then reopen the popup.",
-              type: "error",
-            });
-          } catch {
-            // The receiver may have disconnected while the response was being sent.
-          }
-          cleanupRequest();
-          return;
+      if (activationQuarantine.activationInFlight) {
+        quarantineActivation(activationQuarantine, document);
+      }
+      if (activationQuarantine.quarantined) {
+        try {
+          port.postMessage({
+            code: "page-access",
+            message: QUARANTINE_MESSAGE,
+            type: "error",
+          });
+        } catch {
+          // The receiver may have disconnected while the response was being sent.
         }
-        activationQuarantine.dispatchedAt = undefined;
+        cleanupRequest();
+        return;
       }
 
       controller = new AbortController();
@@ -245,11 +323,13 @@ export const initializeContentScript = (ctx: ContentScriptLifecycle) => {
         cancelForReplacement: () => {
           superseded = true;
           controller?.abort();
+          quarantineActivation(activationQuarantine, document);
           cleanupRequest();
         },
         disconnect: () => {
           disconnected = true;
           controller?.abort();
+          quarantineActivation(activationQuarantine, document);
           cleanupRequest();
         },
       };
@@ -286,13 +366,19 @@ export const initializeContentScript = (ctx: ContentScriptLifecycle) => {
       void (async () => {
         try {
           if (startingButton !== null) {
-            activationQuarantine.dispatchedAt = Date.now();
+            activationQuarantine.activationInFlight = true;
           }
-          const data = await extractAudiobook(document, controller.signal);
+          const data = await extractAudiobook(
+            document,
+            controller.signal,
+            EXTRACTION_TIMEOUT_MS,
+            activationQuarantine.staleModals
+          );
           if (isRequestStale()) {
             return;
           }
           if (controller.signal.aborted || navigationDetected) {
+            quarantineActivation(activationQuarantine, document);
             postError("page-access", PAGE_CHANGED_MESSAGE);
             return;
           }
@@ -305,13 +391,14 @@ export const initializeContentScript = (ctx: ContentScriptLifecycle) => {
           ) {
             navigationDetected = true;
             controller.abort();
+            quarantineActivation(activationQuarantine, document);
             postError("page-access", PAGE_CHANGED_MESSAGE);
             return;
           }
           if (!isRequestStale()) {
             try {
               port.postMessage({ data, type: "result" });
-              activationQuarantine.dispatchedAt = undefined;
+              activationQuarantine.activationInFlight = false;
             } catch {
               // The receiver may have disconnected while the response was being sent.
             }
@@ -320,6 +407,7 @@ export const initializeContentScript = (ctx: ContentScriptLifecycle) => {
           if (isRequestStale()) {
             return;
           }
+          quarantineActivation(activationQuarantine, document);
           if (navigationDetected) {
             postError("page-access", PAGE_CHANGED_MESSAGE);
           } else if (error instanceof ExtractionError) {

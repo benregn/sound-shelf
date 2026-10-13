@@ -111,6 +111,33 @@ describe("extractAudiobook", () => {
     });
   });
 
+  it("returns a valid URL with null metadata when a metadata getter throws", async () => {
+    document.body.innerHTML = `
+      <div data-cy="material-header-content">
+        <h1>Unreadable title</h1><a href="/author">Unreadable author</a>
+      </div>`;
+    const header = document.querySelector(
+      '[data-cy="material-header-content"]'
+    );
+    if (header === null) {
+      throw new Error("Expected material header fixture");
+    }
+    vi.spyOn(header, "querySelector").mockImplementation(() => {
+      throw new Error("metadata getter failed");
+    });
+    addModalOnClick(addButton(document));
+
+    await expect(
+      extractAudiobook(document, new AbortController().signal)
+    ).resolves.toEqual({
+      author: null,
+      filename: "Audiobook.ts",
+      series: null,
+      title: null,
+      url: streamUrl,
+    });
+  });
+
   it("returns a valid URL with null metadata when the page has no metadata", async () => {
     addModalOnClick(addButton(document));
 
@@ -222,6 +249,25 @@ describe("extractAudiobook", () => {
     });
     await vi.advanceTimersByTimeAsync(10_000);
     await rejection;
+  });
+
+  it("accepts a newly inserted hidden modal once it becomes visible", async () => {
+    vi.useFakeTimers();
+    addButton(document).addEventListener("click", () => {
+      const modal = document.createElement("div");
+      modal.id = modalId;
+      modal.hidden = true;
+      modal.style.display = "none";
+      document.body.append(modal);
+      window.setTimeout(() => {
+        modal.hidden = false;
+        modal.style.removeProperty("display");
+      }, 250);
+    });
+    const extraction = extractAudiobook(document, new AbortController().signal);
+
+    await vi.advanceTimersByTimeAsync(250);
+    await expect(extraction).resolves.toMatchObject({ url: streamUrl });
   });
 
   it("does not accept a newly inserted hidden modal without visible activation evidence", async () => {
