@@ -85,9 +85,6 @@ const getVisibleText = (element: Element): string => {
         visible = false;
         break;
       }
-      if (parent === element) {
-        break;
-      }
       parent = parent.parentElement;
     }
     if (visible) {
@@ -299,7 +296,6 @@ export const extractAudiobook = async (
 ): Promise<AudiobookResult> => {
   const { promise, reject, resolve } = Promise.withResolvers<AudiobookResult>();
   let deadlineTimer: number | undefined;
-  let graceTimer: number | undefined;
   let observer: MutationObserver | undefined;
   let settled = false;
   let onAbort: () => void = () => {
@@ -308,13 +304,8 @@ export const extractAudiobook = async (
   const view = doc.defaultView;
 
   const cleanup = () => {
-    if (view !== null) {
-      if (deadlineTimer !== undefined) {
-        view.clearTimeout(deadlineTimer);
-      }
-      if (graceTimer !== undefined) {
-        view.clearTimeout(graceTimer);
-      }
+    if (view !== null && deadlineTimer !== undefined) {
+      view.clearTimeout(deadlineTimer);
     }
     observer?.disconnect();
     signal.removeEventListener("abort", onAbort);
@@ -386,14 +377,14 @@ export const extractAudiobook = async (
     const existingModalSet = new Set(existingModals);
     const inspectNewModals = () => {
       try {
-        const newModals = [...doc.querySelectorAll(MODAL_SELECTOR)].filter(
-          (modal) => !existingModalSet.has(modal)
-        );
-        if (newModals.length > 1) {
+        const visibleNewModals = [...doc.querySelectorAll(MODAL_SELECTOR)]
+          .filter((modal) => !existingModalSet.has(modal))
+          .filter((modal) => isVisibleModal(modal, view));
+        if (visibleNewModals.length > 1) {
           fail(createAmbiguousIdentifierError());
           return;
         }
-        const [modal] = newModals;
+        const [modal] = visibleNewModals;
         if (modal) {
           resolveModal(modal);
         }
@@ -404,7 +395,7 @@ export const extractAudiobook = async (
 
     observer = new view.MutationObserver(inspectNewModals);
     observer.observe(doc.documentElement, {
-      attributeFilter: ["id"],
+      attributeFilter: ["aria-hidden", "class", "hidden", "id", "style"],
       attributes: true,
       childList: true,
       subtree: true,
@@ -429,35 +420,6 @@ export const extractAudiobook = async (
       );
     }
     inspectNewModals();
-
-    if (!settled && existingModals.length > 0) {
-      // The top-frame document is the active material context. Reuse only one
-      // connected, visibly rendered existing modal if no new modal appears during
-      // this 150 ms activation grace period; otherwise fail closed rather than guess.
-      graceTimer = view.setTimeout(() => {
-        try {
-          if (settled) {
-            return;
-          }
-          inspectNewModals();
-          if (settled) {
-            return;
-          }
-          const [existingModal] = existingModals;
-          if (
-            existingModals.length !== 1 ||
-            existingModal === undefined ||
-            !isVisibleModal(existingModal, view)
-          ) {
-            fail(createAmbiguousIdentifierError());
-            return;
-          }
-          resolveModal(existingModal);
-        } catch {
-          fail(createPageAccessError());
-        }
-      }, 150);
-    }
   } catch {
     fail(createPageAccessError());
   }

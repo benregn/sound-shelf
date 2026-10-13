@@ -27,12 +27,38 @@ const PAGE_ACCESS_MESSAGE =
   "The page could not be read. Reopen the popup to try again.";
 const PAGE_CHANGED_MESSAGE =
   "The page changed during extraction. Reopen the popup to try again.";
+const MATERIAL_HEADER_SELECTOR = '[data-cy="material-header-content"]';
+const PLAYER_BUTTON_SELECTOR =
+  '[data-cy="material-header-buttons-online-internal-player"]';
+const PLAYER_MODAL_SELECTOR = '[id^="modal-player-modal-"]';
+
 const getMaterialIdentity = (): string | null => {
-  const { author, title } = extractAudiobookMetadata(document);
-  if (author === null && title === null) {
+  try {
+    const metadata = extractAudiobookMetadata(document);
+    const headerText = document
+      .querySelector(MATERIAL_HEADER_SELECTOR)
+      ?.textContent?.replaceAll(/\s+/gu, " ")
+      .trim();
+    const hasPlayerButton =
+      document.querySelector(PLAYER_BUTTON_SELECTOR) !== null;
+    if (
+      (headerText === undefined || headerText.length === 0) &&
+      metadata.author === null &&
+      metadata.title === null &&
+      metadata.series === null
+    ) {
+      return null;
+    }
+    return JSON.stringify({
+      author: metadata.author,
+      hasPlayerButton,
+      headerText: headerText ?? null,
+      series: metadata.series,
+      title: metadata.title,
+    });
+  } catch {
     return null;
   }
-  return `${author ?? ""}\u0000${title ?? ""}`;
 };
 
 export const initializeContentScript = (ctx: ContentScriptLifecycle) => {
@@ -43,6 +69,18 @@ export const initializeContentScript = (ctx: ContentScriptLifecycle) => {
 
   const onConnect = (port: RuntimePort) => {
     if (port.name !== "audiobook-extractor") {
+      return;
+    }
+    if (ctx.signal.aborted) {
+      try {
+        port.postMessage({
+          code: "page-access",
+          message: PAGE_ACCESS_MESSAGE,
+          type: "error",
+        });
+      } catch {
+        // The receiver may already be gone.
+      }
       return;
     }
 
@@ -82,6 +120,8 @@ export const initializeContentScript = (ctx: ContentScriptLifecycle) => {
     };
     const checkLocation = () => {
       try {
+        // If no metadata/header fingerprint exists, only URL changes are
+        // observable; same-URL swaps without a DOM identity signal remain a limitation.
         if (
           window.location.href !== startingUrl ||
           (startingMaterialIdentity !== null &&
@@ -95,12 +135,44 @@ export const initializeContentScript = (ctx: ContentScriptLifecycle) => {
     };
 
     const onMessage = (payload: SerializedValue) => {
-      if (disconnected || handled || !isExtractRequest(payload)) {
+      // Context invalidation removes this listener; this guard also handles a
+      // callback already queued when the context was invalidated.
+      if (
+        disconnected ||
+        invalidated ||
+        ctx.signal.aborted ||
+        handled ||
+        !isExtractRequest(payload)
+      ) {
         return;
       }
       handled = true;
       port.onMessage.removeListener(onMessage);
+      const replacingRequest = activeRequest !== undefined;
+      const staleModalCandidates = new Set(
+        document.querySelectorAll(PLAYER_MODAL_SELECTOR)
+      );
       activeRequest?.cancelForReplacement();
+      if (replacingRequest) {
+        // The site cannot cancel work from the superseded activation. Treat every
+        // modal visible at replacement time as stale and fail closed because a
+        // later modal cannot be attributed to either activation.
+        const staleCount = staleModalCandidates.size;
+        try {
+          port.postMessage({
+            code: "page-access",
+            message:
+              staleCount > 0
+                ? "A previous player activation is still pending. Reopen the popup after it settles."
+                : "A previous player activation may still be pending. Reopen the popup to try again.",
+            type: "error",
+          });
+        } catch {
+          // The receiver may have disconnected while the response was being sent.
+        }
+        cleanupRequest();
+        return;
+      }
 
       controller = new AbortController();
       startingUrl = window.location.href;
@@ -130,17 +202,6 @@ export const initializeContentScript = (ctx: ContentScriptLifecycle) => {
       window.addEventListener("pagehide", abortForNavigation);
       window.addEventListener("popstate", onHistoryChange);
       window.addEventListener("hashchange", onHistoryChange);
-      const onContextInvalidated = () => {
-        invalidated = true;
-        controller?.abort();
-        cleanupRequest();
-      };
-      ctx.signal.addEventListener("abort", onContextInvalidated, {
-        once: true,
-      });
-      cleanupCallbacks.add(() => {
-        ctx.signal.removeEventListener("abort", onContextInvalidated);
-      });
       cleanupCallbacks.add(() => {
         window.removeEventListener("beforeunload", abortForNavigation);
         window.removeEventListener("pagehide", abortForNavigation);
@@ -213,14 +274,30 @@ export const initializeContentScript = (ctx: ContentScriptLifecycle) => {
         request.disconnect();
         return;
       }
-      port.onMessage.removeListener(onMessage);
-      port.onDisconnect.removeListener(onDisconnect);
+      cleanupRequest();
     };
+    const onContextInvalidated = () => {
+      invalidated = true;
+      if (request) {
+        request.disconnect();
+      } else {
+        cleanupRequest();
+      }
+    };
+    cleanupCallbacks.add(() => {
+      ctx.signal.removeEventListener("abort", onContextInvalidated);
+    });
+    cleanupCallbacks.add(() => {
+      port.onMessage.removeListener(onMessage);
+    });
     cleanupCallbacks.add(() => {
       port.onDisconnect.removeListener(onDisconnect);
     });
     port.onDisconnect.addListener(onDisconnect);
     port.onMessage.addListener(onMessage);
+    ctx.signal.addEventListener("abort", onContextInvalidated, {
+      once: true,
+    });
   };
 
   if (ctx.signal.aborted) {

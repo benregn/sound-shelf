@@ -14,6 +14,8 @@ export default defineConfig({
     },
   },
   manifest: {
+    description: "Extract audiobook stream URLs and metadata from helsbib.dk.",
+    name: "Bib Grabber",
     permissions: ["activeTab"],
   },
   modules: ["@wxt-dev/module-svelte"],

@@ -24,7 +24,7 @@ Status: Approved for implementation with `tasks/plan.md`. Requirements: `SPEC.md
 
 ## Task 2: Extract a URL through the toolbar popup
 
-- [x] Complete
+- [ ] Complete
 
 **Description:** Deliver a minimal working popup-to-content-script flow. Check the active tab, trigger the exact event sequence, wait for the current player, and display its URL. Include loading/error states, the 10-second deadline, and disconnect cancellation from the outset.
 
@@ -50,7 +50,7 @@ Status: Approved for implementation with `tasks/plan.md`. Requirements: `SPEC.md
 
 ## Task 3: Display metadata and copy the URL
 
-- [x] Complete
+- [ ] Complete
 
 **Description:** Extend the working URL slice with normalized title/author/optional series, a sanitized suggested filename, and the Copy URL interaction. Replace starter styling with a compact, accessible popup.
 
@@ -70,7 +70,7 @@ Status: Approved for implementation with `tasks/plan.md`. Requirements: `SPEC.md
 
 ## Task 4: Harden failures and extraction lifetime
 
-- [x] Complete
+- [ ] Complete
 
 **Description:** Extend tests and implementation for stale/ambiguous modal candidates, already-open players, page navigation, overlapping requests, and disconnected ports. Make each specified error distinguishable and ensure no late result is rendered.
 

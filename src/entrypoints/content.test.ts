@@ -170,6 +170,44 @@ describe("content script connection lifetime", () => {
     expect(port.postedMessages).toEqual([]);
   });
 
+  it("removes an idle port when WXT invalidates the content script", async () => {
+    let clickCount = 0;
+    addPlayerButton().addEventListener("click", () => {
+      clickCount += 1;
+    });
+    const port = createFakePort();
+    await connect(port);
+    expect(port.onMessage.listenerCount).toBe(1);
+
+    contentContext?.abort();
+    port.send({ type: "extract" });
+
+    expect(clickCount).toBe(0);
+    expect(port.postedMessages).toEqual([]);
+    expect(port.onMessage.listenerCount).toBe(0);
+    expect(port.onDisconnect.listenerCount).toBe(0);
+    expect(runtime.onConnect.listenerCount).toBe(0);
+  });
+
+  it("does not attach a handler when the content-script context is already aborted", async () => {
+    let clickCount = 0;
+    addPlayerButton().addEventListener("click", () => {
+      clickCount += 1;
+    });
+    const content = await import("./content");
+    contentContext = new AbortController();
+    contentContext.abort();
+    content.initializeContentScript(contentContext);
+    const port = createFakePort();
+    runtime.onConnect.emit(port);
+    port.send({ type: "extract" });
+
+    expect(clickCount).toBe(0);
+    expect(port.postedMessages).toEqual([]);
+    expect(port.onMessage.listenerCount).toBe(0);
+    expect(runtime.onConnect.listenerCount).toBe(0);
+  });
+
   it("aborts active extraction when WXT invalidates the content script", async () => {
     vi.useFakeTimers();
     const port = createFakePort();
@@ -188,34 +226,53 @@ describe("content script connection lifetime", () => {
     expect(port.postedMessages).toEqual([]);
   });
 
-  it("supersedes an active request when a newer port requests extraction", async () => {
-    const button = addPlayerButton();
+  it("fails closed on replacement while the first activation can still create a modal", async () => {
+    vi.useFakeTimers();
     let clickCount = 0;
-    button.addEventListener("click", () => {
+    addPlayerButton().addEventListener("click", () => {
       clickCount += 1;
-      if (clickCount === 2) {
-        const modal = document.createElement("div");
-        modal.id = "modal-player-modal-123e4567-e89b-12d3-a456-426614174000";
-        document.body.append(modal);
+      if (clickCount === 1) {
+        window.setTimeout(() => {
+          const staleModal = document.createElement("div");
+          staleModal.id =
+            "modal-player-modal-123e4567-e89b-12d3-a456-426614174000";
+          staleModal.hidden = true;
+          document.body.append(staleModal);
+        }, 40);
+        window.setTimeout(() => {
+          const lateModal = document.createElement("div");
+          lateModal.id =
+            "modal-player-modal-223e4567-e89b-12d3-a456-426614174000";
+          document.body.append(lateModal);
+        }, 100);
       }
     });
     const firstPort = createFakePort();
     const secondPort = createFakePort();
     await connect(firstPort);
     firstPort.send({ type: "extract" });
-    expect(firstPort.postedMessages).toEqual([]);
+    await vi.advanceTimersByTimeAsync(50);
+    expect(
+      document.querySelectorAll('[id^="modal-player-modal-"]')
+    ).toHaveLength(1);
 
     await connect(secondPort);
     secondPort.send({ type: "extract" });
-    await vi.waitFor(() => {
-      expect(secondPort.postedMessages).toHaveLength(1);
-    });
+    await vi.advanceTimersByTimeAsync(50);
 
-    expect(clickCount).toBe(2);
+    expect(clickCount).toBe(1);
     expect(firstPort.postedMessages).toEqual([]);
-    expect(firstPort.onMessage.listenerCount).toBe(0);
-    expect(firstPort.onDisconnect.listenerCount).toBe(0);
-    expect(secondPort.postedMessages[0]).toMatchObject({ type: "result" });
+    expect(secondPort.postedMessages).toEqual([
+      {
+        code: "page-access",
+        message:
+          "A previous player activation is still pending. Reopen the popup after it settles.",
+        type: "error",
+      },
+    ]);
+    expect(secondPort.postedMessages).not.toContainEqual(
+      expect.objectContaining({ type: "result" })
+    );
   });
 
   it("rejects a result if the material changes without a URL change", async () => {
@@ -242,6 +299,29 @@ describe("content script connection lifetime", () => {
     expect(port.postedMessages).toEqual([
       expect.objectContaining({ code: "page-access", type: "error" }),
     ]);
+  });
+
+  it("detects same-URL material replacement even when title and author are absent", async () => {
+    vi.useFakeTimers();
+    document.body.innerHTML = `
+      <div data-cy="material-header-content">Unidentified item one</div>`;
+    addPlayerButton();
+    const port = createFakePort();
+    await connect(port);
+    port.send({ type: "extract" });
+
+    const header = document.querySelector(
+      '[data-cy="material-header-content"]'
+    );
+    if (header) {
+      header.textContent = "Unidentified item two";
+    }
+    await vi.advanceTimersByTimeAsync(50);
+
+    expect(port.postedMessages).toEqual([
+      expect.objectContaining({ code: "page-access", type: "error" }),
+    ]);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("cancels pending extraction when the material changes without a URL change", async () => {
