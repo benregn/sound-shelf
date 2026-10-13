@@ -1,4 +1,5 @@
 import {
+  EXTRACTION_TIMEOUT_MS,
   ExtractionError,
   extractAudiobook,
   extractAudiobookMetadata,
@@ -23,6 +24,14 @@ interface ContentScriptLifecycle {
   signal: AbortSignal;
 }
 
+interface ActivationQuarantineState {
+  dispatchedAt: number | undefined;
+}
+
+interface WindowWithActivationQuarantine extends Window {
+  __bibGrabberActivationQuarantine?: ActivationQuarantineState;
+}
+
 const PAGE_ACCESS_MESSAGE =
   "The page could not be read. Reopen the popup to try again.";
 const PAGE_CHANGED_MESSAGE =
@@ -31,6 +40,22 @@ const MATERIAL_HEADER_SELECTOR = '[data-cy="material-header-content"]';
 const PLAYER_BUTTON_SELECTOR =
   '[data-cy="material-header-buttons-online-internal-player"]';
 const PLAYER_MODAL_SELECTOR = '[id^="modal-player-modal-"]';
+const ACTIVATION_QUARANTINE_MS = EXTRACTION_TIMEOUT_MS;
+
+const getActivationQuarantineState = (): ActivationQuarantineState => {
+  // SAFETY: WXT contexts for this extension share this isolated-world window.
+  const isolatedWindow = window as WindowWithActivationQuarantine;
+  const existingState = isolatedWindow.__bibGrabberActivationQuarantine;
+  if (existingState !== undefined) {
+    return existingState;
+  }
+  const newState = { dispatchedAt: undefined };
+  Object.defineProperty(isolatedWindow, "__bibGrabberActivationQuarantine", {
+    configurable: true,
+    value: newState,
+  });
+  return newState;
+};
 
 const getMaterialIdentity = (): string | null => {
   try {
@@ -63,6 +88,9 @@ const getMaterialIdentity = (): string | null => {
 
 export const initializeContentScript = (ctx: ContentScriptLifecycle) => {
   let activeRequest: ActiveRequest | undefined;
+  // Keep the timestamp in this extension isolated-world window so a WXT context
+  // reinitialization cannot forget site work that is still pending.
+  const activationQuarantine = getActivationQuarantineState();
   type RuntimePort = Parameters<
     Parameters<typeof browser.runtime.onConnect.addListener>[0]
   >[0];
@@ -96,6 +124,8 @@ export const initializeContentScript = (ctx: ContentScriptLifecycle) => {
     let controller: AbortController | undefined;
     let startingUrl = "";
     let startingMaterialIdentity: string | null = null;
+    let startingButton: Element | null = null;
+    let startingHeader: Element | null = null;
 
     const cleanupRequest = () => {
       if (finished) {
@@ -124,8 +154,9 @@ export const initializeContentScript = (ctx: ContentScriptLifecycle) => {
         // observable; same-URL swaps without a DOM identity signal remain a limitation.
         if (
           window.location.href !== startingUrl ||
-          (startingMaterialIdentity !== null &&
-            getMaterialIdentity() !== startingMaterialIdentity)
+          (startingButton !== null && !startingButton.isConnected) ||
+          (startingHeader !== null && !startingHeader.isConnected) ||
+          getMaterialIdentity() !== startingMaterialIdentity
         ) {
           abortForNavigation();
         }
@@ -163,8 +194,8 @@ export const initializeContentScript = (ctx: ContentScriptLifecycle) => {
             code: "page-access",
             message:
               staleCount > 0
-                ? "A previous player activation is still pending. Reopen the popup after it settles."
-                : "A previous player activation may still be pending. Reopen the popup to try again.",
+                ? "A previous player activation is still pending. Wait a few seconds, then reopen the popup."
+                : "A previous player activation may still be pending. Wait a few seconds, then reopen the popup.",
             type: "error",
           });
         } catch {
@@ -174,8 +205,37 @@ export const initializeContentScript = (ctx: ContentScriptLifecycle) => {
         return;
       }
 
+      if (activationQuarantine.dispatchedAt !== undefined) {
+        const remainingMs =
+          activationQuarantine.dispatchedAt +
+          ACTIVATION_QUARANTINE_MS -
+          Date.now();
+        if (remainingMs > 0) {
+          // Keep quarantine for the full original latency budget. No observer remains
+          // to accept late DOM work, and later extraction snapshots it as stale; seeing
+          // the modal alone cannot prove it is safe to release quarantine early.
+          try {
+            port.postMessage({
+              code: "page-access",
+              message:
+                "A previous player activation may still open the player. Wait a few seconds, then reopen the popup.",
+              type: "error",
+            });
+          } catch {
+            // The receiver may have disconnected while the response was being sent.
+          }
+          cleanupRequest();
+          return;
+        }
+        activationQuarantine.dispatchedAt = undefined;
+      }
+
       controller = new AbortController();
       startingUrl = window.location.href;
+      startingButton = document.querySelector(PLAYER_BUTTON_SELECTOR);
+      startingHeader = document.querySelector(MATERIAL_HEADER_SELECTOR);
+      // The required player button is the identity anchor when optional metadata
+      // is absent; retain both references to detect same-URL material replacement.
       startingMaterialIdentity = getMaterialIdentity();
       superseded = false;
       navigationDetected = false;
@@ -225,6 +285,9 @@ export const initializeContentScript = (ctx: ContentScriptLifecycle) => {
 
       void (async () => {
         try {
+          if (startingButton !== null) {
+            activationQuarantine.dispatchedAt = Date.now();
+          }
           const data = await extractAudiobook(document, controller.signal);
           if (isRequestStale()) {
             return;
@@ -236,8 +299,9 @@ export const initializeContentScript = (ctx: ContentScriptLifecycle) => {
           const currentMaterialIdentity = getMaterialIdentity();
           if (
             window.location.href !== startingUrl ||
-            (startingMaterialIdentity !== null &&
-              currentMaterialIdentity !== startingMaterialIdentity)
+            (startingButton !== null && !startingButton.isConnected) ||
+            (startingHeader !== null && !startingHeader.isConnected) ||
+            currentMaterialIdentity !== startingMaterialIdentity
           ) {
             navigationDetected = true;
             controller.abort();
@@ -247,6 +311,7 @@ export const initializeContentScript = (ctx: ContentScriptLifecycle) => {
           if (!isRequestStale()) {
             try {
               port.postMessage({ data, type: "result" });
+              activationQuarantine.dispatchedAt = undefined;
             } catch {
               // The receiver may have disconnected while the response was being sent.
             }

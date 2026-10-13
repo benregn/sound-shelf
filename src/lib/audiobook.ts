@@ -40,7 +40,7 @@ const HEADER_SELECTOR = '[data-cy="material-header-content"]';
 const SERIES_SELECTOR = '[data-cy^="material-description-series"]';
 const FIRST_NUMBER_PATTERN = /\d+/u;
 const INVALID_FILENAME_CHARACTERS = /[<>:"/\\|?*\p{Cc}]+/gu;
-const DEFAULT_TIMEOUT_MS = 10_000;
+export const EXTRACTION_TIMEOUT_MS = 10_000;
 
 const createPageAccessError = () =>
   new ExtractionError("page-access", "The page could not be read.");
@@ -292,7 +292,7 @@ const isVisibleModal = (modal: Element, view: Window): boolean => {
 export const extractAudiobook = async (
   doc: Document,
   signal: AbortSignal,
-  timeoutMs = DEFAULT_TIMEOUT_MS
+  timeoutMs = EXTRACTION_TIMEOUT_MS
 ): Promise<AudiobookResult> => {
   const { promise, reject, resolve } = Promise.withResolvers<AudiobookResult>();
   let deadlineTimer: number | undefined;

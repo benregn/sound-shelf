@@ -272,17 +272,34 @@ describe("extractAudiobook", () => {
     ).rejects.toMatchObject({ code: "page-access" });
   });
 
-  it("reports a missing document element as a page-access error", async () => {
-    const malformedDocument = document.implementation.createHTMLDocument();
-    addButton(malformedDocument);
-    Object.defineProperty(malformedDocument, "documentElement", {
+  it("reaches observer setup with a window-backed document whose root is unavailable", async () => {
+    addButton(document);
+    const originalDescriptor = Object.getOwnPropertyDescriptor(
+      document,
+      "documentElement"
+    );
+    let documentElementReads = 0;
+    Object.defineProperty(document, "documentElement", {
       configurable: true,
-      get: () => null,
+      get: () => {
+        documentElementReads += 1;
+        return null;
+      },
     });
 
-    await expect(
-      extractAudiobook(malformedDocument, new AbortController().signal)
-    ).rejects.toMatchObject({ code: "page-access" });
+    try {
+      expect(document.defaultView).toBe(window);
+      await expect(
+        extractAudiobook(document, new AbortController().signal)
+      ).rejects.toMatchObject({ code: "page-access" });
+      expect(documentElementReads).toBeGreaterThan(0);
+    } finally {
+      if (originalDescriptor) {
+        Object.defineProperty(document, "documentElement", originalDescriptor);
+      } else {
+        Reflect.deleteProperty(document, "documentElement");
+      }
+    }
   });
 
   it("cleans up the observer, timers and abort listener after successful extraction", async () => {

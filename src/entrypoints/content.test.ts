@@ -100,6 +100,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   contentContext?.abort();
+  Reflect.deleteProperty(window, "__bibGrabberActivationQuarantine");
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   document.body.replaceChildren();
@@ -226,6 +227,194 @@ describe("content script connection lifetime", () => {
     expect(port.postedMessages).toEqual([]);
   });
 
+  it("keeps quarantine across content-script invalidation", async () => {
+    vi.useFakeTimers();
+    let clickCount = 0;
+    addPlayerButton().addEventListener("click", () => {
+      clickCount += 1;
+      window.setTimeout(() => {
+        const modal = document.createElement("div");
+        modal.id = "modal-player-modal-123e4567-e89b-12d3-a456-426614174000";
+        document.body.append(modal);
+      }, 100);
+    });
+    const firstPort = createFakePort();
+    await connect(firstPort);
+    firstPort.send({ type: "extract" });
+    contentContext?.abort();
+
+    contentMounted = false;
+    const reopenedPort = createFakePort();
+    await connect(reopenedPort);
+    reopenedPort.send({ type: "extract" });
+    await vi.advanceTimersByTimeAsync(100);
+
+    expect(clickCount).toBe(1);
+    expect(reopenedPort.postedMessages).toEqual([
+      {
+        code: "page-access",
+        message:
+          "A previous player activation may still open the player. Wait a few seconds, then reopen the popup.",
+        type: "error",
+      },
+    ]);
+    expect(reopenedPort.postedMessages).not.toContainEqual(
+      expect.objectContaining({ type: "result" })
+    );
+  });
+
+  it("quarantines after an activation error until the original latency budget expires", async () => {
+    let clickCount = 0;
+    addPlayerButton().addEventListener("click", () => {
+      clickCount += 1;
+      const modal = document.createElement("div");
+      modal.id = "modal-player-modal-not-a-uuid";
+      document.body.append(modal);
+    });
+    const firstPort = createFakePort();
+    await connect(firstPort);
+    firstPort.send({ type: "extract" });
+    await vi.waitFor(() => {
+      expect(firstPort.postedMessages).toHaveLength(1);
+    });
+
+    const retryPort = createFakePort();
+    await connect(retryPort);
+    retryPort.send({ type: "extract" });
+
+    expect(clickCount).toBe(1);
+    expect(firstPort.postedMessages[0]).toMatchObject({
+      code: "invalid-identifier",
+      type: "error",
+    });
+    expect(retryPort.postedMessages).toEqual([
+      {
+        code: "page-access",
+        message:
+          "A previous player activation may still open the player. Wait a few seconds, then reopen the popup.",
+        type: "error",
+      },
+    ]);
+  });
+
+  it("quarantines late site work after disconnect and popup reopen", async () => {
+    vi.useFakeTimers();
+    let clickCount = 0;
+    addPlayerButton().addEventListener("click", () => {
+      clickCount += 1;
+      const id =
+        clickCount === 1
+          ? "modal-player-modal-123e4567-e89b-12d3-a456-426614174000"
+          : "modal-player-modal-223e4567-e89b-12d3-a456-426614174000";
+      window.setTimeout(
+        () => {
+          const modal = document.createElement("div");
+          modal.id = id;
+          document.body.append(modal);
+        },
+        clickCount === 1 ? 100 : 250
+      );
+    });
+    const firstPort = createFakePort();
+    await connect(firstPort);
+    firstPort.send({ type: "extract" });
+    firstPort.disconnect();
+
+    const reopenedPort = createFakePort();
+    await connect(reopenedPort);
+    reopenedPort.send({ type: "extract" });
+    await vi.advanceTimersByTimeAsync(100);
+
+    expect(clickCount).toBe(1);
+    expect(reopenedPort.postedMessages).toEqual([
+      {
+        code: "page-access",
+        message:
+          "A previous player activation may still open the player. Wait a few seconds, then reopen the popup.",
+        type: "error",
+      },
+    ]);
+    expect(reopenedPort.postedMessages).not.toContainEqual(
+      expect.objectContaining({ type: "result" })
+    );
+  });
+
+  it("expires quarantine ten seconds after the cancelled activation was dispatched", async () => {
+    vi.useFakeTimers();
+    let clickCount = 0;
+    addPlayerButton().addEventListener("click", () => {
+      clickCount += 1;
+      if (clickCount === 2) {
+        const modal = document.createElement("div");
+        modal.id = "modal-player-modal-223e4567-e89b-12d3-a456-426614174000";
+        document.body.append(modal);
+      }
+    });
+    const firstPort = createFakePort();
+    await connect(firstPort);
+    firstPort.send({ type: "extract" });
+    await vi.advanceTimersByTimeAsync(9000);
+    firstPort.disconnect();
+
+    const earlyRetry = createFakePort();
+    await connect(earlyRetry);
+    earlyRetry.send({ type: "extract" });
+    expect(earlyRetry.postedMessages).toHaveLength(1);
+    expect(clickCount).toBe(1);
+
+    await vi.advanceTimersByTimeAsync(1000);
+    const expiredRetry = createFakePort();
+    await connect(expiredRetry);
+    expiredRetry.send({ type: "extract" });
+    await vi.waitFor(() => {
+      expect(expiredRetry.postedMessages).toHaveLength(1);
+    });
+
+    expect(clickCount).toBe(2);
+    expect(expiredRetry.postedMessages[0]).toMatchObject({ type: "result" });
+  });
+
+  it("keeps quarantine after replacement rejection so a third port cannot claim late work", async () => {
+    vi.useFakeTimers();
+    let clickCount = 0;
+    addPlayerButton().addEventListener("click", () => {
+      clickCount += 1;
+      if (clickCount === 1) {
+        window.setTimeout(() => {
+          const modal = document.createElement("div");
+          modal.id = "modal-player-modal-123e4567-e89b-12d3-a456-426614174000";
+          document.body.append(modal);
+        }, 100);
+      }
+    });
+    const firstPort = createFakePort();
+    const replacementPort = createFakePort();
+    const thirdPort = createFakePort();
+    await connect(firstPort);
+    firstPort.send({ type: "extract" });
+    await connect(replacementPort);
+    replacementPort.send({ type: "extract" });
+    await connect(thirdPort);
+    thirdPort.send({ type: "extract" });
+    await vi.advanceTimersByTimeAsync(100);
+
+    expect(clickCount).toBe(1);
+    expect(replacementPort.postedMessages).toEqual([
+      expect.objectContaining({ code: "page-access", type: "error" }),
+    ]);
+    expect(thirdPort.postedMessages).toEqual([
+      {
+        code: "page-access",
+        message:
+          "A previous player activation may still open the player. Wait a few seconds, then reopen the popup.",
+        type: "error",
+      },
+    ]);
+    expect(thirdPort.postedMessages).not.toContainEqual(
+      expect.objectContaining({ type: "result" })
+    );
+  });
+
   it("fails closed on replacement while the first activation can still create a modal", async () => {
     vi.useFakeTimers();
     let clickCount = 0;
@@ -266,7 +455,7 @@ describe("content script connection lifetime", () => {
       {
         code: "page-access",
         message:
-          "A previous player activation is still pending. Reopen the popup after it settles.",
+          "A previous player activation is still pending. Wait a few seconds, then reopen the popup.",
         type: "error",
       },
     ]);
@@ -299,6 +488,39 @@ describe("content script connection lifetime", () => {
     expect(port.postedMessages).toEqual([
       expect.objectContaining({ code: "page-access", type: "error" }),
     ]);
+  });
+
+  it("detects player and material replacement from a null starting fingerprint", async () => {
+    vi.useFakeTimers();
+    const originalButton = addPlayerButton();
+    originalButton.addEventListener("click", () => {
+      window.setTimeout(() => {
+        const modal = document.createElement("div");
+        modal.id = "modal-player-modal-123e4567-e89b-12d3-a456-426614174000";
+        document.body.append(modal);
+      }, 100);
+    });
+    const port = createFakePort();
+    await connect(port);
+    port.send({ type: "extract" });
+
+    originalButton.remove();
+    document.body.insertAdjacentHTML(
+      "afterbegin",
+      `<div data-cy="material-header-content">
+        <h1>Book Two</h1><a href="/author">Author Two</a>
+      </div>`
+    );
+    addPlayerButton();
+    await vi.advanceTimersByTimeAsync(100);
+
+    expect(port.postedMessages).toEqual([
+      expect.objectContaining({ code: "page-access", type: "error" }),
+    ]);
+    expect(port.postedMessages).not.toContainEqual(
+      expect.objectContaining({ type: "result" })
+    );
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("detects same-URL material replacement even when title and author are absent", async () => {
