@@ -1,7 +1,6 @@
 # Tasks: helsbib.dk audiobook grabber
 
-Status: Approved for implementation with `tasks/plan.md`. Requirements: `SPEC.md`.
-Execute sequentially. Do not mark browser-dependent criteria complete using fixture tests alone.
+Status: Approved for implementation with `tasks/plan.md`. Requirements: `SPEC.md`. Execute sequentially. Do not mark browser-dependent criteria complete using fixture tests alone.
 
 ## Task 1: Establish the DOM test harness
 
@@ -10,6 +9,7 @@ Execute sequentially. Do not mark browser-dependent criteria complete using fixt
 **Description:** Add the approved Vitest and jsdom tooling, keeping configuration independent of WXT entrypoint loading. Include a small real DOM/event test to prove the harness works.
 
 **Acceptance criteria:**
+
 - [ ] Vitest executes a DOM test successfully under the project's managed Node version.
 - [ ] Test configuration does not evaluate browser entrypoints or require WXT runtime globals.
 - [ ] Existing type checking and production build still pass.
@@ -29,6 +29,7 @@ Execute sequentially. Do not mark browser-dependent criteria complete using fixt
 **Description:** Deliver a minimal working popup-to-content-script flow. Check the active tab, trigger the exact event sequence, wait for the current player, and display its URL. Include loading/error states, the 10-second deadline, and disconnect cancellation from the outset.
 
 **Acceptance criteria:**
+
 - [ ] A popup opening sends one extraction request to the supported tab's top frame and dispatches the specified mouse events once.
 - [ ] A delayed, valid player modal produces the exact PubHub URL; missing buttons, missing receivers, invalid hosts, and timeouts show basic readable errors.
 - [ ] Closing the popup cancels waiting and releases timers/observers; content scripts perform no extraction merely because a page loads.
@@ -54,6 +55,7 @@ Execute sequentially. Do not mark browser-dependent criteria complete using fixt
 **Description:** Extend the working URL slice with normalized title/author/optional series, a sanitized suggested filename, and the Copy URL interaction. Replace starter styling with a compact, accessible popup.
 
 **Acceptance criteria:**
+
 - [ ] Complete and missing-metadata fixtures produce the specified fields and filename, including no-series and `Audiobook.ts` fallbacks.
 - [ ] Copy URL copies only the exact URL; success is reported after resolution and failure preserves a visible selectable result.
 - [ ] Long content fits the popup, buttons work by keyboard, and state changes have accessible feedback.
@@ -73,6 +75,7 @@ Execute sequentially. Do not mark browser-dependent criteria complete using fixt
 **Description:** Extend tests and implementation for stale/ambiguous modal candidates, already-open players, page navigation, overlapping requests, and disconnected ports. Make each specified error distinguishable and ensure no late result is rendered.
 
 **Acceptance criteria:**
+
 - [ ] Current-player selection rejects stale/ambiguous UUIDs and handles an already-open player only when it can be correlated to the material; malformed DOM never causes an uncaught exception.
 - [ ] Timeout, cancellation, navigation/material change, and replacement requests clean up all pending work and cannot deliver mixed or stale results.
 - [ ] Unsupported tabs, page-access failures, missing buttons, invalid identifiers, and clipboard failures have the specified behavior, without automatic retry or misleading success feedback.
@@ -99,6 +102,7 @@ Execute sequentially. Do not mark browser-dependent criteria complete using fixt
 **Description:** Inspect the actual player close control. Implement cleanup only if it can be reliably associated with the player opened by this request, without broadening permissions or interfering with an already-open user player.
 
 **Acceptance criteria:**
+
 - [ ] The close behavior is based on verified site controls rather than guessed selectors or removal of DOM nodes.
 - [ ] Cleanup failure leaves the extracted result and Copy URL usable.
 - [ ] Browser notes distinguish modal closure from audio stopping; if reliable cleanup is not practical, record deferral rather than blocking the required feature.
@@ -118,6 +122,7 @@ Execute sequentially. Do not mark browser-dependent criteria complete using fixt
 **Description:** Check the feature against every spec acceptance criterion in the production extension and replace the generic starter README with concise installation and usage instructions.
 
 **Acceptance criteria:**
+
 - [ ] README explains managed tooling, checks/build, loading `.output/chrome-mv3` unpacked, page reload after installation, toolbar use, and the extension's limits.
 - [ ] A sanitized verification record covers normal/no-series pages, errors, copying, popup lifetime, layout/keyboard behavior, and optional cleanup status; unverified cases are reported explicitly.
 - [ ] Tests, type checking, build, and a final scope/security diff review pass without suppressions or test removal.

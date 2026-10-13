@@ -138,7 +138,7 @@ Example convention:
 
 ```ts
 function normalizeText(value: string | null | undefined): string | undefined {
-  const text = value?.replace(/\s+/g, ' ').trim();
+  const text = value?.replace(/\s+/g, " ").trim();
   return text || undefined;
 }
 ```

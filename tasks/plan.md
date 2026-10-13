@@ -1,7 +1,6 @@
 # Implementation Plan: helsbib.dk audiobook grabber
 
-Status: Approved by the user. Source requirements: `SPEC.md` (approved).
-Task checklist: `tasks/todo.md`. No extension code changes are part of this planning step.
+Status: Approved by the user. Source requirements: `SPEC.md` (approved). Task checklist: `tasks/todo.md`. No extension code changes are part of this planning step.
 
 ## Overview
 
