@@ -42,6 +42,14 @@ const FIRST_NUMBER_PATTERN = /\d+/u;
 const INVALID_FILENAME_CHARACTERS = /[<>:"/\\|?*\p{Cc}]+/gu;
 const DEFAULT_TIMEOUT_MS = 10_000;
 
+const createPageAccessError = () =>
+  new ExtractionError("page-access", "The page could not be read.");
+const createAmbiguousIdentifierError = () =>
+  new ExtractionError(
+    "ambiguous-identifier",
+    "The current player could not be identified unambiguously."
+  );
+
 export const isValidAudiobookUrl = (url: string): boolean =>
   STREAM_URL_PATTERN.test(url);
 
@@ -230,6 +238,11 @@ export const parseAudiobookResult = (
   return { author, filename, series, title, url };
 };
 
+export const isExtractRequest = (payload: SerializedValue): boolean =>
+  isRecord(payload) &&
+  Object.hasOwn(payload, "type") &&
+  parseString(payload.type) === "extract";
+
 export const parseExtractionMessage = (
   payload: SerializedValue
 ): ExtractionMessage | null => {
@@ -257,14 +270,36 @@ export const parseExtractionMessage = (
   return null;
 };
 
+const isVisibleModal = (modal: Element, view: Window): boolean => {
+  if (!modal.isConnected) {
+    return false;
+  }
+  let current: Element | null = modal;
+  while (current !== null) {
+    const style = view.getComputedStyle(current);
+    if (
+      current.hasAttribute("hidden") ||
+      current.getAttribute("aria-hidden") === "true" ||
+      style.display === "none" ||
+      style.visibility === "hidden" ||
+      style.visibility === "collapse" ||
+      style.opacity === "0"
+    ) {
+      return false;
+    }
+    current = current.parentElement;
+  }
+  return true;
+};
+
 export const extractAudiobook = async (
   doc: Document,
   signal: AbortSignal,
   timeoutMs = DEFAULT_TIMEOUT_MS
 ): Promise<AudiobookResult> => {
-  const deferred = Promise.withResolvers<AudiobookResult>();
-  const { promise, reject, resolve } = deferred;
-  let timer: number | undefined;
+  const { promise, reject, resolve } = Promise.withResolvers<AudiobookResult>();
+  let deadlineTimer: number | undefined;
+  let graceTimer: number | undefined;
   let observer: MutationObserver | undefined;
   let settled = false;
   let onAbort: () => void = () => {
@@ -273,8 +308,13 @@ export const extractAudiobook = async (
   const view = doc.defaultView;
 
   const cleanup = () => {
-    if (timer !== undefined && view !== null) {
-      view.clearTimeout(timer);
+    if (view !== null) {
+      if (deadlineTimer !== undefined) {
+        view.clearTimeout(deadlineTimer);
+      }
+      if (graceTimer !== undefined) {
+        view.clearTimeout(graceTimer);
+      }
     }
     observer?.disconnect();
     signal.removeEventListener("abort", onAbort);
@@ -308,6 +348,26 @@ export const extractAudiobook = async (
     return await promise;
   }
 
+  const resolveModal = (modal: Element) => {
+    const match = /^modal-player-modal-(?<identifier>.+)$/iu.exec(modal.id);
+    const identifier = match?.groups?.identifier;
+    if (identifier === undefined || !UUID_PATTERN.test(identifier)) {
+      fail(
+        new ExtractionError(
+          "invalid-identifier",
+          "The stream identifier could not be extracted."
+        )
+      );
+      return;
+    }
+    const metadata = extractAudiobookMetadata(doc);
+    succeed({
+      ...metadata,
+      filename: buildFilename(metadata),
+      url: `https://audio.api.streaming.pubhub.dk/v1/stream/hls/${identifier}/playlist.m3u8`,
+    });
+  };
+
   try {
     const button = doc.querySelector<HTMLButtonElement>(
       '[data-cy="material-header-buttons-online-internal-player"]'
@@ -322,42 +382,24 @@ export const extractAudiobook = async (
       return await promise;
     }
 
-    const existingModals = new Set(doc.querySelectorAll(MODAL_SELECTOR));
+    const existingModals = [...doc.querySelectorAll(MODAL_SELECTOR)];
+    const existingModalSet = new Set(existingModals);
     const inspectNewModals = () => {
-      const newModals = [...doc.querySelectorAll(MODAL_SELECTOR)].filter(
-        (modal) => !existingModals.has(modal)
-      );
-      if (newModals.length > 1) {
-        fail(
-          new ExtractionError(
-            "ambiguous-identifier",
-            "The stream identifier is ambiguous."
-          )
+      try {
+        const newModals = [...doc.querySelectorAll(MODAL_SELECTOR)].filter(
+          (modal) => !existingModalSet.has(modal)
         );
-        return;
+        if (newModals.length > 1) {
+          fail(createAmbiguousIdentifierError());
+          return;
+        }
+        const [modal] = newModals;
+        if (modal) {
+          resolveModal(modal);
+        }
+      } catch {
+        fail(createPageAccessError());
       }
-      const [modal] = newModals;
-      if (!modal) {
-        return;
-      }
-
-      const match = /^modal-player-modal-(?<identifier>.+)$/iu.exec(modal.id);
-      const identifier = match?.groups?.identifier;
-      if (identifier === undefined || !UUID_PATTERN.test(identifier)) {
-        fail(
-          new ExtractionError(
-            "invalid-identifier",
-            "The stream identifier could not be extracted."
-          )
-        );
-        return;
-      }
-      const metadata = extractAudiobookMetadata(doc);
-      succeed({
-        ...metadata,
-        filename: buildFilename(metadata),
-        url: `https://audio.api.streaming.pubhub.dk/v1/stream/hls/${identifier}/playlist.m3u8`,
-      });
     };
 
     observer = new view.MutationObserver(inspectNewModals);
@@ -368,11 +410,11 @@ export const extractAudiobook = async (
       subtree: true,
     });
     signal.addEventListener("abort", onAbort, { once: true });
-    timer = view.setTimeout(() => {
+    deadlineTimer = view.setTimeout(() => {
       fail(
         new ExtractionError(
           "timeout",
-          "The player did not open within 10 seconds."
+          "The player did not open within 10 seconds. Check whether it opened and whether sign-in is required."
         )
       );
     }, timeoutMs);
@@ -387,8 +429,37 @@ export const extractAudiobook = async (
       );
     }
     inspectNewModals();
+
+    if (!settled && existingModals.length > 0) {
+      // The top-frame document is the active material context. Reuse only one
+      // connected, visibly rendered existing modal if no new modal appears during
+      // this 150 ms activation grace period; otherwise fail closed rather than guess.
+      graceTimer = view.setTimeout(() => {
+        try {
+          if (settled) {
+            return;
+          }
+          inspectNewModals();
+          if (settled) {
+            return;
+          }
+          const [existingModal] = existingModals;
+          if (
+            existingModals.length !== 1 ||
+            existingModal === undefined ||
+            !isVisibleModal(existingModal, view)
+          ) {
+            fail(createAmbiguousIdentifierError());
+            return;
+          }
+          resolveModal(existingModal);
+        } catch {
+          fail(createPageAccessError());
+        }
+      }, 150);
+    }
   } catch {
-    fail(new ExtractionError("page-access", "The page could not be read."));
+    fail(createPageAccessError());
   }
   return await promise;
 };

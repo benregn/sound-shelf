@@ -125,6 +125,145 @@ describe("extractAudiobook", () => {
     });
   });
 
+  it("accepts one visible pre-existing player after a short no-new-modal grace window", async () => {
+    vi.useFakeTimers();
+    const modal = document.createElement("div");
+    modal.id = modalId;
+    modal.style.display = "block";
+    document.body.append(modal);
+    addButton(document);
+
+    const result = expect(
+      extractAudiobook(document, new AbortController().signal)
+    ).resolves.toMatchObject({ url: streamUrl });
+    await vi.advanceTimersByTimeAsync(149);
+    expect(vi.getTimerCount()).toBeGreaterThan(0);
+    await vi.advanceTimersByTimeAsync(1);
+    await result;
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("prefers the new modal over a visible pre-existing player", async () => {
+    const staleId = `modal-player-modal-${uuid.replace("123e", "223e")}`;
+    const staleModal = document.createElement("div");
+    staleModal.id = staleId;
+    staleModal.style.display = "block";
+    document.body.append(staleModal);
+    addModalOnClick(
+      addButton(document),
+      `modal-player-modal-${uuid.replace("123e", "323e")}`
+    );
+
+    await expect(
+      extractAudiobook(document, new AbortController().signal)
+    ).resolves.toMatchObject({
+      url: `https://audio.api.streaming.pubhub.dk/v1/stream/hls/${uuid.replace("123e", "323e")}/playlist.m3u8`,
+    });
+  });
+
+  it("rejects a hidden pre-existing player as ambiguous", async () => {
+    vi.useFakeTimers();
+    const modal = document.createElement("div");
+    modal.id = modalId;
+    modal.hidden = true;
+    document.body.append(modal);
+    addButton(document);
+
+    const result = expect(
+      extractAudiobook(document, new AbortController().signal)
+    ).rejects.toMatchObject({ code: "ambiguous-identifier" });
+    await vi.advanceTimersByTimeAsync(150);
+    await result;
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("rejects multiple visible pre-existing players as ambiguous", async () => {
+    vi.useFakeTimers();
+    for (const id of [
+      modalId,
+      `modal-player-modal-${uuid.replace("123e", "223e")}`,
+    ]) {
+      const modal = document.createElement("div");
+      modal.id = id;
+      modal.style.display = "block";
+      document.body.append(modal);
+    }
+    addButton(document);
+
+    const result = expect(
+      extractAudiobook(document, new AbortController().signal)
+    ).rejects.toMatchObject({ code: "ambiguous-identifier" });
+    await vi.advanceTimersByTimeAsync(150);
+    await result;
+  });
+
+  it("reports malformed modal ids as invalid identifiers", async () => {
+    addModalOnClick(
+      addButton(document),
+      `modal-player-modal-${uuid}-unexpected`
+    );
+    await expect(
+      extractAudiobook(document, new AbortController().signal)
+    ).rejects.toMatchObject({ code: "invalid-identifier" });
+  });
+
+  it("converts a throwing modal id getter into a page-access error", async () => {
+    addButton(document).addEventListener("click", () => {
+      const modal = document.createElement("div");
+      modal.id = modalId;
+      Object.defineProperty(modal, "id", {
+        get() {
+          throw new Error("malformed id getter");
+        },
+      });
+      document.body.append(modal);
+    });
+
+    await expect(
+      extractAudiobook(document, new AbortController().signal)
+    ).rejects.toMatchObject({ code: "page-access" });
+  });
+
+  it("reports a missing document element as a page-access error", async () => {
+    const malformedDocument = document.implementation.createHTMLDocument();
+    addButton(malformedDocument);
+    Object.defineProperty(malformedDocument, "documentElement", {
+      configurable: true,
+      get: () => null,
+    });
+
+    await expect(
+      extractAudiobook(malformedDocument, new AbortController().signal)
+    ).rejects.toMatchObject({ code: "page-access" });
+  });
+
+  it("cleans up the observer, timers and abort listener after successful extraction", async () => {
+    vi.useFakeTimers();
+    const disconnect = vi.spyOn(MutationObserver.prototype, "disconnect");
+    const button = addButton(document);
+    addModalOnClick(button);
+    const controller = new AbortController();
+    const addAbortListener = vi.spyOn(controller.signal, "addEventListener");
+    const removeAbortListener = vi.spyOn(
+      controller.signal,
+      "removeEventListener"
+    );
+
+    await extractAudiobook(document, controller.signal);
+
+    expect(disconnect).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+    expect(addAbortListener).toHaveBeenCalledWith(
+      "abort",
+      expect.any(Function),
+      { once: true }
+    );
+    expect(removeAbortListener).toHaveBeenCalledWith(
+      "abort",
+      expect.any(Function)
+    );
+  });
+
   it("observes a modal created asynchronously after activation", async () => {
     vi.useFakeTimers();
     addButton(document).addEventListener("click", () => {
@@ -138,6 +277,16 @@ describe("extractAudiobook", () => {
     const result = extractAudiobook(document, new AbortController().signal);
     await vi.advanceTimersByTimeAsync(250);
     await expect(result).resolves.toMatchObject({ url: streamUrl });
+  });
+
+  it("uses an actionable timeout message", async () => {
+    vi.useFakeTimers();
+    addButton(document);
+    const result = expect(
+      extractAudiobook(document, new AbortController().signal)
+    ).rejects.toThrow(/sign-in|sign in/iu);
+    await vi.advanceTimersByTimeAsync(10_000);
+    await result;
   });
 
   it("times out at the explicit ten-second deadline", async () => {
@@ -156,17 +305,18 @@ describe("extractAudiobook", () => {
     ).rejects.toMatchObject({ code: "missing-button" });
   });
 
-  it("does not reuse a stale modal that existed before activation", async () => {
+  it("fails closed on a stale modal that existed before activation", async () => {
     vi.useFakeTimers();
     const staleModal = document.createElement("div");
     staleModal.id = modalId;
+    staleModal.hidden = true;
     document.body.append(staleModal);
     addButton(document);
 
     const result = expect(
       extractAudiobook(document, new AbortController().signal)
-    ).rejects.toMatchObject({ code: "timeout" });
-    await vi.advanceTimersByTimeAsync(10_000);
+    ).rejects.toMatchObject({ code: "ambiguous-identifier" });
+    await vi.advanceTimersByTimeAsync(150);
     await result;
   });
 
@@ -212,11 +362,21 @@ describe("extractAudiobook", () => {
   it("cancels promptly and clears timers when the signal aborts", async () => {
     vi.useFakeTimers();
     addButton(document);
+    const disconnect = vi.spyOn(MutationObserver.prototype, "disconnect");
     const controller = new AbortController();
+    const removeAbortListener = vi.spyOn(
+      controller.signal,
+      "removeEventListener"
+    );
     const result = extractAudiobook(document, controller.signal);
     controller.abort();
     await expect(result).rejects.toMatchObject({ code: "page-access" });
     expect(vi.getTimerCount()).toBe(0);
+    expect(disconnect).toHaveBeenCalledOnce();
+    expect(removeAbortListener).toHaveBeenCalledWith(
+      "abort",
+      expect.any(Function)
+    );
   });
 });
 
