@@ -4,7 +4,7 @@ Status: Approved for implementation with `tasks/plan.md`. Requirements: `SPEC.md
 
 ## Task 1: Establish the DOM test harness
 
-- [ ] Complete
+- [x] Complete
 
 **Description:** Add the approved Vitest and jsdom tooling, keeping configuration independent of WXT entrypoint loading. Include a small real DOM/event test to prove the harness works.
 
