@@ -1,7 +1,43 @@
-# WXT + Svelte
+# Bib Grabber
 
-This template should help get you started developing with Svelte in WXT.
+Bib Grabber is a personal Chrome extension for helsbib.dk audiobook pages. Its toolbar popup opens the site's internal player, displays the title, author, optional series, and a suggested filename, and lets you copy the HLS stream URL. It does **not** download audio.
 
-## Recommended IDE Setup
+## Tooling and commands
 
-[VS Code](https://code.visualstudio.com/) + [Svelte](https://marketplace.visualstudio.com/items?itemName=svelte.svelte-vscode).
+The project uses [mise](https://mise.jdx.dev/) to manage Node.js **24.21.0** and pnpm **12.12.1**. Install mise, then install the project's pinned tools:
+
+```sh
+mise install
+pnpm install
+```
+
+Useful commands:
+
+```sh
+pnpm dev                 # Start WXT development mode
+pnpm check               # Type-check Svelte and TypeScript
+pnpm exec vitest run     # Run the DOM/unit test suite
+pnpm build               # Build the Chrome extension
+```
+
+## Install in Chrome
+
+1. Run `pnpm build`.
+2. Open `chrome://extensions` and enable **Developer mode**.
+3. Select **Load unpacked** and choose `.output/chrome-mv3`.
+4. After installing or updating the extension, **reload the helsbib.dk page**. The content script is injected on fresh page loads.
+5. Open an audiobook material page and click the Bib Grabber toolbar icon.
+
+## Use
+
+Open a material page while signed in if the site requires it, then click the toolbar icon and wait for extraction. Review the result and choose **Copy URL**. Errors are shown in the popup; if an error asks you to reload, reload the page and try again.
+
+## Limits
+
+- Chrome only; supported pages are HTTPS `helsbib.dk` and `www.helsbib.dk` material pages.
+- One extraction per popup opening; there is no automatic retry loop.
+- The result is discarded when the popup closes. Nothing is persisted.
+- The extension does not download audio or fetch the HLS playlist.
+- Already-open players are not reused: extraction fails closed rather than risk a stale URL.
+- If a cancelled activation remains quarantined, reload the page to recover.
+- The extension does not close the player. Modal closure and whether it stops audio have not been verified.

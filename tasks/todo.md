@@ -95,9 +95,11 @@ Status: Approved for implementation with `tasks/plan.md`. Requirements: `SPEC.md
 - [ ] Every required error/lifetime case is automated or has documented browser evidence.
 - [ ] No extension-originated audio/playlist fetch, download, persistent storage, or in-page UI was added.
 
-## Task 5: Optional best-effort player cleanup
+## Task 5: Optional best-effort player cleanup — explicitly deferred
 
-- [ ] Complete or explicitly deferred
+- [x] Complete or explicitly deferred
+
+**Status:** Explicitly deferred. No verified close-control selector is available; the plan forbids guessed selectors. Whether closing the modal stops audio is unverified, and the extension makes no such claim.
 
 **Description:** Inspect the actual player close control. Implement cleanup only if it can be reliably associated with the player opened by this request, without broadening permissions or interfering with an already-open user player.
 
@@ -119,15 +121,19 @@ Status: Approved for implementation with `tasks/plan.md`. Requirements: `SPEC.md
 
 - [ ] Complete
 
+**Status:** README and sanitized verification record are documented. Overall task remains open pending authorized live-browser verification.
+
 **Description:** Check the feature against every spec acceptance criterion in the production extension and replace the generic starter README with concise installation and usage instructions.
 
 **Acceptance criteria:**
 
-- [ ] README explains managed tooling, checks/build, loading `.output/chrome-mv3` unpacked, page reload after installation, toolbar use, and the extension's limits.
-- [ ] A sanitized verification record covers normal/no-series pages, errors, copying, popup lifetime, layout/keyboard behavior, and optional cleanup status; unverified cases are reported explicitly.
-- [ ] Tests, type checking, build, and a final scope/security diff review pass without suppressions or test removal.
+- [x] README explains managed tooling, checks/build, loading `.output/chrome-mv3` unpacked, page reload after installation, toolbar use, and the extension's limits.
+- [x] A sanitized verification record covers normal/no-series pages, errors, copying, popup lifetime, layout/keyboard behavior, and optional cleanup status; unverified cases are reported explicitly.
+- [x] Tests, type checking, build, and a final scope/security diff review pass without suppressions or test removal.
+- [ ] Authorized signed-in Chrome verification confirms synthetic player activation and real modal identity/correlation.
+- [ ] Live metadata selectors, clipboard behavior, popup close/reopen/focus behavior, keyboard/screen-reader operation, and long-content layout are verified.
 
-**Verification:** `pnpm exec vitest run`, `pnpm check`, `pnpm build`; inspect the production manifest and test the unpacked build in a dedicated Chrome profile. Review the diff against `SPEC.md`. Mark live-site verification blocked if no authorized test session is available.
+**Verification:** `pnpm exec vitest run`, `pnpm check`, `pnpm build`; inspect the production manifest and test the unpacked build in a dedicated Chrome profile. Review the diff against `SPEC.md`. **Live-site verification is blocked** until an authorized signed-in test session is available.
 
 **Dependencies:** Task 4; Task 5 either verified or explicitly deferred.
 
