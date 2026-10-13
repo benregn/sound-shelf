@@ -70,7 +70,7 @@ Status: Approved for implementation with `tasks/plan.md`. Requirements: `SPEC.md
 
 ## Task 4: Harden failures and extraction lifetime
 
-- [ ] Complete
+- [x] Complete
 
 **Description:** Extend tests and implementation for stale/ambiguous modal candidates, already-open players, page navigation, overlapping requests, and disconnected ports. Make each specified error distinguishable and ensure no late result is rendered.
 
