@@ -2,6 +2,7 @@ import {
   EXTRACTION_TIMEOUT_MS,
   ExtractionError,
   extractAudiobook,
+  getValidPlayerModalIdentifier,
   hasValidPlayerModalIdentifier,
   isVisiblePlayerModal,
   extractAudiobookMetadata,
@@ -127,10 +128,7 @@ const observeQuarantinedActivation = (
               ? "terminal-and-stale"
               : "stale",
           tabUrl: doc.location.href,
-          uuid:
-            identifier !== null && hasValidPlayerModalIdentifier(modal)
-              ? identifier
-              : null,
+          uuid: getValidPlayerModalIdentifier(modal),
           visible,
         });
       }
@@ -150,11 +148,7 @@ const observeQuarantinedActivation = (
       state.modalObserver?.disconnect();
       state.modalObserver = undefined;
       log.info("activation quarantine lifted", {
-        identifiers: terminalModals.map(
-          (modal) =>
-            /^modal-player-modal-(?<identifier>.+)$/iu.exec(modal.id)?.groups
-              ?.identifier ?? null
-        ),
+        identifiers: terminalModals.map(getValidPlayerModalIdentifier),
         modalCount: terminalModals.length,
         modalIds: terminalModals.map((modal) => modal.id),
         reason: "visible-valid-terminal-modal",

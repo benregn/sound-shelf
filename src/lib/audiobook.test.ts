@@ -437,14 +437,91 @@ describe("extractAudiobook", () => {
     });
   });
 
-  it("reports malformed modal ids as invalid identifiers", async () => {
-    addModalOnClick(
-      addButton(document),
-      `modal-player-modal-${uuid}-unexpected`
-    );
+  it("accepts a suffixed modal candidate before the real modal root appears", async () => {
+    vi.useFakeTimers();
+    addButton(document).addEventListener("click", () => {
+      window.setTimeout(() => {
+        const description = document.createElement("div");
+        description.id = `${modalId}-description`;
+        document.body.append(description);
+      }, 25);
+      window.setTimeout(() => {
+        const modal = document.createElement("div");
+        modal.id = modalId;
+        document.body.append(modal);
+      }, 50);
+    });
+    const extraction = extractAudiobook(document, new AbortController().signal);
+
+    await vi.advanceTimersByTimeAsync(25);
+    await expect(extraction).resolves.toMatchObject({ url: streamUrl });
+    await vi.advanceTimersByTimeAsync(25);
+  });
+
+  it("accepts a real modal root and its suffixed description arriving together", async () => {
+    const log = createSpyLogger();
+    addButton(document).addEventListener("click", () => {
+      const description = document.createElement("div");
+      description.id = `${modalId}-description`;
+      document.body.append(description);
+      const modal = document.createElement("div");
+      modal.id = modalId;
+      document.body.append(modal);
+    });
+
     await expect(
-      extractAudiobook(document, new AbortController().signal)
-    ).rejects.toMatchObject({ code: "invalid-identifier" });
+      extractAudiobook(
+        document,
+        new AbortController().signal,
+        10_000,
+        new Set(),
+        log
+      )
+    ).resolves.toMatchObject({ url: streamUrl });
+    expect(log.debug).toHaveBeenCalledWith("player modal candidate accepted", {
+      candidateCount: 2,
+      id: `${modalId}-description`,
+      identifier: uuid,
+      uuid,
+      visible: true,
+    });
+  });
+
+  it("waits until the deadline before rejecting candidates without a UUID", async () => {
+    vi.useFakeTimers();
+    const log = createSpyLogger();
+    addButton(document).addEventListener("click", () => {
+      for (const id of ["modal-player-modal-not-a-uuid", `${modalId}-`]) {
+        const modal = document.createElement("div");
+        modal.id = id;
+        document.body.append(modal);
+      }
+    });
+    const extraction = extractAudiobook(
+      document,
+      new AbortController().signal,
+      10_000,
+      new Set(),
+      log
+    );
+    const settled = extraction.then(
+      () => true,
+      () => true
+    );
+
+    expect(log.warn).toHaveBeenCalledWith("player modal candidate rejected", {
+      id: "modal-player-modal-not-a-uuid",
+      identifier: "not-a-uuid",
+      reason: "invalid-uuid",
+      uuid: null,
+      visible: true,
+    });
+    await vi.advanceTimersByTimeAsync(9999);
+    expect(await Promise.race([settled, Promise.resolve(false)])).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(extraction).rejects.toMatchObject({
+      code: "invalid-identifier",
+    });
   });
 
   it("logs a throwing modal id getter and returns a page-access error", async () => {
@@ -582,6 +659,8 @@ describe("extractAudiobook", () => {
     await vi.advanceTimersByTimeAsync(1);
     await expect(extraction).rejects.toMatchObject({ code: "timeout" });
     expect(log.warn).toHaveBeenCalledWith("player activation timed out", {
+      invalidCandidateIds: [],
+      reason: "timeout",
       timeoutMs: 1000,
     });
   });
@@ -642,9 +721,9 @@ describe("extractAudiobook", () => {
     await rejection;
   });
 
-  it("logs the raw modal id and invalid identifier", async () => {
+  it("accepts a UUID prefix followed by a modal child suffix", async () => {
     const log = createSpyLogger();
-    addModalOnClick(addButton(document), "modal-player-modal-not-a-uuid");
+    addModalOnClick(addButton(document), `${modalId}-description`);
 
     await expect(
       extractAudiobook(
@@ -654,12 +733,12 @@ describe("extractAudiobook", () => {
         new Set(),
         log
       )
-    ).rejects.toMatchObject({ code: "invalid-identifier" });
-    expect(log.warn).toHaveBeenCalledWith("player modal candidate rejected", {
-      id: "modal-player-modal-not-a-uuid",
-      identifier: "not-a-uuid",
-      reason: "invalid-uuid",
-      uuid: null,
+    ).resolves.toMatchObject({ url: streamUrl });
+    expect(log.debug).toHaveBeenCalledWith("player modal candidate accepted", {
+      candidateCount: 1,
+      id: `${modalId}-description`,
+      identifier: uuid,
+      uuid,
       visible: true,
     });
   });

@@ -1,12 +1,12 @@
 # Verification record
 
-This record separates automated/code evidence from site behavior. The duplicate-modal finding below was reported from a live helsbib.dk session; I did not independently replay it. Other browser-dependent acceptance checks remain unverified. No credentials, authenticated URLs, or session data are included.
+This record separates automated/code evidence from site behavior. The duplicate-modal and suffixed-ID findings below were reported from live helsbib.dk observations; I did not independently replay them. Other browser-dependent acceptance checks remain unverified. No credentials, authenticated URLs, or session data are included.
 
 ## Automated evidence
 
 For this working-tree snapshot:
 
-- `pnpm exec vitest run`: **101 tests passed across 4 files** using Vitest and jsdom.
+- `pnpm exec vitest run`: **105 tests passed across 4 files** using Vitest and jsdom.
 - `pnpm check`: **0 errors and 0 warnings**.
 - `pnpm build`: **passed**.
 - The generated Chrome MV3 manifest was inspected: `activeTab` is the only permission; the content script matches only HTTPS `helsbib.dk` and `www.helsbib.dk`, with `all_frames: false` (top frame only).
@@ -27,11 +27,13 @@ For this working-tree snapshot:
 
 Automated DOM fixtures establish the tested helper and port behavior; they do not establish the site's actual event, modal, popup, or clipboard behavior.
 
-## Live-site finding: duplicate same-ID player modals
+## Live-site findings: duplicate modals and suffixed child IDs
 
 The user reported that clicking the player button on helsbib.dk inserts **two visible player modal elements with the exact same `id` value** (therefore the same UUID). The sanitized console evidence was `player modal candidates rejected { candidateCount: 2, reason: 'ambiguous' }`, followed by extraction failure at 16 ms. No actual UUID, page URL, or session data is recorded here.
 
-Candidate selection now groups visible new modals by their validated UUID: same-UUID copies resolve to the first matching element in document order; distinct valid UUIDs remain ambiguous. Hidden candidates remain excluded. Regression tests cover synchronous and observer-delivered same-UUID duplicates, hidden candidates alongside same-UUID copies, and observer-delivered different-UUID ambiguity. The quarantine regression confirms that all observed duplicate elements are marked stale before the valid visible modal lifts quarantine.
+The user also verified that the live modal DOM contains child elements whose IDs extend the modal prefix with a UUID and suffix, for example a screen-reader description ending in `-description`. Because the content selector matches IDs with that prefix, treating the full remainder as the UUID caused these children to be rejected as invalid identifiers before the modal root could be observed.
+
+Candidate selection now parses a valid UUID at the start of the ID remainder, optionally followed by a non-empty `-<suffix>`. Visible candidates are grouped by UUID: same-UUID elements resolve to the first matching element in document order; distinct valid UUIDs remain ambiguous. Non-matching IDs are logged and ignored until the activation deadline, where extraction reports `invalid-identifier` if visible candidates appeared but none yielded a UUID, or `timeout` if no visible candidates appeared. The quarantine terminal-modal check uses the same UUID parsing rule. Regression tests cover a suffixed child before its root, root and child arriving together, invalid-only candidates held until the deadline, different-UUID ambiguity, and quarantine lifting on a suffixed terminal modal.
 
 ## Adversarial review
 

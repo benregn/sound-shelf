@@ -462,7 +462,7 @@ describe("content script connection lifetime", () => {
     });
   });
 
-  it("lifts quarantine on duplicate same-UUID terminal modals and marks each stale", async () => {
+  it("lifts quarantine on a suffixed terminal modal and marks same-UUID elements stale", async () => {
     vi.useFakeTimers();
     let clickCount = 0;
     const duplicateModals: HTMLDivElement[] = [];
@@ -470,13 +470,15 @@ describe("content script connection lifetime", () => {
       clickCount += 1;
       if (clickCount === 1) {
         window.setTimeout(() => {
-          for (const _ of [0, 1]) {
-            const modal = document.createElement("div");
-            modal.id =
-              "modal-player-modal-123e4567-e89b-12d3-a456-426614174000";
-            duplicateModals.push(modal);
-            document.body.append(modal);
-          }
+          const description = document.createElement("div");
+          description.id =
+            "modal-player-modal-123e4567-e89b-12d3-a456-426614174000-description";
+          duplicateModals.push(description);
+          document.body.append(description);
+          const modal = document.createElement("div");
+          modal.id = "modal-player-modal-123e4567-e89b-12d3-a456-426614174000";
+          duplicateModals.push(modal);
+          document.body.append(modal);
         }, 100);
       } else {
         const currentModal = document.createElement("div");
@@ -561,7 +563,8 @@ describe("content script connection lifetime", () => {
     ]);
   });
 
-  it("quarantines after an activation error until its late modal is observed", async () => {
+  it("quarantines after a deadline activation error until its late modal is observed", async () => {
+    vi.useFakeTimers();
     let clickCount = 0;
     addPlayerButton().addEventListener("click", () => {
       clickCount += 1;
@@ -572,9 +575,8 @@ describe("content script connection lifetime", () => {
     const firstPort = createFakePort();
     await connect(firstPort);
     firstPort.send({ type: "extract" });
-    await vi.waitFor(() => {
-      expect(firstPort.postedMessages).toHaveLength(1);
-    });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(firstPort.postedMessages).toHaveLength(1);
 
     const retryPort = createFakePort();
     await connect(retryPort);

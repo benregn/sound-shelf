@@ -303,11 +303,22 @@ const getPlayerModalIdentifier = (modal: Element): string | null =>
   /^modal-player-modal-(?<identifier>.+)$/iu.exec(modal.id)?.groups
     ?.identifier ?? null;
 
-const getValidPlayerModalIdentifier = (modal: Element): string | null => {
+export const getValidPlayerModalIdentifier = (
+  modal: Element
+): string | null => {
   const identifier = getPlayerModalIdentifier(modal);
-  return identifier !== null && UUID_PATTERN.test(identifier)
-    ? identifier
-    : null;
+  if (identifier === null) {
+    return null;
+  }
+  const uuid = identifier.slice(0, 36);
+  const suffix = identifier.slice(36);
+  if (
+    !UUID_PATTERN.test(uuid) ||
+    (suffix !== "" && (!suffix.startsWith("-") || suffix.length === 1))
+  ) {
+    return null;
+  }
+  return uuid;
 };
 
 export const hasValidPlayerModalIdentifier = (modal: Element): boolean =>
@@ -320,8 +331,7 @@ const logRejectedModalCandidate = (
   visible: boolean
 ) => {
   const identifier = getPlayerModalIdentifier(modal);
-  const uuid =
-    identifier !== null && UUID_PATTERN.test(identifier) ? identifier : null;
+  const uuid = getValidPlayerModalIdentifier(modal);
   const context = {
     id: modal.id,
     identifier,
@@ -347,6 +357,7 @@ export const extractAudiobook = async (
   let deadlineTimer: number | undefined;
   let observer: MutationObserver | undefined;
   let settled = false;
+  const invalidCandidateIds = new Set<string>();
   let onAbort: () => void = () => {
     signal.throwIfAborted();
   };
@@ -479,11 +490,10 @@ export const extractAudiobook = async (
           }
         }
         const candidatesByIdentifier = new Map<string, Element[]>();
-        const invalidCandidates: Element[] = [];
         for (const modal of visibleNewModals) {
-          const identifier = getPlayerModalIdentifier(modal);
-          if (identifier === null || !UUID_PATTERN.test(identifier)) {
-            invalidCandidates.push(modal);
+          const identifier = getValidPlayerModalIdentifier(modal);
+          if (identifier === null) {
+            invalidCandidateIds.add(modal.id);
             logRejectedModalCandidate(log, modal, "invalid-uuid", true);
             continue;
           }
@@ -504,15 +514,6 @@ export const extractAudiobook = async (
             reason: "ambiguous",
           });
           fail(createAmbiguousIdentifierError());
-          return;
-        }
-        if (invalidCandidates.length > 0) {
-          fail(
-            new ExtractionError(
-              "invalid-identifier",
-              "The stream identifier could not be extracted."
-            )
-          );
           return;
         }
         const [identifier, matchingCandidates] =
@@ -549,11 +550,19 @@ export const extractAudiobook = async (
     });
     signal.addEventListener("abort", onAbort, { once: true });
     deadlineTimer = view.setTimeout(() => {
-      log.warn("player activation timed out", { timeoutMs });
+      const invalidIds = [...invalidCandidateIds];
+      const code = invalidIds.length > 0 ? "invalid-identifier" : "timeout";
+      log.warn("player activation timed out", {
+        invalidCandidateIds: invalidIds,
+        reason: code,
+        timeoutMs,
+      });
       fail(
         new ExtractionError(
-          "timeout",
-          "The player did not open within 10 seconds. Check whether it opened and whether sign-in is required."
+          code,
+          code === "invalid-identifier"
+            ? "The stream identifier could not be extracted."
+            : "The player did not open within 10 seconds. Check whether it opened and whether sign-in is required."
         )
       );
     }, timeoutMs);
