@@ -1,3 +1,6 @@
+import { logger as defaultLogger } from "./log";
+import type { Logger } from "./log";
+
 export type ExtractionErrorCode =
   | "missing-button"
   | "timeout"
@@ -293,7 +296,8 @@ export const extractAudiobook = async (
   doc: Document,
   signal: AbortSignal,
   timeoutMs = EXTRACTION_TIMEOUT_MS,
-  permanentlyStaleModals: ReadonlySet<Element> = new Set()
+  permanentlyStaleModals: ReadonlySet<Element> = new Set(),
+  log: Logger = defaultLogger
 ): Promise<AudiobookResult> => {
   const { promise, reject, resolve } = Promise.withResolvers<AudiobookResult>();
   let deadlineTimer: number | undefined;
@@ -328,11 +332,13 @@ export const extractAudiobook = async (
     resolve(result);
   };
   onAbort = () => {
+    log.warn("extraction aborted", { reason: "signal-aborted" });
     fail(new ExtractionError("page-access", "Page access was cancelled."));
   };
 
   if (signal.aborted) {
-    onAbort();
+    log.warn("extraction aborted", { reason: "already-aborted" });
+    fail(new ExtractionError("page-access", "Page access was cancelled."));
     return await promise;
   }
   if (view === null || view.MutationObserver === undefined) {
@@ -344,6 +350,7 @@ export const extractAudiobook = async (
     const match = /^modal-player-modal-(?<identifier>.+)$/iu.exec(modal.id);
     const identifier = match?.groups?.identifier;
     if (identifier === undefined || !UUID_PATTERN.test(identifier)) {
+      log.warn("player modal candidate rejected", { reason: "invalid-uuid" });
       fail(
         new ExtractionError(
           "invalid-identifier",
@@ -352,6 +359,7 @@ export const extractAudiobook = async (
       );
       return;
     }
+    log.debug("player modal candidate accepted", { candidateCount: 1 });
     const metadata = extractAudiobookMetadata(doc);
     succeed({
       ...metadata,
@@ -365,6 +373,10 @@ export const extractAudiobook = async (
       '[data-cy="material-header-buttons-online-internal-player"]'
     );
     if (button === null) {
+      log.warn("player button not found", {
+        buttonFound: false,
+        reason: "missing-button",
+      });
       fail(
         new ExtractionError(
           "missing-button",
@@ -379,12 +391,43 @@ export const extractAudiobook = async (
       ...existingModals,
       ...permanentlyStaleModals,
     ]);
+    if (existingModalSet.size > 0) {
+      log.debug("player modal candidates rejected", {
+        count: existingModalSet.size,
+        reason: "stale",
+      });
+    }
+    log.debug("player button found", { buttonFound: true });
     const inspectNewModals = () => {
       try {
-        const visibleNewModals = [...doc.querySelectorAll(MODAL_SELECTOR)]
-          .filter((modal) => !existingModalSet.has(modal))
-          .filter((modal) => isVisibleModal(modal, view));
+        const candidates = [...doc.querySelectorAll(MODAL_SELECTOR)];
+        const staleCount = candidates.filter((modal) =>
+          existingModalSet.has(modal)
+        ).length;
+        if (staleCount > 0) {
+          log.debug("player modal candidates rejected", {
+            count: staleCount,
+            reason: "stale",
+          });
+        }
+        const newModals = candidates.filter(
+          (modal) => !existingModalSet.has(modal)
+        );
+        const visibleNewModals = newModals.filter((modal) =>
+          isVisibleModal(modal, view)
+        );
+        const hiddenCount = newModals.length - visibleNewModals.length;
+        if (hiddenCount > 0) {
+          log.debug("player modal candidate rejected", {
+            count: hiddenCount,
+            reason: "hidden",
+          });
+        }
         if (visibleNewModals.length > 1) {
+          log.warn("player modal candidates rejected", {
+            candidateCount: visibleNewModals.length,
+            reason: "ambiguous",
+          });
           fail(createAmbiguousIdentifierError());
           return;
         }
@@ -393,6 +436,7 @@ export const extractAudiobook = async (
           resolveModal(modal);
         }
       } catch {
+        log.error("player modal inspection failed", { reason: "page-access" });
         fail(createPageAccessError());
       }
     };
@@ -406,6 +450,7 @@ export const extractAudiobook = async (
     });
     signal.addEventListener("abort", onAbort, { once: true });
     deadlineTimer = view.setTimeout(() => {
+      log.warn("player activation timed out", { timeoutMs });
       fail(
         new ExtractionError(
           "timeout",
@@ -414,6 +459,7 @@ export const extractAudiobook = async (
       );
     }, timeoutMs);
 
+    let dispatchedEventCount = 0;
     for (const type of ["mousedown", "mouseup", "click"] as const) {
       if (signal.aborted) {
         onAbort();
@@ -422,9 +468,16 @@ export const extractAudiobook = async (
       button.dispatchEvent(
         new view.MouseEvent(type, { bubbles: true, cancelable: true, view })
       );
+      dispatchedEventCount += 1;
+    }
+    if (dispatchedEventCount > 0) {
+      log.debug("player activation click sequence dispatched", {
+        eventCount: dispatchedEventCount,
+      });
     }
     inspectNewModals();
   } catch {
+    log.error("player activation setup failed", { reason: "page-access" });
     fail(createPageAccessError());
   }
   return await promise;

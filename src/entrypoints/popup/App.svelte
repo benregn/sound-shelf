@@ -9,6 +9,7 @@
     AudiobookResult,
     SerializedValue,
   } from "../../lib/audiobook";
+  import { logger } from "../../lib/log";
 
   type CopyStatus = "idle" | "copied" | "failed";
   type State =
@@ -55,17 +56,22 @@
     }
     const message = parseExtractionMessage(payload);
     if (!message) {
+      logger.warn("rejected malformed extraction message");
       showError(PAGE_ACCESS_MESSAGE);
       return;
     }
     if (message.type === "result") {
       if (!isValidAudiobookUrl(message.data.url)) {
+        logger.warn("rejected invalid stream URL");
         showError(IDENTIFIER_MESSAGE);
         return;
       }
       copyStatus = "idle";
       state = { data: message.data, status: "result" };
     } else {
+      logger.warn("content script reported extraction failure", {
+        code: message.code,
+      });
       showError(message.message || PAGE_ACCESS_MESSAGE);
     }
   };
@@ -84,6 +90,7 @@
         copyStatus = "copied";
       }
     } catch {
+      logger.warn("clipboard write failed");
       if (mounted) {
         copyStatus = "failed";
       }
@@ -91,6 +98,7 @@
   };
 
   const startExtraction = async () => {
+    let failureStage = "active-tab-query";
     try {
       const [tab] = await browser.tabs.query({
         active: true,
@@ -100,31 +108,56 @@
         return;
       }
       if (!tab?.id || !tab.url) {
+        logger.warn("active tab validation failed", {
+          reason: "missing-tab-id-or-url",
+        });
         showError(UNSUPPORTED_TAB_MESSAGE);
         return;
       }
 
-      const pageUrl = new URL(tab.url);
+      failureStage = "tab-url-validation";
+      let pageUrl: URL;
+      try {
+        pageUrl = new URL(tab.url);
+      } catch {
+        logger.warn("active tab validation failed", {
+          reason: "invalid-url",
+        });
+        showError(UNSUPPORTED_TAB_MESSAGE);
+        return;
+      }
       if (
         pageUrl.protocol !== "https:" ||
         !["helsbib.dk", "www.helsbib.dk"].includes(pageUrl.hostname)
       ) {
+        logger.warn("active tab validation failed", {
+          reason: "unsupported-origin",
+          secure: pageUrl.protocol === "https:",
+        });
         showError(UNSUPPORTED_TAB_MESSAGE);
         return;
       }
 
+      failureStage = "content-script-connection";
       port = browser.tabs.connect(tab.id, {
         frameId: 0,
         name: "audiobook-extractor",
       });
       port.onMessage.addListener(handleMessage);
       port.onDisconnect.addListener(() => {
-        if (mounted && state.status === "loading") {
+        if (!mounted) {
+          return;
+        }
+        const whileLoading = state.status === "loading";
+        logger.warn("content script port disconnected", { whileLoading });
+        if (whileLoading) {
           showError(PAGE_ACCESS_MESSAGE);
         }
       });
+      failureStage = "request-send";
       port.postMessage({ type: "extract" });
     } catch {
+      logger.error("popup extraction setup failed", { stage: failureStage });
       if (mounted) {
         showError(PAGE_ACCESS_MESSAGE);
       }
@@ -136,7 +169,11 @@
     void startExtraction();
     return () => {
       mounted = false;
-      port?.disconnect();
+      try {
+        port?.disconnect();
+      } catch {
+        logger.warn("content script port disconnect failed");
+      }
     };
   });
 </script>

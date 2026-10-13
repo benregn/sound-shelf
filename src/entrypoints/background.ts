@@ -1,3 +1,5 @@
+import { logger } from "../lib/log";
+
 export default defineBackground(() => {
-  console.log("Hello background!", { id: browser.runtime.id });
+  logger.debug("background started");
 });

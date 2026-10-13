@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { SerializedValue } from "../lib/audiobook";
+import type { extractAudiobook, SerializedValue } from "../lib/audiobook";
+import type { Logger } from "../lib/log";
 
 class FakeEvent<T> {
   private readonly listeners = new Set<(event: T) => void>();
@@ -34,6 +35,13 @@ interface FakePort {
   send: (message: SerializedValue) => void;
 }
 
+const createSpyLogger = () => ({
+  debug: vi.fn<Logger["debug"]>(),
+  error: vi.fn<Logger["error"]>(),
+  info: vi.fn<Logger["info"]>(),
+  warn: vi.fn<Logger["warn"]>(),
+});
+
 const createFakePort = (): FakePort => {
   const onDisconnect = new FakeEvent<null>();
   const onMessage = new FakeEvent<SerializedValue>();
@@ -60,6 +68,8 @@ interface FakeRuntime {
 
 let runtime: FakeRuntime;
 let contentMounted = false;
+let contentLogger: ReturnType<typeof createSpyLogger>;
+let contentExtractor: typeof extractAudiobook | undefined;
 
 const addPlayerButton = (): HTMLButtonElement => {
   const button = document.createElement("button");
@@ -80,7 +90,11 @@ const connect = async (port: FakePort): Promise<void> => {
   const content = await import("./content");
   if (!contentMounted) {
     contentContext = new AbortController();
-    content.initializeContentScript(contentContext);
+    const dependencies =
+      contentExtractor === undefined
+        ? { logger: contentLogger }
+        : { extractAudiobook: contentExtractor, logger: contentLogger };
+    content.initializeContentScript(contentContext, dependencies);
     contentMounted = true;
   }
   runtime.onConnect.emit(port);
@@ -90,6 +104,8 @@ beforeEach(() => {
   vi.resetModules();
   runtime = { onConnect: new FakeEvent<FakePort>() };
   contentMounted = false;
+  contentLogger = createSpyLogger();
+  contentExtractor = undefined;
   vi.stubGlobal("browser", { runtime });
   vi.stubGlobal(
     "defineContentScript",
@@ -153,6 +169,16 @@ describe("content script connection lifetime", () => {
     });
     expect(clickCount).toBe(1);
     expect(port.postedMessages[0]).toMatchObject({ type: "result" });
+    expect(contentLogger.warn).not.toHaveBeenCalled();
+    expect(contentLogger.error).not.toHaveBeenCalled();
+    expect(
+      JSON.stringify([
+        contentLogger.debug.mock.calls,
+        contentLogger.info.mock.calls,
+        contentLogger.warn.mock.calls,
+        contentLogger.error.mock.calls,
+      ])
+    ).not.toContain("123e4567-e89b-12d3-a456-426614174000");
     expect(port.onMessage.listenerCount).toBe(0);
   });
 
@@ -178,6 +204,10 @@ describe("content script connection lifetime", () => {
 
     await vi.advanceTimersByTimeAsync(10_000);
     expect(port.postedMessages).toEqual([]);
+    expect(contentLogger.warn).toHaveBeenCalledWith(
+      "extraction aborted",
+      expect.objectContaining({ reason: "disconnect" })
+    );
   });
 
   it("removes an idle port when WXT invalidates the content script", async () => {
@@ -234,6 +264,10 @@ describe("content script connection lifetime", () => {
     expect(runtime.onConnect.listenerCount).toBe(0);
     await vi.advanceTimersByTimeAsync(10_000);
     expect(port.postedMessages).toEqual([]);
+    expect(contentLogger.warn).toHaveBeenCalledWith(
+      "extraction aborted",
+      expect.objectContaining({ reason: "invalidation" })
+    );
   });
 
   it("keeps quarantine across content-script invalidation", async () => {
@@ -332,6 +366,10 @@ describe("content script connection lifetime", () => {
       code: "invalid-identifier",
       type: "error",
     });
+    expect(contentLogger.warn).toHaveBeenCalledWith(
+      "extraction failed",
+      expect.objectContaining({ buttonFound: true, code: "invalid-identifier" })
+    );
     expect(retryPort.postedMessages).toEqual([
       {
         code: "page-access",
@@ -436,6 +474,14 @@ describe("content script connection lifetime", () => {
     await vi.advanceTimersByTimeAsync(1000);
 
     expect(clickCount).toBe(2);
+    expect(contentLogger.warn).toHaveBeenCalledWith(
+      "activation refused during quarantine",
+      expect.objectContaining({ reason: "prior-activation-pending" })
+    );
+    expect(contentLogger.info).toHaveBeenCalledWith(
+      "activation quarantine lifted",
+      expect.objectContaining({ reason: "late-modal-observed" })
+    );
     expect(currentPort.postedMessages).toEqual([
       expect.objectContaining({
         data: {
@@ -475,6 +521,10 @@ describe("content script connection lifetime", () => {
     await vi.advanceTimersByTimeAsync(100);
 
     expect(clickCount).toBe(1);
+    expect(contentLogger.warn).toHaveBeenCalledWith(
+      "extraction aborted",
+      expect.objectContaining({ reason: "replacement" })
+    );
     expect(replacementPort.postedMessages).toEqual([
       expect.objectContaining({ code: "page-access", type: "error" }),
     ]);
@@ -625,6 +675,32 @@ describe("content script connection lifetime", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it("logs unexpected extraction throws without logging the thrown message", async () => {
+    contentExtractor = async () => {
+      await Promise.resolve();
+      throw new Error("private UUID or metadata must not appear");
+    };
+    addPlayerButton();
+    const port = createFakePort();
+    await connect(port);
+    port.send({ type: "extract" });
+    await vi.waitFor(() => {
+      expect(port.postedMessages).toHaveLength(1);
+    });
+
+    expect(contentLogger.error).toHaveBeenCalledWith(
+      "unexpected extraction exception",
+      expect.objectContaining({ buttonFound: true, thrownKind: "error-object" })
+    );
+    expect(contentLogger.warn).toHaveBeenCalledWith(
+      "extraction failed",
+      expect.objectContaining({ code: "page-access" })
+    );
+    expect(JSON.stringify(contentLogger.error.mock.calls)).not.toContain(
+      "private UUID or metadata"
+    );
+  });
+
   it("detects same-URL material replacement even when title and author are absent", async () => {
     vi.useFakeTimers();
     document.body.innerHTML = `
@@ -668,6 +744,10 @@ describe("content script connection lifetime", () => {
     expect(port.postedMessages).toEqual([
       expect.objectContaining({ code: "page-access", type: "error" }),
     ]);
+    expect(contentLogger.warn).toHaveBeenCalledWith(
+      "extraction aborted",
+      expect.objectContaining({ reason: "material-change" })
+    );
     expect(vi.getTimerCount()).toBe(0);
   });
 
@@ -685,6 +765,10 @@ describe("content script connection lifetime", () => {
       code: "page-access",
       type: "error",
     });
+    expect(contentLogger.warn).toHaveBeenCalledWith(
+      "extraction aborted",
+      expect.objectContaining({ reason: "navigation" })
+    );
   });
 
   it("aborts when the page URL changes during extraction", async () => {

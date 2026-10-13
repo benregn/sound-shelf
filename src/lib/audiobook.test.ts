@@ -8,10 +8,18 @@ import {
   parseAudiobookResult,
   parseExtractionMessage,
 } from "./audiobook";
+import type { Logger } from "./log";
 
 const uuid = "123e4567-e89b-12d3-a456-426614174000";
 const modalId = `modal-player-modal-${uuid}`;
 const streamUrl = `https://audio.api.streaming.pubhub.dk/v1/stream/hls/${uuid}/playlist.m3u8`;
+
+const createSpyLogger = () => ({
+  debug: vi.fn<Logger["debug"]>(),
+  error: vi.fn<Logger["error"]>(),
+  info: vi.fn<Logger["info"]>(),
+  warn: vi.fn<Logger["warn"]>(),
+});
 
 const addButton = (doc: Document): HTMLButtonElement => {
   const button = doc.createElement("button");
@@ -35,6 +43,7 @@ afterEach(() => {
 
 describe("extractAudiobook", () => {
   it("dispatches the exact mouse sequence and returns the new modal URL", async () => {
+    const log = createSpyLogger();
     const button = addButton(document);
     const events: {
       bubbles: boolean;
@@ -58,8 +67,27 @@ describe("extractAudiobook", () => {
     addModalOnClick(button);
 
     await expect(
-      extractAudiobook(document, new AbortController().signal)
+      extractAudiobook(
+        document,
+        new AbortController().signal,
+        10_000,
+        new Set(),
+        log
+      )
     ).resolves.toMatchObject({ url: streamUrl });
+    expect(log.warn).not.toHaveBeenCalled();
+    expect(log.error).not.toHaveBeenCalled();
+    expect(log.debug).toHaveBeenCalledWith("player button found", {
+      buttonFound: true,
+    });
+    expect(log.debug).toHaveBeenCalledWith(
+      "player activation click sequence dispatched",
+      { eventCount: 3 }
+    );
+    expect(log.debug).toHaveBeenCalledWith("player modal candidate accepted", {
+      candidateCount: 1,
+    });
+    expect(JSON.stringify(log.debug.mock.calls)).not.toContain(uuid);
     expect(events).toEqual(
       ["mousedown", "mouseup", "click"].map((type) => ({
         bubbles: true,
@@ -70,7 +98,8 @@ describe("extractAudiobook", () => {
     );
   });
 
-  it("returns metadata, filename and URL together", async () => {
+  it("returns metadata without logging private page data", async () => {
+    const log = createSpyLogger();
     document.body.innerHTML = `
       <div data-cy="material-header-content">
         <h1>Dune Messiah</h1>
@@ -82,7 +111,13 @@ describe("extractAudiobook", () => {
     addModalOnClick(addButton(document));
 
     await expect(
-      extractAudiobook(document, new AbortController().signal)
+      extractAudiobook(
+        document,
+        new AbortController().signal,
+        10_000,
+        new Set(),
+        log
+      )
     ).resolves.toEqual({
       author: "Frank Herbert",
       filename: "Frank Herbert - Dune 3 - Dune Messiah.ts",
@@ -90,6 +125,22 @@ describe("extractAudiobook", () => {
       title: "Dune Messiah",
       url: streamUrl,
     });
+    const safeLogs = JSON.stringify([
+      log.debug.mock.calls,
+      log.info.mock.calls,
+      log.warn.mock.calls,
+      log.error.mock.calls,
+    ]);
+    for (const privateValue of [
+      "Dune Messiah",
+      "Frank Herbert",
+      "Dune 3",
+      streamUrl,
+      uuid,
+    ]) {
+      expect(safeLogs).not.toContain(privateValue);
+    }
+    expect(log.warn).not.toHaveBeenCalled();
   });
 
   it("extracts a no-series book with an author-title filename", async () => {
@@ -253,6 +304,7 @@ describe("extractAudiobook", () => {
 
   it("accepts a newly inserted hidden modal once it becomes visible", async () => {
     vi.useFakeTimers();
+    const log = createSpyLogger();
     addButton(document).addEventListener("click", () => {
       const modal = document.createElement("div");
       modal.id = modalId;
@@ -264,14 +316,26 @@ describe("extractAudiobook", () => {
         modal.style.removeProperty("display");
       }, 250);
     });
-    const extraction = extractAudiobook(document, new AbortController().signal);
+    const extraction = extractAudiobook(
+      document,
+      new AbortController().signal,
+      10_000,
+      new Set(),
+      log
+    );
 
     await vi.advanceTimersByTimeAsync(250);
     await expect(extraction).resolves.toMatchObject({ url: streamUrl });
+    expect(log.debug).toHaveBeenCalledWith("player modal candidate rejected", {
+      count: 1,
+      reason: "hidden",
+    });
+    expect(log.warn).not.toHaveBeenCalled();
   });
 
-  it("does not accept a newly inserted hidden modal without visible activation evidence", async () => {
+  it("logs hidden candidates and still waits for visible activation evidence", async () => {
     vi.useFakeTimers();
+    const log = createSpyLogger();
     addButton(document).addEventListener("click", () => {
       const modal = document.createElement("div");
       modal.id = modalId;
@@ -279,7 +343,13 @@ describe("extractAudiobook", () => {
       modal.style.display = "none";
       document.body.append(modal);
     });
-    const extraction = extractAudiobook(document, new AbortController().signal);
+    const extraction = extractAudiobook(
+      document,
+      new AbortController().signal,
+      10_000,
+      new Set(),
+      log
+    );
     const settled = extraction.then(
       () => true,
       () => true
@@ -289,6 +359,10 @@ describe("extractAudiobook", () => {
     expect(await Promise.race([settled, Promise.resolve(false)])).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
     await expect(extraction).rejects.toMatchObject({ code: "timeout" });
+    expect(log.debug).toHaveBeenCalledWith("player modal candidate rejected", {
+      count: 1,
+      reason: "hidden",
+    });
   });
 
   it("reports malformed modal ids as invalid identifiers", async () => {
@@ -400,25 +474,46 @@ describe("extractAudiobook", () => {
     await result;
   });
 
-  it("remains pending through 9,999 ms and times out at 10,000 ms", async () => {
+  it("logs when the extraction deadline fires", async () => {
     vi.useFakeTimers();
+    const log = createSpyLogger();
     addButton(document);
-    const extraction = extractAudiobook(document, new AbortController().signal);
+    const extraction = extractAudiobook(
+      document,
+      new AbortController().signal,
+      1000,
+      new Set(),
+      log
+    );
     const settled = extraction.then(
       () => true,
       () => true
     );
 
-    await vi.advanceTimersByTimeAsync(9999);
+    await vi.advanceTimersByTimeAsync(999);
     expect(await Promise.race([settled, Promise.resolve(false)])).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
     await expect(extraction).rejects.toMatchObject({ code: "timeout" });
+    expect(log.warn).toHaveBeenCalledWith("player activation timed out", {
+      timeoutMs: 1000,
+    });
   });
 
-  it("reports a missing player button", async () => {
+  it("reports and logs a missing player button", async () => {
+    const log = createSpyLogger();
     await expect(
-      extractAudiobook(document, new AbortController().signal)
+      extractAudiobook(
+        document,
+        new AbortController().signal,
+        10_000,
+        new Set(),
+        log
+      )
     ).rejects.toMatchObject({ code: "missing-button" });
+    expect(log.warn).toHaveBeenCalledWith("player button not found", {
+      buttonFound: false,
+      reason: "missing-button",
+    });
   });
 
   it("treats any pre-existing modal as stale until the ten-second timeout", async () => {
@@ -437,12 +532,23 @@ describe("extractAudiobook", () => {
     await rejection;
   });
 
-  it("rejects an invalid UUID rather than constructing a URL", async () => {
+  it("rejects an invalid UUID without logging it", async () => {
+    const log = createSpyLogger();
     addModalOnClick(addButton(document), "modal-player-modal-not-a-uuid");
 
     await expect(
-      extractAudiobook(document, new AbortController().signal)
+      extractAudiobook(
+        document,
+        new AbortController().signal,
+        10_000,
+        new Set(),
+        log
+      )
     ).rejects.toMatchObject({ code: "invalid-identifier" });
+    expect(log.warn).toHaveBeenCalledWith("player modal candidate rejected", {
+      reason: "invalid-uuid",
+    });
+    expect(JSON.stringify(log.warn.mock.calls)).not.toContain("not-a-uuid");
   });
 
   it("prefers the only visible candidate when another new candidate is hidden", async () => {
@@ -463,7 +569,8 @@ describe("extractAudiobook", () => {
     });
   });
 
-  it("rejects multiple newly visible candidates as ambiguous", async () => {
+  it("logs ambiguous candidates without exposing their ids", async () => {
+    const log = createSpyLogger();
     addButton(document).addEventListener("click", () => {
       for (const id of [
         modalId,
@@ -476,11 +583,23 @@ describe("extractAudiobook", () => {
     });
 
     await expect(
-      extractAudiobook(document, new AbortController().signal)
+      extractAudiobook(
+        document,
+        new AbortController().signal,
+        10_000,
+        new Set(),
+        log
+      )
     ).rejects.toMatchObject({ code: "ambiguous-identifier" });
+    expect(log.warn).toHaveBeenCalledWith("player modal candidates rejected", {
+      candidateCount: 2,
+      reason: "ambiguous",
+    });
+    expect(JSON.stringify(log.warn.mock.calls)).not.toContain(uuid);
   });
 
-  it("does not dispatch events when already cancelled", async () => {
+  it("logs an already-cancelled extraction without dispatching events", async () => {
+    const log = createSpyLogger();
     let clickCount = 0;
     addButton(document).addEventListener("click", () => {
       clickCount += 1;
@@ -489,13 +608,17 @@ describe("extractAudiobook", () => {
     controller.abort();
 
     await expect(
-      extractAudiobook(document, controller.signal)
+      extractAudiobook(document, controller.signal, 10_000, new Set(), log)
     ).rejects.toMatchObject({ code: "page-access" });
     expect(clickCount).toBe(0);
+    expect(log.warn).toHaveBeenCalledWith("extraction aborted", {
+      reason: "already-aborted",
+    });
   });
 
-  it("cancels promptly and clears timers when the signal aborts", async () => {
+  it("logs cancellation and clears timers when the signal aborts", async () => {
     vi.useFakeTimers();
+    const log = createSpyLogger();
     addButton(document);
     const disconnect = vi.spyOn(MutationObserver.prototype, "disconnect");
     const controller = new AbortController();
@@ -503,9 +626,18 @@ describe("extractAudiobook", () => {
       controller.signal,
       "removeEventListener"
     );
-    const result = extractAudiobook(document, controller.signal);
+    const result = extractAudiobook(
+      document,
+      controller.signal,
+      10_000,
+      new Set(),
+      log
+    );
     controller.abort();
     await expect(result).rejects.toMatchObject({ code: "page-access" });
+    expect(log.warn).toHaveBeenCalledWith("extraction aborted", {
+      reason: "signal-aborted",
+    });
     expect(vi.getTimerCount()).toBe(0);
     expect(disconnect).toHaveBeenCalledOnce();
     expect(removeAbortListener).toHaveBeenCalledWith(
