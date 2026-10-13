@@ -603,6 +603,79 @@ describe("extractAudiobook", () => {
     });
   });
 
+  it("accepts synchronous visible duplicate modals with the same UUID", async () => {
+    const log = createSpyLogger();
+    addButton(document).addEventListener("click", () => {
+      for (const _ of [0, 1]) {
+        const modal = document.createElement("div");
+        modal.id = modalId;
+        document.body.append(modal);
+      }
+      const hiddenModal = document.createElement("div");
+      hiddenModal.id = `modal-player-modal-${uuid.replace("123e", "223e")}`;
+      hiddenModal.hidden = true;
+      document.body.append(hiddenModal);
+    });
+
+    await expect(
+      extractAudiobook(
+        document,
+        new AbortController().signal,
+        10_000,
+        new Set(),
+        log
+      )
+    ).resolves.toMatchObject({ url: streamUrl });
+    expect(log.debug).toHaveBeenCalledWith("player modal candidate accepted", {
+      candidateCount: 2,
+    });
+    expect(log.warn).not.toHaveBeenCalledWith(
+      "player modal candidates rejected",
+      expect.objectContaining({ reason: "ambiguous" })
+    );
+  });
+
+  it("accepts observer-delivered visible duplicate modals with the same UUID", async () => {
+    vi.useFakeTimers();
+    addButton(document).addEventListener("click", () => {
+      window.setTimeout(() => {
+        for (const _ of [0, 1]) {
+          const modal = document.createElement("div");
+          modal.id = modalId;
+          document.body.append(modal);
+        }
+      }, 25);
+    });
+    const extraction = extractAudiobook(document, new AbortController().signal);
+    const settled = Promise.allSettled([extraction]);
+
+    await vi.advanceTimersByTimeAsync(25);
+    expect(await settled).toMatchObject([
+      { status: "fulfilled", value: { url: streamUrl } },
+    ]);
+  });
+
+  it("rejects observer-delivered visible duplicates with different UUIDs as ambiguous", async () => {
+    vi.useFakeTimers();
+    const otherUuid = uuid.replace("123e", "223e");
+    addButton(document).addEventListener("click", () => {
+      window.setTimeout(() => {
+        for (const id of [modalId, `modal-player-modal-${otherUuid}`]) {
+          const modal = document.createElement("div");
+          modal.id = id;
+          document.body.append(modal);
+        }
+      }, 25);
+    });
+    const extraction = extractAudiobook(document, new AbortController().signal);
+    const settled = Promise.allSettled([extraction]);
+
+    await vi.advanceTimersByTimeAsync(25);
+    expect(await settled).toMatchObject([
+      { reason: { code: "ambiguous-identifier" }, status: "rejected" },
+    ]);
+  });
+
   it("logs ambiguous candidates without exposing their ids", async () => {
     const log = createSpyLogger();
     addButton(document).addEventListener("click", () => {

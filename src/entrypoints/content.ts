@@ -111,6 +111,8 @@ const observeQuarantinedActivation = (
       if (lateModals.length === 0) {
         return;
       }
+      // Live helsbib.dk inserts duplicate elements with one UUID
+      // (see docs/verification.md); mark every observed late element stale.
       for (const modal of lateModals) {
         state.staleModals.add(modal);
       }

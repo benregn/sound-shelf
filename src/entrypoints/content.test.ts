@@ -435,6 +435,78 @@ describe("content script connection lifetime", () => {
     });
   });
 
+  it("lifts quarantine on duplicate same-UUID terminal modals and marks each stale", async () => {
+    vi.useFakeTimers();
+    let clickCount = 0;
+    const duplicateModals: HTMLDivElement[] = [];
+    addPlayerButton().addEventListener("click", () => {
+      clickCount += 1;
+      if (clickCount === 1) {
+        window.setTimeout(() => {
+          for (const _ of [0, 1]) {
+            const modal = document.createElement("div");
+            modal.id =
+              "modal-player-modal-123e4567-e89b-12d3-a456-426614174000";
+            duplicateModals.push(modal);
+            document.body.append(modal);
+          }
+        }, 100);
+      } else {
+        const currentModal = document.createElement("div");
+        currentModal.id =
+          "modal-player-modal-223e4567-e89b-12d3-a456-426614174000";
+        document.body.append(currentModal);
+      }
+    });
+    const firstPort = createFakePort();
+    await connect(firstPort);
+    firstPort.send({ type: "extract" });
+    firstPort.disconnect();
+
+    await vi.advanceTimersByTimeAsync(100);
+
+    // SAFETY: initializeContentScript installs this quarantine property on the test window.
+    const quarantineState = (
+      window as Window & {
+        __bibGrabberActivationQuarantine?: {
+          quarantined: boolean;
+          staleModals: Set<Element>;
+        };
+      }
+    ).__bibGrabberActivationQuarantine;
+    expect(quarantineState?.quarantined).toBe(false);
+    expect(duplicateModals).toHaveLength(2);
+    expect(quarantineState?.staleModals).toBeDefined();
+    for (const modal of duplicateModals) {
+      expect(quarantineState?.staleModals.has(modal)).toBe(true);
+    }
+    expect(contentLogger.info).toHaveBeenCalledWith(
+      "activation quarantine lifted",
+      expect.objectContaining({ reason: "visible-valid-terminal-modal" })
+    );
+
+    const retryPort = createFakePort();
+    await connect(retryPort);
+    retryPort.send({ type: "extract" });
+
+    expect(clickCount).toBe(2);
+    await vi.waitFor(() => {
+      expect(retryPort.postedMessages).toHaveLength(1);
+    });
+    expect(retryPort.postedMessages).toEqual([
+      expect.objectContaining({
+        data: {
+          author: null,
+          filename: "Audiobook.ts",
+          series: null,
+          title: null,
+          url: "https://audio.api.streaming.pubhub.dk/v1/stream/hls/223e4567-e89b-12d3-a456-426614174000/playlist.m3u8",
+        },
+        type: "result",
+      }),
+    ]);
+  });
+
   it("never expires quarantine without observing a late player modal", async () => {
     vi.useFakeTimers();
     let clickCount = 0;

@@ -1,12 +1,12 @@
 # Verification record
 
-This record separates automated/code evidence from site behavior. **No live Chrome session was available**, so none of the browser-dependent items below are claimed as verified. No credentials, authenticated URLs, or session data are included.
+This record separates automated/code evidence from site behavior. The duplicate-modal finding below was reported from a live helsbib.dk session; I did not independently replay it. Other browser-dependent acceptance checks remain unverified. No credentials, authenticated URLs, or session data are included.
 
 ## Automated evidence
 
-At the reviewed implementation snapshot (`d836a84`), and re-run for this documentation task:
+For this working-tree snapshot:
 
-- `pnpm exec vitest run`: **97 tests passed across 4 files** using Vitest and jsdom.
+- `pnpm exec vitest run`: **101 tests passed across 4 files** using Vitest and jsdom.
 - `pnpm check`: **0 errors and 0 warnings**.
 - `pnpm build`: **passed**.
 - The generated Chrome MV3 manifest was inspected: `activeTab` is the only permission; the content script matches only HTTPS `helsbib.dk` and `www.helsbib.dk`, with `all_frames: false` (top frame only).
@@ -14,7 +14,7 @@ At the reviewed implementation snapshot (`d836a84`), and re-run for this documen
 ### SPEC.md acceptance criteria coverage
 
 1. **Popup activation and current result — partial.** Tests cover the exact synthetic mouse-event sequence, one request per port, delayed modal observation, and content-port result handling. Opening the real toolbar popup and activating the real site player are unverified.
-2. **Validated UUID and URL — automated fixtures.** Tests cover UUID validation, fixed URL construction, stale/hidden/ambiguous candidates, and delayed candidate selection. Real-site modal identity and correlation are unverified.
+2. **Validated UUID and URL — automated fixtures plus a reported live finding.** Tests cover UUID validation, fixed URL construction, stale/hidden candidates, same-UUID duplicate selection, and different-UUID ambiguity. The helsbib.dk duplicate observation is documented below; other real-site modal identity/correlation cases remain unverified.
 3. **Metadata and suggested filename — helper coverage.** DOM metadata parsing, normalization, series extraction, and filename construction are tested. Rendering those values in the actual popup is unverified.
 4. **No-series filename — covered.** A no-series extraction returns the expected `Author - Title.ts` filename.
 5. **Optional/malformed metadata — covered.** Missing metadata, malformed getters, and a throwing metadata getter during successful extraction are tested; a valid URL is not blocked by absent metadata.
@@ -26,6 +26,12 @@ At the reviewed implementation snapshot (`d836a84`), and re-run for this documen
 11. **Checks and real-browser verification — partial.** Tests, type checking, and production build pass. Real-browser verification remains open, so this criterion is not complete.
 
 Automated DOM fixtures establish the tested helper and port behavior; they do not establish the site's actual event, modal, popup, or clipboard behavior.
+
+## Live-site finding: duplicate same-ID player modals
+
+The user reported that clicking the player button on helsbib.dk inserts **two visible player modal elements with the exact same `id` value** (therefore the same UUID). The sanitized console evidence was `player modal candidates rejected { candidateCount: 2, reason: 'ambiguous' }`, followed by extraction failure at 16 ms. No actual UUID, page URL, or session data is recorded here.
+
+Candidate selection now groups visible new modals by their validated UUID: same-UUID copies resolve to the first matching element in document order; distinct valid UUIDs remain ambiguous. Hidden candidates remain excluded. Regression tests cover synchronous and observer-delivered same-UUID duplicates, hidden candidates alongside same-UUID copies, and observer-delivered different-UUID ambiguity. The quarantine regression confirms that all observed duplicate elements are marked stale before the valid visible modal lifts quarantine.
 
 ## Adversarial review
 
@@ -40,7 +46,7 @@ An independent adversarial review across four rounds reproduced and drove regres
 The following remain unverified and must stay open in `tasks/todo.md`:
 
 - Synthetic events opening the real player while the toolbar popup remains usable.
-- Real modal identity/correlation, including stale, reused, and already-open player cases.
+- Other real modal identity/correlation cases, including stale, reused, and already-open players; the fix has not been replayed through the extension in Chrome.
 - Live metadata selectors and series-number extraction on normal and no-series materials.
 - Clipboard success, rejection, and feedback in real Chrome.
 - Popup close/reopen, focus behavior, and quarantine recovery after a page reload.

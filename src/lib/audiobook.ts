@@ -357,7 +357,7 @@ export const extractAudiobook = async (
     return await promise;
   }
 
-  const resolveModal = (modal: Element) => {
+  const resolveModal = (modal: Element, candidateCount = 1) => {
     const identifier = getValidPlayerModalIdentifier(modal);
     if (identifier === null) {
       log.warn("player modal candidate rejected", { reason: "invalid-uuid" });
@@ -369,7 +369,7 @@ export const extractAudiobook = async (
       );
       return;
     }
-    log.debug("player modal candidate accepted", { candidateCount: 1 });
+    log.debug("player modal candidate accepted", { candidateCount });
     const metadata = extractAudiobookMetadata(doc);
     succeed({
       ...metadata,
@@ -433,7 +433,19 @@ export const extractAudiobook = async (
             reason: "hidden",
           });
         }
-        if (visibleNewModals.length > 1) {
+        const candidatesByIdentifier = new Map<string, Element[]>();
+        const invalidCandidates: Element[] = [];
+        for (const modal of visibleNewModals) {
+          const identifier = getValidPlayerModalIdentifier(modal);
+          if (identifier === null) {
+            invalidCandidates.push(modal);
+            continue;
+          }
+          const matchingModals = candidatesByIdentifier.get(identifier) ?? [];
+          matchingModals.push(modal);
+          candidatesByIdentifier.set(identifier, matchingModals);
+        }
+        if (candidatesByIdentifier.size > 1) {
           log.warn("player modal candidates rejected", {
             candidateCount: visibleNewModals.length,
             reason: "ambiguous",
@@ -441,9 +453,25 @@ export const extractAudiobook = async (
           fail(createAmbiguousIdentifierError());
           return;
         }
-        const [modal] = visibleNewModals;
-        if (modal) {
-          resolveModal(modal);
+        const [identifier, matchingCandidates] =
+          candidatesByIdentifier.entries().next().value ?? [];
+        if (identifier !== undefined && matchingCandidates !== undefined) {
+          // Live helsbib.dk inserts duplicate modal elements with the same id
+          // (see docs/verification.md); choose the first in document order.
+          const [invalidCandidate] = invalidCandidates;
+          if (invalidCandidate) {
+            resolveModal(invalidCandidate);
+            return;
+          }
+          const [matchingCandidate] = matchingCandidates;
+          if (matchingCandidate) {
+            resolveModal(matchingCandidate, matchingCandidates.length);
+            return;
+          }
+        }
+        const [invalidModal] = invalidCandidates;
+        if (invalidModal) {
+          resolveModal(invalidModal);
         }
       } catch {
         log.error("player modal inspection failed", { reason: "page-access" });
