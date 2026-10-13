@@ -31,20 +31,35 @@ describe("createLogger", () => {
     );
   });
 
-  it("does not swallow sink failures", () => {
+  it("isolates failures from every sink method", () => {
     const failure = new Error("console failure");
-    const sink: Logger = {
-      debug: () => {},
+    const throwingSink: Logger = {
+      debug: () => {
+        throw failure;
+      },
       error: () => {
         throw failure;
       },
-      info: () => {},
-      warn: () => {},
+      info: () => {
+        throw failure;
+      },
+      warn: () => {
+        throw failure;
+      },
     };
-    const log = createLogger(sink);
+    const log = createLogger(throwingSink);
 
     expect(() => {
+      log.debug("failure");
+    }).not.toThrow();
+    expect(() => {
+      log.info("failure");
+    }).not.toThrow();
+    expect(() => {
+      log.warn("failure");
+    }).not.toThrow();
+    expect(() => {
       log.error("failure");
-    }).toThrow(failure);
+    }).not.toThrow();
   });
 });

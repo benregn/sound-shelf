@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { extractAudiobook, SerializedValue } from "../lib/audiobook";
+import { createLogger } from "../lib/log";
 import type { Logger } from "../lib/log";
 
 class FakeEvent<T> {
@@ -69,6 +70,7 @@ interface FakeRuntime {
 let runtime: FakeRuntime;
 let contentMounted = false;
 let contentLogger: ReturnType<typeof createSpyLogger>;
+let effectiveContentLogger: Logger;
 let contentExtractor: typeof extractAudiobook | undefined;
 
 const addPlayerButton = (): HTMLButtonElement => {
@@ -92,8 +94,11 @@ const connect = async (port: FakePort): Promise<void> => {
     contentContext = new AbortController();
     const dependencies =
       contentExtractor === undefined
-        ? { logger: contentLogger }
-        : { extractAudiobook: contentExtractor, logger: contentLogger };
+        ? { logger: effectiveContentLogger }
+        : {
+            extractAudiobook: contentExtractor,
+            logger: effectiveContentLogger,
+          };
     content.initializeContentScript(contentContext, dependencies);
     contentMounted = true;
   }
@@ -105,6 +110,7 @@ beforeEach(() => {
   runtime = { onConnect: new FakeEvent<FakePort>() };
   contentMounted = false;
   contentLogger = createSpyLogger();
+  effectiveContentLogger = contentLogger;
   contentExtractor = undefined;
   vi.stubGlobal("browser", { runtime });
   vi.stubGlobal(
@@ -210,6 +216,34 @@ describe("content script connection lifetime", () => {
     );
   });
 
+  it("disconnect cleanup survives a throwing logger sink", async () => {
+    vi.useFakeTimers();
+    effectiveContentLogger = createLogger({
+      debug: () => {},
+      error: () => {},
+      info: () => {},
+      warn: () => {
+        throw new Error("sink failed");
+      },
+    });
+    addPlayerButton();
+    const port = createFakePort();
+    await connect(port);
+    port.send({ type: "extract" });
+
+    let disconnectThrew = false;
+    try {
+      port.disconnect();
+    } catch {
+      disconnectThrew = true;
+    }
+    effectiveContentLogger = contentLogger;
+
+    expect(disconnectThrew).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(port.postedMessages).toEqual([]);
+  });
+
   it("removes an idle port when WXT invalidates the content script", async () => {
     let clickCount = 0;
     addPlayerButton().addEventListener("click", () => {
@@ -313,6 +347,92 @@ describe("content script connection lifetime", () => {
     expect(recoveredPort.postedMessages).toEqual([
       expect.objectContaining({ type: "result" }),
     ]);
+  });
+
+  it("keeps quarantine through a hidden precursor until a visible valid modal arrives", async () => {
+    vi.useFakeTimers();
+    let clickCount = 0;
+    addPlayerButton().addEventListener("click", () => {
+      clickCount += 1;
+      if (clickCount === 1) {
+        window.setTimeout(() => {
+          const precursor = document.createElement("div");
+          precursor.id =
+            "modal-player-modal-323e4567-e89b-12d3-a456-426614174000";
+          const hiddenAncestor = document.createElement("section");
+          hiddenAncestor.hidden = true;
+          hiddenAncestor.append(precursor);
+          document.body.append(hiddenAncestor);
+        }, 40);
+        window.setTimeout(() => {
+          const malformedModal = document.createElement("div");
+          malformedModal.id = "modal-player-modal-not-a-uuid";
+          document.body.append(malformedModal);
+        }, 80);
+        window.setTimeout(() => {
+          const cancelledModal = document.createElement("div");
+          cancelledModal.id =
+            "modal-player-modal-123e4567-e89b-12d3-a456-426614174000";
+          document.body.append(cancelledModal);
+        }, 100);
+      } else {
+        window.setTimeout(() => {
+          const currentModal = document.createElement("div");
+          currentModal.id =
+            "modal-player-modal-223e4567-e89b-12d3-a456-426614174000";
+          document.body.append(currentModal);
+        }, 150);
+      }
+    });
+    const firstPort = createFakePort();
+    await connect(firstPort);
+    firstPort.send({ type: "extract" });
+    firstPort.disconnect();
+
+    await vi.advanceTimersByTimeAsync(60);
+    const earlyRetry = createFakePort();
+    await connect(earlyRetry);
+    earlyRetry.send({ type: "extract" });
+
+    expect(clickCount).toBe(1);
+    expect(earlyRetry.postedMessages).toEqual([
+      expect.objectContaining({ code: "page-access", type: "error" }),
+    ]);
+    expect(contentLogger.info).not.toHaveBeenCalledWith(
+      "activation quarantine lifted",
+      expect.anything()
+    );
+
+    await vi.advanceTimersByTimeAsync(20);
+    const invalidRetry = createFakePort();
+    await connect(invalidRetry);
+    invalidRetry.send({ type: "extract" });
+    expect(clickCount).toBe(1);
+    expect(invalidRetry.postedMessages).toEqual([
+      expect.objectContaining({ code: "page-access", type: "error" }),
+    ]);
+    expect(contentLogger.info).not.toHaveBeenCalledWith(
+      "activation quarantine lifted",
+      expect.anything()
+    );
+
+    await vi.advanceTimersByTimeAsync(20);
+    expect(contentLogger.info).toHaveBeenCalledWith(
+      "activation quarantine lifted",
+      expect.objectContaining({ reason: "visible-valid-terminal-modal" })
+    );
+    const currentPort = createFakePort();
+    await connect(currentPort);
+    currentPort.send({ type: "extract" });
+    await vi.advanceTimersByTimeAsync(150);
+
+    expect(clickCount).toBe(2);
+    expect(currentPort.postedMessages[0]).toMatchObject({
+      data: {
+        url: "https://audio.api.streaming.pubhub.dk/v1/stream/hls/223e4567-e89b-12d3-a456-426614174000/playlist.m3u8",
+      },
+      type: "result",
+    });
   });
 
   it("never expires quarantine without observing a late player modal", async () => {
@@ -480,7 +600,7 @@ describe("content script connection lifetime", () => {
     );
     expect(contentLogger.info).toHaveBeenCalledWith(
       "activation quarantine lifted",
-      expect.objectContaining({ reason: "late-modal-observed" })
+      expect.objectContaining({ reason: "visible-valid-terminal-modal" })
     );
     expect(currentPort.postedMessages).toEqual([
       expect.objectContaining({

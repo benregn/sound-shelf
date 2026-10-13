@@ -2,6 +2,8 @@ import {
   EXTRACTION_TIMEOUT_MS,
   ExtractionError,
   extractAudiobook,
+  hasValidPlayerModalIdentifier,
+  isVisiblePlayerModal,
   extractAudiobookMetadata,
   isExtractRequest,
 } from "../lib/audiobook";
@@ -43,6 +45,7 @@ interface ActivationQuarantineState {
   activationStartedAt: number | undefined;
   modalObserver: MutationObserver | undefined;
   quarantineBaseline: Set<Element>;
+  quarantineStaleBaseline: Set<Element>;
   quarantined: boolean;
   staleModals: Set<Element>;
 }
@@ -74,6 +77,7 @@ const getActivationQuarantineState = (): ActivationQuarantineState => {
     activationStartedAt: undefined,
     modalObserver: undefined,
     quarantineBaseline: new Set(),
+    quarantineStaleBaseline: new Set(),
     quarantined: false,
     staleModals: new Set(),
   };
@@ -103,22 +107,31 @@ const observeQuarantinedActivation = (
     try {
       const lateModals = [
         ...doc.querySelectorAll(PLAYER_MODAL_SELECTOR),
-      ].filter(
-        (modal) =>
-          !state.quarantineBaseline.has(modal) && !state.staleModals.has(modal)
-      );
+      ].filter((modal) => !state.quarantineBaseline.has(modal));
       if (lateModals.length === 0) {
         return;
       }
       for (const modal of lateModals) {
         state.staleModals.add(modal);
       }
+      // A visible modal with a valid UUID is the site's terminal response to the
+      // cancelled click. Hidden or malformed precursors are stale, not terminal;
+      // if no terminal response ever appears, reloading the page remains recovery.
+      const terminalModals = lateModals.filter(
+        (modal) =>
+          !state.quarantineStaleBaseline.has(modal) &&
+          isVisiblePlayerModal(modal, view) &&
+          hasValidPlayerModalIdentifier(modal)
+      );
+      if (terminalModals.length === 0) {
+        return;
+      }
       state.quarantined = false;
       state.modalObserver?.disconnect();
       state.modalObserver = undefined;
       log.info("activation quarantine lifted", {
-        modalCount: lateModals.length,
-        reason: "late-modal-observed",
+        modalCount: terminalModals.length,
+        reason: "visible-valid-terminal-modal",
       });
     } catch {
       log.error("quarantine observer inspection failed", {
@@ -136,7 +149,7 @@ const observeQuarantinedActivation = (
       return;
     }
     observer.observe(root, {
-      attributeFilter: ["id"],
+      attributeFilter: ["aria-hidden", "class", "hidden", "id", "style"],
       attributes: true,
       childList: true,
       subtree: true,
@@ -169,6 +182,7 @@ const quarantineActivation = (
         : Math.max(0, Date.now() - state.activationStartedAt),
   });
   state.activationStartedAt = undefined;
+  state.quarantineStaleBaseline = new Set(state.staleModals);
   try {
     state.quarantineBaseline = new Set(
       doc.querySelectorAll(PLAYER_MODAL_SELECTOR)

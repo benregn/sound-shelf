@@ -8,11 +8,22 @@ import {
   parseAudiobookResult,
   parseExtractionMessage,
 } from "./audiobook";
+import { createLogger } from "./log";
 import type { Logger } from "./log";
 
 const uuid = "123e4567-e89b-12d3-a456-426614174000";
 const modalId = `modal-player-modal-${uuid}`;
 const streamUrl = `https://audio.api.streaming.pubhub.dk/v1/stream/hls/${uuid}/playlist.m3u8`;
+
+const createThrowingWarnLogger = (): Logger =>
+  createLogger({
+    debug: () => {},
+    error: () => {},
+    info: () => {},
+    warn: () => {
+      throw new Error("sink failed");
+    },
+  });
 
 const createSpyLogger = () => ({
   debug: vi.fn<Logger["debug"]>(),
@@ -499,6 +510,29 @@ describe("extractAudiobook", () => {
     });
   });
 
+  it("still times out and cleans up when the logger sink throws", async () => {
+    vi.useFakeTimers();
+    const disconnect = vi.spyOn(MutationObserver.prototype, "disconnect");
+    addButton(document);
+    const extraction = extractAudiobook(
+      document,
+      new AbortController().signal,
+      30,
+      new Set(),
+      createThrowingWarnLogger()
+    );
+    const settled = extraction.then(
+      () => true,
+      () => true
+    );
+
+    await vi.advanceTimersByTimeAsync(30);
+    expect(await Promise.race([settled, Promise.resolve(false)])).toBe(true);
+    await expect(extraction).rejects.toMatchObject({ code: "timeout" });
+    expect(vi.getTimerCount()).toBe(0);
+    expect(disconnect).toHaveBeenCalledOnce();
+  });
+
   it("reports and logs a missing player button", async () => {
     const log = createSpyLogger();
     await expect(
@@ -614,6 +648,27 @@ describe("extractAudiobook", () => {
     expect(log.warn).toHaveBeenCalledWith("extraction aborted", {
       reason: "already-aborted",
     });
+  });
+
+  it("still aborts and cleans up when the logger sink throws", async () => {
+    vi.useFakeTimers();
+    const disconnect = vi.spyOn(MutationObserver.prototype, "disconnect");
+    addButton(document);
+    const controller = new AbortController();
+    const extraction = extractAudiobook(
+      document,
+      controller.signal,
+      10_000,
+      new Set(),
+      createThrowingWarnLogger()
+    );
+
+    expect(() => {
+      controller.abort();
+    }).not.toThrow();
+    await expect(extraction).rejects.toMatchObject({ code: "page-access" });
+    expect(vi.getTimerCount()).toBe(0);
+    expect(disconnect).toHaveBeenCalledOnce();
   });
 
   it("logs cancellation and clears timers when the signal aborts", async () => {

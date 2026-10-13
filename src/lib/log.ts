@@ -19,10 +19,14 @@ export const createLogger = (sink: ConsoleSink = console): Logger => {
     message: string,
     context?: LogContext
   ) => {
-    if (context === undefined) {
-      sink[level](`${PREFIX} ${message}`);
-    } else {
-      sink[level](`${PREFIX} ${message}`, context);
+    try {
+      if (context === undefined) {
+        sink[level](`${PREFIX} ${message}`);
+      } else {
+        sink[level](`${PREFIX} ${message}`, context);
+      }
+    } catch {
+      // Diagnostics must never interrupt extraction, cleanup, or UI feedback.
     }
   };
 

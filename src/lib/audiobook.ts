@@ -270,7 +270,7 @@ export const parseExtractionMessage = (
   return null;
 };
 
-const isVisibleModal = (modal: Element, view: Window): boolean => {
+export const isVisiblePlayerModal = (modal: Element, view: Window): boolean => {
   if (!modal.isConnected) {
     return false;
   }
@@ -291,6 +291,17 @@ const isVisibleModal = (modal: Element, view: Window): boolean => {
   }
   return true;
 };
+
+const getValidPlayerModalIdentifier = (modal: Element): string | null => {
+  const match = /^modal-player-modal-(?<identifier>.+)$/iu.exec(modal.id);
+  const identifier = match?.groups?.identifier;
+  return identifier !== undefined && UUID_PATTERN.test(identifier)
+    ? identifier
+    : null;
+};
+
+export const hasValidPlayerModalIdentifier = (modal: Element): boolean =>
+  getValidPlayerModalIdentifier(modal) !== null;
 
 export const extractAudiobook = async (
   doc: Document,
@@ -347,9 +358,8 @@ export const extractAudiobook = async (
   }
 
   const resolveModal = (modal: Element) => {
-    const match = /^modal-player-modal-(?<identifier>.+)$/iu.exec(modal.id);
-    const identifier = match?.groups?.identifier;
-    if (identifier === undefined || !UUID_PATTERN.test(identifier)) {
+    const identifier = getValidPlayerModalIdentifier(modal);
+    if (identifier === null) {
       log.warn("player modal candidate rejected", { reason: "invalid-uuid" });
       fail(
         new ExtractionError(
@@ -414,7 +424,7 @@ export const extractAudiobook = async (
           (modal) => !existingModalSet.has(modal)
         );
         const visibleNewModals = newModals.filter((modal) =>
-          isVisibleModal(modal, view)
+          isVisiblePlayerModal(modal, view)
         );
         const hiddenCount = newModals.length - visibleNewModals.length;
         if (hiddenCount > 0) {
