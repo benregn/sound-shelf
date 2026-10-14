@@ -1,12 +1,12 @@
 # Verification record
 
-This record separates automated/code evidence from site behavior. The duplicate-modal and suffixed-ID findings below were reported from live helsbib.dk observations; I did not independently replay them. Other browser-dependent acceptance checks remain unverified. No credentials, authenticated URLs, or session data are included.
+This record separates automated/code evidence from site behavior. The live DOM and activation findings below were verified by the user with Chrome DevTools MCP on the real helsbib.dk Peter Plys material page while signed in. Other browser-dependent acceptance checks remain unverified. No credentials, authenticated URLs, or session data are included.
 
 ## Automated evidence
 
 For this working-tree snapshot:
 
-- `pnpm exec vitest run`: **105 tests passed across 4 files** using Vitest and jsdom.
+- `pnpm exec vitest run`: **122 tests passed across 4 files** using Vitest and jsdom.
 - `pnpm check`: **0 errors and 0 warnings**.
 - `pnpm build`: **passed**.
 - The generated Chrome MV3 manifest was inspected: `activeTab` is the only permission; the content script matches only HTTPS `helsbib.dk` and `www.helsbib.dk`, with `all_frames: false` (top frame only).
@@ -27,19 +27,22 @@ For this working-tree snapshot:
 
 Automated DOM fixtures establish the tested helper and port behavior; they do not establish the site's actual event, modal, popup, or clipboard behavior.
 
-## Live-site findings: duplicate roots, auxiliaries, and activation reliability
+## Live-site findings: verified modal structure and URL behavior
 
-### Run findings
+**Verified by the user via Chrome DevTools MCP on the signed-in Peter Plys page:**
 
-Run 1: the user reported that clicking the player button inserts **two visible authoritative modal roots with the exact same `id`** (therefore the same UUID). The sanitized console evidence was `player modal candidates rejected { candidateCount: 2, reason: 'ambiguous' }`, followed by extraction failure. Same-UUID roots represent one logical stream and are now grouped together.
+- Before activation, zero elements match `[id^="modal-player-modal-"]`; the player modal DOM does not exist while closed.
+- Dispatching synthetic `mousedown`, `mouseup`, and `click` events on `[data-cy="material-header-buttons-online-internal-player"]` opens the player within about one second when the page is settled.
+- The resulting modal has a `div.modal.modal-show.modal--center` wrapper that is a direct child of `BODY`. Its only matching ID elements are two visible, duplicate `<div class="modal__screen-reader-description">` descriptions with the same `modal-player-modal-<UUID>-description` ID. No element has the exact unsuffixed `modal-player-modal-<UUID>` ID.
+- Opening the player changes the SPA URL by appending `modal=player-modal-<UUID>`; it does not navigate or reload the document.
 
-Run 2: a suffixed child ID such as `modal-player-modal-<UUID>-description` caused an invalid-identifier failure. The child is an auxiliary, not an authoritative root; UUID-prefix parsing remains useful for associating it, but it cannot independently resolve extraction.
+The earlier exact-ID authoritative-root assumption was based on incomplete evidence and is withdrawn. Any matching element with a valid UUID prefix and optional `-<suffix>` is now a candidate. Visible candidates group by case-normalized UUID: duplicates represent one stream; distinct UUIDs are ambiguous. A single visible pre-existing UUID is read without clicking. For activation, pre-existing candidate references remain excluded; new visible candidates resolve extraction. Malformed IDs are logged and ignored, and zero candidates still time out.
 
-**Corrected run 3 evidence:** the player was **not open** when the user clicked. The extension dispatched the three-event sequence, but no modal appeared during the 10-second wait; raw/eligible candidate counts were zero. The cause is unknown. Hydration/listener readiness is suspected but unverified. The earlier claim that this run involved a hidden pre-existing modal and a hidden-to-visible transition was incorrect and is withdrawn.
+A prior run-3 attempt on an unsettled page dispatched events but produced no candidates within 10 seconds. This remains a separate observed failure mode; its cause is unknown. The user’s current live verification confirms synthetic activation works when the page is settled.
 
-The amended policy reads an unambiguous visible authoritative root without clicking. If none exists, it snapshots existing root references, installs an observer, and dispatches the sequence once; only newly inserted visible roots can qualify. Same-UUID roots are grouped, distinct UUIDs are ambiguous, and the UUID is always parsed from the current DOM and revalidated before result delivery. Existing hidden roots never become activation candidates. A dispatched activation that does not deliver a result latches quarantine until document reload.
+The URL comparison ignores only the `modal` query parameter, both in the extractor’s identity anchors and the content script’s navigation check. Path changes, other query-parameter changes, and hash changes remain navigation changes. Current candidate UUIDs are revalidated before delivery. A dispatched activation that does not deliver a result latches quarantine until document reload.
 
-Run-3 diagnostics now include per-request correlation IDs, page readiness/focus, all matching buttons and selected-button state, each dispatch result, full raw/eligible candidate censuses, prefix-match insertion/removal summaries, and timeout classification. Console evidence and full candidate IDs/UUIDs may be present in local logs; protect them accordingly. Regression tests cover zero-event already-open reads, duplicate/same-UUID handling, distinct UUID ambiguity, auxiliary exclusion, activation-only root correlation, current-ID revalidation, no-click cancellation, reload-latched quarantine, and bounded timeout cleanup.
+Diagnostics include per-request correlation IDs, page readiness/focus, all matching buttons and selected-button state, dispatch results, complete raw/eligible candidate censuses with suffixes, prefix-match insertion/removal summaries, and timeout classification. Console evidence and full candidate IDs/UUIDs may appear in local logs; protect them accordingly. Regression fixtures reproduce the verified duplicate-description structure and cover no-click reuse, activation, UUID ambiguity, hidden pre-existing candidates, URL normalization, and zero-candidate timeout.
 
 ## Adversarial review
 
@@ -53,8 +56,8 @@ An independent adversarial review across four rounds reproduced and drove regres
 
 The following remain unverified and must stay open in `tasks/todo.md`:
 
-- Synthetic events opening the real player while the toolbar popup remains usable.
-- Other real modal identity/correlation cases, including reused/open players and repeated activation attempts; the amended behavior has not been replayed through the extension in Chrome.
+- The user verified synthetic activation directly on the signed-in page; integration with the real toolbar popup and confirmation that it remains usable are still unverified.
+- Replay of the amended extraction flow through the installed extension, including already-open reuse and repeated activation attempts.
 - Live metadata selectors and series-number extraction on normal and no-series materials.
 - Clipboard success, rejection, and feedback in real Chrome.
 - Popup close/reopen, focus behavior, and quarantine clearing after a full document reload.

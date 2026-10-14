@@ -4,6 +4,7 @@ import {
   extractAudiobook,
   getValidPlayerModalIdentifier,
   isVisiblePlayerModal,
+  normalizePlayerModalUrl,
   extractAudiobookMetadata,
   isExtractRequest,
 } from "../lib/audiobook";
@@ -94,7 +95,7 @@ const quarantineActivation = (
   });
 };
 
-const resultStillMatchesVisibleRoot = (
+const resultStillMatchesVisibleCandidate = (
   data: Awaited<ReturnType<typeof extractAudiobook>>,
   log: Logger
 ): boolean => {
@@ -113,11 +114,7 @@ const resultStillMatchesVisibleRoot = (
       [...document.querySelectorAll(PLAYER_MODAL_SELECTOR)]
         .filter((modal) => {
           const identifier = getValidPlayerModalIdentifier(modal);
-          return (
-            identifier !== null &&
-            modal.id.toLowerCase() === `modal-player-modal-${identifier}` &&
-            isVisiblePlayerModal(modal, view)
-          );
+          return identifier !== null && isVisiblePlayerModal(modal, view);
         })
         .map(getValidPlayerModalIdentifier)
         .filter((identifier): identifier is string => identifier !== null)
@@ -290,7 +287,10 @@ export const initializeContentScript = (
       try {
         // If no metadata/header fingerprint exists, only URL changes are
         // observable; same-URL swaps without a DOM identity signal remain a limitation.
-        if (window.location.href !== startingUrl) {
+        if (
+          normalizePlayerModalUrl(window.location.href) !==
+          normalizePlayerModalUrl(startingUrl)
+        ) {
           abortForNavigation("navigation");
         } else if (
           (startingButton !== null && !startingButton.isConnected) ||
@@ -502,7 +502,7 @@ export const initializeContentScript = (
             return;
           }
           checkLocation();
-          if (!resultStillMatchesVisibleRoot(data, log)) {
+          if (!resultStillMatchesVisibleCandidate(data, log)) {
             quarantineActivation(activationQuarantine, document, log);
             postError("page-access", PAGE_CHANGED_MESSAGE);
             return;

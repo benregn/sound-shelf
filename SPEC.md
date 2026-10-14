@@ -45,8 +45,8 @@ Close the site's player after extraction if practical. Cleanup failure must not 
 2. The user clicks the extension's toolbar icon.
 3. The popup shows a loading state while checking the active tab and extracting data.
 4. If the player button is absent, show “No audiobook player button found on this page.”
-5. Census matching player modal elements before activation. If a visible authoritative root identifies exactly one UUID and there is no ownership conflict, read and revalidate that already-open player without dispatching events. This no-click path is a deliberate spec amendment based on live evidence that an open player is readable and clicking it could toggle it.
-6. Only when no visible authoritative root exists, dispatch `mousedown`, `mouseup`, and `click`, in that order, using `MouseEvent` with `bubbles: true`, `cancelable: true`, and the page's `window` as `view`; observe new roots and wait for the matching player modal.
+5. Census matching player modal elements before activation. If visible candidates identify exactly one UUID and there is no ownership conflict, read and revalidate that already-open player without dispatching events. This no-click path avoids toggling an already-open player.
+6. Only when no visible candidate exists, dispatch `mousedown`, `mouseup`, and `click`, in that order, using `MouseEvent` with `bubbles: true`, `cancelable: true`, and the page's `window` as `view`; observe new candidates and wait for the matching player modal.
 7. Display the extracted information. Enable Copy URL only when a valid result exists.
 8. Copy URL copies only the stream URL, without labels, filename, or extra whitespace. Report “URL copied” only after the clipboard write succeeds. On failure, keep the URL visible and selectable and report the copy error.
 
@@ -54,15 +54,15 @@ Extraction runs once per popup opening. There is no automatic retry loop. A visi
 
 ## Extraction Rules
 
-The selectors below come from the user's working snippets. Their behavior on the live site remains to be verified.
+The player button and modal selectors below have been verified on the live site. Metadata selectors remain based on the supplied snippets and require real-page verification.
 
 ### Player and URL
 
 - Button: `[data-cy="material-header-buttons-online-internal-player"]`.
 - Modal: `[id^="modal-player-modal-"]`.
-- Extract and validate the UUID from `modal-player-modal-<UUID>` as hexadecimal groups of lengths `8-4-4-4-12`.
-- Treat only an exact `modal-player-modal-<UUID>` ID as an authoritative root. UUID-prefixed suffix matches are auxiliaries and malformed matches never resolve extraction.
-- Reuse one distinct visible authoritative UUID without clicking; group duplicate roots by case-normalized UUID. On activation, exclude all root references present before dispatch and accept only new visible roots.
+- Extract and validate the UUID prefix from `modal-player-modal-<UUID>[-<suffix>]` as hexadecimal groups of lengths `8-4-4-4-12`.
+- Treat any `modal-player-modal-<UUID>` ID with an optional `-<suffix>` as a candidate. Group visible candidates by case-normalized UUID; duplicate IDs or suffix variants with one UUID represent one stream, while distinct UUIDs are ambiguous. Malformed matches are logged and ignored.
+- Reuse one distinct visible candidate UUID without clicking. On activation, exclude all candidate element references present before dispatch and accept only new visible candidates.
 - Build the URL exactly as:
 
 ```text
@@ -162,7 +162,7 @@ No numerical coverage threshold is proposed for this small personal extension; e
 
 ## Acceptance Criteria
 
-1. Opening the popup on a supported audiobook page reads and displays an unambiguous already-open player without clicking, or—when no visible player root exists—triggers the supplied mouse events once and displays a result after a new correct modal becomes available.
+1. Opening the popup on a supported audiobook page reads and displays an unambiguous already-open player without clicking, or—when no visible player candidate exists—triggers the supplied mouse events once and displays a result after new matching candidates become available.
 2. The displayed URL ends in `/playlist.m3u8` and contains the validated UUID from that player modal.
 3. Title, author, series when available, and suggested filename are displayed from the current page.
 4. A book without series succeeds and uses `Author - Title.ts` when both fields exist.
@@ -178,4 +178,4 @@ No numerical coverage threshold is proposed for this small personal extension; e
 
 The defaults and addition of Vitest with a suitable DOM environment are approved. Additional dependencies still require approval.
 
-Live-site questions to resolve during implementation verification: whether synthetic clicks are sufficient, how to distinguish the current modal from stale ones, whether the series selector reliably exposes the series number, and whether player closure also stops audio.
+Remaining live-site questions: verify the installed extension and toolbar-popup integration against the confirmed modal structure; confirm metadata and series-number selectors on representative materials; and determine whether closing the player also stops audio.

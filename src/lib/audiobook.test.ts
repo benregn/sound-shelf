@@ -63,9 +63,24 @@ const addModalOnClick = (button: HTMLButtonElement, id = modalId) => {
   });
 };
 
+const addLivePlayerModal = (identifier = uuid): HTMLElement => {
+  const modal = document.createElement("div");
+  modal.className = "modal modal-show modal--center";
+  for (const _ of [0, 1]) {
+    const description = document.createElement("div");
+    description.className = "modal__screen-reader-description";
+    description.id = `modal-player-modal-${identifier}-description`;
+    description.textContent = "Afspiller modal";
+    modal.append(description);
+  }
+  document.body.append(modal);
+  return modal;
+};
+
 afterEach(() => {
   vi.useRealTimers();
   document.body.replaceChildren();
+  history.replaceState({}, "", "/");
 });
 
 describe("extractAudiobook", () => {
@@ -282,7 +297,7 @@ describe("extractAudiobook", () => {
     );
   });
 
-  it("reuses one visible authoritative root without dispatching events", async () => {
+  it("reuses one visible UUID candidate without dispatching events", async () => {
     const button = addButton(document);
     const events = vi.fn<() => void>(() => {});
     button.addEventListener("mousedown", events);
@@ -353,22 +368,60 @@ describe("extractAudiobook", () => {
     expect(events).not.toHaveBeenCalled();
   });
 
-  it("does not resolve from a description-only match", async () => {
-    vi.useFakeTimers();
+  it("reuses the live suffixed duplicate-description modal without dispatching", async () => {
     const button = addButton(document);
     const events = vi.fn<() => void>(() => {});
+    button.addEventListener("mousedown", events);
+    button.addEventListener("mouseup", events);
     button.addEventListener("click", events);
-    const description = document.createElement("div");
-    description.id = `${modalId}-description`;
-    document.body.append(description);
-    const extraction = extractAudiobook(document, new AbortController().signal);
-    const rejection = expect(extraction).rejects.toMatchObject({
-      code: "timeout",
+    const modal = addLivePlayerModal();
+
+    await expect(
+      extractAudiobook(document, new AbortController().signal)
+    ).resolves.toMatchObject({ url: streamUrl });
+    expect(events).not.toHaveBeenCalled();
+    expect(modal.parentElement).toBe(document.body);
+    expect(modal.className).toBe("modal modal-show modal--center");
+    expect(modal.querySelector(`[id="${modalId}"]`)).toBeNull();
+    expect(
+      [...modal.children].filter(
+        (element) =>
+          element.className === "modal__screen-reader-description" &&
+          element.id === `${modalId}-description` &&
+          element.textContent === "Afspiller modal"
+      )
+    ).toHaveLength(2);
+  });
+
+  it("resolves the live suffixed duplicate-description modal after activation", async () => {
+    const button = addButton(document);
+    button.addEventListener("click", () => {
+      addLivePlayerModal();
     });
 
-    await vi.advanceTimersByTimeAsync(10_000);
-    await rejection;
-    expect(events).toHaveBeenCalledTimes(1);
+    await expect(
+      extractAudiobook(document, new AbortController().signal)
+    ).resolves.toMatchObject({ url: streamUrl });
+  });
+
+  it("allows the player modal query parameter during extraction", async () => {
+    history.replaceState(
+      {},
+      "",
+      "/material/book?type=lydbog&check_logged_in=1"
+    );
+    addButton(document).addEventListener("click", () => {
+      history.pushState(
+        {},
+        "",
+        `${location.pathname}${location.search}&modal=player-modal-${uuid}`
+      );
+      addLivePlayerModal();
+    });
+
+    await expect(
+      extractAudiobook(document, new AbortController().signal)
+    ).resolves.toMatchObject({ url: streamUrl });
   });
 
   it("rechecks a newly inserted root's current UUID before resolving", async () => {
@@ -462,12 +515,12 @@ describe("extractAudiobook", () => {
     ).rejects.toMatchObject({ code: "ambiguous-identifier" });
   });
 
-  it("does not accept a pre-existing hidden modal when the click makes it visible", async () => {
+  it("does not accept a pre-existing hidden candidate when the click makes it visible", async () => {
     vi.useFakeTimers();
     const ancestor = document.createElement("section");
     ancestor.hidden = true;
     const modal = document.createElement("div");
-    modal.id = modalId;
+    modal.id = `${modalId}-description`;
     ancestor.append(modal);
     document.body.append(ancestor);
     addButton(document).addEventListener("click", () => {
@@ -576,7 +629,7 @@ describe("extractAudiobook", () => {
 
     await vi.advanceTimersByTimeAsync(250);
     await expect(extraction).resolves.toMatchObject({ url: streamUrl });
-    expect(hasCensusEntry(log, modalId, "root", false)).toBe(true);
+    expect(hasCensusEntry(log, modalId, "candidate", false)).toBe(true);
     expect(log.warn).not.toHaveBeenCalled();
   });
 
@@ -606,40 +659,36 @@ describe("extractAudiobook", () => {
     expect(await Promise.race([settled, Promise.resolve(false)])).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
     await expect(extraction).rejects.toMatchObject({ code: "timeout" });
-    expect(hasCensusEntry(log, modalId, "root", false)).toBe(true);
+    expect(hasCensusEntry(log, modalId, "candidate", false)).toBe(true);
   });
 
-  it("ignores a suffixed auxiliary until its authoritative root appears", async () => {
+  it("times out when no modal candidates appear after activation", async () => {
     vi.useFakeTimers();
-    addButton(document).addEventListener("click", () => {
-      window.setTimeout(() => {
-        const description = document.createElement("div");
-        description.id = `${modalId}-description`;
-        document.body.append(description);
-      }, 25);
-      window.setTimeout(() => {
-        const modal = document.createElement("div");
-        modal.id = modalId;
-        document.body.append(modal);
-      }, 50);
+    const log = createSpyLogger();
+    addButton(document);
+    const extraction = extractAudiobook(
+      document,
+      new AbortController().signal,
+      100,
+      new Set(),
+      log
+    );
+    const rejection = expect(extraction).rejects.toMatchObject({
+      code: "timeout",
     });
-    const extraction = extractAudiobook(document, new AbortController().signal);
 
-    await vi.advanceTimersByTimeAsync(25);
+    await vi.advanceTimersByTimeAsync(100);
+    await rejection;
     expect(
-      await Promise.race([
-        extraction.then(
-          () => true,
-          () => true
-        ),
-        Promise.resolve(false),
-      ])
-    ).toBe(false);
-    await vi.advanceTimersByTimeAsync(25);
-    await expect(extraction).resolves.toMatchObject({ url: streamUrl });
+      log.debug.mock.calls.some(
+        ([message, context]) =>
+          message === "player modal census" &&
+          (JSON.stringify(context)?.includes('"rawMatches":0') ?? false)
+      )
+    ).toBe(true);
   });
 
-  it("accepts a real modal root and its suffixed description arriving together", async () => {
+  it("accepts duplicate candidates including the real modal description", async () => {
     const log = createSpyLogger();
     addButton(document).addEventListener("click", () => {
       const description = document.createElement("div");
@@ -660,8 +709,8 @@ describe("extractAudiobook", () => {
       )
     ).resolves.toMatchObject({ url: streamUrl });
     expect(log.debug).toHaveBeenCalledWith("player modal candidate accepted", {
-      candidateCount: 1,
-      id: modalId,
+      candidateCount: 2,
+      id: `${modalId}-description`,
       identifier: uuid,
       uuid,
       visible: true,
@@ -911,10 +960,10 @@ describe("extractAudiobook", () => {
     );
   });
 
-  it("never accepts a pre-existing hidden root on the activation path", async () => {
+  it("never accepts a pre-existing hidden candidate on the activation path", async () => {
     vi.useFakeTimers();
     const staleModal = document.createElement("div");
-    staleModal.id = modalId;
+    staleModal.id = `${modalId}-description`;
     staleModal.hidden = true;
     document.body.append(staleModal);
     addButton(document);
@@ -927,26 +976,30 @@ describe("extractAudiobook", () => {
     await rejection;
   });
 
-  it("does not accept a UUID-prefixed auxiliary without its root", async () => {
-    vi.useFakeTimers();
+  it("logs valid UUID suffixes as ordinary candidate details", async () => {
     const log = createSpyLogger();
-    addModalOnClick(addButton(document), `${modalId}-description`);
-    const extraction = extractAudiobook(
-      document,
-      new AbortController().signal,
-      100,
-      new Set(),
-      log
-    );
-    const rejection = expect(extraction).rejects.toMatchObject({
-      code: "timeout",
+    addButton(document).addEventListener("click", () => {
+      addLivePlayerModal();
     });
-    await vi.advanceTimersByTimeAsync(100);
-    await rejection;
-    expect(log.debug).not.toHaveBeenCalledWith(
-      "player modal candidate accepted",
-      expect.anything()
-    );
+
+    await expect(
+      extractAudiobook(
+        document,
+        new AbortController().signal,
+        10_000,
+        new Set(),
+        log
+      )
+    ).resolves.toMatchObject({ url: streamUrl });
+    expect(
+      log.debug.mock.calls.some(
+        ([message, context]) =>
+          message === "player modal census" &&
+          (JSON.stringify(context)?.includes('"suffix":"-description"') ??
+            false) &&
+          (JSON.stringify(context)?.includes('"kind":"candidate"') ?? false)
+      )
+    ).toBe(true);
   });
 
   it("prefers the only visible candidate when another new candidate is hidden", async () => {
@@ -1028,7 +1081,10 @@ describe("extractAudiobook", () => {
     const otherUuid = uuid.replace("123e", "223e");
     addButton(document).addEventListener("click", () => {
       window.setTimeout(() => {
-        for (const id of [modalId, `modal-player-modal-${otherUuid}`]) {
+        for (const id of [
+          `${modalId}-description`,
+          `modal-player-modal-${otherUuid}-description`,
+        ]) {
           const modal = document.createElement("div");
           modal.id = id;
           document.body.append(modal);
@@ -1073,7 +1129,7 @@ describe("extractAudiobook", () => {
         reason: "ambiguous",
       })
     );
-    expect(hasCensusEntry(log, modalId, "root", true)).toBe(true);
+    expect(hasCensusEntry(log, modalId, "candidate", true)).toBe(true);
   });
 
   it("logs an already-cancelled extraction without dispatching events", async () => {

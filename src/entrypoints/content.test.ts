@@ -80,6 +80,27 @@ const addPlayerButton = (): HTMLButtonElement => {
   return button;
 };
 
+const addLivePlayerModalDescription = (uuid: string): void => {
+  const modal = document.createElement("div");
+  modal.className = "modal modal-show modal--center";
+  for (const _ of [0, 1]) {
+    const description = document.createElement("div");
+    description.className = "modal__screen-reader-description";
+    description.id = `modal-player-modal-${uuid}-description`;
+    description.textContent = "Afspiller modal";
+    modal.append(description);
+  }
+  document.body.append(modal);
+};
+
+const createResult = (uuid: string) => ({
+  author: null,
+  filename: "Audiobook.ts",
+  series: null,
+  title: null,
+  url: `https://audio.api.streaming.pubhub.dk/v1/stream/hls/${uuid}/playlist.m3u8`,
+});
+
 type TestContentContext = AbortController;
 
 interface ContentScriptEntry {
@@ -400,10 +421,6 @@ describe("content script connection lifetime", () => {
     let clickCount = 0;
     addPlayerButton().addEventListener("click", () => {
       clickCount += 1;
-      const description = document.createElement("div");
-      description.id =
-        "modal-player-modal-123e4567-e89b-12d3-a456-426614174000-description";
-      document.body.append(description);
     });
     const firstPort = createFakePort();
     await connect(firstPort);
@@ -443,19 +460,13 @@ describe("content script connection lifetime", () => {
     ]);
   });
 
-  it("does not lift the reload latch for an auxiliary or late visible root", async () => {
+  it("does not lift the reload latch based on late visible candidates", async () => {
     vi.useFakeTimers();
     let clickCount = 0;
     addPlayerButton().addEventListener("click", () => {
       clickCount += 1;
       window.setTimeout(() => {
-        const description = document.createElement("div");
-        description.id =
-          "modal-player-modal-123e4567-e89b-12d3-a456-426614174000-description";
-        document.body.append(description);
-        const root = document.createElement("div");
-        root.id = "modal-player-modal-123e4567-e89b-12d3-a456-426614174000";
-        document.body.append(root);
+        addLivePlayerModalDescription("123e4567-e89b-12d3-a456-426614174000");
       }, 100);
     });
     const firstPort = createFakePort();
@@ -708,6 +719,83 @@ describe("content script connection lifetime", () => {
     expect(secondPort.postedMessages).not.toContainEqual(
       expect.objectContaining({ type: "result" })
     );
+  });
+
+  it("accepts the live duplicate-description candidate and modal URL update", async () => {
+    const uuid = "2d084d9b-6665-432c-bce8-06dc65688d44";
+    history.replaceState(
+      {},
+      "",
+      "/material/book?type=lydbog&check_logged_in=1"
+    );
+    contentExtractor = async () => {
+      await Promise.resolve();
+      history.pushState(
+        {},
+        "",
+        `${location.pathname}${location.search}&modal=player-modal-${uuid}`
+      );
+      addLivePlayerModalDescription(uuid);
+      return createResult(uuid);
+    };
+    addPlayerButton();
+    const port = createFakePort();
+    await connect(port);
+    port.send({ type: "extract" });
+    await vi.waitFor(() => {
+      expect(port.postedMessages).toHaveLength(1);
+    });
+
+    expect(
+      document.querySelectorAll(`[id="modal-player-modal-${uuid}-description"]`)
+    ).toHaveLength(2);
+    expect(port.postedMessages).toEqual([
+      expect.objectContaining({ data: createResult(uuid), type: "result" }),
+    ]);
+  });
+
+  it("still rejects a URL change to an unrelated query parameter", async () => {
+    history.replaceState({}, "", "/material/book?other=before");
+    const uuid = "2d084d9b-6665-432c-bce8-06dc65688d44";
+    contentExtractor = async () => {
+      await Promise.resolve();
+      history.pushState({}, "", "/material/book?other=after");
+      addLivePlayerModalDescription(uuid);
+      return createResult(uuid);
+    };
+    addPlayerButton();
+    const port = createFakePort();
+    await connect(port);
+    port.send({ type: "extract" });
+    await vi.waitFor(() => {
+      expect(port.postedMessages).toHaveLength(1);
+    });
+
+    expect(port.postedMessages).toEqual([
+      expect.objectContaining({ code: "page-access", type: "error" }),
+    ]);
+  });
+
+  it("still rejects a hash change while allowing only the modal parameter", async () => {
+    history.replaceState({}, "", "/material/book?other=unchanged");
+    const uuid = "2d084d9b-6665-432c-bce8-06dc65688d44";
+    contentExtractor = async () => {
+      await Promise.resolve();
+      history.pushState({}, "", "/material/book?other=unchanged#chapter");
+      addLivePlayerModalDescription(uuid);
+      return createResult(uuid);
+    };
+    addPlayerButton();
+    const port = createFakePort();
+    await connect(port);
+    port.send({ type: "extract" });
+    await vi.waitFor(() => {
+      expect(port.postedMessages).toHaveLength(1);
+    });
+
+    expect(port.postedMessages).toEqual([
+      expect.objectContaining({ code: "page-access", type: "error" }),
+    ]);
   });
 
   it("rejects a result if the visible root UUID changes before port delivery", async () => {

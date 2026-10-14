@@ -35,6 +35,30 @@ export interface AudiobookResult extends AudiobookMetadata {
 }
 
 const MODAL_SELECTOR = '[id^="modal-player-modal-"]';
+export const normalizePlayerModalUrl = (href: string): string => {
+  const hashIndex = href.indexOf("#");
+  const beforeHash = hashIndex === -1 ? href : href.slice(0, hashIndex);
+  const hash = hashIndex === -1 ? "" : href.slice(hashIndex);
+  const queryIndex = beforeHash.indexOf("?");
+  if (queryIndex === -1) {
+    return href;
+  }
+
+  const base = beforeHash.slice(0, queryIndex);
+  const parameters = beforeHash.slice(queryIndex + 1).split("&");
+  const remainingParameters = parameters.filter((parameter) => {
+    const rawName = parameter.split("=", 1)[0] ?? "";
+    try {
+      return decodeURIComponent(rawName.replaceAll("+", " ")) !== "modal";
+    } catch {
+      return true;
+    }
+  });
+  const query =
+    remainingParameters.length > 0 ? `?${remainingParameters.join("&")}` : "";
+  return `${base}${query}${hash}`;
+};
+
 const UUID_PATTERN =
   /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/iu;
 const STREAM_URL_PATTERN =
@@ -324,18 +348,11 @@ export const getValidPlayerModalIdentifier = (
 export const hasValidPlayerModalIdentifier = (modal: Element): boolean =>
   getValidPlayerModalIdentifier(modal) !== null;
 
-const isAuthoritativePlayerModal = (modal: Element): boolean => {
-  const identifier = getValidPlayerModalIdentifier(modal);
-  return (
-    identifier !== null &&
-    modal.id.toLowerCase() === `modal-player-modal-${identifier}`
-  );
-};
-
 interface PlayerModalCandidate {
   readonly id: string;
-  readonly kind: "auxiliary" | "malformed" | "root";
+  readonly kind: "candidate" | "malformed";
   readonly modal: Element;
+  readonly suffix: string | null;
   readonly uuid: string | null;
   readonly visible: boolean;
 }
@@ -345,28 +362,27 @@ const censusPlayerModals = (
   view: Window
 ): PlayerModalCandidate[] =>
   [...doc.querySelectorAll(MODAL_SELECTOR)].map((modal) => {
+    const identifier = getPlayerModalIdentifier(modal);
     const uuid = getValidPlayerModalIdentifier(modal);
-    let kind: PlayerModalCandidate["kind"] = "malformed";
-    if (uuid !== null) {
-      kind = isAuthoritativePlayerModal(modal) ? "root" : "auxiliary";
-    }
+    const suffix = identifier?.slice(36) ?? "";
     return {
       id: modal.id,
-      kind,
+      kind: uuid === null ? "malformed" : "candidate",
       modal,
+      suffix: uuid === null || suffix.length === 0 ? null : suffix,
       uuid,
       visible: isVisiblePlayerModal(modal, view),
     };
   });
 
-const groupVisibleRoots = (
+const groupVisibleCandidates = (
   census: PlayerModalCandidate[],
   excluded: ReadonlySet<Element> = new Set()
 ): Map<string, Element[]> => {
   const groups = new Map<string, Element[]>();
   for (const candidate of census) {
     if (
-      candidate.kind !== "root" ||
+      candidate.kind !== "candidate" ||
       !candidate.visible ||
       excluded.has(candidate.modal) ||
       candidate.uuid === null
@@ -390,51 +406,57 @@ const countPrefixMatches = (node: Node): number => {
   );
 };
 
-interface RootSelection {
+interface CandidateSelection {
   readonly ambiguous: boolean;
-  readonly roots: Element[];
+  readonly candidates: Element[];
   readonly selected: Element | undefined;
 }
 
-const selectCurrentRoot = (
+const selectCurrentCandidate = (
   doc: Document,
   view: Window,
   identifier: string,
   excluded: ReadonlySet<Element>
-): RootSelection => {
-  const groups = groupVisibleRoots(censusPlayerModals(doc, view), excluded);
+): CandidateSelection => {
+  const groups = groupVisibleCandidates(
+    censusPlayerModals(doc, view),
+    excluded
+  );
   if (groups.size > 1) {
-    return { ambiguous: true, roots: [], selected: undefined };
+    return { ambiguous: true, candidates: [], selected: undefined };
   }
-  const roots = groups.get(identifier) ?? [];
-  const [selected] = roots;
+  const candidates = groups.get(identifier) ?? [];
+  const [selected] = candidates;
   if (
     selected === undefined ||
-    getValidPlayerModalIdentifier(selected) !== identifier ||
-    !isAuthoritativePlayerModal(selected)
+    getValidPlayerModalIdentifier(selected) !== identifier
   ) {
-    return { ambiguous: false, roots, selected: undefined };
+    return { ambiguous: false, candidates, selected: undefined };
   }
-  return { ambiguous: false, roots, selected };
+  return { ambiguous: false, candidates, selected };
 };
 
-interface InitialRootDecision {
+interface InitialCandidateDecision {
   readonly ambiguous: boolean;
+  readonly candidates: Element[];
   readonly identifier: string | null;
-  readonly roots: Element[];
 }
 
-const getInitialRootDecision = (
+const getInitialCandidateDecision = (
   census: PlayerModalCandidate[]
-): InitialRootDecision => {
-  const groups = groupVisibleRoots(census);
+): InitialCandidateDecision => {
+  const groups = groupVisibleCandidates(census);
   if (groups.size > 1) {
-    return { ambiguous: true, identifier: null, roots: [] };
+    return { ambiguous: true, candidates: [], identifier: null };
   }
   const firstGroup = groups.entries().next().value;
   return firstGroup === undefined
-    ? { ambiguous: false, identifier: null, roots: [] }
-    : { ambiguous: false, identifier: firstGroup[0], roots: firstGroup[1] };
+    ? { ambiguous: false, candidates: [], identifier: null }
+    : {
+        ambiguous: false,
+        candidates: firstGroup[1],
+        identifier: firstGroup[0],
+      };
 };
 
 const collectVisibleCandidates = (
@@ -447,7 +469,7 @@ const collectVisibleCandidates = (
       invalidCandidateIds.add(candidate.id);
     }
   }
-  return groupVisibleRoots(census, excluded);
+  return groupVisibleCandidates(census, excluded);
 };
 
 const dispatchClickSequence = (
@@ -549,36 +571,37 @@ export const extractAudiobook = async (
   let initialUrl = "";
   let initialHeader: Element | null = null;
   let initialHeaderText: string | null = null;
-  let baselineRoots = new Set<Element>();
+  let baselineCandidates = new Set<Element>();
 
   const getCensus = () => censusPlayerModals(doc, view);
   const logCensus = (
     phase: string,
     census: PlayerModalCandidate[],
-    excludedRoots: ReadonlySet<Element> = new Set()
+    excludedCandidates: ReadonlySet<Element> = new Set()
   ) => {
-    const eligibleRoots = census.filter(
+    const eligibleCandidates = census.filter(
       ({ kind, modal, visible }) =>
-        kind === "root" && visible && !excludedRoots.has(modal)
+        kind === "candidate" && visible && !excludedCandidates.has(modal)
     );
     log.debug("player modal census", {
-      auxiliaryCount: census.filter(({ kind }) => kind === "auxiliary").length,
-      candidates: census.map(({ id, kind, uuid, visible }) => ({
+      candidateCount: census.filter(({ kind }) => kind === "candidate").length,
+      candidates: census.map(({ id, kind, suffix, uuid, visible }) => ({
         id,
         kind,
+        suffix,
         uuid,
         visible,
       })),
       correlationId,
-      eligibleRootCount: eligibleRoots.length,
-      eligibleUuids: [...new Set(eligibleRoots.map(({ uuid }) => uuid))],
-      excludedBaselineRootCount: census.filter(
-        ({ kind, modal }) => kind === "root" && excludedRoots.has(modal)
+      eligibleCandidateCount: eligibleCandidates.length,
+      eligibleUuids: [...new Set(eligibleCandidates.map(({ uuid }) => uuid))],
+      excludedBaselineCandidateCount: census.filter(
+        ({ kind, modal }) =>
+          kind === "candidate" && excludedCandidates.has(modal)
       ).length,
       malformedCount: census.filter(({ kind }) => kind === "malformed").length,
       phase,
       rawMatches: census.length,
-      rootCount: census.filter(({ kind }) => kind === "root").length,
     });
   };
   const anchorsUnchanged = () =>
@@ -587,7 +610,8 @@ export const extractAudiobook = async (
     doc.querySelector(
       '[data-cy="material-header-buttons-online-internal-player"]'
     ) === selectedButton &&
-    doc.location.href === initialUrl &&
+    normalizePlayerModalUrl(doc.location.href) ===
+      normalizePlayerModalUrl(initialUrl) &&
     doc.querySelector(HEADER_SELECTOR) === initialHeader &&
     (initialHeader?.textContent?.replaceAll(/\s+/gu, " ").trim() ?? null) ===
       initialHeaderText;
@@ -597,9 +621,14 @@ export const extractAudiobook = async (
     source: "activated" | "already-open",
     previousCandidateCount: number
   ) => {
-    const excludedRoots =
-      source === "activated" ? baselineRoots : new Set<Element>();
-    const current = selectCurrentRoot(doc, view, selectedUuid, excludedRoots);
+    const excludedCandidates =
+      source === "activated" ? baselineCandidates : new Set<Element>();
+    const current = selectCurrentCandidate(
+      doc,
+      view,
+      selectedUuid,
+      excludedCandidates
+    );
     if (signal.aborted || !anchorsUnchanged()) {
       fail(createPageAccessError());
       return;
@@ -619,7 +648,12 @@ export const extractAudiobook = async (
       url: `https://audio.api.streaming.pubhub.dk/v1/stream/hls/${selectedUuid}/playlist.m3u8`,
     };
     // Re-census immediately before delivery; never publish a snapshot UUID.
-    const final = selectCurrentRoot(doc, view, selectedUuid, excludedRoots);
+    const final = selectCurrentCandidate(
+      doc,
+      view,
+      selectedUuid,
+      excludedCandidates
+    );
     if (signal.aborted || !anchorsUnchanged() || final.selected === undefined) {
       fail(
         final.ambiguous
@@ -630,7 +664,7 @@ export const extractAudiobook = async (
     }
     const currentModal = final.selected;
     log.debug("player modal candidate accepted", {
-      candidateCount: Math.max(previousCandidateCount, final.roots.length),
+      candidateCount: Math.max(previousCandidateCount, final.candidates.length),
       id: currentModal.id,
       identifier: selectedUuid,
       uuid: selectedUuid,
@@ -678,11 +712,11 @@ export const extractAudiobook = async (
 
     const initialCensus = getCensus();
     logCensus("initial", initialCensus);
-    const initialDecision = getInitialRootDecision(initialCensus);
+    const initialDecision = getInitialCandidateDecision(initialCensus);
     if (initialDecision.ambiguous) {
       log.warn("player modal candidates rejected", {
         correlationId,
-        identifiers: [...groupVisibleRoots(initialCensus).keys()],
+        identifiers: [...groupVisibleCandidates(initialCensus).keys()],
         reason: "ambiguous",
       });
       fail(createAmbiguousIdentifierError());
@@ -696,17 +730,21 @@ export const extractAudiobook = async (
       resolveModal(
         initialDecision.identifier,
         "already-open",
-        initialDecision.roots.length
+        initialDecision.candidates.length
       );
       return await promise;
     }
 
-    baselineRoots = new Set(
+    baselineCandidates = new Set(
       initialCensus
-        .filter(({ kind }) => kind === "root")
+        .filter(({ kind }) => kind === "candidate")
         .map(({ modal }) => modal)
     );
-    collectVisibleCandidates(initialCensus, baselineRoots, invalidCandidateIds);
+    collectVisibleCandidates(
+      initialCensus,
+      baselineCandidates,
+      invalidCandidateIds
+    );
     const allButtons = buttons.map((button) => ({
       ariaDisabled: button.getAttribute("aria-disabled"),
       connected: button.isConnected,
@@ -719,7 +757,7 @@ export const extractAudiobook = async (
       correlationId,
       documentHasFocus: doc.hasFocus(),
       documentReadyState: doc.readyState,
-      eligibleRootCount: 0,
+      eligibleCandidateCount: 0,
       matchingButtonCount: buttons.length,
       rawPrefixMatchCount: initialCensus.length,
       selectedButton: {
@@ -760,10 +798,10 @@ export const extractAudiobook = async (
       try {
         recordMutations(records);
         const census = getCensus();
-        logCensus("wait", census, baselineRoots);
+        logCensus("wait", census, baselineCandidates);
         const groups = collectVisibleCandidates(
           census,
-          baselineRoots,
+          baselineCandidates,
           invalidCandidateIds
         );
         if (groups.size > 1) {
@@ -776,9 +814,9 @@ export const extractAudiobook = async (
           return;
         }
         if (groups.size === 1) {
-          const [identifier, roots] = groups.entries().next().value ?? [];
-          if (identifier !== undefined && roots !== undefined) {
-            resolveModal(identifier, "activated", roots.length);
+          const [identifier, candidates] = groups.entries().next().value ?? [];
+          if (identifier !== undefined && candidates !== undefined) {
+            resolveModal(identifier, "activated", candidates.length);
           }
         }
       } catch (error: unknown) {
@@ -807,8 +845,12 @@ export const extractAudiobook = async (
     deadlineTimer = view.setTimeout(() => {
       recordMutations(observer?.takeRecords() ?? []);
       const finalCensus = getCensus();
-      logCensus("deadline", finalCensus, baselineRoots);
-      collectVisibleCandidates(finalCensus, baselineRoots, invalidCandidateIds);
+      logCensus("deadline", finalCensus, baselineCandidates);
+      collectVisibleCandidates(
+        finalCensus,
+        baselineCandidates,
+        invalidCandidateIds
+      );
       const code =
         invalidCandidateIds.size > 0 ? "invalid-identifier" : "timeout";
       log.warn("player activation timed out", {
