@@ -38,11 +38,11 @@
     return label || null;
   };
 
-  const copyFeedback = (): string => {
-    if (copyStatus === "copied") {
+  const copyFeedback = (status: CopyStatus): string => {
+    if (status === "copied") {
       return "URL copied";
     }
-    return copyStatus === "failed"
+    return status === "failed"
       ? "Copy failed. Select and copy the URL manually."
       : "";
   };
@@ -270,7 +270,7 @@
   <button type="button" disabled={state.status !== "result"} onclick={copyUrl}>
     Copy URL
   </button>
-  <p class="copy-status" role="status">{copyFeedback()}</p>
+  <p class="copy-status" role="status">{copyFeedback(copyStatus)}</p>
 </main>
 
 <style>
