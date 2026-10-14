@@ -36,27 +36,11 @@ export interface AudiobookResult extends AudiobookMetadata {
 
 const MODAL_SELECTOR = '[id^="modal-player-modal-"]';
 export const normalizePlayerModalUrl = (href: string): string => {
-  const hashIndex = href.indexOf("#");
-  const beforeHash = hashIndex === -1 ? href : href.slice(0, hashIndex);
-  const hash = hashIndex === -1 ? "" : href.slice(hashIndex);
-  const queryIndex = beforeHash.indexOf("?");
-  if (queryIndex === -1) {
-    return href;
-  }
-
-  const base = beforeHash.slice(0, queryIndex);
-  const parameters = beforeHash.slice(queryIndex + 1).split("&");
-  const remainingParameters = parameters.filter((parameter) => {
-    const rawName = parameter.split("=", 1)[0] ?? "";
-    try {
-      return decodeURIComponent(rawName.replaceAll("+", " ")) !== "modal";
-    } catch {
-      return true;
-    }
-  });
-  const query =
-    remainingParameters.length > 0 ? `?${remainingParameters.join("&")}` : "";
-  return `${base}${query}${hash}`;
+  const url = new URL(href);
+  url.searchParams.delete("modal");
+  url.searchParams.sort();
+  const search = url.searchParams.toString();
+  return `${url.origin}${url.pathname}${search ? `?${search}` : ""}${url.hash}`;
 };
 
 const UUID_PATTERN =

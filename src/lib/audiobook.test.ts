@@ -5,6 +5,7 @@ import {
   extractAudiobook,
   extractAudiobookMetadata,
   isValidAudiobookUrl,
+  normalizePlayerModalUrl,
   parseAudiobookResult,
   parseExtractionMessage,
 } from "./audiobook";
@@ -101,6 +102,45 @@ afterEach(() => {
   vi.useRealTimers();
   document.body.replaceChildren();
   history.replaceState({}, "", "/");
+});
+
+describe("normalizePlayerModalUrl", () => {
+  const before =
+    "https://helsbib.dk/work-of%3A870970-basis%3A04910567?type=lydbog+(online)";
+
+  it("normalizes the live modal URL despite query re-encoding", () => {
+    const after =
+      "https://helsbib.dk/work-of%3A870970-basis%3A04910567?type=lydbog+%28online%29&modal=player-modal-123e4567-e89b-12d3-a456-426614174000";
+
+    expect(normalizePlayerModalUrl(after)).toBe(
+      normalizePlayerModalUrl(before)
+    );
+  });
+
+  it("ignores query parameter order and the player modal parameter", () => {
+    expect(normalizePlayerModalUrl("https://helsbib.dk/book?a=1&b=two")).toBe(
+      normalizePlayerModalUrl("https://helsbib.dk/book?b=two&a=1")
+    );
+    expect(
+      normalizePlayerModalUrl(
+        "https://helsbib.dk/book?a=1&modal=player-modal-id"
+      )
+    ).toBe(normalizePlayerModalUrl("https://helsbib.dk/book?a=1"));
+  });
+
+  it("keeps path, other query parameter, and hash changes significant", () => {
+    const url = "https://helsbib.dk/book?a=1#section";
+
+    expect(normalizePlayerModalUrl(url)).not.toBe(
+      normalizePlayerModalUrl("https://helsbib.dk/other?a=1#section")
+    );
+    expect(normalizePlayerModalUrl(url)).not.toBe(
+      normalizePlayerModalUrl("https://helsbib.dk/book?a=2#section")
+    );
+    expect(normalizePlayerModalUrl(url)).not.toBe(
+      normalizePlayerModalUrl("https://helsbib.dk/book?a=1#other")
+    );
+  });
 });
 
 describe("extractAudiobook", () => {
