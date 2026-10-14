@@ -6,7 +6,7 @@ This record separates automated/code evidence from site behavior. The live DOM a
 
 For this working-tree snapshot:
 
-- `pnpm exec vitest run`: **122 tests passed across 4 files** using Vitest and jsdom.
+- `pnpm exec vitest run`: **126 tests passed across 5 files** using Vitest and jsdom.
 - `pnpm check`: **0 errors and 0 warnings**.
 - `pnpm build`: **passed**.
 - The generated Chrome MV3 manifest was inspected: `activeTab` is the only permission; the content script matches only HTTPS `helsbib.dk` and `www.helsbib.dk`, with `all_frames: false` (top frame only).

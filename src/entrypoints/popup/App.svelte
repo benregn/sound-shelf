@@ -10,6 +10,7 @@
     SerializedValue,
   } from "../../lib/audiobook";
   import { logger } from "../../lib/log";
+  import { selectTargetTab } from "../../lib/tab-selection";
 
   type CopyStatus = "idle" | "copied" | "failed";
   type State =
@@ -114,18 +115,30 @@
     }
   };
 
+  const queryTargetTab = async (tabUrlParam: string | null) => {
+    const tabs = await browser.tabs.query(
+      tabUrlParam === null ? { active: true, currentWindow: true } : {}
+    );
+    return selectTargetTab(tabs, tabUrlParam);
+  };
+
   const startExtraction = async () => {
     let failureStage = "active-tab-query";
     let tabUrl: string | undefined;
     try {
-      const [tab] = await browser.tabs.query({
-        active: true,
-        currentWindow: true,
-      });
+      const tabUrlParam = new URLSearchParams(window.location.search).get(
+        "tabUrl"
+      );
+      const selectionPath =
+        tabUrlParam === null ? "active-current-window" : "url-prefix";
+      failureStage = "tab-query";
+      const tab = await queryTargetTab(tabUrlParam);
       tabUrl = tab?.url;
-      logger.debug("active tab queried", {
-        tabId: tab?.id,
+      logger.debug("target tab selected", {
+        matchedTabId: tab?.id,
+        selectionPath,
         tabUrl,
+        tabUrlParam,
       });
       if (!mounted) {
         return;

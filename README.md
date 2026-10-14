@@ -20,6 +20,10 @@ pnpm exec vitest run     # Run the DOM/unit test suite
 pnpm build               # Build the Chrome extension
 ```
 
+## Development/testing
+
+To drive the popup against an already-open helsbib.dk tab from Chrome DevTools, open `chrome-extension://<id>/popup.html?tabUrl=https://helsbib.dk`. The popup selects the first open tab whose URL starts with the supplied `tabUrl` prefix. Without this query parameter, it uses the active tab in the current window as usual.
+
 ## Install in Chrome
 
 1. Run `pnpm build`.
