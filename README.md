@@ -22,7 +22,7 @@ pnpm build               # Build the Chrome extension
 
 ## Development/testing
 
-To drive the popup against an already-open helsbib.dk tab from Chrome DevTools, open `chrome-extension://<id>/popup.html?tabUrl=https://helsbib.dk`. The popup selects the first open tab whose URL starts with the supplied `tabUrl` prefix. Without this query parameter, it uses the active tab in the current window as usual.
+To drive the popup against an already-open helsbib.dk tab from Chrome DevTools, open `chrome-extension://<id>/popup.html?tabId=<id>`. `tabId` is the reliable selector: it matches an exact tab ID, which is available even when Chrome hides tab URLs. To discover IDs, open `popup.html` with any query parameter and evaluate `await browser.tabs.query({})` in that popup's DevTools console. Selection precedence is `tabId`, then `tabUrl`, then the active tab in the current window. `tabUrl` selects the first URL starting with its value, but only works while an `activeTab` grant is fresh and Chrome exposes tab URLs.
 
 ## Install in Chrome
 

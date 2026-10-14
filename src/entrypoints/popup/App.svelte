@@ -10,7 +10,10 @@
     SerializedValue,
   } from "../../lib/audiobook";
   import { getErrorLogDetails, logger } from "../../lib/log";
-  import { selectTargetTab } from "../../lib/tab-selection";
+  import {
+    parseTabIdParam,
+    selectTargetTab,
+  } from "../../lib/tab-selection";
 
   type CopyStatus = "idle" | "copied" | "failed";
   type State =
@@ -117,35 +120,45 @@
     }
   };
 
-  const queryTargetTab = async (tabUrlParam: string | null) => {
+  const queryTargetTab = async (
+    tabIdParam: string | null,
+    tabUrlParam: string | null
+  ) => {
+    const hasSelector =
+      parseTabIdParam(tabIdParam) !== null || tabUrlParam !== null;
     const tabs = await browser.tabs.query(
-      tabUrlParam === null ? { active: true, currentWindow: true } : {}
+      hasSelector ? {} : { active: true, currentWindow: true }
     );
-    return selectTargetTab(tabs, tabUrlParam);
+    return selectTargetTab(tabs, tabIdParam, tabUrlParam);
   };
 
   const startExtraction = async () => {
     let failureStage = "active-tab-query";
     let tabUrl: string | undefined;
     try {
-      const tabUrlParam = new URLSearchParams(window.location.search).get(
-        "tabUrl"
-      );
-      const selectionPath =
-        tabUrlParam === null ? "active-current-window" : "url-prefix";
+      const searchParams = new URLSearchParams(window.location.search);
+      const tabIdParam = searchParams.get("tabId");
+      const tabUrlParam = searchParams.get("tabUrl");
+      let selectionPath = "active-current-window";
+      if (parseTabIdParam(tabIdParam) !== null) {
+        selectionPath = "tab-id";
+      } else if (tabUrlParam !== null) {
+        selectionPath = "url-prefix";
+      }
       failureStage = "tab-query";
-      const tab = await queryTargetTab(tabUrlParam);
+      const tab = await queryTargetTab(tabIdParam, tabUrlParam);
       tabUrl = tab?.url;
       logger.debug("target tab selected", {
         matchedTabId: tab?.id,
         selectionPath,
+        tabIdParam,
         tabUrl,
         tabUrlParam,
       });
       if (!mounted) {
         return;
       }
-      if (!tab?.id || !tab.url) {
+      if (tab?.id === undefined || !tab.url) {
         logger.warn("active tab validation failed", {
           reason: "missing-tab-id-or-url",
           tabId: tab?.id,
