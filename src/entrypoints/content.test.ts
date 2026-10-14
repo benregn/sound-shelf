@@ -936,6 +936,9 @@ describe("content script connection lifetime", () => {
         buttonFound: true,
         error: extractionError,
         message: extractionError.message,
+        name: extractionError.name,
+        stack: extractionError.stack,
+        stage: "content-extraction",
         thrownKind: "error-object",
       })
     );

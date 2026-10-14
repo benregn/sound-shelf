@@ -715,6 +715,13 @@ describe("extractAudiobook", () => {
       uuid,
       visible: true,
     });
+    expect(log.debug).toHaveBeenCalledWith(
+      "player modal resolution census",
+      expect.objectContaining({
+        candidateIds: [`${modalId}-description`, modalId],
+        winningUuid: uuid,
+      })
+    );
   });
 
   it("waits until the deadline before rejecting candidates without a UUID", async () => {
@@ -778,6 +785,9 @@ describe("extractAudiobook", () => {
       expect.objectContaining({
         error: getterError,
         message: getterError.message,
+        name: getterError.name,
+        stack: getterError.stack,
+        stage: "post-dispatch-census",
       })
     );
   });

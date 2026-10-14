@@ -21,6 +21,24 @@ export interface Logger {
   warn: (message: string, context?: LogContext) => void;
 }
 
+export const getErrorLogDetails = (thrownValue: Error | string) => {
+  if (thrownValue instanceof Error) {
+    return {
+      error: thrownValue,
+      message: thrownValue.message,
+      name: thrownValue.name,
+      stack: thrownValue.stack,
+    };
+  }
+
+  return {
+    error: thrownValue,
+    message: thrownValue,
+    name: "NonErrorThrownValue",
+    stack: undefined,
+  };
+};
+
 type ConsoleSink = Logger;
 
 const PREFIX = "[bib-grabber]";

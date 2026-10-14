@@ -9,7 +9,7 @@ import {
   isExtractRequest,
 } from "../lib/audiobook";
 import type { ExtractionErrorCode, SerializedValue } from "../lib/audiobook";
-import { logger as defaultLogger } from "../lib/log";
+import { getErrorLogDetails, logger as defaultLogger } from "../lib/log";
 import type { Logger } from "../lib/log";
 
 interface ActiveRequest {
@@ -122,8 +122,8 @@ const resultStillMatchesVisibleCandidate = (
     return identifiers.size === 1 && identifiers.has(expectedUuid);
   } catch (error: unknown) {
     log.error("result modal revalidation failed", {
-      error: error instanceof Error ? error : String(error),
-      message: error instanceof Error ? error.message : undefined,
+      ...getErrorLogDetails(error instanceof Error ? error : String(error)),
+      stage: "result-revalidation",
       tabUrl: window.location.href,
     });
     return false;
@@ -135,8 +135,8 @@ const isPlayerButtonFound = (log: Logger): boolean => {
     return document.querySelector(PLAYER_BUTTON_SELECTOR) !== null;
   } catch (error: unknown) {
     log.error("player button inspection failed", {
-      error: error instanceof Error ? error : String(error),
-      message: error instanceof Error ? error.message : undefined,
+      ...getErrorLogDetails(error instanceof Error ? error : String(error)),
+      stage: "button-inspection",
       tabUrl: window.location.href,
     });
     return false;
@@ -169,8 +169,8 @@ const getMaterialIdentity = (log: Logger): string | null => {
     });
   } catch (error: unknown) {
     log.error("material identity inspection failed", {
-      error: error instanceof Error ? error : String(error),
-      message: error instanceof Error ? error.message : undefined,
+      ...getErrorLogDetails(error instanceof Error ? error : String(error)),
+      stage: "material-identity",
       tabUrl: window.location.href,
     });
     return null;
@@ -218,9 +218,9 @@ export const initializeContentScript = (
         port.postMessage(response);
       } catch (error: unknown) {
         log.error("invalidation error response could not be delivered", {
-          error: error instanceof Error ? error : String(error),
-          message: error instanceof Error ? error.message : undefined,
+          ...getErrorLogDetails(error instanceof Error ? error : String(error)),
           payload: response,
+          stage: "invalidation-error-delivery",
           tabUrl: window.location.href,
         });
       }
@@ -301,9 +301,9 @@ export const initializeContentScript = (
         }
       } catch (error: unknown) {
         log.error("page identity check failed", {
-          error: error instanceof Error ? error : String(error),
+          ...getErrorLogDetails(error instanceof Error ? error : String(error)),
           materialIdentity: startingMaterialIdentity,
-          message: error instanceof Error ? error.message : undefined,
+          stage: "page-identity-check",
           tabUrl: startingUrl,
         });
         abortForNavigation("material-change");
@@ -349,9 +349,11 @@ export const initializeContentScript = (
           port.postMessage(response);
         } catch (error: unknown) {
           log.error("quarantine error response could not be delivered", {
-            error: error instanceof Error ? error : String(error),
-            message: error instanceof Error ? error.message : undefined,
+            ...getErrorLogDetails(
+              error instanceof Error ? error : String(error)
+            ),
             payload: response,
+            stage: "replacement-error-delivery",
             tabUrl: window.location.href,
           });
         }
@@ -379,9 +381,11 @@ export const initializeContentScript = (
           port.postMessage(response);
         } catch (error: unknown) {
           log.error("quarantine error response could not be delivered", {
-            error: error instanceof Error ? error : String(error),
-            message: error instanceof Error ? error.message : undefined,
+            ...getErrorLogDetails(
+              error instanceof Error ? error : String(error)
+            ),
             payload: response,
+            stage: "quarantine-error-delivery",
             tabUrl: window.location.href,
           });
         }
@@ -455,24 +459,25 @@ export const initializeContentScript = (
           code,
           elapsedMs: elapsedMs(),
           error,
-          message: text,
+          message: error?.message ?? text,
+          name: error?.name,
           payload: errorPayload,
+          stack: error?.stack,
           tabUrl: startingUrl,
+          userMessage: text,
         });
         try {
           port.postMessage(errorPayload);
         } catch (deliveryError: unknown) {
           log.error("extraction error response could not be delivered", {
-            code,
-            error:
+            ...getErrorLogDetails(
               deliveryError instanceof Error
                 ? deliveryError
-                : String(deliveryError),
-            message:
-              deliveryError instanceof Error
-                ? deliveryError.message
-                : undefined,
+                : String(deliveryError)
+            ),
+            code,
             payload: errorPayload,
+            stage: "error-response-delivery",
             tabUrl: startingUrl,
           });
         }
@@ -523,10 +528,12 @@ export const initializeContentScript = (
               activationQuarantine.activationInFlight = false;
             } catch (error: unknown) {
               log.error("extraction result could not be delivered", {
+                ...getErrorLogDetails(
+                  error instanceof Error ? error : String(error)
+                ),
                 elapsedMs: elapsedMs(),
-                error: error instanceof Error ? error : String(error),
-                message: error instanceof Error ? error.message : undefined,
                 payload: response,
+                stage: "result-delivery",
                 tabUrl: startingUrl,
               });
               quarantineActivation(activationQuarantine, document, log);
@@ -539,8 +546,10 @@ export const initializeContentScript = (
           quarantineActivation(activationQuarantine, document, log);
           if (navigationDetected) {
             log.error("navigation extraction failed", {
-              error: error instanceof Error ? error : String(error),
-              message: error instanceof Error ? error.message : undefined,
+              ...getErrorLogDetails(
+                error instanceof Error ? error : String(error)
+              ),
+              stage: "navigation-extraction",
               tabUrl: startingUrl,
             });
             postError(
@@ -552,10 +561,12 @@ export const initializeContentScript = (
             postError(error.code, error.message, error);
           } else {
             log.error("unexpected extraction exception", {
+              ...getErrorLogDetails(
+                error instanceof Error ? error : String(error)
+              ),
               buttonFound: startingButton !== null,
               elapsedMs: elapsedMs(),
-              error: error instanceof Error ? error : String(error),
-              message: error instanceof Error ? error.message : undefined,
+              stage: "content-extraction",
               tabUrl: startingUrl,
               thrownKind:
                 error instanceof Error ? "error-object" : "non-error-value",

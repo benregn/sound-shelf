@@ -1,4 +1,4 @@
-import { logger as defaultLogger } from "./log";
+import { getErrorLogDetails, logger as defaultLogger } from "./log";
 import type { Logger } from "./log";
 
 export type ExtractionErrorCode =
@@ -144,8 +144,8 @@ export const extractAudiobookMetadata = (
     };
   } catch (error: unknown) {
     log.error("metadata extraction failed", {
-      error: error instanceof Error ? error : String(error),
-      message: error instanceof Error ? error.message : undefined,
+      ...getErrorLogDetails(error instanceof Error ? error : String(error)),
+      stage: "metadata-extraction",
     });
     return { author: null, series: null, title: null };
   }
@@ -515,6 +515,7 @@ export const extractAudiobook = async (
   let observer: MutationObserver | undefined;
   let settled = false;
   let dispatchBegan = false;
+  let stage = "preflight";
   const invalidCandidateIds = new Set<string>();
   const mutationSummary = { insertions: 0, removals: 0 };
   let onAbort: () => void = () => {
@@ -621,6 +622,7 @@ export const extractAudiobook = async (
     source: "activated" | "already-open",
     previousCandidateCount: number
   ) => {
+    stage = "revalidate";
     const excludedCandidates =
       source === "activated" ? baselineCandidates : new Set<Element>();
     const current = selectCurrentCandidate(
@@ -641,6 +643,7 @@ export const extractAudiobook = async (
       );
       return;
     }
+    stage = "metadata-extraction";
     const metadata = extractAudiobookMetadata(doc, log);
     const result: AudiobookResult = {
       ...metadata,
@@ -648,6 +651,7 @@ export const extractAudiobook = async (
       url: `https://audio.api.streaming.pubhub.dk/v1/stream/hls/${selectedUuid}/playlist.m3u8`,
     };
     // Re-census immediately before delivery; never publish a snapshot UUID.
+    stage = "revalidate";
     const final = selectCurrentCandidate(
       doc,
       view,
@@ -680,10 +684,17 @@ export const extractAudiobook = async (
       url: result.url,
       uuid: selectedUuid,
     });
+    stage = "resolution-census";
+    log.debug("player modal resolution census", {
+      candidateIds: final.candidates.map((candidate) => candidate.id),
+      correlationId,
+      winningUuid: selectedUuid,
+    });
     succeed(result);
   };
 
   try {
+    stage = "initial-page-snapshot";
     initialUrl = doc.location.href;
     const buttons = [
       ...doc.querySelectorAll<HTMLButtonElement>(
@@ -710,6 +721,7 @@ export const extractAudiobook = async (
       initialHeader?.textContent?.replaceAll(/\s+/gu, " ").trim() ?? null;
     log.debug("player button found", { buttonFound: true });
 
+    stage = "initial-census";
     const initialCensus = getCensus();
     logCensus("initial", initialCensus);
     const initialDecision = getInitialCandidateDecision(initialCensus);
@@ -794,7 +806,11 @@ export const extractAudiobook = async (
         }
       }
     };
-    const inspect = (records: MutationRecord[] = []) => {
+    const inspect = (
+      records: MutationRecord[] = [],
+      inspectionStage = "post-dispatch-census"
+    ) => {
+      stage = inspectionStage;
       try {
         recordMutations(records);
         const census = getCensus();
@@ -821,18 +837,19 @@ export const extractAudiobook = async (
         }
       } catch (error: unknown) {
         log.error("player modal inspection failed", {
+          ...getErrorLogDetails(error instanceof Error ? error : String(error)),
           correlationId,
-          error: error instanceof Error ? error : String(error),
-          message: error instanceof Error ? error.message : undefined,
           reason: "page-access",
+          stage,
           tabUrl: doc.location.href,
         });
         fail(createPageAccessError());
       }
     };
 
+    stage = "observer-setup";
     observer = new view.MutationObserver((records) => {
-      inspect(records);
+      inspect(records, "observer-census");
     });
     observer.observe(doc.documentElement, {
       attributeFilter: ["aria-hidden", "class", "hidden", "id", "style"],
@@ -842,37 +859,50 @@ export const extractAudiobook = async (
       subtree: true,
     });
     signal.addEventListener("abort", onAbort, { once: true });
+    stage = "deadline-setup";
     deadlineTimer = view.setTimeout(() => {
-      recordMutations(observer?.takeRecords() ?? []);
-      const finalCensus = getCensus();
-      logCensus("deadline", finalCensus, baselineCandidates);
-      collectVisibleCandidates(
-        finalCensus,
-        baselineCandidates,
-        invalidCandidateIds
-      );
-      const code =
-        invalidCandidateIds.size > 0 ? "invalid-identifier" : "timeout";
-      log.warn("player activation timed out", {
-        correlationId,
-        dispatchBegan,
-        elapsedMs: Date.now() - startedAt,
-        invalidCandidateIds: [...invalidCandidateIds],
-        mutationSummary,
-        rawPrefixMatchCount: finalCensus.length,
-        reason: code,
-        timeoutMs,
-      });
-      fail(
-        new ExtractionError(
-          code,
-          code === "invalid-identifier"
-            ? "The stream identifier could not be extracted."
-            : "The player did not open within 10 seconds. Check whether it opened and whether sign-in is required."
-        )
-      );
+      stage = "deadline-census";
+      try {
+        recordMutations(observer?.takeRecords() ?? []);
+        const finalCensus = getCensus();
+        logCensus("deadline", finalCensus, baselineCandidates);
+        collectVisibleCandidates(
+          finalCensus,
+          baselineCandidates,
+          invalidCandidateIds
+        );
+        const code =
+          invalidCandidateIds.size > 0 ? "invalid-identifier" : "timeout";
+        log.warn("player activation timed out", {
+          correlationId,
+          dispatchBegan,
+          elapsedMs: Date.now() - startedAt,
+          invalidCandidateIds: [...invalidCandidateIds],
+          mutationSummary,
+          rawPrefixMatchCount: finalCensus.length,
+          reason: code,
+          timeoutMs,
+        });
+        fail(
+          new ExtractionError(
+            code,
+            code === "invalid-identifier"
+              ? "The stream identifier could not be extracted."
+              : "The player did not open within 10 seconds. Check whether it opened and whether sign-in is required."
+          )
+        );
+      } catch (error: unknown) {
+        log.error("player activation deadline inspection failed", {
+          ...getErrorLogDetails(error instanceof Error ? error : String(error)),
+          correlationId,
+          stage,
+          tabUrl: doc.location.href,
+        });
+        fail(createPageAccessError());
+      }
     }, timeoutMs);
 
+    stage = "dispatch";
     const dispatchResults = dispatchClickSequence(
       selectedButton,
       view,
@@ -898,16 +928,16 @@ export const extractAudiobook = async (
       dispatchResults,
       selectedButtonConnectedAfterDispatch: selectedButton.isConnected,
     });
-    inspect();
+    inspect([], "post-dispatch-census");
   } catch (error: unknown) {
     if (settled) {
       return await promise;
     }
     log.error("player activation setup failed", {
+      ...getErrorLogDetails(error instanceof Error ? error : String(error)),
       correlationId,
-      error: error instanceof Error ? error : String(error),
-      message: error instanceof Error ? error.message : undefined,
       reason: "page-access",
+      stage,
       tabUrl: doc.location.href,
     });
     fail(createPageAccessError());

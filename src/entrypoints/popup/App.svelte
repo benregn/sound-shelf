@@ -9,7 +9,7 @@
     AudiobookResult,
     SerializedValue,
   } from "../../lib/audiobook";
-  import { logger } from "../../lib/log";
+  import { getErrorLogDetails, logger } from "../../lib/log";
   import { selectTargetTab } from "../../lib/tab-selection";
 
   type CopyStatus = "idle" | "copied" | "failed";
@@ -104,9 +104,11 @@
       }
     } catch (error: unknown) {
       logger.warn("clipboard write failed", {
+        ...getErrorLogDetails(
+          error instanceof Error ? error : String(error)
+        ),
         data,
-        error: error instanceof Error ? error : String(error),
-        message: error instanceof Error ? error.message : undefined,
+        stage: "clipboard-write",
         url,
       });
       if (mounted) {
@@ -159,9 +161,11 @@
         pageUrl = new URL(tab.url);
       } catch (error: unknown) {
         logger.warn("active tab validation failed", {
-          error: error instanceof Error ? error : String(error),
-          message: error instanceof Error ? error.message : undefined,
+          ...getErrorLogDetails(
+            error instanceof Error ? error : String(error)
+          ),
           reason: "invalid-url",
+          stage: "tab-url-parse",
           tabUrl: tab.url,
         });
         showError(UNSUPPORTED_TAB_MESSAGE);
@@ -210,8 +214,9 @@
       port.postMessage(payload);
     } catch (error: unknown) {
       logger.error("popup extraction setup failed", {
-        error: error instanceof Error ? error : String(error),
-        message: error instanceof Error ? error.message : undefined,
+        ...getErrorLogDetails(
+          error instanceof Error ? error : String(error)
+        ),
         stage: failureStage,
         tabUrl,
       });
@@ -230,8 +235,10 @@
         port?.disconnect();
       } catch (error: unknown) {
         logger.warn("content script port disconnect failed", {
-          error: error instanceof Error ? error : String(error),
-          message: error instanceof Error ? error.message : undefined,
+          ...getErrorLogDetails(
+            error instanceof Error ? error : String(error)
+          ),
+          stage: "port-disconnect",
         });
       }
     };
