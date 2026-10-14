@@ -1,0 +1,16 @@
+{
+  "mcpServers": {
+    "chrome-devtools": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "chrome-devtools-mcp@latest",
+        "--isolated",
+        "--categoryExtensions",
+        "--workspace=/Users/tomas/projects/bib-grabber-ext",
+        "--ignore-default-chrome-arg=--disable-extensions",
+        "--chrome-arg=--load-extension=/Users/tomas/projects/bib-grabber-ext/.output/chrome-mv3"
+      ]
+    }
+  }
+}
