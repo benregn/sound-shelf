@@ -293,8 +293,10 @@ export const initializeContentScript = (
         ) {
           abortForNavigation("navigation");
         } else if (
-          (startingButton !== null && !startingButton.isConnected) ||
-          (startingHeader !== null && !startingHeader.isConnected) ||
+          (startingButton !== null &&
+            document.querySelector(PLAYER_BUTTON_SELECTOR) === null) ||
+          (startingHeader !== null &&
+            document.querySelector(MATERIAL_HEADER_SELECTOR) === null) ||
           getMaterialIdentity(log) !== startingMaterialIdentity
         ) {
           abortForNavigation("material-change");

@@ -74,6 +74,11 @@ let effectiveContentLogger: Logger;
 let contentExtractor: typeof extractAudiobook | undefined;
 
 const addPlayerButton = (): HTMLButtonElement => {
+  if (document.querySelector('[data-cy="material-header-content"]') === null) {
+    const header = document.createElement("div");
+    header.dataset.cy = "material-header-content";
+    document.body.prepend(header);
+  }
   const button = document.createElement("button");
   button.dataset.cy = "material-header-buttons-online-internal-player";
   document.body.append(button);
@@ -721,6 +726,44 @@ describe("content script connection lifetime", () => {
     );
   });
 
+  it("allows identical React replacements of the player and material header", async () => {
+    const uuid = "2d084d9b-6665-432c-bce8-06dc65688d44";
+    const header = document.createElement("div");
+    header.dataset.cy = "material-header-content";
+    header.innerHTML = "<h1>Book</h1><a>Author</a>";
+    document.body.append(header);
+    const button = addPlayerButton();
+    button.addEventListener("click", () => {
+      const replacementHeader = document.createElement("div");
+      replacementHeader.dataset.cy = "material-header-content";
+      replacementHeader.innerHTML = header.innerHTML;
+      header.replaceWith(replacementHeader);
+      const replacementButton = document.createElement("button");
+      replacementButton.dataset.cy =
+        "material-header-buttons-online-internal-player";
+      button.replaceWith(replacementButton);
+      addLivePlayerModalDescription(uuid);
+    });
+    const port = createFakePort();
+    await connect(port);
+    port.send({ type: "extract" });
+    await vi.waitFor(() => {
+      expect(port.postedMessages).toHaveLength(1);
+    });
+
+    expect(port.postedMessages).toEqual([
+      expect.objectContaining({
+        data: {
+          ...createResult(uuid),
+          author: "Author",
+          filename: "Author - Book.ts",
+          title: "Book",
+        },
+        type: "result",
+      }),
+    ]);
+  });
+
   it("accepts the live duplicate-description candidate and modal URL update", async () => {
     const uuid = "2d084d9b-6665-432c-bce8-06dc65688d44";
     history.replaceState(
@@ -855,7 +898,7 @@ describe("content script connection lifetime", () => {
     ]);
   });
 
-  it("detects button-only replacement when both material fingerprints are null", async () => {
+  it("allows button replacement when the material fingerprint is unchanged", async () => {
     vi.useFakeTimers();
     const originalButton = addPlayerButton();
     originalButton.addEventListener("click", () => {
@@ -874,11 +917,8 @@ describe("content script connection lifetime", () => {
     await vi.advanceTimersByTimeAsync(100);
 
     expect(port.postedMessages).toEqual([
-      expect.objectContaining({ code: "page-access", type: "error" }),
+      expect.objectContaining({ type: "result" }),
     ]);
-    expect(port.postedMessages).not.toContainEqual(
-      expect.objectContaining({ type: "result" })
-    );
   });
 
   it("detects player and material replacement from a null starting fingerprint", async () => {

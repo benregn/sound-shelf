@@ -49,10 +49,30 @@ const hasCensusEntry = (
   });
 
 const addButton = (doc: Document): HTMLButtonElement => {
+  if (doc.querySelector('[data-cy="material-header-content"]') === null) {
+    const header = doc.createElement("div");
+    header.dataset.cy = "material-header-content";
+    doc.body.prepend(header);
+  }
   const button = doc.createElement("button");
   button.dataset.cy = "material-header-buttons-online-internal-player";
   doc.body.append(button);
   return button;
+};
+
+const mockHeaderQuerySelector = (
+  header: HTMLElement,
+  beforeQuery: () => void
+) => {
+  Object.defineProperty(header, "querySelector", {
+    configurable: true,
+    value: (selector: string) => {
+      beforeQuery();
+      return document.querySelector(
+        `[data-cy="material-header-content"] ${selector}`
+      );
+    },
+  });
 };
 
 const addModalOnClick = (button: HTMLButtonElement, id = modalId) => {
@@ -422,6 +442,259 @@ describe("extractAudiobook", () => {
     await expect(
       extractAudiobook(document, new AbortController().signal)
     ).resolves.toMatchObject({ url: streamUrl });
+  });
+
+  it("allows React to replace player and header elements with identical content", async () => {
+    const header = document.createElement("div");
+    header.dataset.cy = "material-header-content";
+    header.innerHTML = "<h1>Book</h1><a>Author</a>";
+    document.body.append(header);
+    const button = addButton(document);
+    button.addEventListener("click", () => {
+      const replacementHeader = document.createElement("div");
+      replacementHeader.dataset.cy = "material-header-content";
+      replacementHeader.innerHTML = header.innerHTML;
+      header.replaceWith(replacementHeader);
+      const replacementButton = document.createElement("button");
+      replacementButton.dataset.cy =
+        "material-header-buttons-online-internal-player";
+      button.replaceWith(replacementButton);
+      addLivePlayerModal();
+    });
+
+    await expect(
+      extractAudiobook(document, new AbortController().signal)
+    ).resolves.toMatchObject({ url: streamUrl });
+  });
+
+  it("fails closed when the header text changes during activation", async () => {
+    const log = createSpyLogger();
+    const header = document.createElement("div");
+    header.dataset.cy = "material-header-content";
+    header.innerHTML = "<h1>Book One</h1><a>Author</a>";
+    document.body.append(header);
+    addButton(document).addEventListener("click", () => {
+      const title = document.querySelector(
+        '[data-cy="material-header-content"] h1'
+      );
+      if (title === null) {
+        throw new Error("Expected material header title");
+      }
+      title.textContent = "Book Two";
+      addLivePlayerModal();
+    });
+
+    await expect(
+      extractAudiobook(
+        document,
+        new AbortController().signal,
+        10_000,
+        new Set(),
+        log
+      )
+    ).rejects.toMatchObject({ code: "page-access" });
+    expect(log.warn).toHaveBeenCalledWith(
+      "player activation anchor check failed",
+      expect.objectContaining({
+        after: { text: "Book TwoAuthor" },
+        before: { text: "Book OneAuthor" },
+        check: "header-text-changed",
+      })
+    );
+    expect(log.warn).toHaveBeenCalledWith(
+      "player modal revalidation failed",
+      expect.objectContaining({
+        candidateCount: 2,
+        rawMatches: 2,
+        reason: "anchor-mismatch",
+        winningUuid: uuid,
+      })
+    );
+  });
+
+  it("fails closed when the material header disappears during activation", async () => {
+    const log = createSpyLogger();
+    const header = document.createElement("div");
+    header.dataset.cy = "material-header-content";
+    header.textContent = "Book title";
+    document.body.append(header);
+    addButton(document).addEventListener("click", () => {
+      header.remove();
+      addLivePlayerModal();
+    });
+
+    await expect(
+      extractAudiobook(
+        document,
+        new AbortController().signal,
+        10_000,
+        new Set(),
+        log
+      )
+    ).rejects.toMatchObject({ code: "page-access" });
+    expect(log.warn).toHaveBeenCalledWith(
+      "player activation anchor check failed",
+      expect.objectContaining({
+        after: { present: false },
+        before: { present: true },
+        check: "header-missing",
+      })
+    );
+  });
+
+  it("fails closed when the player button is removed during activation", async () => {
+    const log = createSpyLogger();
+    const button = addButton(document);
+    button.addEventListener("click", () => {
+      button.remove();
+      addLivePlayerModal();
+    });
+
+    await expect(
+      extractAudiobook(
+        document,
+        new AbortController().signal,
+        10_000,
+        new Set(),
+        log
+      )
+    ).rejects.toMatchObject({ code: "page-access" });
+    expect(log.warn).toHaveBeenCalledWith(
+      "player activation anchor check failed",
+      expect.objectContaining({ check: "button-missing" })
+    );
+  });
+
+  it("fails closed when the URL path changes during activation", async () => {
+    const log = createSpyLogger();
+    addButton(document).addEventListener("click", () => {
+      history.pushState({}, "", "/another-material");
+      addLivePlayerModal();
+    });
+
+    await expect(
+      extractAudiobook(
+        document,
+        new AbortController().signal,
+        10_000,
+        new Set(),
+        log
+      )
+    ).rejects.toMatchObject({ code: "page-access" });
+    expect(log.warn).toHaveBeenCalledWith(
+      "player activation anchor check failed",
+      expect.objectContaining({ check: "url-changed" })
+    );
+  });
+
+  it("logs a revalidation census mismatch when the candidate disappears", async () => {
+    const log = createSpyLogger();
+    const header = document.createElement("div");
+    header.dataset.cy = "material-header-content";
+    header.innerHTML = "<h1>Book</h1><a>Author</a>";
+    document.body.append(header);
+    let candidate: HTMLElement | undefined;
+    mockHeaderQuerySelector(header, () => candidate?.remove());
+    addButton(document).addEventListener("click", () => {
+      candidate = document.createElement("div");
+      candidate.id = modalId;
+      document.body.append(candidate);
+    });
+
+    await expect(
+      extractAudiobook(
+        document,
+        new AbortController().signal,
+        10_000,
+        new Set(),
+        log
+      )
+    ).rejects.toMatchObject({ code: "page-access" });
+    expect(log.warn).toHaveBeenCalledWith(
+      "player modal revalidation failed",
+      expect.objectContaining({
+        candidateCount: 0,
+        rawMatches: 0,
+        reason: "census-mismatch",
+        winningUuid: uuid,
+      })
+    );
+  });
+
+  it("logs ambiguity discovered during candidate revalidation", async () => {
+    const log = createSpyLogger();
+    const header = document.createElement("div");
+    header.dataset.cy = "material-header-content";
+    header.innerHTML = "<h1>Book</h1><a>Author</a>";
+    document.body.append(header);
+    const otherUuid = uuid.replace("123e", "223e");
+    let inserted = false;
+    mockHeaderQuerySelector(header, () => {
+      if (!inserted) {
+        inserted = true;
+        const otherCandidate = document.createElement("div");
+        otherCandidate.id = `modal-player-modal-${otherUuid}`;
+        document.body.append(otherCandidate);
+      }
+    });
+    addButton(document).addEventListener("click", () => {
+      const candidate = document.createElement("div");
+      candidate.id = modalId;
+      document.body.append(candidate);
+    });
+
+    await expect(
+      extractAudiobook(
+        document,
+        new AbortController().signal,
+        10_000,
+        new Set(),
+        log
+      )
+    ).rejects.toMatchObject({ code: "ambiguous-identifier" });
+    expect(log.warn).toHaveBeenCalledWith(
+      "player modal revalidation failed",
+      expect.objectContaining({
+        candidateCount: 2,
+        rawMatches: 2,
+        reason: "ambiguous-at-revalidation",
+        winningUuid: uuid,
+      })
+    );
+  });
+
+  it("logs an aborted candidate revalidation with its census", async () => {
+    const log = createSpyLogger();
+    const controller = new AbortController();
+    const header = document.createElement("div");
+    header.dataset.cy = "material-header-content";
+    header.innerHTML = "<h1>Book</h1><a>Author</a>";
+    document.body.append(header);
+    let aborted = false;
+    mockHeaderQuerySelector(header, () => {
+      if (!aborted) {
+        aborted = true;
+        controller.abort();
+      }
+    });
+    addButton(document).addEventListener("click", () => {
+      const candidate = document.createElement("div");
+      candidate.id = modalId;
+      document.body.append(candidate);
+    });
+
+    await expect(
+      extractAudiobook(document, controller.signal, 10_000, new Set(), log)
+    ).rejects.toMatchObject({ code: "page-access" });
+    expect(log.warn).toHaveBeenCalledWith(
+      "player modal revalidation failed",
+      expect.objectContaining({
+        candidateCount: 1,
+        rawMatches: 1,
+        reason: "aborted",
+        winningUuid: uuid,
+      })
+    );
   });
 
   it("rechecks a newly inserted root's current UUID before resolving", async () => {

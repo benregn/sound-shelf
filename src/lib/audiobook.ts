@@ -64,6 +64,8 @@ const UUID_PATTERN =
 const STREAM_URL_PATTERN =
   /^https:\/\/audio\.api\.streaming\.pubhub\.dk\/v1\/stream\/hls\/[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}\/playlist\.m3u8$/iu;
 const HEADER_SELECTOR = '[data-cy="material-header-content"]';
+const PLAYER_BUTTON_SELECTOR =
+  '[data-cy="material-header-buttons-online-internal-player"]';
 const SERIES_SELECTOR = '[data-cy^="material-description-series"]';
 const FIRST_NUMBER_PATTERN = /\d+/u;
 const INVALID_FILENAME_CHARACTERS = /[<>:"/\\|?*\p{Cc}]+/gu;
@@ -409,6 +411,7 @@ const countPrefixMatches = (node: Node): number => {
 interface CandidateSelection {
   readonly ambiguous: boolean;
   readonly candidates: Element[];
+  readonly census: PlayerModalCandidate[];
   readonly selected: Element | undefined;
 }
 
@@ -418,12 +421,15 @@ const selectCurrentCandidate = (
   identifier: string,
   excluded: ReadonlySet<Element>
 ): CandidateSelection => {
-  const groups = groupVisibleCandidates(
-    censusPlayerModals(doc, view),
-    excluded
-  );
+  const census = censusPlayerModals(doc, view);
+  const groups = groupVisibleCandidates(census, excluded);
   if (groups.size > 1) {
-    return { ambiguous: true, candidates: [], selected: undefined };
+    return {
+      ambiguous: true,
+      candidates: [...groups.values()].flat(),
+      census,
+      selected: undefined,
+    };
   }
   const candidates = groups.get(identifier) ?? [];
   const [selected] = candidates;
@@ -431,9 +437,9 @@ const selectCurrentCandidate = (
     selected === undefined ||
     getValidPlayerModalIdentifier(selected) !== identifier
   ) {
-    return { ambiguous: false, candidates, selected: undefined };
+    return { ambiguous: false, candidates, census, selected: undefined };
   }
-  return { ambiguous: false, candidates, selected };
+  return { ambiguous: false, candidates, census, selected };
 };
 
 interface InitialCandidateDecision {
@@ -570,6 +576,7 @@ export const extractAudiobook = async (
 
   let selectedButton: HTMLButtonElement | null = null;
   let initialUrl = "";
+  let initialButtonId: string | null = null;
   let initialHeader: Element | null = null;
   let initialHeaderText: string | null = null;
   let baselineCandidates = new Set<Element>();
@@ -605,17 +612,80 @@ export const extractAudiobook = async (
       rawMatches: census.length,
     });
   };
-  const anchorsUnchanged = () =>
-    selectedButton !== null &&
-    selectedButton.isConnected &&
-    doc.querySelector(
-      '[data-cy="material-header-buttons-online-internal-player"]'
-    ) === selectedButton &&
-    normalizePlayerModalUrl(doc.location.href) ===
-      normalizePlayerModalUrl(initialUrl) &&
-    doc.querySelector(HEADER_SELECTOR) === initialHeader &&
-    (initialHeader?.textContent?.replaceAll(/\s+/gu, " ").trim() ?? null) ===
-      initialHeaderText;
+  const anchorsUnchanged = () => {
+    const currentUrl = doc.location.href;
+    const currentNormalizedUrl = normalizePlayerModalUrl(currentUrl);
+    const initialNormalizedUrl = normalizePlayerModalUrl(initialUrl);
+    const currentButton = doc.querySelector<HTMLButtonElement>(
+      PLAYER_BUTTON_SELECTOR
+    );
+    const currentHeader = doc.querySelector(HEADER_SELECTOR);
+    const currentHeaderText =
+      currentHeader?.textContent?.replaceAll(/\s+/gu, " ").trim() ?? null;
+    const checks = [
+      {
+        after: { normalizedUrl: currentNormalizedUrl, url: currentUrl },
+        before: { normalizedUrl: initialNormalizedUrl, url: initialUrl },
+        check: "url-changed",
+        passed: currentNormalizedUrl === initialNormalizedUrl,
+      },
+      {
+        after: {
+          connected: currentButton?.isConnected ?? false,
+          id: currentButton?.id ?? null,
+          present: currentButton !== null,
+        },
+        before: { connected: true, id: initialButtonId, present: true },
+        check: "button-missing",
+        passed: currentButton !== null && currentButton.isConnected,
+      },
+      {
+        after: { present: currentHeader !== null },
+        before: { present: initialHeader !== null },
+        check: "header-missing",
+        passed: currentHeader !== null,
+      },
+      {
+        after: { text: currentHeaderText },
+        before: { text: initialHeaderText },
+        check: "header-text-changed",
+        passed: currentHeaderText === initialHeaderText,
+      },
+    ];
+    for (const { after, before, check, passed } of checks) {
+      if (!passed) {
+        log.warn("player activation anchor check failed", {
+          after,
+          before,
+          check,
+          correlationId,
+        });
+      }
+    }
+    return checks.every(({ passed }) => passed);
+  };
+
+  const logRevalidationFailure = (
+    winningUuid: string,
+    reason: string,
+    census: PlayerModalCandidate[]
+  ) => {
+    log.warn("player modal revalidation failed", {
+      candidateCount: census.filter(({ kind }) => kind === "candidate").length,
+      candidates: census.map(({ id, kind, suffix, uuid, visible }) => ({
+        id,
+        kind,
+        suffix,
+        uuid,
+        visible,
+      })),
+      correlationId,
+      malformedCount: census.filter(({ kind }) => kind === "malformed").length,
+      rawMatches: census.length,
+      reason,
+      winningUuid,
+    });
+  };
 
   const resolveModal = (
     selectedUuid: string,
@@ -631,11 +701,22 @@ export const extractAudiobook = async (
       selectedUuid,
       excludedCandidates
     );
-    if (signal.aborted || !anchorsUnchanged()) {
+    if (signal.aborted) {
+      logRevalidationFailure(selectedUuid, "aborted", current.census);
+      fail(createPageAccessError());
+      return;
+    }
+    if (!anchorsUnchanged()) {
+      logRevalidationFailure(selectedUuid, "anchor-mismatch", current.census);
       fail(createPageAccessError());
       return;
     }
     if (current.selected === undefined) {
+      logRevalidationFailure(
+        selectedUuid,
+        current.ambiguous ? "ambiguous-at-revalidation" : "census-mismatch",
+        current.census
+      );
       fail(
         current.ambiguous
           ? createAmbiguousIdentifierError()
@@ -658,7 +739,22 @@ export const extractAudiobook = async (
       selectedUuid,
       excludedCandidates
     );
-    if (signal.aborted || !anchorsUnchanged() || final.selected === undefined) {
+    if (signal.aborted) {
+      logRevalidationFailure(selectedUuid, "aborted", final.census);
+      fail(createPageAccessError());
+      return;
+    }
+    if (!anchorsUnchanged()) {
+      logRevalidationFailure(selectedUuid, "anchor-mismatch", final.census);
+      fail(createPageAccessError());
+      return;
+    }
+    if (final.selected === undefined) {
+      logRevalidationFailure(
+        selectedUuid,
+        final.ambiguous ? "ambiguous-at-revalidation" : "census-mismatch",
+        final.census
+      );
       fail(
         final.ambiguous
           ? createAmbiguousIdentifierError()
@@ -697,9 +793,7 @@ export const extractAudiobook = async (
     stage = "initial-page-snapshot";
     initialUrl = doc.location.href;
     const buttons = [
-      ...doc.querySelectorAll<HTMLButtonElement>(
-        '[data-cy="material-header-buttons-online-internal-player"]'
-      ),
+      ...doc.querySelectorAll<HTMLButtonElement>(PLAYER_BUTTON_SELECTOR),
     ];
     selectedButton = buttons[0] ?? null;
     if (selectedButton === null) {
@@ -716,6 +810,7 @@ export const extractAudiobook = async (
       );
       return await promise;
     }
+    initialButtonId = selectedButton.id;
     initialHeader = doc.querySelector(HEADER_SELECTOR);
     initialHeaderText =
       initialHeader?.textContent?.replaceAll(/\s+/gu, " ").trim() ?? null;
