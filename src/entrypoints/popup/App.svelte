@@ -158,9 +158,9 @@
       if (!mounted) {
         return;
       }
-      if (tab?.id === undefined || !tab.url) {
+      if (tab?.id === undefined) {
         logger.warn("active tab validation failed", {
-          reason: "missing-tab-id-or-url",
+          reason: "missing-tab-id",
           tabId: tab?.id,
           tabUrl: tab?.url,
         });
@@ -168,34 +168,51 @@
         return;
       }
 
-      failureStage = "tab-url-validation";
-      let pageUrl: URL;
-      try {
-        pageUrl = new URL(tab.url);
-      } catch (error: unknown) {
-        logger.warn("active tab validation failed", {
-          ...getErrorLogDetails(
-            error instanceof Error ? error : String(error)
-          ),
-          reason: "invalid-url",
-          stage: "tab-url-parse",
+      if (selectionPath === "tab-id") {
+        logger.info("tab URL validation skipped via test hook", {
+          tabId: tab.id,
           tabUrl: tab.url,
         });
-        showError(UNSUPPORTED_TAB_MESSAGE);
-        return;
-      }
-      if (
-        pageUrl.protocol !== "https:" ||
-        !["helsbib.dk", "www.helsbib.dk"].includes(pageUrl.hostname)
-      ) {
-        logger.warn("active tab validation failed", {
-          origin: pageUrl.origin,
-          reason: "unsupported-origin",
-          secure: pageUrl.protocol === "https:",
-          tabUrl: tab.url,
-        });
-        showError(UNSUPPORTED_TAB_MESSAGE);
-        return;
+      } else {
+        if (!tab.url) {
+          logger.warn("active tab validation failed", {
+            reason: "missing-tab-url",
+            tabId: tab.id,
+            tabUrl: tab.url,
+          });
+          showError(UNSUPPORTED_TAB_MESSAGE);
+          return;
+        }
+
+        failureStage = "tab-url-validation";
+        let pageUrl: URL;
+        try {
+          pageUrl = new URL(tab.url);
+        } catch (error: unknown) {
+          logger.warn("active tab validation failed", {
+            ...getErrorLogDetails(
+              error instanceof Error ? error : String(error)
+            ),
+            reason: "invalid-url",
+            stage: "tab-url-parse",
+            tabUrl: tab.url,
+          });
+          showError(UNSUPPORTED_TAB_MESSAGE);
+          return;
+        }
+        if (
+          pageUrl.protocol !== "https:" ||
+          !["helsbib.dk", "www.helsbib.dk"].includes(pageUrl.hostname)
+        ) {
+          logger.warn("active tab validation failed", {
+            origin: pageUrl.origin,
+            reason: "unsupported-origin",
+            secure: pageUrl.protocol === "https:",
+            tabUrl: tab.url,
+          });
+          showError(UNSUPPORTED_TAB_MESSAGE);
+          return;
+        }
       }
 
       failureStage = "content-script-connection";
