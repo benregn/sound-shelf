@@ -91,19 +91,9 @@ defmodule AudioToYoto.MixProject do
       {:esbuild, "~> 0.10", runtime: Mix.env() == :dev},
       {:tailwind, "~> 0.5", runtime: Mix.env() == :dev},
       {:heroicons,
-       github: "tailwindlabs/heroicons",
-       tag: "v2.2.0",
-       sparse: "optimized",
-       app: false,
-       compile: false,
-       depth: 1},
+       github: "tailwindlabs/heroicons", tag: "v2.2.0", sparse: "optimized", app: false, compile: false, depth: 1},
       {:daisyui,
-       github: "saadeghi/daisyui",
-       tag: "v5.5.20",
-       sparse: "packages/bundle",
-       app: false,
-       compile: false,
-       depth: 1},
+       github: "saadeghi/daisyui", tag: "v5.5.20", sparse: "packages/bundle", app: false, compile: false, depth: 1},
       {:swoosh, "~> 1.16"},
       {:req, "~> 0.5", override: true},
       {:telemetry_metrics, "~> 1.0"},
@@ -116,7 +106,8 @@ defmodule AudioToYoto.MixProject do
       {:ex_hls, "~> 0.2.6"},
       {:decimal, "~> 3.2", override: true},
       {:ex_m3u8, "~> 0.16", override: true},
-      {:ash_credo, "~> 0.19", only: [:dev, :test], runtime: false}
+      {:ash_credo, "~> 0.19", only: [:dev, :test], runtime: false},
+      {:quokka, github: "emkguts/quokka", ref: "a255eda", only: [:dev, :test], runtime: false}
     ]
   end
 
