@@ -1,7 +1,6 @@
 defmodule AudioToYotoWeb.Layouts do
   @moduledoc """
-  This module holds layouts and related functionality
-  used by your application.
+  Shared page chrome keeps navigation and flash messages consistent across pages.
   """
   use AudioToYotoWeb, :html
 

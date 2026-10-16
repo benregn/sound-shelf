@@ -1,8 +1,6 @@
 defmodule AudioToYotoWeb.PageHTML do
   @moduledoc """
-  This module contains pages rendered by PageController.
-
-  See the `page_html` directory for all templates available.
+  Templates live in the `page_html` directory and are embedded at compile time.
   """
   use AudioToYotoWeb, :html
 
