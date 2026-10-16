@@ -27,3 +27,9 @@ pre-commit:
         - "*.graphql"
         - "*.gql"
       stage_fixed: true
+    - root: backend/
+      run: mix ci
+      glob:
+        - "*.ex"
+        - "*.exs"
+        - "*.html.heex"
