@@ -6,3 +6,4 @@ elixir = "1.20.4-otp-29"
 
 [env]
 NODE_ENV = "development"
+MIX_OS_DEPS_COMPILE_PARTITION_COUNT = "3"
