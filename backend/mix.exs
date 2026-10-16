@@ -103,9 +103,6 @@ defmodule AudioToYoto.MixProject do
       {:dns_cluster, "~> 0.2.0"},
       {:bandit, "~> 1.5"},
       {:hls, "~> 0.1.4"},
-      {:ex_hls, "~> 0.2.6"},
-      {:decimal, "~> 3.2", override: true},
-      {:ex_m3u8, "~> 0.16", override: true},
       {:ash_credo, "~> 0.19", only: [:dev, :test], runtime: false},
       {:quokka, github: "emkguts/quokka", ref: "a255eda", only: [:dev, :test], runtime: false}
     ]
