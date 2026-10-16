@@ -1,6 +1,7 @@
 pre-commit:
   jobs:
-    - run: pnpm exec ultracite fix {staged_files}
+    - root: extension/
+      run: pnpm exec ultracite fix {staged_files}
       glob:
         - "*.js"
         - "*.jsx"

@@ -1,12 +1,23 @@
-# Bib Grabber extension
+# Audio tools monorepo
 
-This is a simple browser extension to grab a audiobook streaming URL from helsbib.dk. This is solely a personal extension and not for public distribution. This means that there are no users (except me) and no backwards compatibility requirement.
+This is a personal project with no public distribution or backwards compatibility requirement.
 
-## Tools
+## Structure
 
-This project uses:
+- `extension/`: existing TypeScript/WXT/Svelte Chrome extension. Read `extension/AGENTS.md` before changing it.
+- `docs/`: shared project structure and product descriptions.
+- `backend/`: planned Elixir/Phoenix/Ash application; not yet created.
 
-- mise: toolchain version management
-- pnpm: for Node package management
-- wxt: extension framework
-- svelte: UI framework
+## Tooling
+
+Mise tool versions and Lefthook configuration are at the repository root. Run pnpm commands from `extension/`, or use `pnpm --dir extension` from the root.
+
+Extension verification commands, run from `extension/`:
+
+```sh
+pnpm check
+pnpm exec vitest run
+pnpm build
+```
+
+Generated extension files are in `extension/.wxt/` and `extension/.output/`. Keep extension dependencies and build configuration inside `extension/`.
