@@ -1,4 +1,4 @@
-defmodule AudioToYotoWeb.Gettext do
+defmodule SoundShelfWeb.Gettext do
   @moduledoc """
   A module providing Internationalization with a gettext-based API.
 
@@ -6,7 +6,7 @@ defmodule AudioToYotoWeb.Gettext do
   that you can use in your application. To use this Gettext backend module,
   call `use Gettext` and pass it as an option:
 
-      use Gettext, backend: AudioToYotoWeb.Gettext
+      use Gettext, backend: SoundShelfWeb.Gettext
 
       # Simple translation
       gettext("Here is the string to translate")
@@ -21,5 +21,5 @@ defmodule AudioToYotoWeb.Gettext do
 
   See the [Gettext Docs](https://gettext.hexdocs.pm) for detailed usage.
   """
-  use Gettext.Backend, otp_app: :audio_to_yoto
+  use Gettext.Backend, otp_app: :sound_shelf
 end

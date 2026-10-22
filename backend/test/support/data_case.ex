@@ -1,4 +1,4 @@
-defmodule AudioToYoto.DataCase do
+defmodule SoundShelf.DataCase do
   @moduledoc """
   Database tests use the SQL sandbox to keep changes isolated between tests.
 
@@ -9,7 +9,7 @@ defmodule AudioToYoto.DataCase do
   we enable the SQL sandbox, so changes done to the database
   are reverted at the end of every test. If you are using
   PostgreSQL, you can even run database tests asynchronously
-  by setting `use AudioToYoto.DataCase, async: true`, although
+  by setting `use SoundShelf.DataCase, async: true`, although
   this option is not recommended for other databases.
   """
 
@@ -17,17 +17,17 @@ defmodule AudioToYoto.DataCase do
 
   using do
     quote do
-      alias AudioToYoto.Repo
+      alias SoundShelf.Repo
 
       import Ecto
       import Ecto.Changeset
       import Ecto.Query
-      import AudioToYoto.DataCase
+      import SoundShelf.DataCase
     end
   end
 
   setup tags do
-    AudioToYoto.DataCase.setup_sandbox(tags)
+    SoundShelf.DataCase.setup_sandbox(tags)
     :ok
   end
 
@@ -35,7 +35,7 @@ defmodule AudioToYoto.DataCase do
   Sets up the sandbox based on the test tags.
   """
   def setup_sandbox(tags) do
-    pid = Ecto.Adapters.SQL.Sandbox.start_owner!(AudioToYoto.Repo, shared: not tags[:async])
+    pid = Ecto.Adapters.SQL.Sandbox.start_owner!(SoundShelf.Repo, shared: not tags[:async])
     on_exit(fn -> Ecto.Adapters.SQL.Sandbox.stop_owner(pid) end)
   end
 

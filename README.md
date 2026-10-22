@@ -1,4 +1,4 @@
-# Audio tools
+# SoundShelf
 
 A personal audio project containing a Chrome extension and a planned Elixir/Phoenix/Ash backend for audio processing and Yoto playlist management.
 

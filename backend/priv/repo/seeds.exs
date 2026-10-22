@@ -5,7 +5,7 @@
 # Inside the script, you can read and write to any of your
 # repositories directly:
 #
-#     AudioToYoto.Repo.insert!(%AudioToYoto.SomeSchema{})
+#     SoundShelf.Repo.insert!(%SoundShelf.SomeSchema{})
 #
 # We recommend using the bang functions (`insert!`, `update!`
 # and so on) as they will fail if something goes wrong.

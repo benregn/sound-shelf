@@ -1,8 +1,8 @@
-defmodule AudioToYotoWeb.Layouts do
+defmodule SoundShelfWeb.Layouts do
   @moduledoc """
   Shared page chrome keeps navigation and flash messages consistent across pages.
   """
-  use AudioToYotoWeb, :html
+  use SoundShelfWeb, :html
 
   # Embed all files in layouts/* within this module.
   # The default root.html.heex file contains the HTML

@@ -1,4 +1,4 @@
-defmodule AudioToYotoWeb.Telemetry do
+defmodule SoundShelfWeb.Telemetry do
   use Supervisor
   import Telemetry.Metrics
 
@@ -53,23 +53,23 @@ defmodule AudioToYotoWeb.Telemetry do
       ),
 
       # Database Metrics
-      summary("audio_to_yoto.repo.query.total_time",
+      summary("sound_shelf.repo.query.total_time",
         unit: {:native, :millisecond},
         description: "The sum of the other measurements"
       ),
-      summary("audio_to_yoto.repo.query.decode_time",
+      summary("sound_shelf.repo.query.decode_time",
         unit: {:native, :millisecond},
         description: "The time spent decoding the data received from the database"
       ),
-      summary("audio_to_yoto.repo.query.query_time",
+      summary("sound_shelf.repo.query.query_time",
         unit: {:native, :millisecond},
         description: "The time spent executing the query"
       ),
-      summary("audio_to_yoto.repo.query.queue_time",
+      summary("sound_shelf.repo.query.queue_time",
         unit: {:native, :millisecond},
         description: "The time spent waiting for a database connection"
       ),
-      summary("audio_to_yoto.repo.query.idle_time",
+      summary("sound_shelf.repo.query.idle_time",
         unit: {:native, :millisecond},
         description: "The time the connection spent waiting before being checked out for the query"
       ),
@@ -86,7 +86,7 @@ defmodule AudioToYotoWeb.Telemetry do
     [
       # A module, function and arguments to be invoked periodically.
       # This function must call :telemetry.execute/3 and a metric must be added above.
-      # {AudioToYotoWeb, :count_users, []}
+      # {SoundShelfWeb, :count_users, []}
     ]
   end
 end

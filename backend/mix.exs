@@ -1,9 +1,9 @@
-defmodule AudioToYoto.MixProject do
+defmodule SoundShelf.MixProject do
   use Mix.Project
 
   def project do
     [
-      app: :audio_to_yoto,
+      app: :sound_shelf,
       version: "0.1.0",
       elixir: "~> 1.17",
       elixirc_paths: elixirc_paths(Mix.env()),
@@ -22,7 +22,7 @@ defmodule AudioToYoto.MixProject do
   # Type `mix help compile.app` for more information.
   def application do
     [
-      mod: {AudioToYoto.Application, []},
+      mod: {SoundShelf.Application, []},
       extra_applications: [:logger, :runtime_tools]
     ]
   end
@@ -121,10 +121,10 @@ defmodule AudioToYoto.MixProject do
       "ecto.reset": ["ecto.drop", "ecto.setup"],
       test: ["ash.setup --quiet", "test"],
       "assets.setup": ["tailwind.install --if-missing", "esbuild.install --if-missing"],
-      "assets.build": ["compile", "tailwind audio_to_yoto", "esbuild audio_to_yoto"],
+      "assets.build": ["compile", "tailwind sound_shelf", "esbuild sound_shelf"],
       "assets.deploy": [
-        "tailwind audio_to_yoto --minify",
-        "esbuild audio_to_yoto --minify",
+        "tailwind sound_shelf --minify",
+        "esbuild sound_shelf --minify",
         "phx.digest"
       ],
       precommit: ["compile --warnings-as-errors", "deps.unlock --unused", "format", "test"],

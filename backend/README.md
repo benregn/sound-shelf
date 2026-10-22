@@ -1,4 +1,4 @@
-# AudioToYoto
+# SoundShelf
 
 To start your Phoenix server:
 

@@ -13,7 +13,7 @@ The extension is in `extension/`, and the Phoenix backend is in `backend/`. The 
   extension/                       # TypeScript/WXT/Svelte project
   backend/                         # One Mix project
     lib/
-      audio_to_yoto/
+      sound_shelf/
         acquisition.ex             # Ash domain module
         acquisition/               # Requests, source adapters, downloaders
           sources/                 # Service-specific metadata and access
@@ -25,7 +25,7 @@ The extension is in `extension/`, and the Phoenix backend is in `backend/`. The 
           profiles/                # Audiobook and future music settings
         yoto.ex                    # Ash domain module
         yoto/                      # Connections, uploads, and playlists
-      audio_to_yoto_web/           # Phoenix UI and HTTP endpoints
+      sound_shelf_web/           # Phoenix UI and HTTP endpoints
     priv/
     test/
     mix.exs

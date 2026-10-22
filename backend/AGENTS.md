@@ -4,7 +4,7 @@ This project is intended as a personal, privately hosted application. We should 
 
 This is a web application written using the Ash framework and Phoenix web framework.
 
-Always consult the "ash-framework" skill before writing any Ash code (almost always the case for files in `lib/audio_to_yoto`).
+Always consult the "ash-framework" skill before writing any Ash code (almost always the case for files in `lib/sound_shelf`).
 
 ## Work Management
 

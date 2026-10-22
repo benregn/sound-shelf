@@ -1,6 +1,6 @@
-defmodule AudioToYoto.Repo do
+defmodule SoundShelf.Repo do
   use AshPostgres.Repo,
-    otp_app: :audio_to_yoto
+    otp_app: :sound_shelf
 
   @impl true
   def installed_extensions do

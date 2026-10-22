@@ -1,4 +1,4 @@
-defmodule AudioToYotoWeb.CoreComponents do
+defmodule SoundShelfWeb.CoreComponents do
   @moduledoc """
   Provides core UI components.
 
@@ -27,7 +27,7 @@ defmodule AudioToYotoWeb.CoreComponents do
 
   """
   use Phoenix.Component
-  use Gettext, backend: AudioToYotoWeb.Gettext
+  use Gettext, backend: SoundShelfWeb.Gettext
 
   alias Phoenix.LiveView.JS
 
@@ -487,9 +487,9 @@ defmodule AudioToYotoWeb.CoreComponents do
     # with our gettext backend as first argument. Translations are
     # available in the errors.po file (as we use the "errors" domain).
     if count = opts[:count] do
-      Gettext.dngettext(AudioToYotoWeb.Gettext, "errors", msg, msg, count, opts)
+      Gettext.dngettext(SoundShelfWeb.Gettext, "errors", msg, msg, count, opts)
     else
-      Gettext.dgettext(AudioToYotoWeb.Gettext, "errors", msg, opts)
+      Gettext.dgettext(SoundShelfWeb.Gettext, "errors", msg, opts)
     end
   end
 

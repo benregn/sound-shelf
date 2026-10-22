@@ -1,5 +1,5 @@
-defmodule AudioToYotoWeb.PageControllerTest do
-  use AudioToYotoWeb.ConnCase
+defmodule SoundShelfWeb.PageControllerTest do
+  use SoundShelfWeb.ConnCase
 
   test "GET /", %{conn: conn} do
     conn = get(conn, ~p"/")

@@ -1,12 +1,12 @@
-defmodule AudioToYotoWeb do
+defmodule SoundShelfWeb do
   @moduledoc """
   The entrypoint for defining your web interface, such
   as controllers, components, channels, and so on.
 
   This can be used in your application as:
 
-      use AudioToYotoWeb, :controller
-      use AudioToYotoWeb, :html
+      use SoundShelfWeb, :controller
+      use SoundShelfWeb, :html
 
   The definitions below will be executed for every controller,
   component, etc, so keep them short and clean, focused
@@ -40,7 +40,7 @@ defmodule AudioToYotoWeb do
     quote do
       use Phoenix.Controller, formats: [:html, :json]
 
-      use Gettext, backend: AudioToYotoWeb.Gettext
+      use Gettext, backend: SoundShelfWeb.Gettext
 
       import Plug.Conn
 
@@ -80,15 +80,15 @@ defmodule AudioToYotoWeb do
   defp html_helpers do
     quote do
       # Translation
-      use Gettext, backend: AudioToYotoWeb.Gettext
+      use Gettext, backend: SoundShelfWeb.Gettext
 
       # HTML escaping functionality
       import Phoenix.HTML
       # Core UI components
-      import AudioToYotoWeb.CoreComponents
+      import SoundShelfWeb.CoreComponents
 
       # Common modules used in templates
-      alias AudioToYotoWeb.Layouts
+      alias SoundShelfWeb.Layouts
       alias Phoenix.LiveView.JS
 
       # Routes generation with the ~p sigil
@@ -99,9 +99,9 @@ defmodule AudioToYotoWeb do
   def verified_routes do
     quote do
       use Phoenix.VerifiedRoutes,
-        endpoint: AudioToYotoWeb.Endpoint,
-        router: AudioToYotoWeb.Router,
-        statics: AudioToYotoWeb.static_paths()
+        endpoint: SoundShelfWeb.Endpoint,
+        router: SoundShelfWeb.Router,
+        statics: SoundShelfWeb.static_paths()
     end
   end
 
