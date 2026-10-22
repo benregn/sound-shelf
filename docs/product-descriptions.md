@@ -4,6 +4,8 @@
 
 Build a personal audio application that can acquire audio, prepare files for listening, and keep master copies of any audio. A Chrome extension provides the initial source URL capture workflow.
 
+Agreed architecture decisions are recorded in [System design decisions](system-design.md).
+
 ## Chrome extension
 
 The existing Bib Grabber extension extracts an HLS stream URL from audiobook pages on helsbib.dk. It displays the URL and metadata such as title, author, and a suggested filename. It currently supports copying the URL and does not download audio.
@@ -14,7 +16,7 @@ The initial capability downloads an HLS stream, identified by an `.m3u8` playlis
 
 The application tracks each job and exposes progress, failures, and retries. Users can download completed files.
 
-Audiobook processing includes loudness normalization and preservation of available metadata and chapter information. Loudness target is -16 LUFS. Exact output formats, and other audiobook optimizations remain to be selected. HLS segment boundaries are not chapter boundaries.
+Audiobook processing includes loudness normalization and preservation of available metadata and chapter information. Loudness target is -16 LUFS. MP3 sources produce MP3 masters. AAC sources produce AAC masters in M4A containers. Other source codecs, encoder settings, and audiobook optimizations remain to be selected. HLS segment boundaries are not chapter boundaries.
 
 Local file upload allows existing audio to enter processing and results in a master copy.
 
@@ -24,7 +26,7 @@ Another audiobook source is a planned extension of the same application. Regardl
 
 Music is a planned extension of the same application. A new music source may need its own acquisition code, while reusing storage, job tracking, and file export.
 
-Music processing uses a separate profile. Settings may include stereo preservation and skipping loudness normalization. Music should never reuse audiobook-specific defaults. The source and processing requirements will be defined when music work begins.
+Music masters preserve the original encoded audio by default. Music should never reuse audiobook-specific defaults, including loudness normalization. Further source and processing requirements will be defined when music work begins.
 
 ## Future exports
 
