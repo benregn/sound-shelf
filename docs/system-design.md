@@ -1,6 +1,6 @@
 # System design decisions
 
-This document records the decisions agreed during the architecture discussion. It describes the intended design, not an implemented system. [Product descriptions](product-descriptions.md) defines the product scope.
+This document records the decisions agreed during the architecture discussion. It describes the intended design, not an implemented system. [Product descriptions](product-descriptions.md) defines the product scope. [Program design](program-design.md) describes the proposed modules, database model, state machine, and import execution.
 
 ## Simplicity is a design constraint
 
