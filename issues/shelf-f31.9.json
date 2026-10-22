@@ -1,0 +1,15 @@
+{
+  "assignee": "",
+  "blocked_by": [],
+  "blocks": [],
+  "created": "2026-10-22T22:12:08Z",
+  "description": "Issue contract is being populated by the current backlog materialization. Do not start implementation until verification completes.",
+  "id": "shelf-f31.9",
+  "labels": [],
+  "parent": "shelf-f31",
+  "priority": 2,
+  "status": "open",
+  "title": "Let users review and approve AAC uploads in the web interface",
+  "type": "task",
+  "updated_at": "2026-10-22T22:12:08Z"
+}
