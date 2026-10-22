@@ -1,0 +1,15 @@
+{
+  "assignee": "",
+  "blocked_by": [],
+  "blocks": [],
+  "created": "2026-10-22T22:12:08Z",
+  "description": "Issue contract is being populated by the current backlog materialization. Do not start implementation until verification completes.",
+  "id": "shelf-f31.4",
+  "labels": [],
+  "parent": "shelf-f31",
+  "priority": 2,
+  "status": "open",
+  "title": "Accept approved uploads and atomically enqueue one import",
+  "type": "task",
+  "updated_at": "2026-10-22T22:12:08Z"
+}
