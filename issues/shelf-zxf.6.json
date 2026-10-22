@@ -1,0 +1,15 @@
+{
+  "assignee": "",
+  "blocked_by": [],
+  "blocks": [],
+  "created": "2026-10-22T22:12:08Z",
+  "description": "Issue contract is being populated by the current backlog materialization. Do not start implementation until verification completes.",
+  "id": "shelf-zxf.6",
+  "labels": [],
+  "parent": "shelf-zxf",
+  "priority": 2,
+  "status": "open",
+  "title": "Let users review and approve completed HLS imports on the web",
+  "type": "task",
+  "updated_at": "2026-10-22T22:12:08Z"
+}
