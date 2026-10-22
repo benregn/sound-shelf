@@ -1,0 +1,14 @@
+{
+  "assignee": "",
+  "blocked_by": [],
+  "blocks": [],
+  "created": "2026-10-22T22:12:08Z",
+  "description": "Issue contract is being populated by the current backlog materialization. Do not start implementation until verification completes.",
+  "id": "shelf-7n6",
+  "labels": [],
+  "priority": 2,
+  "status": "open",
+  "title": "Slice 4: Review and approve backend imports in the Chrome extension",
+  "type": "epic",
+  "updated_at": "2026-10-22T22:12:08Z"
+}
