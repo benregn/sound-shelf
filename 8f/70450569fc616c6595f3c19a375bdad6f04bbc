@@ -1,0 +1,284 @@
+.agents/skills/architect/SKILL.md
+  h_9889e896d9694b 1-79
+.agents/skills/architect/references/design-red-flags.md
+  h_9889e896d9694b 1-57
+.agents/skills/architect/references/rationale-template.md
+  h_9889e896d9694b 1-35
+.agents/skills/architect/references/runner-prompt.md
+  h_9889e896d9694b 1-20
+.agents/skills/arena/SKILL.md
+  h_9889e896d9694b 1-48
+.agents/skills/automate-me/SKILL.md
+  h_9889e896d9694b 1-112
+.agents/skills/benchmark-checklist/SKILL.md
+  h_9889e896d9694b 1-39
+.agents/skills/blast-radius/SKILL.md
+  h_9889e896d9694b 1-50
+.agents/skills/bro/SKILL.md
+  h_9889e896d9694b 1-7
+.agents/skills/correct/SKILL.md
+  h_9889e896d9694b 1-32
+.agents/skills/create-formal-verification-skill/SKILL.md
+  h_9889e896d9694b 1-41
+.agents/skills/create-verification-skill/SKILL.md
+  h_9889e896d9694b 1-44
+.agents/skills/create-verification-skill/references/feature-map-example/README.md
+  h_9889e896d9694b 1-47
+.agents/skills/create-verification-skill/references/feature-map-example/create-note.md
+  h_9889e896d9694b 1-39
+.agents/skills/create-verification-skill/references/feature-map-example/search.md
+  h_9889e896d9694b 1-45
+.agents/skills/figure-it-out/SKILL.md
+  h_9889e896d9694b 1-52
+.agents/skills/how/SKILL.md
+  h_9889e896d9694b 1-38
+.agents/skills/how/references/explainer-prompt.md
+  h_9889e896d9694b 1-55
+.agents/skills/how/references/explorer-prompt.md
+  h_9889e896d9694b 1-35
+.agents/skills/in-your-own-words/SKILL.md
+  h_9889e896d9694b 1-7
+.agents/skills/interrogate/SKILL.md
+  h_9889e896d9694b 1-76
+.agents/skills/interrogate/references/code-quality-review.md
+  h_9889e896d9694b 1-47
+.agents/skills/interrogate/references/lead-judgment.md
+  h_9889e896d9694b 1-39
+.agents/skills/interrogate/references/reviewer-prompt.md
+  h_9889e896d9694b 1-62
+.agents/skills/interrogate/references/rubric.md
+  h_9889e896d9694b 1-77
+.agents/skills/ketchup/SKILL.md
+  h_9889e896d9694b 1-43
+.agents/skills/maintain-formal-verification-skill/SKILL.md
+  h_9889e896d9694b 1-58
+.agents/skills/maintain-verification-skill/SKILL.md
+  h_9889e896d9694b 1-39
+.agents/skills/make-bot-ui/SKILL.md
+  h_9889e896d9694b 1-115
+.agents/skills/no-comments/SKILL.md
+  h_9889e896d9694b 1-24
+.agents/skills/no-comments/references/comment-sicko.md
+  h_9889e896d9694b 1-32
+.agents/skills/poteto-help/SKILL.md
+  h_9889e896d9694b 1-161
+.agents/skills/poteto-help/references/prompting.md
+  h_9889e896d9694b 1-51
+.agents/skills/poteto-help/references/recipes.md
+  h_9889e896d9694b 1-51
+.agents/skills/poteto-mode/SKILL.md
+  h_9889e896d9694b 1-161
+.agents/skills/poteto-mode/playbooks/authoring-a-skill.md
+  h_9889e896d9694b 1-12
+.agents/skills/poteto-mode/playbooks/autonomous-run.md
+  h_9889e896d9694b 1-13
+.agents/skills/poteto-mode/playbooks/autopilot-full.md
+  h_9889e896d9694b 1-25
+.agents/skills/poteto-mode/playbooks/autopilot-stack.md
+  h_9889e896d9694b 1-12
+.agents/skills/poteto-mode/playbooks/babysit.md
+  h_9889e896d9694b 1-23
+.agents/skills/poteto-mode/playbooks/bug-fix.md
+  h_9889e896d9694b 1-15
+.agents/skills/poteto-mode/playbooks/eval.md
+  h_9889e896d9694b 1-25
+.agents/skills/poteto-mode/playbooks/feature.md
+  h_9889e896d9694b 1-21
+.agents/skills/poteto-mode/playbooks/hillclimb.md
+  h_9889e896d9694b 1-21
+.agents/skills/poteto-mode/playbooks/investigation.md
+  h_9889e896d9694b 1-14
+.agents/skills/poteto-mode/playbooks/multi-phase-plan.md
+  h_9889e896d9694b 1-155
+.agents/skills/poteto-mode/playbooks/opening-a-pr.md
+  h_9889e896d9694b 1-34
+.agents/skills/poteto-mode/playbooks/orchestrate.md
+  h_9889e896d9694b 1-112
+.agents/skills/poteto-mode/playbooks/pause-safely.md
+  h_9889e896d9694b 1-10
+.agents/skills/poteto-mode/playbooks/perf-issue.md
+  h_9889e896d9694b 1-25
+.agents/skills/poteto-mode/playbooks/prototype.md
+  h_9889e896d9694b 1-14
+.agents/skills/poteto-mode/playbooks/refactoring.md
+  h_9889e896d9694b 1-16
+.agents/skills/poteto-mode/playbooks/runtime-forensics.md
+  h_9889e896d9694b 1-11
+.agents/skills/poteto-mode/playbooks/session-pickup.md
+  h_9889e896d9694b 1-11
+.agents/skills/poteto-mode/playbooks/shipping.md
+  h_9889e896d9694b 1-12
+.agents/skills/poteto-mode/playbooks/trace-forensics.md
+  h_9889e896d9694b 1-14
+.agents/skills/poteto-mode/playbooks/visual-parity.md
+  h_9889e896d9694b 1-11
+.agents/skills/poteto-mode/playbooks/worktree-cleanup.md
+  h_9889e896d9694b 1-12
+.agents/skills/poteto-mode/references/bugbot-triage.md
+  h_9889e896d9694b 1-142
+.agents/skills/poteto-mode/scripts/bootstrap.ts
+  h_9889e896d9694b 1-62
+.agents/skills/poteto-mode/scripts/bun.lock
+  h_9889e896d9694b 1-67
+.agents/skills/poteto-mode/scripts/check-plan.mjs
+  h_9889e896d9694b 1-205
+.agents/skills/poteto-mode/scripts/check-plan.test.ts
+  h_9889e896d9694b 1-96
+.agents/skills/poteto-mode/scripts/orch/orch.test.ts
+  h_9889e896d9694b 1-761
+.agents/skills/poteto-mode/scripts/orch/orch.ts
+  h_9889e896d9694b 1-590
+.agents/skills/poteto-mode/scripts/orch/store.ts
+  h_9889e896d9694b 1-1677
+.agents/skills/poteto-mode/scripts/package.json
+  h_9889e896d9694b 1-16
+.agents/skills/poteto-mode/scripts/watch-pr/cli.test.ts
+  h_9889e896d9694b 1-224
+.agents/skills/poteto-mode/scripts/watch-pr/cli.ts
+  h_9889e896d9694b 1-223
+.agents/skills/poteto-mode/scripts/watch-pr/fakes.test-helper.ts
+  h_9889e896d9694b 1-129
+.agents/skills/poteto-mode/scripts/watch-pr/github.test.ts
+  h_9889e896d9694b 1-436
+.agents/skills/poteto-mode/scripts/watch-pr/github.ts
+  h_9889e896d9694b 1-718
+.agents/skills/poteto-mode/scripts/watch-pr/policy.test.ts
+  h_9889e896d9694b 1-420
+.agents/skills/poteto-mode/scripts/watch-pr/policy.ts
+  h_9889e896d9694b 1-836
+.agents/skills/poteto-mode/scripts/watch-pr/render.ts
+  h_9889e896d9694b 1-169
+.agents/skills/poteto-mode/scripts/watch-pr/tsconfig.json
+  h_9889e896d9694b 1-13
+.agents/skills/poteto-mode/scripts/watch-pr/types.compile.ts
+  h_9889e896d9694b 1-93
+.agents/skills/poteto-mode/scripts/watch-pr/types.ts
+  h_9889e896d9694b 1-413
+.agents/skills/poteto-mode/scripts/watch-pr/watch-pr
+  h_9889e896d9694b 1-6
+.agents/skills/poteto-mode/scripts/worktree-audit.sh
+  h_9889e896d9694b 1-136
+.agents/skills/principle-attack-the-premise/SKILL.md
+  h_9889e896d9694b 1-21
+.agents/skills/principle-boundary-discipline/SKILL.md
+  h_9889e896d9694b 1-34
+.agents/skills/principle-build-the-lever/SKILL.md
+  h_9889e896d9694b 1-23
+.agents/skills/principle-encode-lessons-in-structure/SKILL.md
+  h_9889e896d9694b 1-11
+.agents/skills/principle-exhaust-the-design-space/SKILL.md
+  h_9889e896d9694b 1-9
+.agents/skills/principle-experience-first/SKILL.md
+  h_9889e896d9694b 1-19
+.agents/skills/principle-explain-the-number/SKILL.md
+  h_9889e896d9694b 1-17
+.agents/skills/principle-fix-root-causes/SKILL.md
+  h_9889e896d9694b 1-21
+.agents/skills/principle-foundational-thinking/SKILL.md
+  h_9889e896d9694b 1-21
+.agents/skills/principle-guard-the-context-window/SKILL.md
+  h_9889e896d9694b 1-12
+.agents/skills/principle-laziness-protocol/SKILL.md
+  h_9889e896d9694b 1-10
+.agents/skills/principle-make-operations-idempotent/SKILL.md
+  h_9889e896d9694b 1-22
+.agents/skills/principle-migrate-callers-then-delete-legacy-apis/SKILL.md
+  h_9889e896d9694b 1-14
+.agents/skills/principle-minimize-reader-load/SKILL.md
+  h_9889e896d9694b 1-18
+.agents/skills/principle-model-the-domain/SKILL.md
+  h_9889e896d9694b 1-24
+.agents/skills/principle-never-block-on-the-human/SKILL.md
+  h_9889e896d9694b 1-15
+.agents/skills/principle-outcome-oriented-execution/SKILL.md
+  h_9889e896d9694b 1-21
+.agents/skills/principle-prove-it-works/SKILL.md
+  h_9889e896d9694b 1-22
+.agents/skills/principle-redesign-from-first-principles/SKILL.md
+  h_9889e896d9694b 1-16
+.agents/skills/principle-separate-before-serializing-shared-state/SKILL.md
+  h_9889e896d9694b 1-16
+.agents/skills/principle-sequence-verifiable-units/SKILL.md
+  h_9889e896d9694b 1-17
+.agents/skills/principle-subtract-before-you-add/SKILL.md
+  h_9889e896d9694b 1-18
+.agents/skills/principle-test-behavior-not-implementation/SKILL.md
+  h_9889e896d9694b 1-20
+.agents/skills/principle-type-system-discipline/SKILL.md
+  h_9889e896d9694b 1-13
+.agents/skills/recall/SKILL.md
+  h_9889e896d9694b 1-41
+.agents/skills/reflect/SKILL.md
+  h_9889e896d9694b 1-79
+.agents/skills/reflect/references/divergent-reviewer.md
+  h_9889e896d9694b 1-38
+.agents/skills/reflect/references/judgment-reviewer.md
+  h_9889e896d9694b 1-37
+.agents/skills/reflect/references/synthesizer.md
+  h_9889e896d9694b 1-56
+.agents/skills/reflect/references/tooling-reviewer.md
+  h_9889e896d9694b 1-48
+.agents/skills/setup-pstack/SKILL.md
+  h_9889e896d9694b 1-84
+.agents/skills/sharpen/SKILL.md
+  h_9889e896d9694b 1-7
+.agents/skills/show-me-your-work/SKILL.md
+  h_9889e896d9694b 1-82
+.agents/skills/show-me-your-work/references/decision-log-template.tsv
+  h_9889e896d9694b 1
+.agents/skills/show-me-your-work/scripts/log.sh
+  h_9889e896d9694b 1-42
+.agents/skills/swarm/SKILL.md
+  h_9889e896d9694b 1-43
+.agents/skills/tdd/SKILL.md
+  h_9889e896d9694b 1-42
+.agents/skills/teach/SKILL.md
+  h_9889e896d9694b 1-21
+.agents/skills/technical-writing/SKILL.md
+  h_9889e896d9694b 1-106
+.agents/skills/typescript-best-practices/SKILL.md
+  h_9889e896d9694b 1-31
+.agents/skills/typescript-best-practices/references/patterns.md
+  h_9889e896d9694b 1-328
+.agents/skills/unslop/SKILL.md
+  h_9889e896d9694b 1-62
+.agents/skills/why/SKILL.md
+  h_9889e896d9694b 1-100
+.agents/skills/why/references/epistemics.md
+  h_9889e896d9694b 1-71
+.agents/skills/why/references/investigator-prompt.md
+  h_9889e896d9694b 1-84
+.agents/skills/why/references/source-playbook.md
+  h_9889e896d9694b 1-17
+.agents/skills/why/references/sources/code-archaeology.md
+  h_9889e896d9694b 1-51
+.agents/skills/why/references/sources/databricks.md
+  h_9889e896d9694b 1-70
+.agents/skills/why/references/sources/datadog.md
+  h_9889e896d9694b 1-97
+.agents/skills/why/references/sources/incident-postmortem.md
+  h_9889e896d9694b 1-5
+.agents/skills/why/references/sources/linear.md
+  h_9889e896d9694b 1-48
+.agents/skills/why/references/sources/notion.md
+  h_9889e896d9694b 1-55
+.agents/skills/why/references/sources/sentry.md
+  h_9889e896d9694b 1-66
+.agents/skills/why/references/sources/slack.md
+  h_9889e896d9694b 1-17
+.agents/skills/why/references/synthesizer-prompt.md
+  h_9889e896d9694b 1-129
+skills-lock.json
+  h_9889e896d9694b 1-341
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "8f70450569fc616c6595f3c19a375bdad6f04bbc",
+  "prompts": {},
+  "humans": {
+    "h_9889e896d9694b": {
+      "author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
