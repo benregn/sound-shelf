@@ -1,0 +1,36 @@
+docs/product-descriptions.md
+  s_24a8fab51d488b::t_4be487e0a585b9 7-8,19,29
+docs/system-design.md
+  s_24a8fab51d488b::t_17d5e4cd675e06 7,9-10,63,164,170,182,184,186
+  s_24a8fab51d488b::t_5d337b8f765be6 154-161
+  s_24a8fab51d488b::t_efe6f4ee27d4ab 71-76,78
+  s_24a8fab51d488b::t_bddde37bef01a8 77,79-82
+  s_24a8fab51d488b::t_b6002e7a91be38 103,105,107
+  s_24a8fab51d488b::t_1451676c70e2e7 172-181
+  s_24a8fab51d488b::t_ca2915b7b4713d 83-87,89-92,94,101-102,104
+  s_24a8fab51d488b::t_70e471ffb0602a 98-100
+  s_24a8fab51d488b::t_3e1783120ed82e 148-153
+  s_24a8fab51d488b::t_67dff60c1c6075 88,106
+  s_24a8fab51d488b::t_f373dc2c956758 108-110
+  s_24a8fab51d488b::t_823e759f330745 45-46
+  s_24a8fab51d488b::t_926786a4398339 119-124
+  s_24a8fab51d488b::t_1afb8b2fd0ea3b 1-6,8,11-34,47-62,64-70,111-118,125-147,162-163,165-169,171,183,185,187-188
+  s_24a8fab51d488b::t_36b86ca0b3eb90 93,95-97
+  s_24a8fab51d488b::t_9b1220f3a26952 35-44
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "01f90bde29121a28ef798563447680fbb7c10444",
+  "prompts": {},
+  "sessions": {
+    "s_24a8fab51d488b": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a1631e-95ea-769c-9815-aa7b004afbae",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
