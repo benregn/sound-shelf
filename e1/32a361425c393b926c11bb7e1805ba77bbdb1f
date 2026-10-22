@@ -1,0 +1,16 @@
+AGENTS.md
+  h_9889e896d9694b 9-10,12,14-22
+docs/product-descriptions.md
+  h_9889e896d9694b 5,15,17,19,21,23,25,27,29,31,33,35,37-38,40,42-43
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "e132a361425c393b926c11bb7e1805ba77bbdb1f",
+  "prompts": {},
+  "humans": {
+    "h_9889e896d9694b": {
+      "author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
