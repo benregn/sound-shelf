@@ -1,0 +1,21 @@
+docs/program-design.md
+  s_d686b847419337::t_65fd5db978ce64 1-412
+docs/system-design.md
+  s_d686b847419337::t_41db3938bbc941 3
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "6a8078b223ebeb83c73a93ac2362d1643c23860c",
+  "prompts": {},
+  "sessions": {
+    "s_d686b847419337": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a1641b-37a9-769c-9815-aa85ef0cc29e",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
