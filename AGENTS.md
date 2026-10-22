@@ -6,11 +6,20 @@ This is a personal project with no public distribution or backwards compatibilit
 
 - `extension/`: existing TypeScript/WXT/Svelte Chrome extension. Read `extension/AGENTS.md` before changing it.
 - `docs/`: shared project structure and product descriptions.
-- `backend/`: planned Elixir/Phoenix/Ash application; not yet created.
+- `backend/`: Elixir/Phoenix/Ash application.
+- `scratch/`: git ignored directory for various scratch files. Ignore when searching.
 
-## Tooling
+## Technology and tooling
 
-Mise tool versions and Lefthook configuration are at the repository root. Run pnpm commands from `extension/`, or use `pnpm --dir extension` from the root.
+- The extension retains TypeScript, WXT, Svelte, and pnpm.
+- The backend uses Elixir, Phoenix, and Ash. Phoenix provides the web interface and API. Ash models persistent resources and application actions.
+- Oban is the durable job system.
+- Postgres is the database.
+- Files are stored on local disk.
+- FFmpeg runs as an external process for audio conversion and normalization. Elixir coordinates execution and tracks results.
+- Mise manages tool versions and can provide repository-level development and check tasks. Each project retains its own dependency files and build commands.
+
+Run pnpm commands from `extension/`, or use `pnpm --dir extension` from the root.
 
 Extension verification commands, run from `extension/`:
 
