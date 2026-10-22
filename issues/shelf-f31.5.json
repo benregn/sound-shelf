@@ -1,0 +1,15 @@
+{
+  "assignee": "",
+  "blocked_by": [],
+  "blocks": [],
+  "created": "2026-10-22T22:12:08Z",
+  "description": "Issue contract is being populated by the current backlog materialization. Do not start implementation until verification completes.",
+  "id": "shelf-f31.5",
+  "labels": [],
+  "parent": "shelf-f31",
+  "priority": 2,
+  "status": "open",
+  "title": "Prepare and verify normalized AAC audiobook masters",
+  "type": "task",
+  "updated_at": "2026-10-22T22:12:08Z"
+}
