@@ -1,0 +1,91 @@
+backend/lib/sound_shelf_web/telemetry.ex
+  s_a114414ac3f229::t_7f02be849eac70 1-92
+backend/lib/sound_shelf_web/controllers/page_html.ex
+  s_a114414ac3f229::t_7f02be849eac70 1-8
+backend/test/sound_shelf_web/controllers/error_json_test.exs
+  s_a114414ac3f229::t_7f02be849eac70 1-12
+backend/lib/sound_shelf_web/endpoint.ex
+  s_a114414ac3f229::t_7f02be849eac70 1-60
+backend/priv/repo/migrations/20261016150807_initialize_extensions_1.exs
+  s_a114414ac3f229::t_7f02be849eac70 1
+README.md
+  s_a114414ac3f229::t_9f827b22b54121 1
+backend/lib/sound_shelf_web/components/layouts.ex
+  s_a114414ac3f229::t_7f02be849eac70 1-159
+backend/config/test.exs
+  s_a114414ac3f229::t_7f02be849eac70 9,13,19,25
+backend/lib/sound_shelf_web/components/core_components.ex
+  s_a114414ac3f229::t_7f02be849eac70 1-502
+backend/.gitignore
+  s_a114414ac3f229::t_7f02be849eac70 26
+backend/lib/sound_shelf_web.ex
+  s_a114414ac3f229::t_7f02be849eac70 1-114
+backend/test/sound_shelf_web/controllers/page_controller_test.exs
+  s_a114414ac3f229::t_7f02be849eac70 1-8
+backend/lib/sound_shelf/mailer.ex
+  s_a114414ac3f229::t_7f02be849eac70 1-3
+backend/test/support/data_case.ex
+  s_a114414ac3f229::t_7f02be849eac70 1,12,20,25,30,38
+backend/test/support/conn_case.ex
+  s_a114414ac3f229::t_7f02be849eac70 1,13,22,24,29,34
+backend/priv/repo/seeds.exs
+  s_a114414ac3f229::t_7f02be849eac70 8
+docs/project-structure.md
+  s_a114414ac3f229::t_7f02be849eac70 16,28
+backend/lib/sound_shelf_web/controllers/error_json.ex
+  s_a114414ac3f229::t_7f02be849eac70 1-21
+backend/lib/sound_shelf.ex
+  s_a114414ac3f229::t_7f02be849eac70 1-9
+backend/assets/css/app.css
+  s_a114414ac3f229::t_7f02be849eac70 5,8,10
+backend/lib/sound_shelf_web/controllers/page_controller.ex
+  s_a114414ac3f229::t_7f02be849eac70 1-7
+backend/README.md
+  s_a114414ac3f229::t_7f02be849eac70 1
+backend/test/sound_shelf_web/controllers/error_html_test.exs
+  s_a114414ac3f229::t_7f02be849eac70 1-15
+backend/config/prod.exs
+  s_a114414ac3f229::t_7f02be849eac70 8,13
+backend/lib/sound_shelf_web/router.ex
+  s_a114414ac3f229::t_7f02be849eac70 1-44
+backend/test/test_helper.exs
+  s_a114414ac3f229::t_7f02be849eac70 2
+backend/config/runtime.exs
+  s_a114414ac3f229::t_7f02be849eac70 15,20,23,27,36-37,52,74,76,92,114,124
+backend/assets/js/app.js
+  s_a114414ac3f229::t_7f02be849eac70 25
+backend/mix.exs
+  s_a114414ac3f229::t_7f02be849eac70 1,6,25,124,126-127
+backend/lib/sound_shelf_web/controllers/error_html.ex
+  s_a114414ac3f229::t_7f02be849eac70 1-24
+backend/lib/sound_shelf/application.ex
+  s_a114414ac3f229::t_7f02be849eac70 1-34
+backend/config/config.exs
+  s_a114414ac3f229::t_7f02be849eac70 57-58,62,66,69,84,89,99
+backend/config/dev.exs
+  s_a114414ac3f229::t_7f02be849eac70 5,9,20,29-30,57
+backend/lib/sound_shelf_web/gettext.ex
+  s_a114414ac3f229::t_7f02be849eac70 1-25
+backend/lib/sound_shelf_web/components/layouts/root.html.heex
+  s_a114414ac3f229::t_7f02be849eac70 1-45
+backend/lib/sound_shelf/repo.ex
+  s_a114414ac3f229::t_7f02be849eac70 1-22
+backend/AGENTS.md
+  s_a114414ac3f229::t_7f02be849eac70 7
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "cbd3d679d087735e21c560736351af3c3cc50af8",
+  "prompts": {},
+  "sessions": {
+    "s_a114414ac3f229": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a162f3-0a1e-7344-8782-794781714a19",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
