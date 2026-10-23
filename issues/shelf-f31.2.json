@@ -29,6 +29,10 @@
     {
       "text": "User-requested simplification delivered in b413161, PR #1 updated: all seven Library interfaces unchanged; exactly ONE migration added relative to main (20261023212846_add_audiobooks.exs), pre-existing extension migration untouched; one matching snapshot. Six SQL checks remain for nonblank required metadata, canonical unique storage/master paths, unfinished source retention, and ready-master presence. Enums and source path validation stay in Ash; speculative artwork columns removed. Exact orchestrator command: cd /Users/tomas/projects/sound-shelf-f31-2/backend \u0026\u0026 mix test test/sound_shelf/library/ =\u003e 49 passed, 0 failures. Implementer also verified 49 pass on fresh isolated database. Codex, MiniMax and Kimi independently APPROVE final b413161; no unresolved blockers. Local databases with superseded intermediate migrations must rollback those versions before applying final migration (test DB already updated). PR open, not merged.",
       "timestamp": "2026-10-23T21:36:15Z"
+    },
+    {
+      "text": "Follow-up requested: use Ash.Generator per official docs for valid audiobook test fixtures through accept_upload; keep explicit action tests and raw-SQL constraint tests at their intended boundaries. No production/domain/schema changes. Focused test command remains mix test test/sound_shelf/library/; review and update PR #1.",
+      "timestamp": "2026-10-23T21:43:44Z"
     }
   ],
   "priority": 2,
