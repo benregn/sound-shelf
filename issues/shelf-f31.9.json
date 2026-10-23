@@ -1,6 +1,8 @@
 {
   "assignee": "",
-  "blocked_by": [],
+  "blocked_by": [
+    "shelf-f31.3"
+  ],
   "blocks": [
     "shelf-f31.10"
   ],
