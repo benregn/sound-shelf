@@ -25,11 +25,15 @@
     {
       "text": "User-requested simplification follow-up on PR #1: leave all domain interfaces unchanged. Reduce redundant DB checks while preserving required metadata/unique canonical storage and master paths/source retention/ready-master invariants; retain Ash input validation. Consolidate the TWO migrations added by this changeset into ONE (leave pre-existing initialize_extensions migration untouched). PR unmerged, so rewrite changeset migration/snapshot rather than introduce another migration. Focused tests and independent review, then update existing PR.",
       "timestamp": "2026-10-23T21:27:01Z"
+    },
+    {
+      "text": "User-requested simplification delivered in b413161, PR #1 updated: all seven Library interfaces unchanged; exactly ONE migration added relative to main (20261023212846_add_audiobooks.exs), pre-existing extension migration untouched; one matching snapshot. Six SQL checks remain for nonblank required metadata, canonical unique storage/master paths, unfinished source retention, and ready-master presence. Enums and source path validation stay in Ash; speculative artwork columns removed. Exact orchestrator command: cd /Users/tomas/projects/sound-shelf-f31-2/backend \u0026\u0026 mix test test/sound_shelf/library/ =\u003e 49 passed, 0 failures. Implementer also verified 49 pass on fresh isolated database. Codex, MiniMax and Kimi independently APPROVE final b413161; no unresolved blockers. Local databases with superseded intermediate migrations must rollback those versions before applying final migration (test DB already updated). PR open, not merged.",
+      "timestamp": "2026-10-23T21:36:15Z"
     }
   ],
   "priority": 2,
   "status": "open",
   "title": "Model the uploaded audiobook and guarded lifecycle actions",
   "type": "task",
-  "updated_at": "2026-10-23T21:27:01Z"
+  "updated_at": "2026-10-23T21:36:15Z"
 }
