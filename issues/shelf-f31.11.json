@@ -1,9 +1,7 @@
 {
   "assignee": "",
   "blocked_by": [],
-  "blocks": [
-    "shelf-f31.12"
-  ],
+  "blocks": [],
   "created": "2026-10-22T22:12:08Z",
   "description": "## Disposition\n\nCancelled at the operator's request. Infrastructure, containers, deployment, networking setup, and backups are not required for this slice or any downstream implementation gate. No implementation was completed.\n\nThis closed issue records a backlog simplification, not completed implementation. Do not implement the earlier contract. Its original description remains available in Beadwork Git history.\n",
   "id": "shelf-f31.11",
