@@ -1,0 +1,343 @@
+{
+  "attributes": [
+    {
+      "allow_nil?": false,
+      "default": "fragment(\"uuid_generate_v7()\")",
+      "generated?": false,
+      "precision": null,
+      "primary_key?": true,
+      "references": null,
+      "scale": null,
+      "size": null,
+      "source": "id",
+      "type": "uuid"
+    },
+    {
+      "allow_nil?": false,
+      "default": "nil",
+      "generated?": false,
+      "precision": null,
+      "primary_key?": false,
+      "references": null,
+      "scale": null,
+      "size": null,
+      "source": "title",
+      "type": "text"
+    },
+    {
+      "allow_nil?": false,
+      "default": "nil",
+      "generated?": false,
+      "precision": null,
+      "primary_key?": false,
+      "references": null,
+      "scale": null,
+      "size": null,
+      "source": "author",
+      "type": "text"
+    },
+    {
+      "allow_nil?": true,
+      "default": "nil",
+      "generated?": false,
+      "precision": null,
+      "primary_key?": false,
+      "references": null,
+      "scale": null,
+      "size": null,
+      "source": "series",
+      "type": "text"
+    },
+    {
+      "allow_nil?": true,
+      "default": "nil",
+      "generated?": false,
+      "precision": null,
+      "primary_key?": false,
+      "references": null,
+      "scale": null,
+      "size": null,
+      "source": "source_url",
+      "type": "text"
+    },
+    {
+      "allow_nil?": true,
+      "default": "nil",
+      "generated?": false,
+      "precision": null,
+      "primary_key?": false,
+      "references": null,
+      "scale": null,
+      "size": null,
+      "source": "cover_image_url",
+      "type": "text"
+    },
+    {
+      "allow_nil?": false,
+      "default": "\"upload\"",
+      "generated?": false,
+      "precision": null,
+      "primary_key?": false,
+      "references": null,
+      "scale": null,
+      "size": null,
+      "source": "acquisition_kind",
+      "type": "text"
+    },
+    {
+      "allow_nil?": true,
+      "default": "nil",
+      "generated?": false,
+      "precision": null,
+      "primary_key?": false,
+      "references": null,
+      "scale": null,
+      "size": null,
+      "source": "upload_path",
+      "type": "text"
+    },
+    {
+      "allow_nil?": true,
+      "default": "nil",
+      "generated?": false,
+      "precision": null,
+      "primary_key?": false,
+      "references": null,
+      "scale": null,
+      "size": null,
+      "source": "activity",
+      "type": "text"
+    },
+    {
+      "allow_nil?": true,
+      "default": "nil",
+      "generated?": false,
+      "precision": null,
+      "primary_key?": false,
+      "references": null,
+      "scale": null,
+      "size": null,
+      "source": "last_error",
+      "type": "text"
+    },
+    {
+      "allow_nil?": true,
+      "default": "nil",
+      "generated?": false,
+      "precision": null,
+      "primary_key?": false,
+      "references": null,
+      "scale": null,
+      "size": null,
+      "source": "cover_error",
+      "type": "text"
+    },
+    {
+      "allow_nil?": false,
+      "default": "nil",
+      "generated?": false,
+      "precision": null,
+      "primary_key?": false,
+      "references": null,
+      "scale": null,
+      "size": null,
+      "source": "storage_directory",
+      "type": "text"
+    },
+    {
+      "allow_nil?": true,
+      "default": "nil",
+      "generated?": false,
+      "precision": null,
+      "primary_key?": false,
+      "references": null,
+      "scale": null,
+      "size": null,
+      "source": "master_path",
+      "type": "text"
+    },
+    {
+      "allow_nil?": true,
+      "default": "nil",
+      "generated?": false,
+      "precision": null,
+      "primary_key?": false,
+      "references": null,
+      "scale": null,
+      "size": null,
+      "source": "cover_path",
+      "type": "text"
+    },
+    {
+      "allow_nil?": false,
+      "default": "fragment(\"(now() AT TIME ZONE 'utc')\")",
+      "generated?": false,
+      "precision": null,
+      "primary_key?": false,
+      "references": null,
+      "scale": null,
+      "size": null,
+      "source": "inserted_at",
+      "type": "utc_datetime_usec"
+    },
+    {
+      "allow_nil?": false,
+      "default": "fragment(\"(now() AT TIME ZONE 'utc')\")",
+      "generated?": false,
+      "precision": null,
+      "primary_key?": false,
+      "references": null,
+      "scale": null,
+      "size": null,
+      "source": "updated_at",
+      "type": "utc_datetime_usec"
+    },
+    {
+      "allow_nil?": false,
+      "default": "\"processing\"",
+      "generated?": false,
+      "precision": null,
+      "primary_key?": false,
+      "references": null,
+      "scale": null,
+      "size": null,
+      "source": "state",
+      "type": "text"
+    }
+  ],
+  "base_filter": null,
+  "check_constraints": [
+    {
+      "attribute": [
+        "title"
+      ],
+      "base_filter": null,
+      "check": "btrim(title) <> ''",
+      "name": "audiobooks_title_not_blank"
+    },
+    {
+      "attribute": [
+        "author"
+      ],
+      "base_filter": null,
+      "check": "btrim(author) <> ''",
+      "name": "audiobooks_author_not_blank"
+    },
+    {
+      "attribute": [
+        "state"
+      ],
+      "base_filter": null,
+      "check": "state IN ('processing', 'ready', 'failed')",
+      "name": "audiobooks_state_known"
+    },
+    {
+      "attribute": [
+        "acquisition_kind"
+      ],
+      "base_filter": null,
+      "check": "acquisition_kind = 'upload'",
+      "name": "audiobooks_acquisition_kind_known"
+    },
+    {
+      "attribute": [
+        "activity"
+      ],
+      "base_filter": null,
+      "check": "activity IS NULL OR activity IN ('acquiring', 'preparing', 'verifying')",
+      "name": "audiobooks_activity_known"
+    },
+    {
+      "attribute": [
+        "storage_directory"
+      ],
+      "base_filter": null,
+      "check": "storage_directory <> '' AND storage_directory !~ '^/' AND storage_directory !~ '//' AND storage_directory !~ '(^|/)[.](/|$)' AND storage_directory !~ '(^|/)[.][.](/|$)' AND position(chr(92) in storage_directory) = 0 AND storage_directory !~ '/$'",
+      "name": "audiobooks_storage_directory_relative"
+    },
+    {
+      "attribute": [
+        "upload_path"
+      ],
+      "base_filter": null,
+      "check": "upload_path <> '' AND upload_path !~ '^/' AND upload_path !~ '//' AND upload_path !~ '(^|/)[.](/|$)' AND upload_path !~ '(^|/)[.][.](/|$)' AND position(chr(92) in upload_path) = 0 AND upload_path !~ '/$'",
+      "name": "audiobooks_upload_path_relative"
+    },
+    {
+      "attribute": [
+        "master_path"
+      ],
+      "base_filter": null,
+      "check": "master_path <> '' AND master_path !~ '^/' AND master_path !~ '//' AND master_path !~ '(^|/)[.](/|$)' AND master_path !~ '(^|/)[.][.](/|$)' AND position(chr(92) in master_path) = 0 AND master_path !~ '/$'",
+      "name": "audiobooks_master_path_relative"
+    },
+    {
+      "attribute": [
+        "cover_path"
+      ],
+      "base_filter": null,
+      "check": "cover_path <> '' AND cover_path !~ '^/' AND cover_path !~ '//' AND cover_path !~ '(^|/)[.](/|$)' AND cover_path !~ '(^|/)[.][.](/|$)' AND position(chr(92) in cover_path) = 0 AND cover_path !~ '/$'",
+      "name": "audiobooks_cover_path_relative"
+    },
+    {
+      "attribute": [
+        "upload_path"
+      ],
+      "base_filter": null,
+      "check": "upload_path IS NOT NULL OR state = 'ready'",
+      "name": "audiobooks_upload_path_retained"
+    },
+    {
+      "attribute": [
+        "master_path"
+      ],
+      "base_filter": null,
+      "check": "state <> 'ready' OR master_path IS NOT NULL",
+      "name": "audiobooks_master_path_published"
+    }
+  ],
+  "create_table_options": null,
+  "custom_indexes": [],
+  "custom_statements": [],
+  "has_create_action": true,
+  "hash": "43A27B4A193A62F1C4A9606D28DAEA120299F5B056A24C424A8E9C2C9E7F4080",
+  "identities": [
+    {
+      "all_tenants?": false,
+      "base_filter": null,
+      "index_name": "audiobooks_unique_master_path_index",
+      "keys": [
+        {
+          "type": "atom",
+          "value": "master_path"
+        }
+      ],
+      "name": "unique_master_path",
+      "nils_distinct?": true,
+      "where": null
+    },
+    {
+      "all_tenants?": false,
+      "base_filter": null,
+      "index_name": "audiobooks_unique_storage_directory_index",
+      "keys": [
+        {
+          "type": "atom",
+          "value": "storage_directory"
+        }
+      ],
+      "name": "unique_storage_directory",
+      "nils_distinct?": true,
+      "where": null
+    }
+  ],
+  "multitenancy": {
+    "attribute": null,
+    "global": null,
+    "strategy": null
+  },
+  "repo": "Elixir.SoundShelf.Repo",
+  "schema": null,
+  "table": "audiobooks",
+  "temporal": null
+}
