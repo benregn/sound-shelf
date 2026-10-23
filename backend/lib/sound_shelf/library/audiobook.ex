@@ -1,0 +1,248 @@
+defmodule SoundShelf.Library.Audiobook do
+  @moduledoc """
+  An uploaded audiobook and the guarded lifecycle of its import.
+
+  Approved metadata (title, author, series and the details page URL) is set
+  once, when the upload is accepted. Later actions never change it.
+
+  The lifecycle state belongs to this resource. Only `mark_ready`,
+  `mark_failed` and `retry` move it, and each transition is checked against
+  the persisted state, so a caller holding a stale record cannot move an
+  audiobook that already changed state.
+
+  File references are relative to the configured storage roots. The resource
+  never touches the filesystem. Verifying a file belongs to the storage and
+  media modules, and their results reach this resource only through the
+  trusted internal path, the private arguments of the lifecycle actions.
+  """
+
+  use Ash.Resource,
+    domain: SoundShelf.Library,
+    data_layer: AshPostgres.DataLayer,
+    extensions: [AshStateMachine]
+
+  alias SoundShelf.Library.Audiobook.Changes.SetAttributeFromArgument
+
+  # A relative path: not absolute, no parent directory segment, no backslashes.
+  @relative_path_regex ~r{\A(?![/])(?!.*(?:^|/)\.\.(?:/|$))[^\\]*[^\\/]\z}s
+
+  @relative_path_check "COLUMN <> '' AND COLUMN !~ '^/' AND COLUMN !~ '(^|/)[.][.](/|$)' AND position(chr(92) in COLUMN) = 0 AND COLUMN !~ '/$'"
+  @storage_directory_check String.replace(@relative_path_check, "COLUMN", "storage_directory")
+  @upload_path_check String.replace(@relative_path_check, "COLUMN", "upload_path")
+  @master_path_check String.replace(@relative_path_check, "COLUMN", "master_path")
+  @cover_path_check String.replace(@relative_path_check, "COLUMN", "cover_path")
+
+  postgres do
+    repo SoundShelf.Repo
+    table "audiobooks"
+
+    check_constraints do
+      check_constraint :title,
+                       "audiobooks_title_not_blank",
+                       check: "btrim(title) <> ''",
+                       message: "must not be blank"
+
+      check_constraint :author,
+                       "audiobooks_author_not_blank",
+                       check: "btrim(author) <> ''",
+                       message: "must not be blank"
+
+      check_constraint :state,
+                       "audiobooks_state_known",
+                       check: "state IN ('processing', 'ready', 'failed')",
+                       message: "must be a known state"
+
+      check_constraint :acquisition_kind,
+                       "audiobooks_acquisition_kind_known",
+                       check: "acquisition_kind = 'upload'",
+                       message: "must be an upload"
+
+      check_constraint :activity,
+                       "audiobooks_activity_known",
+                       check: "activity IS NULL OR activity IN ('acquiring', 'preparing', 'verifying')",
+                       message: "must be a known activity"
+
+      check_constraint :storage_directory,
+                       "audiobooks_storage_directory_relative",
+                       check: @storage_directory_check,
+                       message: "must be a relative path"
+
+      check_constraint :upload_path,
+                       "audiobooks_upload_path_relative",
+                       check: @upload_path_check,
+                       message: "must be a relative path"
+
+      check_constraint :master_path,
+                       "audiobooks_master_path_relative",
+                       check: @master_path_check,
+                       message: "must be a relative path"
+
+      check_constraint :cover_path,
+                       "audiobooks_cover_path_relative",
+                       check: @cover_path_check,
+                       message: "must be a relative path"
+
+      check_constraint :upload_path,
+                       "audiobooks_upload_path_retained",
+                       check: "upload_path IS NOT NULL OR state = 'ready'",
+                       message: "must be kept until the audiobook is ready"
+
+      check_constraint :master_path,
+                       "audiobooks_master_path_published",
+                       check: "state <> 'ready' OR master_path IS NOT NULL",
+                       message: "must be set when the audiobook is ready"
+    end
+  end
+
+  state_machine do
+    initial_states([:processing])
+    default_initial_state(:processing)
+
+    transitions do
+      transition(:mark_ready, from: [:processing], to: [:ready])
+      transition(:mark_failed, from: [:processing], to: [:failed])
+      transition(:retry, from: [:failed], to: [:processing])
+    end
+  end
+
+  actions do
+    create :accept_upload do
+      description "Accepts an approved upload and starts processing it."
+
+      accept [:title, :author, :series, :source_url, :upload_path, :storage_directory]
+
+      validate present(:upload_path)
+    end
+
+    read :read do
+      description "Reads one audiobook."
+
+      primary? true
+    end
+
+    read :list do
+      description "Lists audiobooks, newest first."
+
+      prepare build(sort: [inserted_at: :desc])
+    end
+
+    update :record_activity do
+      description "Records what an audiobook is currently doing."
+
+      argument :activity, :atom do
+        allow_nil? false
+        public? false
+        constraints one_of: [:acquiring, :preparing, :verifying]
+      end
+
+      change {SetAttributeFromArgument, attribute: :activity, argument: :activity}
+    end
+
+    update :mark_ready do
+      description "Publishes a verified master and completes the import."
+
+      argument :master_path, :string do
+        allow_nil? false
+        public? false
+        constraints match: @relative_path_regex, max_length: 1024
+      end
+
+      change {SetAttributeFromArgument, attribute: :master_path, argument: :master_path}
+      change set_attribute(:upload_path, nil)
+      change transition_state(:ready)
+    end
+
+    update :mark_failed do
+      description "Records a failed import attempt."
+
+      argument :last_error, :string do
+        public? false
+        constraints max_length: 4096
+      end
+
+      change {SetAttributeFromArgument, attribute: :last_error, argument: :last_error}
+      change set_attribute(:activity, nil)
+      change transition_state(:failed)
+    end
+
+    update :retry do
+      description "Starts a new attempt for a failed import."
+
+      change set_attribute(:last_error, nil)
+      change set_attribute(:activity, nil)
+      change transition_state(:processing)
+    end
+  end
+
+  attributes do
+    uuid_v7_primary_key :id
+
+    attribute :title, :string do
+      allow_nil? false
+      constraints min_length: 1, max_length: 512
+    end
+
+    attribute :author, :string do
+      allow_nil? false
+      constraints min_length: 1, max_length: 512
+    end
+
+    attribute :series, :string do
+      constraints max_length: 512
+    end
+
+    attribute :source_url, :string do
+      constraints max_length: 2048
+    end
+
+    # Reserved for artwork handling, which is not part of this slice.
+    attribute :cover_image_url, :string do
+      constraints max_length: 2048
+    end
+
+    attribute :acquisition_kind, :atom do
+      allow_nil? false
+      default :upload
+      constraints one_of: [:upload]
+    end
+
+    attribute :upload_path, :string do
+      constraints match: @relative_path_regex, max_length: 1024
+    end
+
+    attribute :activity, :atom do
+      constraints one_of: [:acquiring, :preparing, :verifying]
+    end
+
+    attribute :last_error, :string do
+      constraints max_length: 4096
+    end
+
+    # Reserved for artwork handling, which is not part of this slice.
+    attribute :cover_error, :string do
+      constraints max_length: 4096
+    end
+
+    attribute :storage_directory, :string do
+      allow_nil? false
+      constraints match: @relative_path_regex, max_length: 1024
+    end
+
+    attribute :master_path, :string do
+      constraints match: @relative_path_regex, max_length: 1024
+    end
+
+    # Reserved for artwork handling, which is not part of this slice.
+    attribute :cover_path, :string do
+      constraints match: @relative_path_regex, max_length: 1024
+    end
+
+    create_timestamp :inserted_at
+    update_timestamp :updated_at
+  end
+
+  identities do
+    identity :unique_storage_directory, [:storage_directory]
+    identity :unique_master_path, [:master_path]
+  end
+end

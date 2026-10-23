@@ -58,6 +58,9 @@ config :sound_shelf,
   ecto_repos: [SoundShelf.Repo],
   generators: [timestamp_type: :utc_datetime]
 
+config :sound_shelf,
+  ash_domains: [SoundShelf.Library]
+
 # Configure the endpoint
 config :sound_shelf, SoundShelfWeb.Endpoint,
   url: [host: "localhost"],
