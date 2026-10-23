@@ -61,18 +61,6 @@
       "type": "text"
     },
     {
-      "allow_nil?": true,
-      "default": "nil",
-      "generated?": false,
-      "precision": null,
-      "primary_key?": false,
-      "references": null,
-      "scale": null,
-      "size": null,
-      "source": "cover_image_url",
-      "type": "text"
-    },
-    {
       "allow_nil?": false,
       "default": "\"upload\"",
       "generated?": false,
@@ -121,18 +109,6 @@
       "type": "text"
     },
     {
-      "allow_nil?": true,
-      "default": "nil",
-      "generated?": false,
-      "precision": null,
-      "primary_key?": false,
-      "references": null,
-      "scale": null,
-      "size": null,
-      "source": "cover_error",
-      "type": "text"
-    },
-    {
       "allow_nil?": false,
       "default": "nil",
       "generated?": false,
@@ -154,18 +130,6 @@
       "scale": null,
       "size": null,
       "source": "master_path",
-      "type": "text"
-    },
-    {
-      "allow_nil?": true,
-      "default": "nil",
-      "generated?": false,
-      "precision": null,
-      "primary_key?": false,
-      "references": null,
-      "scale": null,
-      "size": null,
-      "source": "cover_path",
       "type": "text"
     },
     {
@@ -225,30 +189,6 @@
     },
     {
       "attribute": [
-        "state"
-      ],
-      "base_filter": null,
-      "check": "state IN ('processing', 'ready', 'failed')",
-      "name": "audiobooks_state_known"
-    },
-    {
-      "attribute": [
-        "acquisition_kind"
-      ],
-      "base_filter": null,
-      "check": "acquisition_kind = 'upload'",
-      "name": "audiobooks_acquisition_kind_known"
-    },
-    {
-      "attribute": [
-        "activity"
-      ],
-      "base_filter": null,
-      "check": "activity IS NULL OR activity IN ('acquiring', 'preparing', 'verifying')",
-      "name": "audiobooks_activity_known"
-    },
-    {
-      "attribute": [
         "storage_directory"
       ],
       "base_filter": null,
@@ -257,27 +197,11 @@
     },
     {
       "attribute": [
-        "upload_path"
-      ],
-      "base_filter": null,
-      "check": "upload_path <> '' AND upload_path !~ '^/' AND upload_path !~ '//' AND upload_path !~ '(^|/)[.](/|$)' AND upload_path !~ '(^|/)[.][.](/|$)' AND position(chr(92) in upload_path) = 0 AND upload_path !~ '/$'",
-      "name": "audiobooks_upload_path_relative"
-    },
-    {
-      "attribute": [
         "master_path"
       ],
       "base_filter": null,
       "check": "master_path <> '' AND master_path !~ '^/' AND master_path !~ '//' AND master_path !~ '(^|/)[.](/|$)' AND master_path !~ '(^|/)[.][.](/|$)' AND position(chr(92) in master_path) = 0 AND master_path !~ '/$'",
       "name": "audiobooks_master_path_relative"
-    },
-    {
-      "attribute": [
-        "cover_path"
-      ],
-      "base_filter": null,
-      "check": "cover_path <> '' AND cover_path !~ '^/' AND cover_path !~ '//' AND cover_path !~ '(^|/)[.](/|$)' AND cover_path !~ '(^|/)[.][.](/|$)' AND position(chr(92) in cover_path) = 0 AND cover_path !~ '/$'",
-      "name": "audiobooks_cover_path_relative"
     },
     {
       "attribute": [
@@ -300,7 +224,7 @@
   "custom_indexes": [],
   "custom_statements": [],
   "has_create_action": true,
-  "hash": "43A27B4A193A62F1C4A9606D28DAEA120299F5B056A24C424A8E9C2C9E7F4080",
+  "hash": "4EDFA82A21F9BD7CA6EB8E9AC859F42FA0E9E2DD6B3E3710AE020E2950765B3A",
   "identities": [
     {
       "all_tenants?": false,

@@ -442,6 +442,14 @@ defmodule SoundShelf.Library.AudiobookTest do
     end
   end
 
+  describe "known values" do
+    test "the resource declares the known states, acquisition kinds and activities" do
+      assert known_values(:state) == [:failed, :processing, :ready]
+      assert known_values(:acquisition_kind) == [:upload]
+      assert known_values(:activity) == [:acquiring, :preparing, :verifying]
+    end
+  end
+
   defp create_audiobook(overrides \\ %{}) do
     attrs =
       Map.merge(
@@ -461,6 +469,14 @@ defmodule SoundShelf.Library.AudiobookTest do
   end
 
   defp reload(audiobook), do: Library.get_audiobook!(audiobook.id)
+
+  defp known_values(attribute) do
+    Audiobook
+    |> Ash.Resource.Info.attribute(attribute)
+    |> Map.fetch!(:constraints)
+    |> Keyword.fetch!(:one_of)
+    |> Enum.sort()
+  end
 
   defp invalid_inputs(%Ash.Error.Invalid{errors: errors}) do
     Enum.map(errors, fn
