@@ -13,11 +13,15 @@
     {
       "text": "Implementation plan (KISS): 1. Add upload-only Library/Audiobook Ash resource, domain registration, migration and DB invariants. 2. Add narrowly accepted, persisted-state-aware atomic processing→ready, processing→failed and failed→processing actions plus read/activity operations; keep file verification outside the resource and protect internal file references. 3. Focused resource/DB tests for invalid inputs, uniqueness, stale records, transitions and cleanup. 4. Commit, independent reviews with the three requested models, fix/retest, then PR. No media, enqueueing, UI or infrastructure. Work isolated from pre-existing backend/mix.exs edits.",
       "timestamp": "2026-10-23T17:54:59Z"
+    },
+    {
+      "text": "Implemented in isolated feature/shelf-f31-2 branch: 1d90e32 resource/domain/schema/tests; bdae6b7 review fixes. Round 1 (Codex, MiniMax, Kimi) identified path aliases bypassing uniqueness and activity cleanup; also fixed persisted-state guard for stale activity writes and replaced custom assignment change with built-in Ash changes. Regression tests observed red before fixes. Orchestrator independently ran: cd /Users/tomas/projects/sound-shelf-f31-2/backend \u0026\u0026 mix test test/sound_shelf/library/ =\u003e 52 passed, 0 failures (0.3s). Final independent re-review in progress. No media/Oban/UI implementation; pre-existing main mix.exs changes untouched.",
+      "timestamp": "2026-10-23T18:30:12Z"
     }
   ],
   "priority": 2,
   "status": "in_progress",
   "title": "Model the uploaded audiobook and guarded lifecycle actions",
   "type": "task",
-  "updated_at": "2026-10-23T17:54:59Z"
+  "updated_at": "2026-10-23T18:30:12Z"
 }
