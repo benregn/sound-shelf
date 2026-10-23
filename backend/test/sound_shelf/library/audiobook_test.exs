@@ -102,6 +102,45 @@ defmodule SoundShelf.Library.AudiobookTest do
       assert invalid_inputs(error) == [:storage_directory]
     end
 
+    test "rejects paths that are not canonical" do
+      for path <- [
+            "A. Writer/./The Long Book",
+            "A. Writer//The Long Book",
+            "./A. Writer/The Long Book",
+            "A. Writer/The Long Book/."
+          ] do
+        assert {:error, error} =
+                 Library.accept_upload(%{
+                   title: "The Long Book",
+                   author: "A. Writer",
+                   upload_path: "A. Writer/The Long Book/source.m4a",
+                   storage_directory: path
+                 })
+
+        assert %Ash.Error.Invalid{} = error
+        assert invalid_inputs(error) == [:storage_directory]
+      end
+    end
+
+    test "rejects a source reference that is not canonical" do
+      for path <- [
+            "A. Writer/./source.m4a",
+            "A. Writer//source.m4a",
+            "./A. Writer/source.m4a"
+          ] do
+        assert {:error, error} =
+                 Library.accept_upload(%{
+                   title: "The Long Book",
+                   author: "A. Writer",
+                   upload_path: path,
+                   storage_directory: "A. Writer/The Long Book"
+                 })
+
+        assert %Ash.Error.Invalid{} = error
+        assert invalid_inputs(error) == [:upload_path]
+      end
+    end
+
     test "does not accept state, approved metadata or a master reference" do
       assert {:error, error} =
                Library.accept_upload(%{
@@ -123,13 +162,31 @@ defmodule SoundShelf.Library.AudiobookTest do
     test "mark_ready publishes a master and clears the source reference" do
       audiobook = create_audiobook()
 
+      assert {:ok, preparing} =
+               Library.record_activity(audiobook, %{}, private_arguments: %{activity: :preparing})
+
       assert {:ok, ready} =
-               Library.mark_ready(audiobook, %{}, private_arguments: %{master_path: @master_path})
+               Library.mark_ready(preparing, %{}, private_arguments: %{master_path: @master_path})
 
       assert ready.state == :ready
       assert ready.master_path == @master_path
       assert ready.upload_path == nil
       assert ready.activity == nil
+
+      reloaded = reload(ready)
+      assert reloaded.state == :ready
+      assert reloaded.activity == nil
+    end
+
+    test "mark_ready refuses a master reference that is not canonical" do
+      audiobook = create_audiobook()
+
+      assert {:error, error} =
+               Library.mark_ready(audiobook, %{}, private_arguments: %{master_path: "A. Writer/./x.m4a"})
+
+      assert %Ash.Error.Invalid{} = error
+      assert invalid_inputs(error) == [:master_path]
+      assert reload(audiobook).state == :processing
     end
 
     test "mark_ready is refused without the trusted internal path" do
@@ -206,6 +263,19 @@ defmodule SoundShelf.Library.AudiobookTest do
       assert %Ash.Error.Invalid{} = error
     end
 
+    test "does not accept the private arguments as ordinary input" do
+      audiobook = create_audiobook()
+
+      assert {:error, error} = Library.record_activity(audiobook, %{activity: :preparing})
+      assert %Ash.Error.Invalid{} = error
+
+      assert {:error, error} = Library.mark_failed(audiobook, %{last_error: "boom"})
+      assert %Ash.Error.Invalid{} = error
+
+      assert reload(audiobook).activity == nil
+      assert reload(audiobook).last_error == nil
+    end
+
     test "record_activity stores the current activity" do
       audiobook = create_audiobook()
 
@@ -214,6 +284,34 @@ defmodule SoundShelf.Library.AudiobookTest do
 
       assert book.activity == :preparing
       assert book.state == :processing
+    end
+
+    test "record_activity is refused when the audiobook already finished" do
+      audiobook = create_audiobook()
+      stale = audiobook
+
+      {:ok, _} =
+        Library.mark_ready(audiobook, %{}, private_arguments: %{master_path: @master_path})
+
+      assert {:error, error} =
+               Library.record_activity(stale, %{}, private_arguments: %{activity: :verifying})
+
+      assert %Ash.Error.Invalid{} = error
+      assert reload(audiobook).activity == nil
+    end
+
+    test "record_activity is refused when the audiobook already failed" do
+      audiobook = create_audiobook()
+      stale = audiobook
+
+      {:ok, _} =
+        Library.mark_failed(audiobook, %{}, private_arguments: %{last_error: "boom"})
+
+      assert {:error, error} =
+               Library.record_activity(stale, %{}, private_arguments: %{activity: :verifying})
+
+      assert %Ash.Error.Invalid{} = error
+      assert reload(audiobook).activity == nil
     end
 
     test "record_activity only accepts known activities" do
@@ -368,6 +466,7 @@ defmodule SoundShelf.Library.AudiobookTest do
     Enum.map(errors, fn
       %Ash.Error.Changes.Required{field: field} -> field
       %Ash.Error.Changes.InvalidAttribute{field: field} -> field
+      %Ash.Error.Changes.InvalidArgument{field: field} -> field
       %Ash.Error.Invalid.NoSuchInput{input: input} -> input
       other -> other
     end)

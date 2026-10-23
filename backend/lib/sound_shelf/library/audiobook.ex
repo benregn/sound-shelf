@@ -10,6 +10,10 @@ defmodule SoundShelf.Library.Audiobook do
   the persisted state, so a caller holding a stale record cannot move an
   audiobook that already changed state.
 
+  Activity is recorded only while the audiobook is processing. That check
+  also reads the stored state, so a stale worker cannot write activity on an
+  audiobook that already finished or failed.
+
   File references are relative to the configured storage roots. The resource
   never touches the filesystem. Verifying a file belongs to the storage and
   media modules, and their results reach this resource only through the
@@ -21,12 +25,13 @@ defmodule SoundShelf.Library.Audiobook do
     data_layer: AshPostgres.DataLayer,
     extensions: [AshStateMachine]
 
-  alias SoundShelf.Library.Audiobook.Changes.SetAttributeFromArgument
+  alias SoundShelf.Library.Audiobook.Validations.MustBeProcessing
 
-  # A relative path: not absolute, no parent directory segment, no backslashes.
-  @relative_path_regex ~r{\A(?![/])(?!.*(?:^|/)\.\.(?:/|$))[^\\]*[^\\/]\z}s
+  # A canonical relative path: not absolute, no parent directory segment, no
+  # current directory segment, no empty segment, no backslashes.
+  @relative_path_regex ~r{\A(?![/])(?!.*//)(?!.*(?:^|/)\.(?:/|$))(?!.*(?:^|/)\.\.(?:/|$))[^\\]*[^\\/]\z}s
 
-  @relative_path_check "COLUMN <> '' AND COLUMN !~ '^/' AND COLUMN !~ '(^|/)[.][.](/|$)' AND position(chr(92) in COLUMN) = 0 AND COLUMN !~ '/$'"
+  @relative_path_check "COLUMN <> '' AND COLUMN !~ '^/' AND COLUMN !~ '//' AND COLUMN !~ '(^|/)[.](/|$)' AND COLUMN !~ '(^|/)[.][.](/|$)' AND position(chr(92) in COLUMN) = 0 AND COLUMN !~ '/$'"
   @storage_directory_check String.replace(@relative_path_check, "COLUMN", "storage_directory")
   @upload_path_check String.replace(@relative_path_check, "COLUMN", "upload_path")
   @master_path_check String.replace(@relative_path_check, "COLUMN", "master_path")
@@ -135,7 +140,9 @@ defmodule SoundShelf.Library.Audiobook do
         constraints one_of: [:acquiring, :preparing, :verifying]
       end
 
-      change {SetAttributeFromArgument, attribute: :activity, argument: :activity}
+      validate {MustBeProcessing, []}
+
+      change set_attribute(:activity, arg(:activity))
     end
 
     update :mark_ready do
@@ -147,8 +154,9 @@ defmodule SoundShelf.Library.Audiobook do
         constraints match: @relative_path_regex, max_length: 1024
       end
 
-      change {SetAttributeFromArgument, attribute: :master_path, argument: :master_path}
+      change set_attribute(:master_path, arg(:master_path))
       change set_attribute(:upload_path, nil)
+      change set_attribute(:activity, nil)
       change transition_state(:ready)
     end
 
@@ -160,7 +168,7 @@ defmodule SoundShelf.Library.Audiobook do
         constraints max_length: 4096
       end
 
-      change {SetAttributeFromArgument, attribute: :last_error, argument: :last_error}
+      change set_attribute(:last_error, arg(:last_error))
       change set_attribute(:activity, nil)
       change transition_state(:failed)
     end

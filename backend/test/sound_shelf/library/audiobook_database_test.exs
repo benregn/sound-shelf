@@ -90,6 +90,36 @@ defmodule SoundShelf.Library.AudiobookDatabaseTest do
         insert_row(%{master_path: "../The Long Book.m4a"})
       end
     end
+
+    test "rejects a storage directory with a current directory segment" do
+      assert_raise Postgrex.Error, ~r/audiobooks_storage_directory_relative/, fn ->
+        insert_row(%{storage_directory: "A. Writer/./The Long Book"})
+      end
+    end
+
+    test "rejects a storage directory with an empty segment" do
+      assert_raise Postgrex.Error, ~r/audiobooks_storage_directory_relative/, fn ->
+        insert_row(%{storage_directory: "A. Writer//The Long Book"})
+      end
+    end
+
+    test "rejects a source reference with a current directory segment" do
+      assert_raise Postgrex.Error, ~r/audiobooks_upload_path_relative/, fn ->
+        insert_row(%{upload_path: "A. Writer/./source.m4a"})
+      end
+    end
+
+    test "rejects a master reference with a current directory segment" do
+      assert_raise Postgrex.Error, ~r/audiobooks_master_path_relative/, fn ->
+        insert_row(%{master_path: "A. Writer/./The Long Book.m4a"})
+      end
+    end
+
+    test "rejects a master reference with an empty segment" do
+      assert_raise Postgrex.Error, ~r/audiobooks_master_path_relative/, fn ->
+        insert_row(%{master_path: "A. Writer//The Long Book.m4a"})
+      end
+    end
   end
 
   describe "unique paths" do
