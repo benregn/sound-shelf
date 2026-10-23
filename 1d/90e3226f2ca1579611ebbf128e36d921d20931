@@ -1,0 +1,50 @@
+backend/priv/resource_snapshots/repo/audiobooks/20261023180640.json
+  s_ea6fe70e922b89::t_05c33c9d4508a1 1-343
+backend/lib/sound_shelf/library/audiobook/changes/set_attribute_from_argument.ex
+  s_ea6fe70e922b89::t_b3ca0e9d1b3512 1-27
+backend/lib/sound_shelf/library.ex
+  s_ea6fe70e922b89::t_3bffdfe526242a 1-24
+backend/lib/sound_shelf/library/audiobook.ex
+  s_ea6fe70e922b89::t_1d2ffb58d95df8 1-28,30-40,44-45,49-50,54-55,59-60,64-65,69-70,74-75,79-80,84-85,89-90,94-96,100,105-112,115-118,121-137,139-149,151-162,164-176,179,211,247-248
+  s_ea6fe70e922b89::t_67530d725c738f 138,150,163
+  s_ea6fe70e922b89::t_a11ceaf4ae8e50 113-114
+  s_ea6fe70e922b89::t_52d8ac1f218bfd 29
+  s_ea6fe70e922b89::t_8549451996036c 41-43,46-48,51-53,56-58,61-63,66-68,71-73,76-78,81-83,86-88,91-93,97-99,101-104,177-178,180-210,212-246
+  s_ea6fe70e922b89::t_d7b1914c963167 119-120
+backend/priv/repo/migrations/20261023180639_add_audiobooks.exs
+  s_ea6fe70e922b89::t_05c33c9d4508a1 1-144
+backend/test/sound_shelf/library/audiobook_test.exs
+  s_ea6fe70e922b89::t_8549451996036c 181-183,249-251,264-267,278-280
+  s_ea6fe70e922b89::t_0b2ec30f91a33f 118
+  s_ea6fe70e922b89::t_96d82d5794912e 1-22,24-55,57-67,69-87,89-101,103-117,119-146,167-180,184-233,237-248,252-263,268-277,281-329,344-365,375
+  s_ea6fe70e922b89::t_400b2e7e558d23 56,102,366-374
+  s_ea6fe70e922b89::t_1ac5d589516847 68,88
+  s_ea6fe70e922b89::t_ccfe7574d82d66 23
+  s_ea6fe70e922b89::t_76751c3e990081 147-166,234-236,330-343
+backend/test/sound_shelf/library/audiobook_database_test.exs
+  s_ea6fe70e922b89::t_28e723db73fbd6 1-166,168-178
+  s_ea6fe70e922b89::t_83c97a5017f83b 167
+backend/mix.exs
+  s_ea6fe70e922b89::t_e1dc689bf8b852 80
+backend/config/config.exs
+  s_ea6fe70e922b89::t_58e44b3ef8dc80 61,63
+  s_ea6fe70e922b89::t_2db0e81d0d105d 62
+backend/mix.lock
+  s_ea6fe70e922b89::t_81f0a506a09a43 7
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "1d90e3226f2ca1579611ebbf128e36d921d20931",
+  "prompts": {},
+  "sessions": {
+    "s_ea6fe70e922b89": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a169e7-520d-704a-b1ac-c8a689b6433d",
+        "model": "MiniMax-M3.1-Flash"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
