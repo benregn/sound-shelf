@@ -4,8 +4,7 @@
     "shelf-f31.6"
   ],
   "blocks": [
-    "shelf-f31.10",
-    "shelf-f31.8"
+    "shelf-f31.10"
   ],
   "created": "2026-10-22T22:12:08Z",
   "description": "## Disposition\n\nConsolidated without implementation into shelf-f31.6. Use supported Oban mechanisms with minimal Ash bookkeeping. No custom reconciliation service or retry subsystem is required.\n\nThis closed issue records a backlog simplification, not completed implementation. Do not implement the earlier contract. Its original description remains available in Beadwork Git history.\n",
