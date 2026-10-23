@@ -1,8 +1,6 @@
 {
   "assignee": "",
-  "blocked_by": [
-    "shelf-f31.3"
-  ],
+  "blocked_by": [],
   "blocks": [],
   "created": "2026-10-22T22:12:08Z",
   "description": "## Disposition\n\nConsolidated without implementation into shelf-f31.3, which now owns durable staging, safe directory reservation, acceptance validation, and atomic audiobook-plus-job insertion.\n\nThis closed issue records a backlog simplification, not completed implementation. Do not implement the earlier contract. Its original description remains available in Beadwork Git history.\n",
@@ -13,5 +11,5 @@
   "status": "open",
   "title": "Accept approved uploads and atomically enqueue one import",
   "type": "task",
-  "updated_at": "2026-10-23T10:28:15Z"
+  "updated_at": "2026-10-23T10:28:16Z"
 }
