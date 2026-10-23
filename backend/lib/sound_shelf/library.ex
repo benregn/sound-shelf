@@ -1,0 +1,24 @@
+defmodule SoundShelf.Library do
+  @moduledoc """
+  The audiobook library.
+
+  This domain owns the audiobook rules. Clients accept approved uploads, read
+  the library, record activity and retry failed imports through the functions
+  generated here. Internal processing uses the same actions, with private
+  arguments that only trusted callers can supply.
+  """
+
+  use Ash.Domain
+
+  resources do
+    resource SoundShelf.Library.Audiobook do
+      define :accept_upload, action: :accept_upload
+      define :get_audiobook, action: :read, get_by: [:id]
+      define :list_audiobooks, action: :list
+      define :record_activity, action: :record_activity
+      define :mark_ready, action: :mark_ready
+      define :mark_failed, action: :mark_failed
+      define :retry, action: :retry
+    end
+  end
+end

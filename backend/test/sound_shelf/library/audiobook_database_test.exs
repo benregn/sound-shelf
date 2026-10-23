@@ -1,0 +1,178 @@
+defmodule SoundShelf.Library.AudiobookDatabaseTest do
+  @moduledoc """
+  The database is the last line of defence for the audiobook invariants.
+
+  These tests write rows directly, bypassing the resource, so they show what
+  the database itself enforces.
+  """
+
+  use SoundShelf.DataCase, async: true
+
+  alias SoundShelf.Library
+  alias SoundShelf.Repo
+
+  @default_row %{
+    title: "The Long Book",
+    author: "A. Writer",
+    series: nil,
+    source_url: nil,
+    cover_image_url: nil,
+    acquisition_kind: "upload",
+    upload_path: "A. Writer/The Long Book/source.m4a",
+    activity: nil,
+    last_error: nil,
+    cover_error: nil,
+    storage_directory: "A. Writer/The Long Book",
+    master_path: nil,
+    cover_path: nil,
+    state: "processing"
+  }
+
+  describe "required columns" do
+    test "rejects a blank title" do
+      assert_raise Postgrex.Error, ~r/audiobooks_title_not_blank/, fn ->
+        insert_row(%{title: "   "})
+      end
+    end
+
+    test "rejects a blank author" do
+      assert_raise Postgrex.Error, ~r/audiobooks_author_not_blank/, fn ->
+        insert_row(%{author: ""})
+      end
+    end
+
+    test "rejects an unknown state" do
+      assert_raise Postgrex.Error, ~r/audiobooks_state_known/, fn ->
+        insert_row(%{state: "published"})
+      end
+    end
+
+    test "rejects another acquisition kind" do
+      assert_raise Postgrex.Error, ~r/audiobooks_acquisition_kind_known/, fn ->
+        insert_row(%{acquisition_kind: "hls"})
+      end
+    end
+
+    test "rejects an unknown activity" do
+      assert_raise Postgrex.Error, ~r/audiobooks_activity_known/, fn ->
+        insert_row(%{activity: "sleeping"})
+      end
+    end
+  end
+
+  describe "path invariants" do
+    test "rejects an absolute storage directory" do
+      assert_raise Postgrex.Error, ~r/audiobooks_storage_directory_relative/, fn ->
+        insert_row(%{storage_directory: "/A. Writer/The Long Book"})
+      end
+    end
+
+    test "rejects a storage directory that climbs out of the storage root" do
+      assert_raise Postgrex.Error, ~r/audiobooks_storage_directory_relative/, fn ->
+        insert_row(%{storage_directory: "A. Writer/../../etc"})
+      end
+    end
+
+    test "rejects an absolute source reference" do
+      assert_raise Postgrex.Error, ~r/audiobooks_upload_path_relative/, fn ->
+        insert_row(%{upload_path: "/tmp/source.m4a"})
+      end
+    end
+
+    test "rejects a source reference that climbs out of the storage root" do
+      assert_raise Postgrex.Error, ~r/audiobooks_upload_path_relative/, fn ->
+        insert_row(%{upload_path: "A. Writer/../../etc/passwd"})
+      end
+    end
+
+    test "rejects a master reference that climbs out of the storage root" do
+      assert_raise Postgrex.Error, ~r/audiobooks_master_path_relative/, fn ->
+        insert_row(%{master_path: "../The Long Book.m4a"})
+      end
+    end
+  end
+
+  describe "unique paths" do
+    test "rejects a second audiobook in the same storage directory" do
+      insert_row()
+
+      assert_raise Postgrex.Error, ~r/audiobooks_unique_storage_directory_index/, fn ->
+        insert_row(%{title: "Another Book"})
+      end
+    end
+
+    test "rejects a second audiobook publishing the same master" do
+      insert_row(%{master_path: "A. Writer/The Long Book/The Long Book.m4a"})
+
+      assert_raise Postgrex.Error, ~r/audiobooks_unique_master_path_index/, fn ->
+        insert_row(%{
+          title: "Another Book",
+          storage_directory: "A. Writer/Another Book",
+          master_path: "A. Writer/The Long Book/The Long Book.m4a"
+        })
+      end
+    end
+  end
+
+  describe "source retention" do
+    test "rejects an unfinished audiobook without a source reference" do
+      assert_raise Postgrex.Error, ~r/audiobooks_upload_path_retained/, fn ->
+        insert_row(%{upload_path: nil})
+      end
+    end
+
+    test "rejects clearing the source reference of a processing audiobook" do
+      id = insert_row()
+
+      assert_raise Postgrex.Error, ~r/audiobooks_upload_path_retained/, fn ->
+        Repo.query!("UPDATE audiobooks SET upload_path = NULL WHERE id = $1", [id])
+      end
+    end
+
+    test "rejects clearing the source reference of a failed audiobook" do
+      id = insert_row(%{state: "failed"})
+
+      assert_raise Postgrex.Error, ~r/audiobooks_upload_path_retained/, fn ->
+        Repo.query!("UPDATE audiobooks SET upload_path = NULL WHERE id = $1", [id])
+      end
+    end
+
+    test "allows clearing the source reference of a ready audiobook" do
+      id = insert_row(%{state: "ready", master_path: "A. Writer/The Long Book/The Long Book.m4a"})
+
+      Repo.query!("UPDATE audiobooks SET upload_path = NULL WHERE id = $1", [id])
+
+      audiobook = Library.get_audiobook!(id)
+      assert audiobook.state == :ready
+      assert audiobook.upload_path == nil
+    end
+  end
+
+  describe "published master" do
+    test "rejects a ready audiobook without a master" do
+      assert_raise Postgrex.Error, ~r/audiobooks_master_path_published/, fn ->
+        insert_row(%{state: "ready"})
+      end
+    end
+  end
+
+  defp insert_row(overrides \\ %{}) do
+    row = Map.merge(@default_row, overrides)
+    columns = Map.keys(row)
+
+    {placeholders, values} =
+      columns
+      |> Enum.with_index(1)
+      |> Enum.map(fn {column, index} -> {"$#{index}", Map.fetch!(row, column)} end)
+      |> Enum.unzip()
+
+    %{rows: [[id]]} =
+      Repo.query!(
+        "INSERT INTO audiobooks (#{Enum.join(columns, ", ")}) " <>
+          "VALUES (#{Enum.join(placeholders, ", ")}) RETURNING id",
+        values
+      )
+
+    id
+  end
+end

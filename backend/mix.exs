@@ -77,6 +77,7 @@ defmodule SoundShelf.MixProject do
       {:live_debugger, "~> 1.0", only: [:dev]},
       {:ash_postgres, "~> 2.0"},
       {:ash_phoenix, "~> 2.0"},
+      {:ash_state_machine, "~> 0.2.13"},
       {:ash, "~> 3.0"},
       {:igniter, "~> 0.6", only: [:dev, :test]},
       {:phoenix, "~> 1.8.15"},
