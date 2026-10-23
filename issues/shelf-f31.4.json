@@ -3,9 +3,7 @@
   "blocked_by": [
     "shelf-f31.3"
   ],
-  "blocks": [
-    "shelf-f31.9"
-  ],
+  "blocks": [],
   "created": "2026-10-22T22:12:08Z",
   "description": "## Disposition\n\nConsolidated without implementation into shelf-f31.3, which now owns durable staging, safe directory reservation, acceptance validation, and atomic audiobook-plus-job insertion.\n\nThis closed issue records a backlog simplification, not completed implementation. Do not implement the earlier contract. Its original description remains available in Beadwork Git history.\n",
   "id": "shelf-f31.4",
