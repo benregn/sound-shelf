@@ -16,17 +16,35 @@ defmodule SoundShelf.Library.AudiobookDatabaseTest do
     author: "A. Writer",
     series: nil,
     source_url: nil,
-    cover_image_url: nil,
     acquisition_kind: "upload",
     upload_path: "A. Writer/The Long Book/source.m4a",
     activity: nil,
     last_error: nil,
-    cover_error: nil,
     storage_directory: "A. Writer/The Long Book",
     master_path: nil,
-    cover_path: nil,
     state: "processing"
   }
+
+  describe "the check constraints the table keeps" do
+    test "keeps only the six checks that earn their place" do
+      assert check_constraints() == [
+               "audiobooks_author_not_blank",
+               "audiobooks_master_path_published",
+               "audiobooks_master_path_relative",
+               "audiobooks_storage_directory_relative",
+               "audiobooks_title_not_blank",
+               "audiobooks_upload_path_retained"
+             ]
+    end
+
+    test "has no artwork columns" do
+      columns = columns()
+
+      refute "cover_image_url" in columns
+      refute "cover_error" in columns
+      refute "cover_path" in columns
+    end
+  end
 
   describe "required columns" do
     test "rejects a blank title" do
@@ -38,24 +56,6 @@ defmodule SoundShelf.Library.AudiobookDatabaseTest do
     test "rejects a blank author" do
       assert_raise Postgrex.Error, ~r/audiobooks_author_not_blank/, fn ->
         insert_row(%{author: ""})
-      end
-    end
-
-    test "rejects an unknown state" do
-      assert_raise Postgrex.Error, ~r/audiobooks_state_known/, fn ->
-        insert_row(%{state: "published"})
-      end
-    end
-
-    test "rejects another acquisition kind" do
-      assert_raise Postgrex.Error, ~r/audiobooks_acquisition_kind_known/, fn ->
-        insert_row(%{acquisition_kind: "hls"})
-      end
-    end
-
-    test "rejects an unknown activity" do
-      assert_raise Postgrex.Error, ~r/audiobooks_activity_known/, fn ->
-        insert_row(%{activity: "sleeping"})
       end
     end
   end
@@ -70,18 +70,6 @@ defmodule SoundShelf.Library.AudiobookDatabaseTest do
     test "rejects a storage directory that climbs out of the storage root" do
       assert_raise Postgrex.Error, ~r/audiobooks_storage_directory_relative/, fn ->
         insert_row(%{storage_directory: "A. Writer/../../etc"})
-      end
-    end
-
-    test "rejects an absolute source reference" do
-      assert_raise Postgrex.Error, ~r/audiobooks_upload_path_relative/, fn ->
-        insert_row(%{upload_path: "/tmp/source.m4a"})
-      end
-    end
-
-    test "rejects a source reference that climbs out of the storage root" do
-      assert_raise Postgrex.Error, ~r/audiobooks_upload_path_relative/, fn ->
-        insert_row(%{upload_path: "A. Writer/../../etc/passwd"})
       end
     end
 
@@ -100,12 +88,6 @@ defmodule SoundShelf.Library.AudiobookDatabaseTest do
     test "rejects a storage directory with an empty segment" do
       assert_raise Postgrex.Error, ~r/audiobooks_storage_directory_relative/, fn ->
         insert_row(%{storage_directory: "A. Writer//The Long Book"})
-      end
-    end
-
-    test "rejects a source reference with a current directory segment" do
-      assert_raise Postgrex.Error, ~r/audiobooks_upload_path_relative/, fn ->
-        insert_row(%{upload_path: "A. Writer/./source.m4a"})
       end
     end
 
@@ -184,6 +166,26 @@ defmodule SoundShelf.Library.AudiobookDatabaseTest do
         insert_row(%{state: "ready"})
       end
     end
+  end
+
+  defp check_constraints do
+    %{rows: rows} =
+      Repo.query!(
+        "SELECT conname FROM pg_constraint " <>
+          "WHERE conrelid = 'audiobooks'::regclass AND contype = 'c' ORDER BY conname"
+      )
+
+    List.flatten(rows)
+  end
+
+  defp columns do
+    %{rows: rows} =
+      Repo.query!(
+        "SELECT column_name FROM information_schema.columns " <>
+          "WHERE table_name = 'audiobooks' AND table_schema = 'public'"
+      )
+
+    List.flatten(rows)
   end
 
   defp insert_row(overrides \\ %{}) do

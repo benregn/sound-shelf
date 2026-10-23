@@ -33,9 +33,7 @@ defmodule SoundShelf.Library.Audiobook do
 
   @relative_path_check "COLUMN <> '' AND COLUMN !~ '^/' AND COLUMN !~ '//' AND COLUMN !~ '(^|/)[.](/|$)' AND COLUMN !~ '(^|/)[.][.](/|$)' AND position(chr(92) in COLUMN) = 0 AND COLUMN !~ '/$'"
   @storage_directory_check String.replace(@relative_path_check, "COLUMN", "storage_directory")
-  @upload_path_check String.replace(@relative_path_check, "COLUMN", "upload_path")
   @master_path_check String.replace(@relative_path_check, "COLUMN", "master_path")
-  @cover_path_check String.replace(@relative_path_check, "COLUMN", "cover_path")
 
   postgres do
     repo SoundShelf.Repo
@@ -52,39 +50,14 @@ defmodule SoundShelf.Library.Audiobook do
                        check: "btrim(author) <> ''",
                        message: "must not be blank"
 
-      check_constraint :state,
-                       "audiobooks_state_known",
-                       check: "state IN ('processing', 'ready', 'failed')",
-                       message: "must be a known state"
-
-      check_constraint :acquisition_kind,
-                       "audiobooks_acquisition_kind_known",
-                       check: "acquisition_kind = 'upload'",
-                       message: "must be an upload"
-
-      check_constraint :activity,
-                       "audiobooks_activity_known",
-                       check: "activity IS NULL OR activity IN ('acquiring', 'preparing', 'verifying')",
-                       message: "must be a known activity"
-
       check_constraint :storage_directory,
                        "audiobooks_storage_directory_relative",
                        check: @storage_directory_check,
                        message: "must be a relative path"
 
-      check_constraint :upload_path,
-                       "audiobooks_upload_path_relative",
-                       check: @upload_path_check,
-                       message: "must be a relative path"
-
       check_constraint :master_path,
                        "audiobooks_master_path_relative",
                        check: @master_path_check,
-                       message: "must be a relative path"
-
-      check_constraint :cover_path,
-                       "audiobooks_cover_path_relative",
-                       check: @cover_path_check,
                        message: "must be a relative path"
 
       check_constraint :upload_path,
@@ -203,11 +176,6 @@ defmodule SoundShelf.Library.Audiobook do
       constraints max_length: 2048
     end
 
-    # Reserved for artwork handling, which is not part of this slice.
-    attribute :cover_image_url, :string do
-      constraints max_length: 2048
-    end
-
     attribute :acquisition_kind, :atom do
       allow_nil? false
       default :upload
@@ -226,22 +194,12 @@ defmodule SoundShelf.Library.Audiobook do
       constraints max_length: 4096
     end
 
-    # Reserved for artwork handling, which is not part of this slice.
-    attribute :cover_error, :string do
-      constraints max_length: 4096
-    end
-
     attribute :storage_directory, :string do
       allow_nil? false
       constraints match: @relative_path_regex, max_length: 1024
     end
 
     attribute :master_path, :string do
-      constraints match: @relative_path_regex, max_length: 1024
-    end
-
-    # Reserved for artwork handling, which is not part of this slice.
-    attribute :cover_path, :string do
       constraints match: @relative_path_regex, max_length: 1024
     end
 

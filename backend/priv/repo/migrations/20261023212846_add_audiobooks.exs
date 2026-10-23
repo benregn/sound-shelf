@@ -14,15 +14,12 @@ defmodule SoundShelf.Repo.Migrations.AddAudiobooks do
       add :author, :text, null: false
       add :series, :text
       add :source_url, :text
-      add :cover_image_url, :text
       add :acquisition_kind, :text, null: false, default: "upload"
       add :upload_path, :text
       add :activity, :text
       add :last_error, :text
-      add :cover_error, :text
       add :storage_directory, :text, null: false
       add :master_path, :text
-      add :cover_path, :text
 
       add :inserted_at, :utc_datetime_usec,
         null: false,
@@ -53,45 +50,15 @@ defmodule SoundShelf.Repo.Migrations.AddAudiobooks do
              """
            )
 
-    create constraint(:audiobooks, :audiobooks_state_known,
-             check: """
-               state IN ('processing', 'ready', 'failed')
-             """
-           )
-
-    create constraint(:audiobooks, :audiobooks_acquisition_kind_known,
-             check: """
-               acquisition_kind = 'upload'
-             """
-           )
-
-    create constraint(:audiobooks, :audiobooks_activity_known,
-             check: """
-               activity IS NULL OR activity IN ('acquiring', 'preparing', 'verifying')
-             """
-           )
-
     create constraint(:audiobooks, :audiobooks_storage_directory_relative,
              check: """
-               storage_directory <> '' AND storage_directory !~ '^/' AND storage_directory !~ '(^|/)[.][.](/|$)' AND position(chr(92) in storage_directory) = 0 AND storage_directory !~ '/$'
-             """
-           )
-
-    create constraint(:audiobooks, :audiobooks_upload_path_relative,
-             check: """
-               upload_path <> '' AND upload_path !~ '^/' AND upload_path !~ '(^|/)[.][.](/|$)' AND position(chr(92) in upload_path) = 0 AND upload_path !~ '/$'
+               storage_directory <> '' AND storage_directory !~ '^/' AND storage_directory !~ '//' AND storage_directory !~ '(^|/)[.](/|$)' AND storage_directory !~ '(^|/)[.][.](/|$)' AND position(chr(92) in storage_directory) = 0 AND storage_directory !~ '/$'
              """
            )
 
     create constraint(:audiobooks, :audiobooks_master_path_relative,
              check: """
-               master_path <> '' AND master_path !~ '^/' AND master_path !~ '(^|/)[.][.](/|$)' AND position(chr(92) in master_path) = 0 AND master_path !~ '/$'
-             """
-           )
-
-    create constraint(:audiobooks, :audiobooks_cover_path_relative,
-             check: """
-               cover_path <> '' AND cover_path !~ '^/' AND cover_path !~ '(^|/)[.][.](/|$)' AND position(chr(92) in cover_path) = 0 AND cover_path !~ '/$'
+               master_path <> '' AND master_path !~ '^/' AND master_path !~ '//' AND master_path !~ '(^|/)[.](/|$)' AND master_path !~ '(^|/)[.][.](/|$)' AND position(chr(92) in master_path) = 0 AND master_path !~ '/$'
              """
            )
 
@@ -113,19 +80,9 @@ defmodule SoundShelf.Repo.Migrations.AddAudiobooks do
 
     drop_if_exists constraint(:audiobooks, :audiobooks_upload_path_retained)
 
-    drop_if_exists constraint(:audiobooks, :audiobooks_cover_path_relative)
-
     drop_if_exists constraint(:audiobooks, :audiobooks_master_path_relative)
 
-    drop_if_exists constraint(:audiobooks, :audiobooks_upload_path_relative)
-
     drop_if_exists constraint(:audiobooks, :audiobooks_storage_directory_relative)
-
-    drop_if_exists constraint(:audiobooks, :audiobooks_activity_known)
-
-    drop_if_exists constraint(:audiobooks, :audiobooks_acquisition_kind_known)
-
-    drop_if_exists constraint(:audiobooks, :audiobooks_state_known)
 
     drop_if_exists constraint(:audiobooks, :audiobooks_author_not_blank)
 
