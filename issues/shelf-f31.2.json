@@ -9,6 +9,12 @@
   "id": "shelf-f31.2",
   "labels": [],
   "parent": "shelf-f31",
+  "comments": [
+    {
+      "text": "Implementation plan (KISS): 1. Add upload-only Library/Audiobook Ash resource, domain registration, migration and DB invariants. 2. Add narrowly accepted, persisted-state-aware atomic processing→ready, processing→failed and failed→processing actions plus read/activity operations; keep file verification outside the resource and protect internal file references. 3. Focused resource/DB tests for invalid inputs, uniqueness, stale records, transitions and cleanup. 4. Commit, independent reviews with the three requested models, fix/retest, then PR. No media, enqueueing, UI or infrastructure. Work isolated from pre-existing backend/mix.exs edits.",
+      "timestamp": "2026-10-23T17:54:59Z"
+    }
+  ],
   "priority": 2,
   "status": "in_progress",
   "title": "Model the uploaded audiobook and guarded lifecycle actions",
