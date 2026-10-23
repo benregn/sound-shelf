@@ -2,14 +2,16 @@
   "assignee": "",
   "blocked_by": [],
   "blocks": [],
+  "closed_at": "2026-10-23T10:28:16Z",
+  "close_reason": "Superseded without implementation. Static AAC and MP3 files and focused media tests belong to shelf-f31.5. Resource, transaction, and Oban behavior are tested by shelf-f31.2, shelf-f31.3, and shelf-f31.6. No separate proof pipeline is needed.",
   "created": "2026-10-22T22:12:08Z",
   "description": "## Disposition\n\nSuperseded without implementation. Static AAC and MP3 files and focused media tests belong to shelf-f31.5. Resource, transaction, and Oban behavior are tested by shelf-f31.2, shelf-f31.3, and shelf-f31.6. No separate proof pipeline is needed.\n\nThis closed issue records a backlog simplification, not completed implementation. Do not implement the earlier contract. Its original description remains available in Beadwork Git history.\n",
   "id": "shelf-f31.1",
   "labels": [],
   "parent": "shelf-f31",
   "priority": 2,
-  "status": "open",
+  "status": "closed",
   "title": "Prove AAC preparation and the AshStateMachine to Oban lifecycle",
   "type": "task",
-  "updated_at": "2026-10-23T10:28:15Z"
+  "updated_at": "2026-10-23T10:28:16Z"
 }
