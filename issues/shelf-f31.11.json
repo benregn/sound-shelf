@@ -1,8 +1,6 @@
 {
   "assignee": "",
-  "blocked_by": [
-    "shelf-f31.10"
-  ],
+  "blocked_by": [],
   "blocks": [
     "shelf-f31.12"
   ],
@@ -15,5 +13,5 @@
   "status": "open",
   "title": "Prepare Tailscale-only Compose deployment and backup verification",
   "type": "task",
-  "updated_at": "2026-10-23T10:28:15Z"
+  "updated_at": "2026-10-23T10:28:16Z"
 }
