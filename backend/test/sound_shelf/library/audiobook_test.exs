@@ -1,6 +1,8 @@
 defmodule SoundShelf.Library.AudiobookTest do
   use SoundShelf.DataCase, async: true
 
+  import SoundShelf.Generator
+
   alias SoundShelf.Library
   alias SoundShelf.Library.Audiobook
 
@@ -160,7 +162,7 @@ defmodule SoundShelf.Library.AudiobookTest do
 
   describe "lifecycle" do
     test "mark_ready publishes a master and clears the source reference" do
-      audiobook = create_audiobook()
+      audiobook = generate(audiobook())
 
       assert {:ok, preparing} =
                Library.record_activity(audiobook, %{}, private_arguments: %{activity: :preparing})
@@ -179,7 +181,7 @@ defmodule SoundShelf.Library.AudiobookTest do
     end
 
     test "mark_ready refuses a master reference that is not canonical" do
-      audiobook = create_audiobook()
+      audiobook = generate(audiobook())
 
       assert {:error, error} =
                Library.mark_ready(audiobook, %{}, private_arguments: %{master_path: "A. Writer/./x.m4a"})
@@ -190,7 +192,7 @@ defmodule SoundShelf.Library.AudiobookTest do
     end
 
     test "mark_ready is refused without the trusted internal path" do
-      audiobook = create_audiobook()
+      audiobook = generate(audiobook())
 
       assert {:error, error} = Library.mark_ready(audiobook, %{master_path: @master_path})
       assert %Ash.Error.Invalid{} = error
@@ -202,7 +204,7 @@ defmodule SoundShelf.Library.AudiobookTest do
     end
 
     test "mark_ready refuses a master reference that leaves the storage root" do
-      audiobook = create_audiobook()
+      audiobook = generate(audiobook())
 
       assert {:error, error} =
                Library.mark_ready(audiobook, %{}, private_arguments: %{master_path: "/tmp/T.m4a"})
@@ -213,7 +215,7 @@ defmodule SoundShelf.Library.AudiobookTest do
     end
 
     test "mark_ready does not look at the filesystem" do
-      audiobook = create_audiobook()
+      audiobook = generate(audiobook())
 
       assert {:ok, ready} =
                Library.mark_ready(audiobook, %{}, private_arguments: %{master_path: @master_path})
@@ -222,18 +224,18 @@ defmodule SoundShelf.Library.AudiobookTest do
     end
 
     test "mark_failed records the error and keeps the source reference" do
-      audiobook = create_audiobook()
+      audiobook = generate(audiobook())
 
       assert {:ok, failed} =
                Library.mark_failed(audiobook, %{}, private_arguments: %{last_error: "ffmpeg failed"})
 
       assert failed.state == :failed
       assert failed.last_error == "ffmpeg failed"
-      assert failed.upload_path == "A. Writer/The Long Book/source.m4a"
+      assert failed.upload_path == audiobook.upload_path
     end
 
     test "retry starts a new attempt without touching approved metadata" do
-      audiobook = create_audiobook()
+      audiobook = generate(audiobook())
 
       {:ok, failed} =
         Library.mark_failed(audiobook, %{}, private_arguments: %{last_error: "boom"})
@@ -242,7 +244,7 @@ defmodule SoundShelf.Library.AudiobookTest do
 
       assert processing.state == :processing
       assert processing.last_error == nil
-      assert processing.upload_path == "A. Writer/The Long Book/source.m4a"
+      assert processing.upload_path == audiobook.upload_path
       assert processing.title == audiobook.title
       assert processing.author == audiobook.author
       assert processing.series == audiobook.series
@@ -252,7 +254,7 @@ defmodule SoundShelf.Library.AudiobookTest do
     end
 
     test "no lifecycle action accepts metadata or a master reference" do
-      audiobook = create_audiobook()
+      audiobook = generate(audiobook())
 
       for action <- [:record_activity, :mark_failed, :retry] do
         assert {:error, error} = apply(Library, action, [audiobook, %{title: "Another title"}])
@@ -264,7 +266,7 @@ defmodule SoundShelf.Library.AudiobookTest do
     end
 
     test "does not accept the private arguments as ordinary input" do
-      audiobook = create_audiobook()
+      audiobook = generate(audiobook())
 
       assert {:error, error} = Library.record_activity(audiobook, %{activity: :preparing})
       assert %Ash.Error.Invalid{} = error
@@ -277,7 +279,7 @@ defmodule SoundShelf.Library.AudiobookTest do
     end
 
     test "record_activity stores the current activity" do
-      audiobook = create_audiobook()
+      audiobook = generate(audiobook())
 
       assert {:ok, book} =
                Library.record_activity(audiobook, %{}, private_arguments: %{activity: :preparing})
@@ -287,7 +289,7 @@ defmodule SoundShelf.Library.AudiobookTest do
     end
 
     test "record_activity is refused when the audiobook already finished" do
-      audiobook = create_audiobook()
+      audiobook = generate(audiobook())
       stale = audiobook
 
       {:ok, _} =
@@ -301,7 +303,7 @@ defmodule SoundShelf.Library.AudiobookTest do
     end
 
     test "record_activity is refused when the audiobook already failed" do
-      audiobook = create_audiobook()
+      audiobook = generate(audiobook())
       stale = audiobook
 
       {:ok, _} =
@@ -315,7 +317,7 @@ defmodule SoundShelf.Library.AudiobookTest do
     end
 
     test "record_activity only accepts known activities" do
-      audiobook = create_audiobook()
+      audiobook = generate(audiobook())
 
       assert {:error, error} =
                Library.record_activity(audiobook, %{}, private_arguments: %{activity: :sleeping})
@@ -326,7 +328,7 @@ defmodule SoundShelf.Library.AudiobookTest do
 
   describe "stale records" do
     test "mark_ready refuses a record whose persisted state already changed" do
-      audiobook = create_audiobook()
+      audiobook = generate(audiobook())
       stale = audiobook
       {:ok, _} = Library.mark_failed(audiobook, %{}, private_arguments: %{last_error: "boom"})
 
@@ -342,7 +344,7 @@ defmodule SoundShelf.Library.AudiobookTest do
     end
 
     test "mark_failed refuses a record whose persisted state already changed" do
-      audiobook = create_audiobook()
+      audiobook = generate(audiobook())
       stale = audiobook
 
       {:ok, _} =
@@ -357,7 +359,7 @@ defmodule SoundShelf.Library.AudiobookTest do
     end
 
     test "retry refuses a record whose persisted state already changed" do
-      audiobook = create_audiobook()
+      audiobook = generate(audiobook())
       stale = audiobook
 
       {:ok, failed} =
@@ -371,7 +373,7 @@ defmodule SoundShelf.Library.AudiobookTest do
     end
 
     test "a completed audiobook cannot be completed twice" do
-      audiobook = create_audiobook()
+      audiobook = generate(audiobook())
       stale = audiobook
 
       {:ok, _} =
@@ -387,22 +389,22 @@ defmodule SoundShelf.Library.AudiobookTest do
 
   describe "collisions" do
     test "two audiobooks cannot reserve the same storage directory" do
-      create_audiobook()
+      audiobook = generate(audiobook())
 
       assert {:error, error} =
                Library.accept_upload(%{
                  title: "Another Book",
                  author: "A. Writer",
                  upload_path: "A. Writer/Another Book/source.m4a",
-                 storage_directory: "A. Writer/The Long Book"
+                 storage_directory: audiobook.storage_directory
                })
 
       assert %Ash.Error.Invalid{} = error
     end
 
     test "two audiobooks cannot publish the same master" do
-      first = create_audiobook()
-      second = create_audiobook(%{storage_directory: "A. Writer/Another Book"})
+      first = generate(audiobook())
+      second = generate(audiobook())
       {:ok, _} = Library.mark_ready(first, %{}, private_arguments: %{master_path: @master_path})
 
       assert {:error, error} =
@@ -415,7 +417,7 @@ defmodule SoundShelf.Library.AudiobookTest do
 
   describe "reads" do
     test "lists and reads audiobooks" do
-      audiobook = create_audiobook()
+      audiobook = generate(audiobook())
 
       assert [listed] = Library.list_audiobooks!()
       assert listed.id == audiobook.id
@@ -448,24 +450,6 @@ defmodule SoundShelf.Library.AudiobookTest do
       assert known_values(:acquisition_kind) == [:upload]
       assert known_values(:activity) == [:acquiring, :preparing, :verifying]
     end
-  end
-
-  defp create_audiobook(overrides \\ %{}) do
-    attrs =
-      Map.merge(
-        %{
-          title: "The Long Book",
-          author: "A. Writer",
-          series: "A Series",
-          source_url: "https://example.com/books/the-long-book",
-          upload_path: "A. Writer/The Long Book/source.m4a",
-          storage_directory: "A. Writer/The Long Book"
-        },
-        overrides
-      )
-
-    {:ok, audiobook} = Library.accept_upload(attrs)
-    audiobook
   end
 
   defp reload(audiobook), do: Library.get_audiobook!(audiobook.id)
