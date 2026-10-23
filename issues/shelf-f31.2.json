@@ -17,11 +17,15 @@
     {
       "text": "Implemented in isolated feature/shelf-f31-2 branch: 1d90e32 resource/domain/schema/tests; bdae6b7 review fixes. Round 1 (Codex, MiniMax, Kimi) identified path aliases bypassing uniqueness and activity cleanup; also fixed persisted-state guard for stale activity writes and replaced custom assignment change with built-in Ash changes. Regression tests observed red before fixes. Orchestrator independently ran: cd /Users/tomas/projects/sound-shelf-f31-2/backend \u0026\u0026 mix test test/sound_shelf/library/ =\u003e 52 passed, 0 failures (0.3s). Final independent re-review in progress. No media/Oban/UI implementation; pre-existing main mix.exs changes untouched.",
       "timestamp": "2026-10-23T18:30:12Z"
+    },
+    {
+      "text": "Completion evidence: PR https://github.com/benregn/sound-shelf/pull/1 (feature/shelf-f31-2), commits 1d90e32 and bdae6b7. Changed Library domain/resource, atomic lifecycle/activity guard, config registration, ash_state_machine dependency, migrations/snapshots, and focused resource/database tests. Exact verification: cd /Users/tomas/projects/sound-shelf-f31-2/backend \u0026\u0026 mix test test/sound_shelf/library/ =\u003e 52 passed, 0 failures (independently rerun by orchestrator). Two review rounds with openai-codex/gpt-6.1-sol:medium, minimax/MiniMax-M3.1-Flash:max, kimi-coding/k3-256k:max; final verdict APPROVE from all three, no Required/Critical findings. Fixed canonical path aliases, stale activity writes, completion activity cleanup; built-in Ash assignment changes replace custom module. No unresolved blockers. No browser required. PR opened, not merged. Existing unrelated backend/mix.exs edits in main worktree preserved.",
+      "timestamp": "2026-10-23T18:34:46Z"
     }
   ],
   "priority": 2,
   "status": "in_progress",
   "title": "Model the uploaded audiobook and guarded lifecycle actions",
   "type": "task",
-  "updated_at": "2026-10-23T18:30:12Z"
+  "updated_at": "2026-10-23T18:34:46Z"
 }
