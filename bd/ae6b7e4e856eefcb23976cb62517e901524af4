@@ -1,0 +1,32 @@
+backend/priv/resource_snapshots/repo/audiobooks/20261023182658.json
+  s_f8829a76103210::t_71ab2473f24f90 1-343
+backend/test/sound_shelf/library/audiobook_test.exs
+  s_f8829a76103210::t_39bf2fc6765382 105-143,165-167,169,175-189,289-316,469
+  s_f8829a76103210::t_e28c590e9faff5 266-278
+backend/test/sound_shelf/library/audiobook_database_test.exs
+  s_f8829a76103210::t_6544f11cc53ae7 93-122
+backend/lib/sound_shelf/library/audiobook/validations/must_be_processing.ex
+  s_f8829a76103210::t_e2031025c7c1b0 1-15,17-24
+  s_f8829a76103210::t_bcef6328e47d4a 16
+backend/priv/repo/migrations/20261023182657_tighten_audiobook_paths.exs
+  s_f8829a76103210::t_71ab2473f24f90 1-77
+backend/lib/sound_shelf/library/audiobook.ex
+  s_f8829a76103210::t_b8f533c3f217fc 28,30-32,34,143-145,157,159,171
+  s_f8829a76103210::t_f79ce85ea2d99d 13-16
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "bdae6b7e4e856eefcb23976cb62517e901524af4",
+  "prompts": {},
+  "sessions": {
+    "s_f8829a76103210": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a169fe-9568-7581-a625-e62c344ad4b3",
+        "model": "MiniMax-M3.1-Flash"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
