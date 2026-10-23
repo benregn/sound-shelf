@@ -38,11 +38,15 @@
     {
       "text": "Ash.Generator follow-up delivered in a6e4537, PR #1 updated. SoundShelf.Generator.audiobook uses changeset_generator(Audiobook, :accept_upload) with sequenced paths and overrides; valid fixtures use generate/1. Explicit input-validation tests and raw-SQL constraint tests retain direct boundaries. No production/domain/schema/migration/dependency changes. New fixture tests cover overrides and distinct reservations. Exact orchestrator verification: cd /Users/tomas/projects/sound-shelf-f31-2/backend \u0026\u0026 mix test test/sound_shelf/library/ =\u003e 51 passed, 0 failures. Independent Codex review APPROVE, no substantive findings. No unresolved blockers.",
       "timestamp": "2026-10-23T21:49:53Z"
+    },
+    {
+      "text": "PR #1 rebase-merged to main at 0668974 per user request. Local main fast-forwarded; remote and local feature/shelf-f31-2 branches deleted and isolated worktree removed. Pre-existing user backend/mix.exs edits restored intact.",
+      "timestamp": "2026-10-23T22:02:59Z"
     }
   ],
   "priority": 2,
   "status": "closed",
   "title": "Model the uploaded audiobook and guarded lifecycle actions",
   "type": "task",
-  "updated_at": "2026-10-23T21:49:53Z"
+  "updated_at": "2026-10-23T22:02:59Z"
 }
