@@ -1,8 +1,6 @@
 {
   "assignee": "",
-  "blocked_by": [
-    "shelf-f31.6"
-  ],
+  "blocked_by": [],
   "blocks": [
     "shelf-f31.10"
   ],
@@ -15,5 +13,5 @@
   "status": "open",
   "title": "Review and approve AAC uploads in the web interface",
   "type": "task",
-  "updated_at": "2026-10-23T10:28:15Z"
+  "updated_at": "2026-10-23T10:28:16Z"
 }
