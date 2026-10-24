@@ -1,0 +1,19 @@
+docs/intent/audiobook-import.md
+  s_5a149f252c1188::t_f8902621af2bd1 1-38
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "6eeeb2a98f0848742a468908c9ef74a1530a8bf8",
+  "prompts": {},
+  "sessions": {
+    "s_5a149f252c1188": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a16fbe-55f0-769c-9815-aa9628cb7ed0",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
