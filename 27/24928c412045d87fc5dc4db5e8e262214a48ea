@@ -1,0 +1,51 @@
+.pi/prompts/constraints.md
+  s_3a64e8d0b4db78::t_a569c32c344de4 1-31
+.pi/agents/code-reviewer.md
+  s_3a64e8d0b4db78::t_93df0f3d555ce8 1-102
+.pi/agents/test-engineer.md
+  s_3a64e8d0b4db78::t_93df0f3d555ce8 1-95
+.pi/prompts/web-performance-auditor.md
+  s_3a64e8d0b4db78::t_93df0f3d555ce8 1-183
+.pi/prompts/test-engineer.md
+  s_3a64e8d0b4db78::t_93df0f3d555ce8 1-94
+.pi/agents/web-performance-auditor.md
+  s_3a64e8d0b4db78::t_93df0f3d555ce8 1-184
+.pi/agents/security-auditor.md
+  s_3a64e8d0b4db78::t_93df0f3d555ce8 1-112
+.pi/prompts/webperf.md
+  s_3a64e8d0b4db78::t_a569c32c344de4 1-31
+.pi/prompts/code-reviewer.md
+  s_3a64e8d0b4db78::t_93df0f3d555ce8 1-101
+.pi/prompts/security-auditor.md
+  s_3a64e8d0b4db78::t_93df0f3d555ce8 1-111
+.pi/prompts/ship.md
+  s_3a64e8d0b4db78::t_a569c32c344de4 1-71
+.pi/prompts/spec.md
+  s_3a64e8d0b4db78::t_a569c32c344de4 1-16
+.pi/prompts/planning.md
+  s_3a64e8d0b4db78::t_a569c32c344de4 1-17
+.pi/prompts/build.md
+  s_3a64e8d0b4db78::t_a569c32c344de4 1-42
+.pi/prompts/test.md
+  s_3a64e8d0b4db78::t_a569c32c344de4 1-18
+.pi/prompts/review.md
+  s_3a64e8d0b4db78::t_a569c32c344de4 1-15
+.pi/prompts/code-simplify.md
+  s_3a64e8d0b4db78::t_a569c32c344de4 1-21
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "2724928c412045d87fc5dc4db5e8e262214a48ea",
+  "prompts": {},
+  "sessions": {
+    "s_3a64e8d0b4db78": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a16d75-d525-769c-9815-aa931f15b7dd",
+        "model": "qwen-3.8-27b"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
