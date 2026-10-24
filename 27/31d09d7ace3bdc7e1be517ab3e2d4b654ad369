@@ -1,0 +1,78 @@
+.agents/skills/api-and-interface-design/SKILL.md
+  h_9889e896d9694b 1-367
+.agents/skills/browser-testing-with-devtools/SKILL.md
+  h_9889e896d9694b 1-317
+.agents/skills/ci-cd-and-automation/SKILL.md
+  h_9889e896d9694b 1-390
+.agents/skills/code-review-and-quality/SKILL.md
+  h_9889e896d9694b 1-398
+.agents/skills/code-simplification/SKILL.md
+  h_9889e896d9694b 1-331
+.agents/skills/constraint-driven-development/SKILL.md
+  h_9889e896d9694b 1-311
+.agents/skills/constraint-driven-development/references/floor-guard.md
+  h_9889e896d9694b 1-182
+.agents/skills/context-engineering/SKILL.md
+  h_9889e896d9694b 1-353
+.agents/skills/debugging-and-error-recovery/SKILL.md
+  h_9889e896d9694b 1-300
+.agents/skills/deprecation-and-migration/SKILL.md
+  h_9889e896d9694b 1-247
+.agents/skills/documentation-and-adrs/SKILL.md
+  h_9889e896d9694b 1-297
+.agents/skills/doubt-driven-development/SKILL.md
+  h_9889e896d9694b 1-243
+.agents/skills/frontend-ui-engineering/SKILL.md
+  h_9889e896d9694b 1-340
+.agents/skills/git-workflow-and-versioning/SKILL.md
+  h_9889e896d9694b 1-355
+.agents/skills/idea-refine/SKILL.md
+  h_9889e896d9694b 1-193
+.agents/skills/idea-refine/examples.md
+  h_9889e896d9694b 1-238
+.agents/skills/idea-refine/frameworks.md
+  h_9889e896d9694b 1-99
+.agents/skills/idea-refine/refinement-criteria.md
+  h_9889e896d9694b 1-113
+.agents/skills/idea-refine/scripts/idea-refine.sh
+  h_9889e896d9694b 1-15
+.agents/skills/incremental-implementation/SKILL.md
+  h_9889e896d9694b 1-249
+.agents/skills/interview-me/SKILL.md
+  h_9889e896d9694b 1-235
+.agents/skills/observability-and-instrumentation/SKILL.md
+  h_9889e896d9694b 1-238
+.agents/skills/performance-optimization/SKILL.md
+  h_9889e896d9694b 1-267
+.agents/skills/performance-optimization/references/optimization-patterns.md
+  h_9889e896d9694b 1-250
+.agents/skills/planning-and-task-breakdown/SKILL.md
+  h_9889e896d9694b 1-257
+.agents/skills/security-and-hardening/SKILL.md
+  h_9889e896d9694b 1-216
+.agents/skills/security-and-hardening/references/hardening-patterns.md
+  h_9889e896d9694b 1-324
+.agents/skills/shipping-and-launch/SKILL.md
+  h_9889e896d9694b 1-336
+.agents/skills/source-driven-development/SKILL.md
+  h_9889e896d9694b 1-216
+.agents/skills/spec-driven-development/SKILL.md
+  h_9889e896d9694b 1-259
+.agents/skills/test-driven-development/SKILL.md
+  h_9889e896d9694b 1-398
+.agents/skills/using-agent-skills/SKILL.md
+  h_9889e896d9694b 1-192
+skills-lock.json
+  h_9889e896d9694b 1-155
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "2731d09d7ace3bdc7e1be517ab3e2d4b654ad369",
+  "prompts": {},
+  "humans": {
+    "h_9889e896d9694b": {
+      "author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
