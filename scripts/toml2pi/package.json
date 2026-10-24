@@ -1,0 +1,11 @@
+{
+  "name": "toml2pi",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "convert": "node toml2pi.mjs"
+  },
+  "dependencies": {
+    "smol-toml": "^1.4.2"
+  }
+}
