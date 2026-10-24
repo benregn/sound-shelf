@@ -1,0 +1,22 @@
+extension/.agents/skills/chrome-extension-wxt/SKILL.md
+  h_9889e896d9694b 1-325
+extension/.agents/skills/chrome-extension-wxt/references/best-practices.md
+  h_9889e896d9694b 1-402
+extension/.agents/skills/chrome-extension-wxt/references/chrome-140-features.md
+  h_9889e896d9694b 1-284
+extension/.agents/skills/chrome-extension-wxt/references/chrome-api.md
+  h_9889e896d9694b 1-885
+extension/.agents/skills/chrome-extension-wxt/references/wxt-api.md
+  h_9889e896d9694b 1-322
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "e70e7548f8844e6fd3c50eb4c0bee51c2fca9e02",
+  "prompts": {},
+  "humans": {
+    "h_9889e896d9694b": {
+      "author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
