@@ -1,0 +1,41 @@
+SPEC.md
+  s_5a149f252c1188::t_4d7b81396e1a94 3,120,124,126,128
+  s_5a149f252c1188::t_c104136d768795 1-2,4-94,97,100-110,112-117,119,121-123,127
+  s_5a149f252c1188::t_51274a09c4ecf2 95-96,98-99,111,118,125
+docs/program-design.md
+  s_5a149f252c1188::t_7ffc2bf6865be5 3,52,184,284-285,305,311,326,328,343-345,357,359,361,363,369,380,382,401,405
+SPEC-web-library.md
+  s_5a149f252c1188::t_294ed680cb7d49 3-6
+  s_5a149f252c1188::t_96b72cac5ac481 20,27,29,87-88,90,92
+  s_5a149f252c1188::t_52c1dc6d7a1e3d 37
+  s_5a149f252c1188::t_63beb37e5118fc 1-2,7-19,21-26,28,30-36,38-86,89,91,93-105
+SPEC-extension-import.md
+  s_5a149f252c1188::t_7c727df5749fb0 3-6
+  s_5a149f252c1188::t_0f0491ce2febd5 1-2,7-108
+docs/product-descriptions.md
+  s_5a149f252c1188::t_427d99ef40f754 7,21-25
+SPEC-audiobook-backend.md
+  s_5a149f252c1188::t_a0e50f62da8c90 1-2,7-28,35-85,87-92,97,99,102,107-112,114-161,163,167,169,171-176,178-182
+  s_5a149f252c1188::t_647753a3ec8e54 106
+  s_5a149f252c1188::t_8145c73dba670d 183
+  s_5a149f252c1188::t_d68c9b0e64299c 3-6
+  s_5a149f252c1188::t_c230b79ec18968 29-34,86,93-96,98,100-101,103-105,113,162,164-166,168,170,177
+docs/system-design.md
+  s_5a149f252c1188::t_42a394a95cc6f7 3,11,37-38,47,53,65-67,97,111,142-143,170-172,194
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b6726ab4b0f066ef3baddb4547e90f626b446194",
+  "prompts": {},
+  "sessions": {
+    "s_5a149f252c1188": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a16fbe-55f0-769c-9815-aa9628cb7ed0",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
