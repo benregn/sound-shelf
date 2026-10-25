@@ -1,27 +1,12 @@
-# SoundShelf
+# Sound Shelf
 
-A personal audio project containing a Chrome extension and a planned Elixir/Phoenix/Ash backend for audio processing and Yoto playlist management.
+Personal audiobook acquisition and preparation. The existing Chrome extension extracts stream URLs; the backend has an upload-resource baseline. The approved import workflow is specified, not implemented end-to-end.
 
-## Repository structure
-
-- [`extension/`](extension/README.md) contains the Bib Grabber Chrome extension, its package files, tests, and extension-specific documentation.
-- [`docs/`](docs/) contains the shared [project structure](docs/project-structure.md) and [product descriptions](docs/product-descriptions.md).
-- `backend/` is planned and has not been created.
-
-Git, Mise tool versions, editor settings, Chrome DevTools MCP configuration, and Lefthook configuration stay at the repository root. The extension manages its own dependencies with pnpm.
-
-## Extension development
-
-From the repository root:
-
-```sh
-mise install
-cd extension
-pnpm install
-pnpm exec lefthook install
-pnpm check
-pnpm exec vitest run
-pnpm build
-```
-
-Run `pnpm dev` from `extension/` for development. The production Chrome extension is built into `extension/.output/chrome-mv3` relative to the repository root. See the [extension README](extension/README.md) for installation and usage.
+- [Intent, scope, capability map, and baseline](SPEC.md).
+- [Shared setup, development, and verification commands](SPEC.md#commands).
+- [Repository structure](SPEC.md#project-structure).
+- [Backend requirements and provider contracts](SPEC-audiobook-backend.md).
+- [Web library requirements](SPEC-web-library.md).
+- [Extension submission requirements](SPEC-extension-import.md).
+- [Architectural rationale and deferred operations](docs/architecture.md).
+- [Existing extension installation, usage, and debugging](extension/README.md), [extraction requirements](extension/SPEC.md), and [verification evidence/limits](extension/docs/verification.md).

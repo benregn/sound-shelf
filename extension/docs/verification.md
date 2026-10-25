@@ -57,6 +57,6 @@ A prior run-3 attempt on an unsettled page dispatched events but produced no can
 
 ## Task 5 — player cleanup
 
-**Explicitly deferred.** No verified close-control selector is available, and `tasks/plan.md` forbids guessing selectors or removing DOM nodes. The extension does not attempt modal cleanup. Whether closing the modal stops audio is unverified; no such behavior is claimed.
+**Explicitly deferred.** No verified close-control selector is available; the [extraction cleanup requirements](../SPEC.md#nice-to-have) forbid guessing selectors or removing DOM nodes. The extension does not attempt modal cleanup. Whether closing the modal stops audio is unverified; no such behavior is claimed.
 
 No credentials, session tokens, private page content, or authenticated captures are included in this record.

@@ -1,8 +1,6 @@
 # Agent instructions
 
-This project is intended as a personal, privately hosted application. We should always favor clean forward migrations (database and code), not to maintain backwards compatibility.
-
-This is a web application written using the Ash framework and Phoenix web framework.
+Follow the [shared personal-use/migration conventions](../SPEC.md#objective), [commands](../SPEC.md#commands), [testing policy](../SPEC.md#testing-strategy), and [boundaries](../SPEC.md#boundaries). [Architecture](../docs/architecture.md#application-ownership) owns technology/responsibility choices; the [access boundary](../docs/architecture.md#access-boundary) is an external operational assumption.
 
 Always consult the "ash-framework" skill before writing any Ash code (almost always the case for files in `lib/sound_shelf`).
 

@@ -1,35 +1,30 @@
 # Spec: helsbib.dk audiobook grabber
 
-Status: Approved by the user. Implementation plan: `tasks/plan.md`; task checklist: `tasks/todo.md`.
+Status: Approved by the user. Extraction has an existing implementation; [verification evidence](docs/verification.md) distinguishes observed behavior from remaining limits. Requirements approval is not proof that every live case passed.
+
+## Relationship to approved submission
+
+This spec owns extraction, DOM/UUID validation, cancellation/staleness, suggested filenames, and Copy URL. The [submission spec](../SPEC-extension-import.md#tech-stack-and-existing-contract) owns the narrow exception permitting explicit approved backend submission and minimum backend-origin configuration/permissions. It does not permit extension-side playlist/media fetching, stream checks, downloading, source-session forwarding, or persistent history. Nullable extraction metadata is not necessarily valid [approved backend input](../SPEC-audiobook-backend.md#ash-domain).
 
 ## Objective
 
-Provide a personal browser extension that replaces manual console snippets on helsbib.dk. Opening the toolbar popup on an audiobook detail page should open the site's internal player, extract audiobook information, and offer a button to copy the stream URL.
-
-Success means obtaining the URL and useful metadata without opening developer tools. The extension does not download audio.
+Provide a personal Chrome extension replacing manual console snippets on helsbib.dk: opening the toolbar popup obtains the stream URL and useful metadata without developer tools, then offers Copy URL. It does not download audio. Shared personal-use conventions are in the [initiative objective](../SPEC.md#objective).
 
 ## Scope
 
-### Required
-
-- Start extraction when the toolbar popup opens on the active helsbib.dk tab.
-- Simulate the supplied player-button mouse-event sequence.
-- Wait for the player modal and extract its UUID.
-- Display title, author, optional series, suggested `.ts` filename, and stream URL.
-- Provide a Copy URL button with success or failure feedback.
-- Show clear errors when extraction cannot complete.
+Required behavior is the [popup user flow](#user-flow), [extraction rules](#extraction-rules), and [error/accessible feedback](#errors-and-ui-requirements) below.
 
 ### Nice-to-have
 
-Close the site's player after extraction if practical. Cleanup failure must not discard successfully extracted information. Closing the modal may not stop playback; verify actual behavior before claiming that it does.
+Close the site's player after extraction only if a safe, small implementation is practical. Cleanup is optional, not a release gate, and failure must not discard a successful result or Copy URL. Use verified site controls, never guessed selectors or removing DOM nodes. Associate cleanup with the player opened by this request without broadening permissions or interfering with an already-open user player. Modal closure does not prove audio stopped; verify those separately before claiming either. [Current cleanup evidence](docs/verification.md#task-5--player-cleanup) records its limits.
 
 ### Out of scope
 
-- Audio downloading, conversion, or playlist fetching.
-- A button injected into the page.
-- Other library sites, batch extraction, or automatic extraction on page visits.
-- Login automation, access-control bypass, and stream-availability checks.
-- Persistent history, settings, and public distribution.
+- Audio downloading, conversion, playlist fetching, or stream-availability checks.
+- Injected in-page buttons, batch extraction, or automatic extraction on page visits.
+- Other sites/domains beyond the defaults below.
+- Login automation or access-control bypass.
+- Persistent history/settings, except the [limited submission configuration](../SPEC-extension-import.md#configuration-permissions-and-request-safety).
 
 ## Approved Defaults
 
@@ -37,7 +32,7 @@ Close the site's player after extraction if practical. Cleanup failure must not 
 - Support HTTPS pages on `helsbib.dk` and `www.helsbib.dk`, not arbitrary subdomains.
 - Wait at most 10 seconds for the modal after dispatching the click sequence.
 - Missing title or author does not block extraction of a valid stream URL. Display missing fields as “Not available” and construct the filename from available fields, falling back to `Audiobook.ts`.
-- Closing the popup discards its result. Reopening it performs a fresh extraction; no background completion or persistence is promised.
+- Closing the popup discards its extraction result. Reopening performs fresh extraction; no background extraction completion or persistence is promised. Accepted backend imports follow the separate submission lifetime contract.
 
 ## User Flow
 
@@ -50,11 +45,11 @@ Close the site's player after extraction if practical. Cleanup failure must not 
 7. Display the extracted information. Enable Copy URL only when a valid result exists.
 8. Copy URL copies only the stream URL, without labels, filename, or extra whitespace. Report “URL copied” only after the clipboard write succeeds. On failure, keep the URL visible and selectable and report the copy error.
 
-Extraction runs once per popup opening. There is no automatic retry loop. A visible error may direct the user to reopen the popup to try again.
+Run once per popup opening, without an automatic retry loop. A visible error may suggest reopening to try again, subject to the reload latch below.
 
 ## Extraction Rules
 
-The player button and modal selectors below have been verified on the live site. Metadata selectors remain based on the supplied snippets and require real-page verification.
+[Live evidence and its limits](docs/verification.md#acceptance-criteria-evidence-and-remaining-limits) qualify site behavior; fixtures alone do not prove selectors work on every representative material.
 
 ### Player and URL
 
@@ -69,17 +64,19 @@ The player button and modal selectors below have been verified on the live site.
 https://audio.api.streaming.pubhub.dk/v1/stream/hls/<UUID>/playlist.m3u8
 ```
 
-This URL is derived from the DOM. Extraction success does not establish that the URL is playable or downloadable.
+The URL is DOM-derived; extraction success does not establish playability or downloadability. Opening the site's player may cause the site itself to request audio; that is not an extension-originated media request.
 
 ### Metadata
 
 - Title: `[data-cy="material-header-content"] h1`.
-- Author: `[data-cy="material-header-content"] a` (first matching link, per the supplied snippet).
+- Author: `[data-cy="material-header-content"] a` (first matching link).
 - Series container: `[data-cy^="material-description-series"]`.
 - Series name: the container's first link text.
-- Series number: the first numeric match in the container's visible text, per the supplied snippet.
+- Series number: the first numeric match in the container's visible text.
 - Trim text and collapse excess whitespace.
-- Series is optional. Missing elements or a missing numeric match must not throw; retain a series name if available and omit the number if unavailable.
+- Missing elements/numeric matches must not throw. Retain a series name when available and omit an unavailable number. Series is optional.
+
+Verify representative series text; report selector mismatches before broadening numeric parsing.
 
 ### Suggested Filename
 
@@ -88,54 +85,65 @@ Author - Series Name Number - Title.ts
 Author - Title.ts                       (no series)
 ```
 
-Omit unavailable parts rather than inserting `undefined`, `null`, or empty separators. Replace path separators, control characters, and filename-invalid characters (`<>:"/\\|?*`) with safe separators and remove trailing spaces or periods before adding `.ts`.
+Omit unavailable parts rather than inserting `undefined`, `null`, or empty separators. Replace path separators, control characters, and filename-invalid characters (`<>:"/\\|?*`) with safe separators; remove trailing spaces/periods before adding `.ts`. This is a suggestion for an external tool, not a storage instruction or promise to convert/download HLS as a transport-stream file.
 
-The filename is a suggestion for an external tool; it does not imply that the extension downloads or converts the HLS stream to a transport-stream file.
+## Extraction architecture and internal contract
+
+### Popup and content ownership
+
+Keep the Svelte popup and a narrowly scoped top-frame content script. The popup validates the active tab against the [approved hosts](#approved-defaults), connects using a named `browser.tabs.connect` port with `frameId: 0`, and sends one extraction request. Loading/result/error state is distinct from clipboard feedback so copying cannot destroy a result.
+
+Disconnect on popup unmount. While open, treat missing receivers, tab navigation, and unexpected disconnects as page-access errors. Use `navigator.clipboard.writeText` directly from the Copy URL click; additional clipboard permission requires demonstrated browser need and approval.
+
+Register the content handler at document idle, in the default isolated world; DOM/event APIs do not require page JavaScript globals. Do not read/click/extract or inject UI merely on page visits. No background/service-worker orchestration layer is needed for extraction; this does not constrain the separately approved trusted-context backend client.
+
+### Extraction helper
+
+Keep DOM workflow/types in `src/lib/audiobook.ts`, testable without WXT globals. Accept a document and cancellation signal; use that document's window for events. Capture existing candidates and install observation before dispatch so synchronous modal creation cannot be missed. Follow the [user-flow activation gate](#user-flow), check immediately, then observe relevant changes until success/deadline.
+
+Bind each request to the starting page/material. Abort or fail on identity changes; never combine another material's metadata and UUID. Require explicit current-player evidence, not guessed correlation or first-candidate selection.
+
+Use an `AbortController` per extraction. Abort on port disconnect, content-script invalidation, or replacement by a newer request. Prevent overlapping event sequences; stop delivery after cancellation. Check cancellation before side effects and clean timers, observers, and request listeners in all completion paths, including `finally` cleanup.
+
+### Small internal contract
+
+Keep this internal and unversioned; no messaging library, schema dependency, or multi-site framework is needed.
+
+- Request: `{ type: 'extract' }`; one accepted request per named port.
+- Success: `{ type: 'result', data: { title, author, series, filename, url } }`.
+- Missing metadata is `null` over the wire; `filename` and `url` are strings.
+- Failure: `{ type: 'error', code, message }` with consistent error codes for missing button, timeout, invalid/ambiguous identifier, and page access.
+- Cancellation comes from port lifetime, not a separate background protocol.
+- Validate incoming shapes and the result URL against [URL construction](#player-and-url) before rendering/copying. Render metadata as text.
+
+### Extraction permissions
+
+Use `activeTab` for the active-tab URL after toolbar invocation. Avoid broad `tabs`, `scripting`, storage, downloads, and audio-host permissions. WXT emits content-script matches only for the [approved hosts](#approved-defaults), top frame only. Inspect the built manifest for unintended broad access and show readable site-access errors. Submission adds only its [approved host permission](../SPEC-extension-import.md#configuration-permissions-and-request-safety).
 
 ## Errors and UI Requirements
 
-Distinguish at least these cases:
+Distinguish:
 
-- Unsupported active tab: tell the user to open a helsbib.dk material page.
+- Unsupported tab: ask the user to open a supported material page.
 - Missing player button: report that no audiobook player button was found.
-- Modal not available within 10 seconds: report a timeout and suggest checking whether the player opened or sign-in is required.
-- Invalid or ambiguous modal UUID: report that the stream identifier could not be extracted.
-- Page access or script execution failure: report that the page could not be read. If an activation was dispatched without delivering a result, latch extraction until the user reloads the helsbib.dk document.
-- Clipboard failure: report a copy error without discarding the result.
+- Modal deadline exceeded: report timeout and suggest checking player opening or sign-in.
+- Invalid/ambiguous UUID: report that the stream identifier could not be extracted.
+- Page/script access failure, including a missing receiver: report unreadable page and reload guidance. If activation was dispatched without delivering a result, latch extraction until the helsbib.dk document reloads.
+- Clipboard failure: preserve the visible/selectable result and report the copy error.
 
-The popup has loading, result, and error states. It must not display a previous tab's result while extracting a new one. Long titles, filenames, and URLs must wrap or remain accessible without horizontal layout overflow. Buttons must be keyboard accessible and loading/error/copy feedback must be exposed to assistive technology.
+Use loading/result/error states without showing a previous tab's result. Long titles, filenames, and URLs must remain accessible without horizontal overflow. Buttons must be keyboard accessible; loading/error/copy feedback must be exposed to assistive technology.
+
+If synthetic events fail or require another execution world, report the blocker rather than adding debugger APIs, bypasses, or permissions. If player opening consistently closes the popup, report the lifetime conflict rather than adding persistence silently. Reload the source page after installation/update so the content script is present.
 
 ## Tech Stack and Project Structure
 
-Use the existing WXT, Svelte 5, and TypeScript project with pnpm. Current dependency ranges include WXT `^0.21.3`, Svelte `^5.53.7`, and TypeScript `^5.9.3`.
+Use the [approved stack](../docs/architecture.md#application-ownership) and authoritative [package](package.json), [lockfile](pnpm-lock.yaml), [WXT](wxt.config.ts), and [Vitest](vitest.config.ts) configuration. Shared/generated repository ownership is in the [root structure](../SPEC.md#project-structure).
 
-- `wxt.config.ts`: WXT configuration and extension permissions.
-- `src/entrypoints/popup/`: popup UI and interaction state.
-- `src/entrypoints/`: existing extension entrypoints; page-execution approach is deferred to planning.
-- `src/lib/`: extraction and filename helpers, if separation makes testing simpler.
-- Tests: colocated `*.test.ts` files for extraction and formatting helpers.
-- `SPEC.md`: this feature's requirements.
-
-The inspected project is a starter template; the existing content script targets Google. No implemented bibliotek.dk workflow was found in the inspected entrypoints. This spec does not require supporting or replacing a bibliotek.dk feature.
-
-## Commands
-
-Existing commands:
-
-```sh
-pnpm install
-pnpm dev
-pnpm check
-pnpm build
-```
-
-No test or lint script currently exists. Approved test tooling: Vitest with a suitable DOM environment. Once configured, the test command will be `pnpm exec vitest run`. This command is not operational until the tooling is added.
+Extraction UI lives in `src/entrypoints/popup/`; entrypoints implement the content/port boundary. Helpers/types and colocated `*.test.ts` tests live under `src/lib/`. Installation/use/debugging instructions belong in the [extension README](README.md).
 
 ## Code Style
 
-Follow the existing TypeScript/Svelte style, use descriptive names, and keep DOM parsing separate from popup rendering where useful. Prefer small functions and explicit absence handling rather than non-null assertions on page content. Do not introduce a general multi-site framework.
-
-Example convention:
+Follow [shared conventions](../SPEC.md#code-style) and the extension formatter/linter. Keep parsing separate from rendering; prefer small functions and explicit absence handling rather than non-null assertions on page content.
 
 ```ts
 function normalizeText(value: string | null | undefined): string | undefined {
@@ -146,19 +154,27 @@ function normalizeText(value: string | null | undefined): string | undefined {
 
 ## Testing Strategy
 
-- Unit/DOM-fixture tests: metadata parsing, UUID validation, URL construction, optional series, missing fields, filename sanitization, and malformed DOM.
-- Interaction tests: event order/options, delayed modal creation, already-open player, stale/ambiguous modals, timeout, and clipboard success/failure.
-- Popup tests or browser checks: loading, result, error, unsupported-tab behavior, keyboard operation, and long content.
-- Real Chrome verification on helsbib.dk: confirm synthetic events open the player, identify the correct modal, and copy the expected URL. Use the user's signed-in session only with permission; never save credentials or private session data in fixtures.
-- Run `pnpm check`, automated tests once configured, and `pnpm build` before declaring implementation complete. A successful build alone does not verify site behavior.
+Use the [shared commands/prerequisites](../SPEC.md#commands) and [testing policy](../SPEC.md#testing-strategy). Each extraction acceptance case needs automated or documented browser evidence; this exception does not weaken automated coverage of all 24 import-module cases under the shared policy.
 
-No numerical coverage threshold is proposed for this small personal extension; each acceptance case must have automated or documented browser verification.
+- Unit/DOM fixtures: metadata/UUID/URL/optional series/missing fields/sanitization/malformed DOM, with a real DOM/event test under the managed Node version. Keep the harness independent of WXT entrypoint loading/runtime globals.
+- Interactions: exact event order/options, synchronous/delayed modal creation, already-open/stale/ambiguous modals, deadline, navigation/material changes, cancellation/replacement/overlapping requests, observer/listener cleanup, and clipboard success/failure. Use fake timers and small typed port/clipboard fakes; no extra mocking/UI-testing framework is needed.
+- Browser: popup loading/result/error/unsupported-page behavior, real synthetic activation/current-modal identity, exact clipboard contents and permissions, keyboard/focus, long content, and cleanup limits. Test installed toolbar/popup behavior, close/reopen, navigation and fresh-page reload. Use a dedicated Chrome profile with the production manifest inspected; Chrome DevTools MCP or documented user-assisted checks are suitable.
+- Use an authorized representative material and a no-series example when available, with a dedicated signed-in session only if needed and permitted. These are test inputs, not added source scope. Do not inspect unrelated tabs/credentials/tokens or save authenticated captures, private sessions, or signed URLs.
+- Check types, automated tests, production build, dependency/lockfile changes, and scope/security before declaring completion. A build or jsdom fixtures cannot establish live behavior. Record remaining limits and optional-cleanup deferral, and keep installation instructions usable.
+
+### Reference material
+
+- [WXT isolated versus main world](https://wxt.dev/guide/essentials/content-scripts.html#isolated-world-vs-main-world).
+- [Chrome long-lived messaging](https://developer.chrome.com/docs/extensions/develop/concepts/messaging#long-lived-connections) and [port lifetime](https://developer.chrome.com/docs/extensions/develop/concepts/messaging#port-lifetime).
+- [Chrome activeTab](https://developer.chrome.com/docs/extensions/develop/concepts/activeTab#what-activetab-allows) and [static content scripts](https://developer.chrome.com/docs/extensions/develop/concepts/content-scripts).
+- [Clipboard write promises](https://developer.mozilla.org/en-US/docs/Web/API/Clipboard/writeText).
+- [Vitest DOM environments](https://vitest.dev/guide/environment.html).
 
 ## Boundaries
 
-- Always: validate DOM-derived identifiers, render page text as text rather than HTML, keep permissions minimal, clean up waiting timers/observers, and show actionable errors.
-- Ask first: add dependencies, expand supported domains, store extracted data, add network requests, or introduce download functionality.
-- Never: bypass authentication/access restrictions, commit secrets or private session data, fetch audio automatically, suppress checks to obtain a green build, or silently expand scope.
+- **Always:** Follow [initiative boundaries](../SPEC.md#boundaries), validate DOM identifiers, preserve request ownership/cancellation, and show actionable accessible errors.
+- **Ask first:** Add dependencies, domains, scraping, persistence, permissions, or network/download behavior outside the approved submission exception.
+- **Never:** Bypass access controls, issue media/playlist requests, silently expand scope, or replace failed checks with suppressions.
 
 ## Acceptance Criteria
 
@@ -172,10 +188,8 @@ No numerical coverage threshold is proposed for this small personal extension; e
 8. Waiting is bounded to 10 seconds and temporary observers/timers are cleaned up after success, failure, or cancellation.
 9. The extension does not download audio, issue stream/playlist requests, or inject an in-page button. Opening the site's player may trigger the site's own audio requests.
 10. Player cleanup, if implemented, is best-effort and never changes a successful extraction into a failure.
-11. Type checking, automated tests once configured, production build, and documented real-browser verification pass.
+11. Type checking, automated tests, production build, and documented real-browser verification pass.
 
-## Remaining Verification Questions
+## Verification status
 
-The defaults and addition of Vitest with a suitable DOM environment are approved. Additional dependencies still require approval.
-
-Remaining live-site questions: verify the installed extension and toolbar-popup integration against the confirmed modal structure; confirm metadata and series-number selectors on representative materials; and determine whether closing the player also stops audio.
+The [verification record](docs/verification.md#acceptance-criteria-evidence-and-remaining-limits) owns observed results and remaining live limits. It is evidence, not a replacement for requirements or a fresh verification claim. Defaults and existing Vitest/jsdom tooling are approved; additional dependencies still require approval.

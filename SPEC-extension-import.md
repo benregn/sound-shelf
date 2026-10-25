@@ -11,17 +11,17 @@ Extend the existing helsbib.dk extraction popup so the user can review/edit meta
 
 ## Tech stack and existing contract
 
-Retain WXT, Svelte 5, TypeScript, pnpm, and existing Vitest/jsdom tooling. Reuse the current extraction/content-message boundary and keep the established extraction safeguards and Copy URL workflow.
+Retain the [existing stack/tooling](SPEC.md#tech-stack-and-baseline). Reuse the extraction/content-message boundary, safeguards, and Copy URL workflow rather than changing extraction semantics.
 
 The existing [extraction spec](extension/SPEC.md) remains authoritative for supported source domains, player activation, UUID validation, timeouts, missing-metadata extraction behavior, cancellation/staleness, and clipboard behavior. This module supersedes its no-network boundary only for explicit approved backend submission and the minimal backend-origin configuration/permissions needed for that submission. It does not permit extension-side playlist/media fetching, stream checks, or downloading.
 
-Consume the [backend HTTP contract](SPEC-audiobook-backend.md#extension-http-boundary), including its snake_case fields, structured errors, required request header, protected origins, relative `web_path`, and non-idempotent creation semantics. Do not invent a second import API.
+Consume the [backend HTTP request/response/error/acceptance contract](SPEC-audiobook-backend.md#extension-http-boundary) and [browser-request protections](SPEC-audiobook-backend.md#browser-request-protection). Do not define another import API.
 
 ## Features and user flow
 
 1. Opening the popup extracts the current book using the existing workflow. Do not submit automatically on extraction, popup opening, field editing, or reopening.
-2. Display the extracted playlist URL and editable title, author, series, source-details URL, and optional cover URL. Prefill reliable extracted metadata; combine the existing series name/number into editable text without inventing author/series records. Preserve the actual book-details URL rather than confusing it with the playlist URL.
-3. Title and author are required for import approval. Missing metadata still permits extraction/copying, but submission stays unavailable until corrected. Optional artwork may remain blank; no new cover-scraping requirement is introduced.
+2. Display the extracted playlist URL and editable [backend approval metadata](SPEC-audiobook-backend.md#ash-domain). Prefill reliable extracted values; combine existing series name/number into editable text without author/series records. Preserve the actual book-details URL, distinct from the playlist.
+3. Enforce [required approval fields](SPEC-audiobook-backend.md#ash-domain) before enabling Import. Missing metadata still permits extraction/copying, but submission stays unavailable until corrected. Optional artwork may remain blank; no new cover-scraping requirement is introduced.
 4. An explicit Import action submits the reviewed playlist URL and edited metadata once. Disable repeated activation while pending. The current `.ts` filename suggestion is not an import/storage instruction and must not be sent as a destination filename.
 5. Only a valid committed-acceptance response displays success, identifies the accepted item, and offers a link to the web item. Never label acceptance as completed downloading or processing.
 6. Backend validation/rejection, backend unavailability, malformed responses, and unknown acceptance are distinct from extraction errors. Preserve editable fields for correction while the popup remains open.
@@ -33,26 +33,13 @@ Use one explicitly configured backend base origin, supplied through local/build-
 
 The backend application origin is deliberately a private/Tailscale endpoint; the public-HTTPS media-fetch policy restricts URLs fetched by the backend, not the extension's connection to the trusted backend. Do not confuse these two boundaries.
 
-Add only the host permissions needed for that backend origin and retain the existing source-page permission model. Perform the backend fetch from a trusted extension context, never by handing privileged request capability to arbitrary content scripts or visited websites. Include `Content-Type: application/json` and `X-Sound-Shelf-Client: extension`; validate the response shape before displaying success.
+Add only the host permissions needed for that backend origin and retain the existing source-page permission model. Perform the backend fetch from a trusted extension context, never by handing privileged request capability to arbitrary content scripts or visited websites. Use the exact protected request shape from [backend browser-request protection](SPEC-audiobook-backend.md#browser-request-protection) and validate the [response contract](SPEC-audiobook-backend.md#extension-http-boundary) before displaying success.
 
 A successful response's `web_path` must resolve within the configured backend origin and identify the accepted item. Do not navigate to an arbitrary absolute URL supplied by untrusted data. Do not forward cookies, credentials, or authorization from the audiobook site.
 
-The submission has no advertised idempotency protection. Never automatically retry a request after timeout, popup interruption, or connection loss. Where acceptance is uncertain, say so and offer the configured web-library link for checking before another approval. A failed connection is not proof that no import was created.
+Under the backend's [non-idempotent acceptance semantics](SPEC-audiobook-backend.md#extension-http-boundary), never automatically retry after timeout, popup interruption, or connection loss. If acceptance is uncertain, say so and offer the configured web-library link before another approval; a failed connection is not proof of rejection.
 
-Use a finite request timeout and safe error messages. Do not log signed playlist/cover URLs, session data, or raw sensitive backend errors. Render metadata as text and keep buttons/feedback keyboard- and assistive-technology-accessible.
-
-## Commands
-
-Run from the repository root:
-
-```sh
-pnpm --dir extension dev
-pnpm --dir extension check
-pnpm --dir extension exec vitest run
-pnpm --dir extension build
-```
-
-For integrated browser verification, also run `(cd backend && mix phx.server)` with its configured database and media executables. Configure the extension's backend origin and matching backend request protections before testing submission. Do not weaken checks to work around a configuration mismatch.
+Use a finite request timeout and safe error messages. Do not log signed playlist/cover URLs, session data, or raw sensitive backend errors. Follow [safe text conventions](SPEC.md#code-style) and keep buttons/feedback keyboard- and assistive-technology-accessible.
 
 ## Project structure
 
@@ -63,7 +50,7 @@ For integrated browser verification, also run `(cd backend && mix phx.server)` w
 - Colocated `*.test.ts`: Vitest/jsdom contracts and popup/submission interaction tests.
 - `extension/README.md`: Local backend configuration and installed-Chrome verification instructions when implemented.
 
-Generated `.wxt/` and `.output/` stay generated. Keep dependencies/build configuration inside `extension/`.
+Follow [shared generated-file and dependency/configuration ownership](SPEC.md#project-structure).
 
 ## Code style
 
@@ -83,7 +70,7 @@ Keep the extraction model distinct from the approved API input: a nullable extra
 
 ## Testing strategy and acceptance criteria
 
-Use the existing Vitest/jsdom setup, deterministic mocked backend responses, and existing extraction regression tests. Match backend contract fixtures exactly; isolated mocks do not replace the real installed-extension integration check.
+Use the [shared commands/prerequisites](SPEC.md#commands) and [testing policy](SPEC.md#testing-strategy), existing Vitest/jsdom, deterministic mocked backend responses, and extraction regressions. Match backend fixtures exactly; mocks do not replace installed-extension integration. Integrated checks need the running backend/database/media executables plus matching backend-origin/request-protection configuration; do not weaken checks to bypass a mismatch.
 
 Automated coverage is required for each case:
 
@@ -95,7 +82,7 @@ Automated coverage is required for each case:
 6. **E6 — Safety and accessibility:** Untrusted text/links/responses cannot inject HTML or navigate outside the configured backend. Permissions are constrained; required header/origin integration works; controls and feedback remain accessible with long metadata/URLs.
 7. **E7 — Regression:** Existing supported-page extraction, ambiguity/staleness protection, timeout/cancellation, missing optional metadata, Copy URL, and production build checks continue to pass. No extension-side media requests occur.
 
-Also verify the installed Chrome extension on a representative helsbib.dk page with permission to use the signed-in session: review/edit, explicitly submit to the real backend, inspect the protected request/response, close the popup, find the same item in the web library, and confirm processing continues. Check console/network failures, keyboard operation, and Copy URL regression. Do not save private session data or signed URLs as fixtures. No numerical coverage target or deployment/backup verification is required.
+Also verify the installed Chrome extension on a representative helsbib.dk page with permission to use the signed-in session: review/edit, explicitly submit to the real backend, inspect the protected request/response, close the popup, find the same item in the web library, and confirm processing continues. Check console/network failures, keyboard operation, and Copy URL regression. Keep fixtures/evidence within the [shared privacy and verification scope](SPEC.md#testing-strategy).
 
 ## Boundaries
 

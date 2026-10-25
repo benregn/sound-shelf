@@ -11,28 +11,28 @@ Provide a personal browser interface for approving HLS/upload imports and return
 
 ## Tech stack and provider boundary
 
-Use the existing Phoenix LiveView, HEEx, shared components, and asset stack. Use PhoenixTest for LiveView interaction tests, as required by `backend/AGENTS.md`; add it as a test dependency. Do not introduce a second frontend framework.
+Use the existing LiveView, HEEx, components, and asset conventions under the [approved architecture](docs/architecture.md#application-ownership). Follow [backend testing instructions](backend/AGENTS.md) and the [authorized PhoenixTest addition](SPEC.md#tech-stack-and-baseline); do not introduce a second frontend framework.
 
 Consume the domain operations and master route defined in [the backend spec](SPEC-audiobook-backend.md#provider-contracts). LiveViews call `SoundShelf.Library`, not direct database writes or duplicated workflow rules. The backend owns staging, acceptance, state transitions, queue truth, fetch policy, and download authorization/path resolution.
 
 ## Features and routes
 
-- `/imports/new`: HLS or single local-file import form. Let the user review/edit required title and author, optional series, optional source-details URL, and optional cover URL. HLS requires a separate playlist URL. Upload guidance and file-picker restrictions use the [backend-owned MP3/M4A format list](SPEC-audiobook-backend.md#upload-formats); server-side content validation remains authoritative.
-- `/audiobooks`: Bounded, newest-first paginated library showing each book's title/author and truthful processing, ready, or failed status. Preserve access to previous imports without an advanced search/catalogue feature.
+- `/imports/new`: HLS or single local-file import form. Let the user review/edit the [backend approval fields](SPEC-audiobook-backend.md#ash-domain), with a distinct HLS playlist input. Upload guidance and file-picker restrictions consume the [backend-owned upload allowlist](SPEC-audiobook-backend.md#upload-formats); server-side content validation remains authoritative.
+- `/audiobooks`: Paginated library consuming the backend's [bounded newest-first ordering](SPEC-audiobook-backend.md#ash-domain), showing title/author and truthful [lifecycle/execution status](SPEC-audiobook-backend.md#persistent-model-and-lifecycle). Preserve access to previous imports without an advanced search/catalogue feature.
 - `/audiobooks/:id`: Approved metadata, current status/activity, actionable audio error, separate cover warning, failed-item retry, and ready-item download.
-- `/audiobooks/:id/download`: Consume the backend-owned ready-master route; do not reimplement file-path handling in the view.
+- Download actions consume the [backend-owned master route](SPEC-audiobook-backend.md#master-access), not view-specific path handling.
 
 ### Approval and asynchronous work
 
 Submission is explicit. Selecting a file or entering a playlist does not enqueue processing. Upload transfer may stage bytes before final approval, but no import starts until approval. Discard abandoned staging on a best-effort basis without a cleanup subsystem; occasional leftover owned files are acceptable. A rejected form retains editable metadata and identifies invalid fields; the upload control clearly indicates if the file must be selected again.
 
-Disable the submit action while acceptance is pending, for both HLS and uploads. After committed acceptance, navigate to the new audiobook. The browser can close without stopping the backend. Reopening the library finds the import. If acceptance is uncertain, say so and tell the user to check the library before submitting again. Never automatically resubmit; creation remains non-idempotent and needs no additional idempotency infrastructure.
+Disable the submit action while acceptance is pending, for both HLS and uploads. After committed acceptance, navigate to the new audiobook. The browser can close without stopping the backend. Reopening the library finds the import. If acceptance is uncertain, say so and tell the user to check the library before submitting again. Never automatically resubmit under the [backend acceptance semantics](SPEC-audiobook-backend.md#extension-http-boundary); respect the [initiative's infrastructure exclusions](SPEC.md#boundaries).
 
-Required title/author may not remain blank even though the existing extension extractor tolerates missing metadata. The same final input rules apply to both clients. Users edit approved metadata only before acceptance.
+The form must enforce [final approval validation](SPEC-audiobook-backend.md#ash-domain), even when extraction can tolerate missing metadata. Editing availability follows [initiative scope](SPEC.md#initial-scope-and-deferred-capabilities).
 
 ### Status and actions
 
-Show labels rather than percentages or estimated completion times: waiting in queue, acquiring audio, preparing master, verifying master, waiting for automatic retry, ready, and failed. Backend lifecycle remains `processing`, `ready`, or `failed`; queue/activity labels are presentation, not new persistent states or recovery checkpoints.
+Show labels rather than percentages or estimated completion times: waiting in queue, acquiring audio, preparing master, verifying master, waiting for automatic retry, ready, and failed. These consume the [backend lifecycle/activity/job distinctions](SPEC-audiobook-backend.md#state-and-activity-remain-different); they are presentation labels, not new persistent states or recovery checkpoints.
 
 Refresh status without requiring a manual page reload. Choose a simple LiveView update mechanism; reconnect/reload uses backend data rather than cached activity. A stale activity value must never claim a worker is still running. If no running, queued, or retry-scheduled job remains but the item is still processing, show that it is not currently running and may need operator attention. Do not add a recovery dashboard or reconciliation subsystem.
 
@@ -44,24 +44,11 @@ Only ready items offer download. Handle a disappeared/unreadable master as an un
 
 Use labeled inputs, keyboard-accessible controls, clear focus/error behavior, and accessible status announcements. Long URLs/titles must remain readable without horizontal page overflow; the core workflow must work in narrow and desktop browser viewports.
 
-Render metadata and diagnostics as escaped text. Preserve Phoenix CSRF, LiveView origin, and security-header protections. No application sign-in/accounts are added; the external restricted-access assumption does not justify disabling browser protections.
-
-## Commands
-
-Run from the repository root, with the configured local Postgres service available:
-
-```sh
-(cd backend && mix phx.server)
-(cd backend && mix assets.build)
-(cd backend && mix test)
-(cd backend && mix ci)
-```
-
-Use the same backend setup/compile commands documented in [SPEC.md](SPEC.md#commands). Browser verification requires the running local application and a supported test import; a build alone is not sufficient.
+Render metadata and diagnostics according to [safe text conventions](SPEC.md#code-style). Preserve the [backend browser-request protections](SPEC-audiobook-backend.md#browser-request-protection) and security headers. The [external access assumption](docs/architecture.md#access-boundary) does not justify disabling them.
 
 ## Project structure
 
-Proposed LiveViews under `backend/lib/sound_shelf_web/live/`: `import_live/new.ex`, `library_live/index.ex`, and `library_live/show.ex`. Share components only where they remove demonstrated duplication; retain existing component and asset conventions.
+Use the [proposed LiveView layout](docs/architecture.md#proposed-module-layout). Share components only where they remove demonstrated duplication; retain existing component/asset conventions.
 
 Routes belong in `backend/lib/sound_shelf_web/router.ex`. LiveView tests belong under `backend/test/sound_shelf_web/live/`; use existing ConnCase/DataCase support and PhoenixTest. Download-controller behavior is specified/tested in the backend capability.
 
@@ -80,7 +67,7 @@ Do not interpolate page input into raw HTML or shell commands, or make a LiveVie
 
 ## Testing strategy and acceptance criteria
 
-Use PhoenixTest with real Ash/database actions and deterministic Oban execution controls. Mock technical operations only where media execution is not the concern; the backend's real-media integration tests remain mandatory.
+Use the [shared commands/prerequisites](SPEC.md#commands) and [testing policy](SPEC.md#testing-strategy). PhoenixTest exercises real Ash/database actions with deterministic Oban execution controls. Mock technical operations only where media is not the concern; backend real-media tests remain mandatory. Browser verification needs the running local application and a supported test import, not just a build.
 
 Automated coverage is required for each case:
 
@@ -92,7 +79,7 @@ Automated coverage is required for each case:
 6. **W6 — Files and covers:** Ready items expose the correct master download; other states do not. Missing masters fail clearly. A ready audiobook with a cover warning or leftover staging files remains usable/downloadable without presenting whole-import failure.
 7. **W7 — Safe accessible UI:** Untrusted metadata is escaped; browser protections reject unsafe mutations. Form errors, busy/status feedback, and controls are accessible, with automated markup/interaction assertions and no long-content overflow in the tested layouts.
 
-Also perform real-browser HLS and upload flows, close/reopen the browser during processing, observe live progress and retry/error behavior, download/play a finished master, and check keyboard operation, narrow/desktop layout, console errors, and network failures. Capture secret-free evidence. There is no numerical coverage target or deployment/backup verification.
+Also perform real-browser HLS and upload flows, close/reopen the browser during processing, observe live progress and retry/error behavior, download/play a finished master, and check keyboard operation, narrow/desktop layout, console errors, and network failures. Capture evidence under the [shared testing/privacy and scope rules](SPEC.md#testing-strategy).
 
 ## Boundaries
 

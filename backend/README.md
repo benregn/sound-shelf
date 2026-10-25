@@ -1,18 +1,11 @@
-# SoundShelf
+# Sound Shelf backend
 
-To start your Phoenix server:
+Use the [shared setup/server/check commands and local prerequisites](../SPEC.md#commands). The [baseline](../SPEC.md#tech-stack-and-baseline) distinguishes existing code from the [intended backend behavior](../SPEC-audiobook-backend.md).
 
-* Run `mix setup` to install and setup dependencies
-* Start Phoenix endpoint with `mix phx.server` or inside IEx with `iex -S mix phx.server`
+[Architecture](../docs/architecture.md) owns responsibility boundaries and later operations; framework deployment documentation is reference material, not authorization to deploy under the import initiative.
 
-Now you can visit [`localhost:4000`](http://localhost:4000) from your browser.
+## Framework references
 
-Ready to run in production? Please [check our deployment guides](https://phoenix.hexdocs.pm/deployment.html).
-
-## Learn more
-
-* Official website: https://www.phoenixframework.org/
-* Guides: https://phoenix.hexdocs.pm/overview.html
-* Docs: https://phoenix.hexdocs.pm
-* Forum: https://elixirforum.com/c/phoenix-forum
-* Source: https://github.com/phoenixframework/phoenix
+- [Phoenix website](https://www.phoenixframework.org/).
+- [Guides](https://phoenix.hexdocs.pm/overview.html), [documentation](https://phoenix.hexdocs.pm), and [deployment reference](https://phoenix.hexdocs.pm/deployment.html).
+- [Forum](https://elixirforum.com/c/phoenix-forum) and [source](https://github.com/phoenixframework/phoenix).

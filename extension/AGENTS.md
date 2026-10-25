@@ -1,12 +1,3 @@
 # Bib Grabber extension
 
-This is a simple browser extension to grab a audiobook streaming URL from helsbib.dk. This is solely a personal extension and not for public distribution. This means that there are no users (except me) and no backwards compatibility requirement.
-
-## Tools
-
-This project uses:
-
-- mise: toolchain version management
-- pnpm: for Node package management
-- wxt: extension framework
-- svelte: UI framework
+The extension's [extraction spec](SPEC.md) owns source support and extraction behavior; the [submission spec](../SPEC-extension-import.md) owns approved backend submission. Follow the [personal-use conventions](../SPEC.md#objective), [tool/dependency sources](../SPEC.md#tech-stack-and-baseline), [shared commands](../SPEC.md#commands), and [boundaries](../SPEC.md#boundaries).
