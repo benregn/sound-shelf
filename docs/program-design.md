@@ -1,6 +1,6 @@
 # Program design
 
-This document makes the [system design decisions](system-design.md) concrete through proposed modules, database records, and execution flows. It describes the intended implementation, not an implemented system. [Product descriptions](product-descriptions.md) defines the product scope.
+This document makes the [system design decisions](system-design.md) concrete through proposed modules, database records, and execution flows. It describes the target implementation, not a claim that the complete system exists. [Product descriptions](product-descriptions.md) defines the product scope. The approved [implementation specs](../SPEC.md) cover the backend, web library, and extension submission; deployment and backup work remain outside that effort.
 
 An approved audiobook import becomes a library entry that eventually provides a finished master. The backend continues independently of the browser. The implementation separates audiobook rules, durable execution, and technical media operations.
 
@@ -49,7 +49,7 @@ flowchart TD
 
 Phoenix and Oban run in the same container. FFmpeg is installed there. Postgres runs separately.
 
-The deployment uses Docker Compose on the existing VM. Tailscale restricts access. Backups remain deployment responsibilities.
+The later deployment uses Docker Compose on the existing VM, with Tailscale restricting access and restic providing offsite backups. These remain collection-safety/deployment requirements, not current implementation deliverables or verification tasks.
 
 ## Module layout and ownership
 
@@ -181,7 +181,7 @@ Important invariants include:
 - HLS imports require a playlist URL.
 - Uploads require a durable staged source before execution.
 - Failed uploads retain their source for retry.
-- Completed uploads may clear their staging reference after cleanup.
+- Ready uploads may retain their staging reference if cleanup fails. Clear it only after deletion succeeds or the owned file is confirmed already absent, through a separate internal action rather than `mark_ready`.
 - Ready audiobooks require a published, verified master.
 - Retries preserve approved metadata and the chosen storage directory.
 
@@ -281,6 +281,8 @@ Cover errors remain independent warnings. An audiobook can become `ready` with a
 
 For uploads, the source must reach durable staging before the job becomes runnable. Request-scoped temporary files are insufficient.
 
+Both clients disable submission while acceptance is pending. If the result is uncertain, direct the user to check the library before submitting again; creation is non-idempotent and is not automatically replayed.
+
 The extension receives acceptance confirmation. It does not remain responsible for progress or completion. No second approval screen appears in the web application.
 
 ### Processing
@@ -300,13 +302,13 @@ flowchart TD
     Artwork --> Verify["Verify selected final candidate"]
     Verify --> Publish["Publish master atomically"]
     Publish --> Ready
-    Ready --> Cleanup["Clean up temporary sources"]
+    Ready --> Cleanup["Attempt best-effort cleanup"]
 
     Artwork -.->|"Artwork failure"| Warning["Keep audio and downloaded cover<br/>Record cover warning"]
     Warning --> Verify
 ```
 
-All steps execute within one Oban job. They are not independently scheduled stages or resumable checkpoints. The diagram shows the successful audio path and the non-blocking artwork failure path. Other processing failures use the retry rules below.
+All steps execute within one Oban job. They are not independently scheduled stages or resumable checkpoints. The diagram shows the successful audio path and the non-blocking artwork failure path. Cleanup failure is also non-blocking: log it, keep the item ready, and return job success. Other processing failures use the retry rules below.
 
 ### HLS acquisition through FFmpeg
 
@@ -321,9 +323,9 @@ The exact command remains an implementation detail. Verify the following against
 - Source codecs and compatible intermediate containers.
 - Metadata and chapter preservation.
 - Useful failure reporting.
-- URL restrictions across nested playlists, segments, and redirects.
+- Public-HTTPS restrictions and explicit TLS certificate/hostname verification across every remote connection, including nested playlists, media/key references, and redirects.
 
-The proposed `ffmpeg -i URL -c copy output.mp4` command is a starting point for investigation. Audio stream selection and the intermediate container must suit the actual source.
+The proposed `ffmpeg -i URL -c copy output.mp4` command is only a starting point for investigation, not a safe production command. Audio stream selection and the intermediate container must suit the source, and the actual fetch implementation must enforce the destination and TLS restrictions. Prefer one understandable implementation; ask before changing architecture if FFmpeg cannot satisfy those restrictions.
 
 Stream copying does not normalize loudness. Preparation subsequently decodes and encodes the audiobook master without a lossy intermediate encode.
 
@@ -338,7 +340,9 @@ Author/
     cover.jpg
 ```
 
-MP3 sources produce MP3 masters. AAC sources produce AAC masters in M4A containers. Audiobook loudness targets -16 LUFS. Preserve available metadata and chapters. HLS segment boundaries are not chapter boundaries.
+MP3 sources produce MP3 masters. AAC sources produce AAC masters in M4A containers. Initial uploads accept MP3 in `.mp3` files and AAC in MPEG-4/M4A `.m4a` files; validate contents and reuse that list for upload-form guidance. Other formats are unsupported until needed.
+
+Audiobook loudness targets -16 LUFS. Entered title and author take precedence; apply supplied optional metadata and preserve other supported source metadata and available chapters where practical. HLS segment boundaries are not chapter boundaries.
 
 The cover filename and format above are illustrative.
 
@@ -350,19 +354,19 @@ Reserve the book directory at acceptance. Its name does not depend on the eventu
 - Persist the chosen directory for reuse on retries.
 - Store relative paths independently of container mount locations.
 
-Preparation writes a temporary master on the destination filesystem. Publication happens only after verification.
+Preparation writes a temporary master on the destination filesystem. Before publication, check acquisition/processing results, expected codec/container, plausible duration relative to the supplied input, and decodable audio. Verify normalization, metadata, and available chapters with fixtures and representative real imports. Reject known broken output and obvious processing truncation, without claiming to prove the recording contains the entire original audiobook.
 
-A database update and filesystem rename cannot commit atomically together. Recovery therefore recognizes an already published, valid master if execution stops before the ready update. Never overwrite another audiobook's master.
+A database update and filesystem rename cannot commit atomically together. If execution runs again, recognize an already published, verified owned master and finish the ready update without encoding again. This safe retry behavior does not require an automatic reconciliation system. Never overwrite another audiobook's master.
 
-Cover download and embedding are best-effort. Keep a successfully downloaded cover if embedding fails. Keep the usable audio candidate if optional artwork processing fails. A cover error never fails the audio import or triggers a whole-import retry.
+Preserve existing artwork where practical; successfully embedded supplied artwork replaces it. Cover download and embedding are best-effort. Retain usable audio and any successfully downloaded cover if optional artwork processing fails. A cover error never fails the audio import or triggers a whole-import retry.
 
-Keep one permanent master per audiobook. Remove temporary source files after successful publication. Downloads use the master directly. A future destination-specific conversion must leave the master unchanged.
+Keep one permanent master per audiobook. Publish it, mark the item ready, then attempt cleanup of owned temporary/source files. Cleanup failure leaves the item ready and the Oban job successful. Clear the upload staging reference only after successful deletion or confirmation that the owned file is already absent. Occasional leftover files/references are acceptable; no cleanup scheduler is required. Downloads use the master directly, and future destination-specific conversion must leave it unchanged.
 
 ## Retries and interruption handling
 
 One import queue runs with concurrency one. Additional imports wait while the web application remains available.
 
-The proposed default is three automatic attempts, subject to implementation verification. After exhaustion, the audiobook becomes `failed` and exposes manual retry.
+Use Oban's standard retry/recovery facilities. The proposed default is three total automatic attempts including the initial attempt. Ordinary processing failures become `failed` after exhaustion and expose manual retry.
 
 Manual retry:
 
@@ -373,9 +377,9 @@ Manual retry:
 
 An incomplete attempt repeats acquisition and preparation. There is no segment recovery or stage checkpoint system.
 
-Terminal-failure integration must handle interrupted and killed jobs as well as ordinary returned errors. Otherwise an abandoned audiobook could remain `processing`.
+Rare hard crashes may leave an audiobook `processing` and require manual intervention. Document a short operator procedure to inspect execution, confirm no worker/subprocess is active, and safely use existing lifecycle/retry actions. Do not guarantee automatic application-state repair after every interruption or add custom reconciliation.
 
-Cleanup failure after successful publication must not cause acquisition and encoding to repeat. A later execution recognizes the verified master and can finish cleanup.
+Cleanup after readiness is best-effort. Log failure without failing the import or scheduling another download/encode. A later rerun, if one occurs for another reason, verifies and reuses the published master.
 
 ## Future music support
 
@@ -394,11 +398,11 @@ Music also gets its own preparation policy. Preserve original encoded audio by d
 
 Extract shared persistent file records later only if a demonstrated requirement justifies them. Do not create a common parent table solely because both models contain audio.
 
-## Access, unresolved policy, and deferred scope
+## Access, fetch policy, and deferred scope
 
 Expose the web application and API only through the restricted Tailscale boundary. Do not add application accounts or roles initially. Preserve browser request protections for both clients. Container port publication must not bypass Tailscale restrictions.
 
-The allowed-destination policy remains unresolved. Tailscale access does not settle which URLs the server or FFmpeg may fetch. Unrestricted fetching is not implicitly approved.
+HLS and cover fetching may reach only public HTTPS destinations. Block private/local and other non-public IPv4/IPv6 targets at actual connections, including nested playlists, media/initialization/key requests, and redirects. Explicitly verify TLS certificate chains and hostnames in whichever implementation fetches the data; a top-level URL/DNS check or FFmpeg defaults are not sufficient. Tailscale access does not relax this restriction. Keep path validation, no shell interpolation, browser protections, and finite resource limits alongside it.
 
 Implementation still needs real-import verification of FFmpeg acquisition, encoder settings, master verification, and AshStateMachine integration. These technical checks do not require another architecture interview.
 
