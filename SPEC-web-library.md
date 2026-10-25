@@ -13,7 +13,7 @@ Provide a personal browser interface for approving HLS/upload imports and return
 
 Use the existing LiveView, HEEx, components, and asset conventions under the [approved architecture](docs/architecture.md#application-ownership). Follow [backend testing instructions](backend/AGENTS.md) and the [authorized PhoenixTest addition](SPEC.md#tech-stack-and-baseline); do not introduce a second frontend framework.
 
-Consume the domain operations and master route defined in [the backend spec](SPEC-audiobook-backend.md#provider-contracts). LiveViews call `SoundShelf.Library`, not direct database writes or duplicated workflow rules. The backend owns staging, acceptance, state transitions, queue truth, fetch policy, and download authorization/path resolution.
+Consume the domain operations and master route defined in [the backend spec](SPEC-audiobook-backend.md#provider-contracts). LiveViews call `SoundShelf.Library`, not direct database writes or duplicated workflow rules. The backend owns staging, acceptance, state transitions, queue truth, fetch policy, and download authorization/path resolution. Keep rendering/form events in LiveViews, not business rules or long-running acquisition/encoding; reuse existing components, sharing new ones only for demonstrated duplication.
 
 ## Features and routes
 
@@ -46,28 +46,9 @@ Use labeled inputs, keyboard-accessible controls, clear focus/error behavior, an
 
 Render metadata and diagnostics according to [safe text conventions](SPEC.md#code-style). Preserve the [backend browser-request protections](SPEC-audiobook-backend.md#browser-request-protection) and security headers. The [external access assumption](docs/architecture.md#access-boundary) does not justify disabling them.
 
-## Project structure
-
-Use the [proposed LiveView layout](docs/architecture.md#proposed-module-layout). Share components only where they remove demonstrated duplication; retain existing component/asset conventions.
-
-Routes belong in `backend/lib/sound_shelf_web/router.ex`. LiveView tests belong under `backend/test/sound_shelf_web/live/`; use existing ConnCase/DataCase support and PhoenixTest. Download-controller behavior is specified/tested in the backend capability.
-
-## Code style
-
-Follow `backend/AGENTS.md`, the Phoenix framework guidance, and the existing HEEx formatter. Keep rendering/form events in LiveViews and business rules in Ash. Prefer existing components over one-off form patterns.
-
-Retain the existing browser-pipeline conventions:
-
-```elixir
-plug :protect_from_forgery
-plug :put_secure_browser_headers
-```
-
-Do not interpolate page input into raw HTML or shell commands, or make a LiveView process responsible for long-running acquisition/encoding.
-
 ## Testing strategy and acceptance criteria
 
-Use the [shared commands/prerequisites](SPEC.md#commands) and [testing policy](SPEC.md#testing-strategy). PhoenixTest exercises real Ash/database actions with deterministic Oban execution controls. Mock technical operations only where media is not the concern; backend real-media tests remain mandatory. Browser verification needs the running local application and a supported test import, not just a build.
+Use the [shared commands/prerequisites](SPEC.md#commands) and [testing policy](SPEC.md#testing-strategy). Use existing ConnCase/DataCase support with PhoenixTest exercising real Ash/database actions and deterministic Oban execution controls. Download behavior is covered by the backend capability. Mock technical operations only where media is not the concern; backend real-media tests remain mandatory. Browser verification needs the running local application and a supported test import, not just a build.
 
 Automated coverage is required for each case:
 

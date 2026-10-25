@@ -2,165 +2,47 @@
 
 ## Status and purpose
 
-This document records agreed architectural ownership, rationale, and tradeoffs. It describes the target implementation, not a claim that the complete system exists. The approved [initiative and capability specs](../SPEC.md#approved-capability-map) define current requirements; deployment and backups remain a separate effort.
-
-The implementation separates audiobook rules, durable execution, and technical media operations. These are ordinary modules inside one application, not separate services or a general module framework. See the [existing baseline](../SPEC.md#tech-stack-and-baseline) before assuming a proposed module or workflow is implemented.
-
-The [backend contracts](../SPEC-audiobook-backend.md#provider-contracts), [execution rules](../SPEC-audiobook-backend.md#execution-and-recovery), and [publication rules](../SPEC-audiobook-backend.md#storage-and-publication) constrain implementation choices. Choose straightforward encoder/tag settings, finite-limit defaults, and an enforceable fetch mechanism within those constraints; technical verification does not require another architecture interview or additional user-facing features.
+This records agreed ownership, rationale, and tradeoffs—not a claim that the complete workflow exists. The [capability specs](../SPEC.md#approved-capability-map) define intended behavior; the [baseline](../SPEC.md#tech-stack-and-baseline) distinguishes existing code from required additions.
 
 ## Simplicity and tradeoffs
 
-The goal is usable personal software. Keep the system simple. Apply KISS and YAGNI. Add abstractions only for current requirements.
+Build usable personal software with ordinary modules in one application. Add abstractions only for current requirements; do not introduce separate services, plugin/provider frameworks, a source registry, or a workflow engine. A responsibility does not require its own process or elaborate interface.
 
-The high-level architecture is sufficient to begin implementation when authorized. Choose ordinary implementation defaults without turning every technical detail into a product decision. Add specialized recovery workflows only when actual use demonstrates a need.
+Repeated downloading/preparation is acceptable when it avoids recovery and orchestration machinery. This tradeoff does not relax [safe retries](../SPEC-audiobook-backend.md#execution-and-recovery) or [verification and its limits](../SPEC-audiobook-backend.md#verification).
 
-Repeated downloading or processing is acceptable when it avoids more recovery and orchestration code. This tradeoff does not relax [safe retries](../SPEC-audiobook-backend.md#execution-and-recovery) or [master verification and its limits](../SPEC-audiobook-backend.md#verification).
+[Serial imports](../SPEC-audiobook-backend.md#execution-and-recovery) are a simplicity policy, not a measured capacity limit. Longer batch waits are accepted; the web application must remain available. Do not add resource-allocation or parallel-processing controls initially.
 
-Use ordinary modules inside one application. Do not introduce separate services, a plugin framework, a source registry, or a workflow engine.
+The [finished-master model](../SPEC-audiobook-backend.md#storage-and-publication) avoids maintaining separate unprocessed and listening copies. Future destination conversion must not compromise that master.
 
-[Serial imports](../SPEC-audiobook-backend.md#execution-and-recovery) are an initial simplicity policy, not a measured server capacity limit. Longer waits for batches of books are an accepted tradeoff. Do not add resource allocation or parallel-processing controls initially. The web application remains available while imports run.
-
-The finished-master model avoids maintaining an unprocessed audiobook archive and a separate listening copy. [Master ownership, direct use, and future destination conversions](../SPEC-audiobook-backend.md#storage-and-publication) belong to the backend policy rather than a second storage model here.
+Choose straightforward encoder/tag settings, finite limits, and an enforceable fetch mechanism within the backend contracts. Technical defaults do not require another architecture interview or extra user-facing features. If required safeguards cannot be enforced, stop for approval rather than change architecture or policy silently.
 
 ## Application ownership
 
 - Phoenix provides the web interface and API.
-- Ash models persistent resources and application actions.
-- Postgres stores application records and file references.
-- Oban runs durable background jobs and handles retries.
-- Local disk stores audio files.
-- Elixir coordinates external FFmpeg and FFprobe processes.
-- The existing Chrome extension retains WXT, Svelte, TypeScript, and pnpm tooling. Its [extraction responsibilities](../extension/SPEC.md#objective) remain distinct from [approved submission](../SPEC-extension-import.md#objective).
+- Ash owns persistent resources and business actions; keep the existing AshStateMachine-backed audiobook lifecycle.
+- Postgres stores application records/file references; Oban supplies durable execution and retries.
+- Local disk stores files; Elixir coordinates external FFmpeg/FFprobe operations.
+- The extension retains WXT, Svelte, TypeScript, and pnpm, with separate [extraction](../extension/SPEC.md) and [submission](../SPEC-extension-import.md) responsibilities.
 
-The [initiative baseline](../SPEC.md#tech-stack-and-baseline) links authoritative tool/dependency configuration and identifies required additions.
+Dependency/tool versions and authorized additions belong to the [baseline/configuration sources](../SPEC.md#tech-stack-and-baseline), not a second list here.
 
-The application has the following internal responsibilities.
+### Business rules and execution
 
-- The library owns audio items, metadata, and master-file references.
-- Acquisition obtains audio from a URL or an uploaded file.
-- Preparation creates and verifies the master under the audiobook or music policy.
-- Delivery provides downloads and, when implemented, uploads to external services.
+The existing [library domain](../backend/lib/sound_shelf/library.ex) and [audiobook resource](../backend/lib/sound_shelf/library/audiobook.ex) are code entry points, not templates for another service layer. Both clients use the same [backend actions and contracts](../SPEC-audiobook-backend.md#provider-contracts). Business logic and persistent changes go through Ash actions, following [backend instructions](../backend/AGENTS.md).
 
-These responsibilities guide code ownership. They do not require separate services or elaborate interfaces. Concrete [capability dependencies and build order](../SPEC.md#approved-capability-map) do not turn these responsibilities into services.
+An internal Ash action coordinates the import; an Oban worker owns durable execution and translates results into job success/failure without duplicating library rules. Technical acquisition, probing, preparation, artwork, and storage operations return results; they do not own persistent changes. Keep audiobook-specific policy in its owning actions/preparation rather than a universal media framework.
 
-### Application overview
+Long-running media work stays outside database transactions. Short persistence actions record activity/transitions; enqueue side effects participate in the acceptance/retry transaction under the [atomic execution contract](../SPEC-audiobook-backend.md#execution-and-recovery).
 
-```mermaid
-flowchart TD
-    Extension["Chrome extension<br/>Review and approve import"]
-    Web["Phoenix web interface<br/>Import, library, progress and retry"]
-
-    subgraph App["One application container"]
-        HTTP["Import controller and LiveViews"]
-        Library["SoundShelf.Library<br/>Ash domain"]
-        Book["Library.Audiobook<br/>Resource and state machine"]
-        Worker["ImportAudiobook<br/>Oban worker"]
-        Process["ProcessImport<br/>Internal Ash action"]
-
-        HTTP --> Library
-        Library --> Book
-        Book -->|"Enqueue approved import"| Worker
-        Worker --> Process
-        Process -->|"Update through resource actions"| Book
-    end
-
-    Extension --> HTTP
-    Web --> HTTP
-
-    Book --> DB[("Postgres<br/>audiobooks")]
-    Worker --- Jobs[("Postgres<br/>Oban tables")]
-    Process --> FFmpeg["FFmpeg and FFprobe"]
-    Process --> Disk[("Mounted local storage")]
-    FFmpeg --> Disk
-```
-
-This is an ownership overview. The [backend provider contracts](../SPEC-audiobook-backend.md#provider-contracts), [persistent invariants](../SPEC-audiobook-backend.md#persistent-model-and-lifecycle), and [execution/publication rules](../SPEC-audiobook-backend.md#execution-and-recovery) define the detailed behavior. The container grouping reflects the [later deployment direction](#deferred-operations), not completed deployment.
-
-### Library owns business rules
-
-`SoundShelf.Library` exposes the Ash operations used by both web clients and the worker. `Library.Audiobook` defines metadata, acquisition inputs, lifecycle, validations, and actions; the exact operations and input rules belong to the [Ash domain contract](../SPEC-audiobook-backend.md#ash-domain).
-
-Business logic goes through Ash actions, following [the backend instructions](../backend/AGENTS.md). The [persistent invariants and guarded transitions](../SPEC-audiobook-backend.md#persistent-model-and-lifecycle) constrain those actions.
-
-`Library.Actions.ProcessImport` coordinates the complete import through an internal Ash action. Long-running media work happens outside database transactions. Short persistence actions record activity and lifecycle transitions.
-
-`Library.Changes.EnqueueImport` connects import acceptance and manual retry to Oban insertion. Database side effects use Ash action hooks and participate in the same transaction as the corresponding record change.
-
-### The worker owns durable execution
-
-`Workers.ImportAudiobook` receives an audiobook ID.
-
-It invokes the processing action and translates outcomes into Oban success or failure. It handles attempt information and integration with terminal job failures.
-
-The worker does not duplicate library rules. [Attempt/recovery policy](../SPEC-audiobook-backend.md#execution-and-recovery) is defined once in the backend spec.
-
-### Technical modules own external operations
-
-- `Acquisition.Hls` checks source suitability and coordinates HLS acquisition.
-- `Audio.Probe` reads codec, duration, metadata, and chapters.
-- `Audio.Audiobook` implements audiobook preparation.
-- `Audio.FFmpeg` handles external process execution and results.
-- `Storage` handles safe paths, staging, working files, and publication.
-- `Covers` downloads and validates artwork.
-
-These modules return results. Ash actions own persistent changes. Audiobook-specific naming and processing rules remain in their owning application actions and audiobook preparation module.
-
-No module requires a dedicated process merely because it appears in this layout. Do not add acquisition behaviours, provider registries, or a generic processing framework.
-
-## Proposed module layout
-
-All paths below are proposed.
-
-```text
-backend/lib/
-  sound_shelf/
-    library.ex
-    library/
-      audiobook.ex
-      actions/
-        process_import.ex
-      changes/
-        enqueue_import.ex
-
-    workers/
-      import_audiobook.ex
-
-    acquisition/
-      hls.ex
-
-    audio/
-      ffmpeg.ex
-      probe.ex
-      audiobook.ex
-
-    storage.ex
-    covers.ex
-
-  sound_shelf_web/
-    controllers/
-      import_controller.ex
-      download_controller.ex
-    live/
-      import_live/
-        new.ex
-      library_live/
-        index.ex
-        show.ex
-```
-
-The [root structure](../SPEC.md#project-structure) and module-specific [backend](../SPEC-audiobook-backend.md#project-structure), [web](../SPEC-web-library.md#project-structure), and [extension](../SPEC-extension-import.md#project-structure) sections identify tests, configuration, and existing entrypoints.
+Conceptually, the library owns metadata and master references, acquisition obtains source audio, preparation creates/verifies the master, and delivery supplies downloads or future integrations. Those responsibilities guide ownership, not prescribed module names or file layouts.
 
 ## Access boundary
 
-Expose the application only through Tailscale. Explicitly restrict access to the approved devices or identity using Tailscale access policy.
+Expose the application only through Tailscale, explicitly restricted to approved devices or identity. Every permitted client has full access; do not add application accounts, passwords, or roles initially. Web, API, and extension use this boundary.
 
-Every permitted client has full access to the application. Do not add application accounts, passwords, or roles initially. The web application and API use the same access boundary, including requests from the extension.
+That full-control trust is an accepted tradeoff, and deployment must enforce it without an unrestricted alternative route. Network restrictions do not stop unwanted requests from websites visited on an approved device: keep [browser-request protections](../SPEC-audiobook-backend.md#browser-request-protection).
 
-Keep [browser request protections](../SPEC-audiobook-backend.md#browser-request-protection). Network access restrictions do not prevent unwanted requests from websites visited on an approved device.
-
-The accepted tradeoff is that any client permitted through the Tailscale boundary has full control. The deployment must enforce that boundary without an alternative unrestricted route.
-
-This is an external operational assumption, not infrastructure delivered or verified by the current specs. It does not relax the [public-HTTPS destination and TLS restrictions](../SPEC-audiobook-backend.md#security-and-resource-limits) on backend media/cover fetching, or the [trusted backend-origin distinction](../SPEC-extension-import.md#configuration-permissions-and-request-safety) for extension requests.
+Infrastructure enforcement is an external assumption, not delivered/verified by the current specs. It does not relax [public-HTTPS/TLS media-fetch restrictions](../SPEC-audiobook-backend.md#security-and-resource-limits), or change the extension's [trusted-backend-origin distinction](../SPEC-extension-import.md#configuration-permissions-and-request-safety).
 
 ## Deferred operations
 
@@ -178,19 +60,10 @@ Configure restic offsite backups as part of the later homelab deployment setup. 
 
 ## Future music separation
 
-Music is [planned future scope](../SPEC.md#initial-scope-and-deferred-capabilities), not part of the initial audiobook deliverable.
+Music is [planned future scope](../SPEC.md#initial-scope-and-deferred-capabilities), not an initial deliverable. Keep the audiobook model specific to audiobook rules rather than hiding them inside a universal `AudioItem` model.
 
-The resource is named `Audiobook` because its fields and rules describe an audiobook. It does not use a universal `AudioItem` model with audiobook-specific assumptions hidden inside it.
+Future music can reuse technical probing/FFmpeg execution, safe storage/publication, durable jobs, and delivery. A source may need different acquisition code; define its domain model when requirements are known rather than forcing tracks/albums/artists into audiobook fields. Multiple-track import is not an agreed requirement.
 
-Future music work can reuse:
+Preserve original encoded music by default; do not inherit audiobook normalization, dynamic compression, stereo changes, or unnecessary lossy re-encoding. This preservation policy does not require a configurable processing framework now.
 
-- FFmpeg execution and probing.
-- Safe storage and publication.
-- Durable job infrastructure.
-- Download and delivery capabilities.
-
-A new music source may need its own acquisition code. Music gets its own domain model when requirements are known. Tracks, albums, and artist relationships do not need to fit audiobook fields. A future music import might produce multiple tracks, but that is not an agreed requirement yet.
-
-Preserve the original encoded audio by default. Do not apply audiobook normalization, dynamic compression, stereo changes, or unnecessary lossy re-encoding to music. Further source and processing requirements will be defined when music work begins. This default preservation policy does not require a configurable processing framework now.
-
-Extract shared persistent file records later only if a demonstrated requirement justifies them. Do not create a common parent table solely because both models contain audio.
+Extract shared persistent file records only if demonstrated requirements justify them, not merely because both models contain audio.

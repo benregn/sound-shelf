@@ -8,7 +8,7 @@ This spec owns extraction, DOM/UUID validation, cancellation/staleness, suggeste
 
 ## Objective
 
-Provide a personal Chrome extension replacing manual console snippets on helsbib.dk: opening the toolbar popup obtains the stream URL and useful metadata without developer tools, then offers Copy URL. It does not download audio. Shared personal-use conventions are in the [initiative objective](../SPEC.md#objective).
+Provide a personal Chrome extension replacing manual console snippets on helsbib.dk: opening the toolbar popup obtains the stream URL and useful metadata without developer tools, then offers Copy URL. It does not download audio. Shared personal-use conventions are in the [initiative objective](../SPEC.md#objective). Current selectors, result/message types and parsers belong to the [extraction implementation](src/lib/audiobook.ts); [popup](src/entrypoints/popup/App.svelte) and [content](src/entrypoints/content.ts) code own internal wiring.
 
 ## Scope
 
@@ -53,10 +53,8 @@ Run once per popup opening, without an automatic retry loop. A visible error may
 
 ### Player and URL
 
-- Button: `[data-cy="material-header-buttons-online-internal-player"]`.
-- Modal: `[id^="modal-player-modal-"]`.
-- Extract and validate the UUID prefix from `modal-player-modal-<UUID>[-<suffix>]` as hexadecimal groups of lengths `8-4-4-4-12`.
-- Treat any `modal-player-modal-<UUID>` ID with an optional `-<suffix>` as a candidate. Group visible candidates by case-normalized UUID; duplicate IDs or suffix variants with one UUID represent one stream, while distinct UUIDs are ambiguous. Malformed matches are logged and ignored.
+- Use the implementation's current player selectors/parsers; extract and validate a hexadecimal UUID with group lengths `8-4-4-4-12` from the player modal.
+- Group visible candidates by case-normalized UUID; duplicate IDs or suffix variants with one UUID represent one stream, while distinct UUIDs are ambiguous. Log and ignore malformed matches.
 - Reuse one distinct visible candidate UUID without clicking. On activation, exclude all candidate element references present before dispatch and accept only new visible candidates.
 - Build the URL exactly as:
 
@@ -68,11 +66,8 @@ The URL is DOM-derived; extraction success does not establish playability or dow
 
 ### Metadata
 
-- Title: `[data-cy="material-header-content"] h1`.
-- Author: `[data-cy="material-header-content"] a` (first matching link).
-- Series container: `[data-cy^="material-description-series"]`.
-- Series name: the container's first link text.
-- Series number: the first numeric match in the container's visible text.
+- Read title and the first author link from the current material header, using the implementation's selectors.
+- Series is the optional series name from its first link and the first numeric match in its visible text.
 - Trim text and collapse excess whitespace.
 - Missing elements/numeric matches must not throw. Retain a series name when available and omit an unavailable number. Series is optional.
 
@@ -87,38 +82,15 @@ Author - Title.ts                       (no series)
 
 Omit unavailable parts rather than inserting `undefined`, `null`, or empty separators. Replace path separators, control characters, and filename-invalid characters (`<>:"/\\|?*`) with safe separators; remove trailing spaces/periods before adding `.ts`. This is a suggestion for an external tool, not a storage instruction or promise to convert/download HLS as a transport-stream file.
 
-## Extraction architecture and internal contract
+## Lifetime and trust boundaries
 
-### Popup and content ownership
+Bind each request to the starting page/material. Abort or fail on identity changes; never combine another material's metadata and UUID or select a player without current-material evidence. Handle synchronous and delayed modal creation without missing results.
 
-Keep the Svelte popup and a narrowly scoped top-frame content script. The popup validates the active tab against the [approved hosts](#approved-defaults), connects using a named `browser.tabs.connect` port with `frameId: 0`, and sends one extraction request. Loading/result/error state is distinct from clipboard feedback so copying cannot destroy a result.
+Cancel on popup/port disconnect, content invalidation or replacement by a newer request. Prevent overlapping event sequences and side effects after cancellation; do not deliver late results. Clean waiting timers, observers and request listeners on every completion/cancellation path. Clipboard feedback must not destroy the extraction result.
 
-Disconnect on popup unmount. While open, treat missing receivers, tab navigation, and unexpected disconnects as page-access errors. Use `navigator.clipboard.writeText` directly from the Copy URL click; additional clipboard permission requires demonstrated browser need and approval.
+Validate unknown internal payloads and the [stream URL](#player-and-url) before rendering/copying. Internal types/protocols belong to the code, without a messaging library, schema dependency or multi-site framework. Extraction does not need background/service-worker orchestration; separately approved trusted-context submission is a different responsibility.
 
-Register the content handler at document idle, in the default isolated world; DOM/event APIs do not require page JavaScript globals. Do not read/click/extract or inject UI merely on page visits. No background/service-worker orchestration layer is needed for extraction; this does not constrain the separately approved trusted-context backend client.
-
-### Extraction helper
-
-Keep DOM workflow/types in `src/lib/audiobook.ts`, testable without WXT globals. Accept a document and cancellation signal; use that document's window for events. Capture existing candidates and install observation before dispatch so synchronous modal creation cannot be missed. Follow the [user-flow activation gate](#user-flow), check immediately, then observe relevant changes until success/deadline.
-
-Bind each request to the starting page/material. Abort or fail on identity changes; never combine another material's metadata and UUID. Require explicit current-player evidence, not guessed correlation or first-candidate selection.
-
-Use an `AbortController` per extraction. Abort on port disconnect, content-script invalidation, or replacement by a newer request. Prevent overlapping event sequences; stop delivery after cancellation. Check cancellation before side effects and clean timers, observers, and request listeners in all completion paths, including `finally` cleanup.
-
-### Small internal contract
-
-Keep this internal and unversioned; no messaging library, schema dependency, or multi-site framework is needed.
-
-- Request: `{ type: 'extract' }`; one accepted request per named port.
-- Success: `{ type: 'result', data: { title, author, series, filename, url } }`.
-- Missing metadata is `null` over the wire; `filename` and `url` are strings.
-- Failure: `{ type: 'error', code, message }` with consistent error codes for missing button, timeout, invalid/ambiguous identifier, and page access.
-- Cancellation comes from port lifetime, not a separate background protocol.
-- Validate incoming shapes and the result URL against [URL construction](#player-and-url) before rendering/copying. Render metadata as text.
-
-### Extraction permissions
-
-Use `activeTab` for the active-tab URL after toolbar invocation. Avoid broad `tabs`, `scripting`, storage, downloads, and audio-host permissions. WXT emits content-script matches only for the [approved hosts](#approved-defaults), top frame only. Inspect the built manifest for unintended broad access and show readable site-access errors. Submission adds only its [approved host permission](../SPEC-extension-import.md#configuration-permissions-and-request-safety).
+Restrict extraction to approved top-frame pages, never automatic reading/clicking/extraction or UI injection on page visits. [WXT configuration](wxt.config.ts) and the content entrypoint own actual permission/match declarations. Do not broaden tab, scripting, storage, download or media-host access for extraction. Additional clipboard privilege requires demonstrated browser need and approval. Inspect the built manifest for unintended access and report site-access failures clearly. Submission adds only its [approved host permission](../SPEC-extension-import.md#configuration-permissions-and-request-safety).
 
 ## Errors and UI Requirements
 
@@ -135,26 +107,9 @@ Use loading/result/error states without showing a previous tab's result. Long ti
 
 If synthetic events fail or require another execution world, report the blocker rather than adding debugger APIs, bypasses, or permissions. If player opening consistently closes the popup, report the lifetime conflict rather than adding persistence silently. Reload the source page after installation/update so the content script is present.
 
-## Tech Stack and Project Structure
-
-Use the [approved stack](../docs/architecture.md#application-ownership) and authoritative [package](package.json), [lockfile](pnpm-lock.yaml), [WXT](wxt.config.ts), and [Vitest](vitest.config.ts) configuration. Shared/generated repository ownership is in the [root structure](../SPEC.md#project-structure).
-
-Extraction UI lives in `src/entrypoints/popup/`; entrypoints implement the content/port boundary. Helpers/types and colocated `*.test.ts` tests live under `src/lib/`. Installation/use/debugging instructions belong in the [extension README](README.md).
-
-## Code Style
-
-Follow [shared conventions](../SPEC.md#code-style) and the extension formatter/linter. Keep parsing separate from rendering; prefer small functions and explicit absence handling rather than non-null assertions on page content.
-
-```ts
-function normalizeText(value: string | null | undefined): string | undefined {
-  const text = value?.replace(/\s+/g, " ").trim();
-  return text || undefined;
-}
-```
-
 ## Testing Strategy
 
-Use the [shared commands/prerequisites](../SPEC.md#commands) and [testing policy](../SPEC.md#testing-strategy). Each extraction acceptance case needs automated or documented browser evidence; this exception does not weaken automated coverage of all 24 import-module cases under the shared policy.
+Use the [shared commands/prerequisites](../SPEC.md#commands) and [testing policy](../SPEC.md#testing-strategy), with the existing [Vitest configuration](vitest.config.ts). Installation/use/debugging belongs in the [extension README](README.md). Each extraction acceptance case needs automated or documented browser evidence; this exception does not weaken automated coverage of all 24 import-module cases under the shared policy.
 
 - Unit/DOM fixtures: metadata/UUID/URL/optional series/missing fields/sanitization/malformed DOM, with a real DOM/event test under the managed Node version. Keep the harness independent of WXT entrypoint loading/runtime globals.
 - Interactions: exact event order/options, synchronous/delayed modal creation, already-open/stale/ambiguous modals, deadline, navigation/material changes, cancellation/replacement/overlapping requests, observer/listener cleanup, and clipboard success/failure. Use fake timers and small typed port/clipboard fakes; no extra mocking/UI-testing framework is needed.

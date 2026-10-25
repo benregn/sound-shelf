@@ -11,13 +11,13 @@ Accept approved completed-HLS recordings and local audiobook uploads, process th
 
 ## Tech stack
 
-Use the [approved technology and ownership](docs/architecture.md#application-ownership), [initiative baseline and authorized dependency additions](SPEC.md#tech-stack-and-baseline), and existing upload resource/actions/tests. This spec defines intended backend behavior, not an already implemented end-to-end import.
+Use the [approved architecture](docs/architecture.md#application-ownership) and [authorized dependency additions](SPEC.md#tech-stack-and-baseline). The existing [domain](backend/lib/sound_shelf/library.ex), [resource](backend/lib/sound_shelf/library/audiobook.ex), and [behavior tests](backend/test/sound_shelf/library/audiobook_test.exs) own current declarations. This spec defines intended behavior, not an already implemented end-to-end import.
 
 ## Provider contracts
 
 ### Ash domain
 
-`SoundShelf.Library` owns acceptance, reads, retry, and internal lifecycle/activity actions. Existing operations include `accept_upload`, `get_audiobook`, `list_audiobooks`, `record_activity`, `mark_ready`, `mark_failed`, and `retry`; add HLS acceptance through an explicit action/interface.
+The [library domain](backend/lib/sound_shelf/library.ex) owns acceptance, reads, retry, and internal lifecycle/activity actions. Reuse its existing interfaces and add HLS acceptance through an explicit action/interface; do not duplicate rules in clients.
 
 - Acceptance inputs: required nonblank `title` and `author`; optional text `series`, details-page `source_url`, and `cover_image_url`; plus either required `playlist_url` for HLS or an approved staged file for uploads.
 - Title/author/series use the existing 512-character limits; URLs use a bounded length. Reject unknown privileged inputs, including state, activity, master paths, storage paths, errors, and execution data.
@@ -79,117 +79,21 @@ The web application provides `GET /audiobooks/:id/download`. Resolve an existing
 
 ## Persistent model and lifecycle
 
-Extend `Library.Audiobook` rather than replacing it. Retain identity, approved metadata, chosen directory, timestamps, and state-machine protections in the [field model](#audiobooks-table). Acquisition kind is `hls` or `upload`.
+Extend the existing resource rather than replacing it. Keep its stable identity and timestamps, approved metadata, acquisition inputs/durable upload reference, and owned master reference. Persist optional cover information/local references and separate audio errors/cover warnings.
 
-- HLS requires a playlist URL. Uploads require a durable staged source before execution and retain it through failed attempts for retry. A ready upload may still have a staging reference when [cleanup](#storage-and-publication) fails. Database constraints must support HLS and permit reference clearing after successful completion.
-- Ready requires the owned, published, verified master. Approved metadata and the reserved directory are immutable during processing/retry.
-- Use application validations and suitable database constraints, including the uniqueness requirements in the field model.
+- Enforce the [source-input rules](#ash-domain) for both acquisition kinds. Uploads must be durable before execution and retained through failed attempts; reference clearing follows [readiness/cleanup](#readiness-and-cleanup), not merely audio success. Constraints must support HLS as well as uploads.
+- Preserve approved metadata and the reserved directory during processing/retry. Reserved directories and master references, when present, must be unique. Use suitable application validations and database constraints; their declarations belong in the resource and migrations.
+- The library item must survive Oban job-history pruning and multiple executions over time. Do not require permanent execution history or add author, series, chapter, cover, file-catalogue, or import-history records. Authors/series remain text; chapters stay in the master, with master/cover references belonging to the audiobook.
 
-### Audiobooks table
+### Lifecycle and guards
 
-The application initially owns one table, `audiobooks`, in addition to Oban's own tables. Required columns are marked below. Other columns are nullable.
+Acceptance starts the item in `processing`; readiness requires an owned, published, verified master. Ordinary failures become `failed` after automatic attempts are exhausted; exceptional operator intervention remains subject to the [hard-crash recovery limits](#execution-and-recovery). Only a failed item may return to processing through manual retry, retaining its identity and the invariants above.
 
-```text
-Identity and approved metadata
-  id                  uuid primary key, UUIDv7
-  title               text, required
-  author              text, required
-  series              text
-  source_url          text
-  cover_image_url     text
-
-Acquisition
-  acquisition_kind    text, required
-  playlist_url        text
-  upload_path         text
-
-Lifecycle
-  state               text, required
-  activity            text
-  last_error          text
-  cover_error         text
-
-Files
-  storage_directory   text, required, unique
-  master_path         text, unique when present
-  cover_path          text
-
-Timestamps
-  inserted_at         timestamp, required
-  updated_at          timestamp, required
-```
-
-Use `uuid_v7_primary_key :id` for the Ash resource. The state attribute uses an Ash atom type or enum with the allowed values. Its database representation is text.
-
-Use AshStateMachine's default attribute, `state`. No `state_attribute :status` override or separate `status` column is needed. Lifecycle transitions are defined [below](#lifecycle-through-ashstatemachine).
-
-### Relationships
-
-```mermaid
-erDiagram
-    AUDIOBOOKS ||..o{ OBAN_JOBS : "referenced through job args"
-
-    AUDIOBOOKS {
-        uuid id PK
-        text title
-        text author
-        text acquisition_kind
-        text state
-        text storage_directory UK
-        text master_path UK
-        text cover_path
-    }
-
-    OBAN_JOBS {
-        bigint id PK
-        text worker
-        text queue
-        jsonb args
-        text state
-        integer attempt
-        integer max_attempts
-    }
-```
-
-This diagram shows selected fields. The relationship is logical. Job arguments contain `audiobook_id`. There is no foreign key from the audiobook to an Oban execution record.
-
-Manual retries can create additional jobs over time. Oban may prune execution history without affecting the library. `audiobooks.state` describes the audiobook lifecycle. `oban_jobs.state` independently describes job execution.
-
-There are initially no separate author, series, chapter, cover, file, or import-history tables. Authors and series remain text. Chapters remain in the master file. Master and cover references belong directly to the audiobook.
-
-### Lifecycle through AshStateMachine
-
-```mermaid
-stateDiagram-v2
-    [*] --> Processing: Approve import
-    Processing --> Ready: Publish verified master
-    Processing --> Failed: Exhaust automatic attempts
-    Failed --> Processing: Request manual retry
-
-    state "processing" as Processing
-    state "ready" as Ready
-    state "failed" as Failed
-```
-
-The transition actions are:
-
-- `mark_ready`, from `processing` to `ready`.
-- `mark_failed`, from `processing` to `failed`.
-- `retry`, from `failed` to `processing`.
-
-Creation starts in `processing`.
-
-[AshStateMachine](https://hexdocs.pm/ash_state_machine/getting-started-with-ash-state-machine.html) provides action-bound transition rules. Its [atomic transition implementation](https://github.com/ash-project/ash_state_machine/blob/v0.2.13/lib/builtin_changes/transition_state.ex) checks the persisted state. Use atomic transitions for short lifecycle updates rather than relying on a previously loaded record.
-
-Application validations still enforce requirements such as a verified master. The package does not manage FFmpeg, filesystem transactions, or job scheduling. Exclude `state` from general-purpose accepted inputs and change it through dedicated transition actions.
-
-The diagram illustrates these rules rather than defining another lifecycle. Prefer the package's [diagram generator](https://hexdocs.pm/ash_state_machine/Mix.Tasks.AshStateMachine.GenerateFlowCharts.html) for diagrams from implemented transitions where practical. Verify integration through tests, not declared dependency compatibility alone.
+Use dedicated atomic transition actions guarded against persisted state, not merely a previously loaded record. General updates and client input cannot set lifecycle state or mutate approved metadata; trusted lifecycle calls do not replace media verification. Actual action/attribute declarations and guard regressions belong to the [resource](backend/lib/sound_shelf/library/audiobook.ex), [behavior tests](backend/test/sound_shelf/library/audiobook_test.exs), and [database tests](backend/test/sound_shelf/library/audiobook_database_test.exs).
 
 ### State and activity remain different
 
-Activity values are `acquiring`, `preparing`, and `verifying`; the processing action records them. Oban supplies queued/retry-wait/running execution information. A stale activity value must not imply that a worker is still running. Automatic retries keep the audiobook in `processing`. Activities are not separate jobs or recovery checkpoints. Human-readable labels belong to the [web presentation](SPEC-web-library.md#status-and-actions).
-
-Artwork diagnostics follow the [non-blocking warning policy](#metadata-and-artwork-qualifications), not another lifecycle state.
+Activity describes current work using the resource's activity definition; Oban supplies queued/retry-wait/running execution information. A stale activity value must not imply a worker is running. Automatic retries keep the audiobook processing. Activities are not separate jobs or checkpoints; [web labels](SPEC-web-library.md#status-and-actions) are presentation, not additional lifecycle states. Artwork follows the [non-blocking warning policy](#metadata-and-artwork-qualifications).
 
 ## Execution and recovery
 
@@ -200,32 +104,7 @@ Artwork diagnostics follow the [non-blocking warning policy](#metadata-and-artwo
 
 Acceptance reserves the readable directory and satisfies the [durable-source invariants](#persistent-model-and-lifecycle) before work becomes runnable; request-scoped temporary uploads are insufficient.
 
-Expired or inaccessible HLS URLs are ordinary import failures; no dedicated URL-refresh workflow is included. Do not build independently scheduled pipeline stages or a separate job-history system; [library identity is independent of Oban history](#relationships).
-
-### Processing flow
-
-```mermaid
-flowchart TD
-    Start["Start import attempt"]
-    Existing{"Existing published<br/>master verifies?"}
-
-    Start --> Existing
-    Existing -->|"Yes"| Ready["Mark audiobook ready"]
-    Existing -->|"No"| Acquire["Acquire HLS audio<br/>or locate staged upload"]
-
-    Acquire --> Probe["Probe audio and preserve<br/>available metadata and chapters"]
-    Probe --> Prepare["Normalize and encode<br/>temporary audiobook master"]
-    Prepare --> Artwork["Attempt artwork embedding<br/>without another audio encode"]
-    Artwork --> Verify["Verify selected final candidate"]
-    Verify --> Publish["Publish master atomically"]
-    Publish --> Ready
-    Ready --> Cleanup["Attempt best-effort cleanup"]
-
-    Artwork -.->|"Artwork failure"| Warning["Keep audio and downloaded cover<br/>Record cover warning"]
-    Warning --> Verify
-```
-
-The diagram illustrates the end-to-end execution above, not independently scheduled stages or resumable checkpoints. Its warning branch follows [artwork policy](#metadata-and-artwork-qualifications), cleanup follows [readiness/cleanup rules](#readiness-and-cleanup), and other failures follow the execution rules above. “Existing master” is subject to [owned, verified publication/reuse](#verified-publication-and-reuse), not an arbitrary file.
+Expired or inaccessible HLS URLs are ordinary import failures; no dedicated URL-refresh workflow is included. Do not build independently scheduled pipeline stages or a separate job-history system; [library identity is independent of Oban history](#persistent-model-and-lifecycle).
 
 ## Acquisition and preparation
 
@@ -235,7 +114,7 @@ Both clients use the [shared import operations](#ash-domain); no extension-speci
 
 ### HLS acquisition through FFmpeg
 
-Prefer FFmpeg HLS acquisition through `Acquisition.Hls`, with stream copying, explicit audio-stream selection, and an intermediate container compatible with the source. Do not implement a custom segment downloader unless testing demonstrates a need. The chosen implementation must enforce every [actual-connection fetch/TLS restriction](#security-and-resource-limits); unrestricted FFmpeg defaults are not an acceptable implementation.
+Prefer FFmpeg HLS acquisition with stream copying, explicit audio-stream selection, and an intermediate container compatible with the source. Do not implement a custom segment downloader unless testing demonstrates a need. The chosen implementation must enforce every [actual-connection fetch/TLS restriction](#security-and-resource-limits); unrestricted FFmpeg defaults are not an acceptable implementation.
 
 Verify the selected media playlist is complete using `EXT-X-ENDLIST`, the [HLS completion marker](https://datatracker.ietf.org/doc/html/rfc8216#section-4.3.3.4). Reject live or unfinished recordings. Handle variant selection deterministically and test it. HLS segment boundaries are not chapter boundaries. Do not add recording schedules, duration controls, or continuous capture.
 
@@ -288,7 +167,7 @@ A database transition and filesystem rename cannot commit together. If execution
 
 Publish the verified master, mark the audiobook ready, then attempt cleanup of owned temporary/source files. Failed uploads retain their durable source for retry. Cleanup is best-effort: log failure, leave the item ready, and return job success without another acquisition/encode. Occasional leftovers are acceptable; do not add a cleanup worker, scheduler, or periodic sweep.
 
-Keep the upload staging reference through `mark_ready`; clear it through a dedicated internal action only after deletion succeeds or the owned file is confirmed absent. If that update fails, log it and retain readiness. The current resource clears staging in `mark_ready`; that baseline behavior does not satisfy this policy and must be adjusted during implementation.
+Keep the upload staging reference through `mark_ready`; clear it through a dedicated internal action only after deletion succeeds or the owned file is confirmed absent. If that update fails, log it and retain readiness.
 
 ## Security and resource limits
 
@@ -303,26 +182,6 @@ Assets include the stored collection, database, and private homelab services. Tr
 - Require finite configurable upload, image, playlist, redirect, network, and subprocess limits; document chosen defaults during implementation. Reject oversize inputs clearly and stop hung/failed subprocesses without leaving uncontrolled child processes.
 - Canonicalize and check paths under configured roots, including symlinks and ownership before deletion/publication. Never overwrite another audiobook or expose staging files.
 - Render metadata as escaped text. Bound stored/displayed diagnostics and redact sensitive URLs/query tokens, credentials, and private paths from logs and errors.
-
-## Project structure
-
-Retain the domain/resource and use the [proposed module ownership/layout](docs/architecture.md#proposed-module-layout) for runtime additions.
-
-Use `backend/test/sound_shelf/` for domain/storage/media/worker tests and `backend/test/sound_shelf_web/` for HTTP tests. Keep generated database migrations/snapshots in their existing backend locations. Names describe ownership, not a requirement for a separate process per module.
-
-## Code style
-
-Follow [shared conventions](SPEC.md#code-style), [backend framework rules](backend/AGENTS.md), and [the formatter](backend/.formatter.exs). Respect [persistent versus technical ownership and transaction boundaries](docs/architecture.md#library-owns-business-rules).
-
-Existing trusted-action test style:
-
-```elixir
-assert {:ok, book} =
-         Library.record_activity(audiobook, %{}, private_arguments: %{activity: :preparing})
-
-assert book.activity == :preparing
-assert book.state == :processing
-```
 
 ## Testing strategy and acceptance criteria
 

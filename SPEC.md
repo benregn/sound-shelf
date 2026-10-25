@@ -72,16 +72,12 @@ ffprobe -version
 
 For an interactive backend shell, `(cd backend && iex -S mix phx.server)` is the server alternative. The default local Phoenix URL is `http://localhost:4000`, not a deployed-address requirement. Extension commands may instead run from `extension/` without `--dir extension`.
 
-Executable definitions remain in [Mix aliases](backend/mix.exs), [package scripts](extension/package.json), and [Lefthook configuration](lefthook.yml). Hooks may rewrite/stage matching files; installing or executing them is not read-only. `mix ci` covers compile, formatting, tests, Credo, duplicate-code, and architecture/smell checks; do not weaken it. Listing commands is not evidence they passed.
+Executable definitions remain in [Mix aliases](backend/mix.exs), [package scripts](extension/package.json), and [Lefthook configuration](lefthook.yml). Hooks may rewrite/stage matching files; installing or executing them is not read-only. Do not weaken the configured checks. Listing commands is not evidence they passed.
 
 ## Project structure
 
-- `backend/lib/sound_shelf/`: Ash rules, workers, acquisition, media operations, and storage; [proposed module ownership/layout](docs/architecture.md#proposed-module-layout).
-- `backend/lib/sound_shelf_web/`: Controllers, LiveViews, components, and router.
-- `backend/test/`: Backend and web tests; shared support under `test/support/`.
-- `backend/priv/repo/migrations/` and `backend/priv/resource_snapshots/`: Persistent schema changes and Ash snapshots.
-- `extension/src/entrypoints/`: Existing content/background entrypoints and popup.
-- `extension/src/lib/`: Extraction and narrowly scoped submission helpers; colocated `*.test.ts` tests.
+- [Backend](backend/README.md): existing application, with [library domain](backend/lib/sound_shelf/library.ex), [resource](backend/lib/sound_shelf/library/audiobook.ex), [router](backend/lib/sound_shelf_web/router.ex), and [tests](backend/test/). See [ownership](docs/architecture.md#application-ownership) rather than a prescribed future file tree.
+- [Extension](extension/README.md): existing popup/content entrypoints and extraction helpers/tests; its configuration owns entrypoint and test discovery.
 - `SPEC.md` and `SPEC-<module-id>.md`: Shared and module requirements. `extension/SPEC.md` owns extraction requirements. `docs/architecture.md` owns rationale, ownership, and later operations.
 - Git, Mise, editor settings, Chrome DevTools MCP configuration, and Lefthook configuration stay at the root. Keep each project's dependencies/build configuration inside that project.
 - `extension/.wxt/` and `extension/.output/` are generated; production Chrome output is `extension/.output/chrome-mv3`. Do not hand-maintain generated files.
@@ -91,14 +87,7 @@ Executable definitions remain in [Mix aliases](backend/mix.exs), [package script
 
 Follow project instructions and formatter/linter configuration. Elixir uses descriptive modules, snake_case functions, and explicit result tuples. TypeScript remains strict, with explicit nullable/optional values and untrusted text rendered as text. Do not use assertions to hide missing input.
 
-Existing backend test convention:
-
-```elixir
-assert {:error, error} = Library.mark_ready(audiobook, %{})
-assert %Ash.Error.Invalid{} = error
-```
-
-Follow [Ash/framework instructions](backend/AGENTS.md) and [business/technical ownership](docs/architecture.md#application-ownership), rather than moving business rules into controllers, workers, or service wrappers. Module specs retain specialized conventions/examples.
+Follow [Ash/framework instructions](backend/AGENTS.md) and [business/technical ownership](docs/architecture.md#application-ownership), rather than moving business rules into controllers, workers, or service wrappers. Use existing code/tests for examples rather than maintaining copied snippets in the specs.
 
 ## Testing strategy
 

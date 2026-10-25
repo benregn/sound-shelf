@@ -15,7 +15,7 @@ Retain the [existing stack/tooling](SPEC.md#tech-stack-and-baseline). Reuse the 
 
 The existing [extraction spec](extension/SPEC.md) remains authoritative for supported source domains, player activation, UUID validation, timeouts, missing-metadata extraction behavior, cancellation/staleness, and clipboard behavior. This module supersedes its no-network boundary only for explicit approved backend submission and the minimal backend-origin configuration/permissions needed for that submission. It does not permit extension-side playlist/media fetching, stream checks, or downloading.
 
-Consume the [backend HTTP request/response/error/acceptance contract](SPEC-audiobook-backend.md#extension-http-boundary) and [browser-request protections](SPEC-audiobook-backend.md#browser-request-protection). Do not define another import API.
+Consume the [backend HTTP request/response/error/acceptance contract](SPEC-audiobook-backend.md#extension-http-boundary) and [browser-request protections](SPEC-audiobook-backend.md#browser-request-protection). Do not define another import API. Keep backend network handling outside metadata extraction, with explicit pending/success/error UI state and validation of unknown messages/responses. Preserve the distinction between nullable extraction data and valid approved input; do not hide it with type assertions.
 
 ## Features and user flow
 
@@ -29,7 +29,7 @@ Consume the [backend HTTP request/response/error/acceptance contract](SPEC-audio
 
 ## Configuration, permissions, and request safety
 
-Use one explicitly configured backend base origin, supplied through local/build-time extension configuration; do not add a general settings/history feature. Document the configuration key, build/reload procedure, and matching backend extension-origin configuration during implementation. Permit the configured trusted local development endpoint for development verification without treating it as an allowed remote media destination.
+Use one explicitly configured backend base origin, supplied through local/build-time extension configuration; do not add a general settings/history feature. Document the configuration key, build/reload procedure, matching backend extension-origin configuration, and installed-Chrome verification in the [extension README](extension/README.md) when implemented. Permit the configured trusted local development endpoint for development verification without treating it as an allowed remote media destination.
 
 The backend application origin is deliberately a private/Tailscale endpoint; the public-HTTPS media-fetch policy restricts URLs fetched by the backend, not the extension's connection to the trusted backend. Do not confuse these two boundaries.
 
@@ -40,33 +40,6 @@ A successful response's `web_path` must resolve within the configured backend or
 Under the backend's [non-idempotent acceptance semantics](SPEC-audiobook-backend.md#extension-http-boundary), never automatically retry after timeout, popup interruption, or connection loss. If acceptance is uncertain, say so and offer the configured web-library link before another approval; a failed connection is not proof of rejection.
 
 Use a finite request timeout and safe error messages. Do not log signed playlist/cover URLs, session data, or raw sensitive backend errors. Follow [safe text conventions](SPEC.md#code-style) and keep buttons/feedback keyboard- and assistive-technology-accessible.
-
-## Project structure
-
-- `extension/src/entrypoints/popup/App.svelte` and `app.css`: Existing popup, editable review, submission state, and acceptance/error feedback.
-- `extension/src/lib/`: A narrowly scoped typed backend client/response parser and tests, reusing existing metadata types where appropriate rather than changing extraction semantics.
-- `extension/src/entrypoints/`: Existing content/background boundaries; add only the trusted request handling needed by the chosen WXT architecture.
-- `extension/wxt.config.ts`: Minimum backend host permission/configuration.
-- Colocated `*.test.ts`: Vitest/jsdom contracts and popup/submission interaction tests.
-- `extension/README.md`: Local backend configuration and installed-Chrome verification instructions when implemented.
-
-Follow [shared generated-file and dependency/configuration ownership](SPEC.md#project-structure).
-
-## Code style
-
-Follow the existing strict TypeScript style, Svelte conventions, and formatter/linter configuration. Use explicit loading/success/error states and parse unknown messages/responses before use. Keep network handling out of metadata extraction helpers.
-
-Existing type style:
-
-```ts
-export interface AudiobookMetadata {
-  readonly title: string | null;
-  readonly author: string | null;
-  readonly series: AudiobookSeries | null;
-}
-```
-
-Keep the extraction model distinct from the approved API input: a nullable extracted title is valid extraction data, not a valid approved import. Do not use assertions to hide that distinction.
 
 ## Testing strategy and acceptance criteria
 
