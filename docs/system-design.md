@@ -1,6 +1,6 @@
 # System design decisions
 
-This document records the decisions agreed during the architecture discussion. It describes the intended design, not an implemented system. [Product descriptions](product-descriptions.md) defines the product scope. [Program design](program-design.md) describes the proposed modules, database model, state machine, and import execution.
+This document records the agreed system design, not a claim that the complete system is implemented. [Product descriptions](product-descriptions.md) defines the product scope. [Program design](program-design.md) describes the proposed modules, database model, state machine, and import execution. The approved [implementation specs](../SPEC.md) cover the backend, web library, and extension submission; deployment and backups remain a separate effort.
 
 ## Simplicity is a design constraint
 
@@ -8,7 +8,7 @@ The goal is usable personal software. Keep the system simple. Apply KISS and YAG
 
 The high-level architecture is sufficient to begin implementation when authorized. Choose ordinary implementation defaults without turning every technical detail into a product decision. Add specialized recovery workflows only when actual use demonstrates a need.
 
-Repeated downloading or processing is acceptable when it avoids more recovery and orchestration code. Correctness still requires safe retries and complete, verified masters.
+Repeated downloading or processing is acceptable when it avoids more recovery and orchestration code. Correctness still requires safe retries and verified, usable masters. Verify the supplied recording, not that the source contains the entire original book.
 
 Use ordinary modules inside one application. Do not introduce separate services, a plugin framework, a source registry, or a workflow engine.
 
@@ -34,6 +34,8 @@ These responsibilities guide code ownership. They do not require separate servic
 
 ## Docker Compose on the existing VM
 
+These remain deployment decisions for a later effort. Container setup, Tailscale policy configuration, and backup/restore work are not deliverables or acceptance checks of the current implementation specs.
+
 Deploy with Docker Compose on the existing Proxmox-managed VM. The VM also hosts other applications managed with Compose. Do not introduce a new VM or another deployment system for this application.
 
 Run Phoenix and Oban together in one application container. Include FFmpeg in that container so jobs can invoke it directly. Postgres runs separately from the application container. Do not add a separate worker service, message broker, or storage service.
@@ -42,13 +44,13 @@ Mount the audio storage directory from the VM into the application container. Ma
 
 Container networking must preserve the restricted Tailscale access boundary. Do not expose an alternative unrestricted route through published container ports.
 
-Configure backups as part of the initial deployment setup. Backup management belongs to deployment and homelab operations. The application does not schedule backups, manage retention, or provide backup and restore features.
+Configure restic offsite backups as part of the later homelab deployment setup. Keeping the collection safe remains a requirement. Backup management belongs to deployment and homelab operations; the application does not schedule backups, manage retention, or provide backup and restore features.
 
 ## The master is the finished file
 
 The master is the durable copy used for listening and uploading to other services. Keep one permanent master per audio item.
 
-Do not retain a separate unprocessed audiobook archive or a separate listening copy. Remove temporary source files after successfully creating and verifying the master.
+Do not retain a separate unprocessed audiobook archive or a separate listening copy. Publish the verified master, mark the audiobook ready, then attempt cleanup of owned temporary/source files. Cleanup is best-effort: log failures, leave the item ready, and do not trigger another download/encode. Occasional leftover files are acceptable; no cleanup scheduler is required. Clear an upload's staging reference only after deletion succeeds or the owned file is confirmed already absent.
 
 Downloads and uploads use the master directly. Create a destination-specific conversion only when an actual integration requires one. Such a conversion must leave the master unchanged.
 
@@ -60,7 +62,9 @@ For MP3 sources, create an MP3 master. For AAC sources, create an AAC master in 
 
 Apply normalization and final encoding without lossy intermediate files. Normalization generally requires decoding and re-encoding compressed audio, even when the codec stays the same. Preserving the codec does not make normalization lossless.
 
-Choose straightforward encoder settings during implementation and verify the resulting files. Address other source codecs when actual inputs require them.
+Choose straightforward encoder settings during implementation and verify the resulting files. Check acquisition/processing results, expected codec/container, plausible duration relative to the supplied input, and decodable audio. Use representative fixtures and real imports to check normalization, tags, and available chapters; do not promise proof of original-book completeness.
+
+Initial uploads accept MP3 in `.mp3` files and AAC in MPEG-4/M4A `.m4a` files. Validate actual contents server-side and use the same supported-format list for upload-form guidance. Address other inputs only when actual use requires them.
 
 ### Music policy
 
@@ -90,7 +94,7 @@ Store the following metadata directly on the audio item. Use the same fields for
 - Cover image URL is optional.
 - Source URL is optional and refers to the book details page, such as its page on the library website.
 
-In the initial version, allow the user to edit these fields only before approving an import. Post-import editing is deferred. Retrying an existing import keeps its approved metadata unchanged.
+In the initial version, allow the user to edit these fields only before approving an import. Entered title and author take precedence over source tags; apply supplied optional metadata and preserve other supported tags and available chapters where practical. Document straightforward tag-mapping defaults during implementation. Post-import editing is deferred. Retrying an existing import keeps its approved metadata unchanged.
 
 Later versions should allow editing the existing item's metadata without uploading or acquiring the audio again. Use the stored master for that capability. Do not build the metadata-update workflow in the initial version.
 
@@ -104,7 +108,7 @@ When a cover image URL is supplied, download the image and store it alongside th
 
 Use FFmpeg's existing artwork support. Embedding must not introduce another lossy audio encoding step. See the official documentation for [MP3 artwork](https://ffmpeg.org/ffmpeg-formats.html#mp3) and [embedded cover options](https://ffmpeg.org/ffmpeg-doc.html#Main-options).
 
-Cover downloading and embedding are best-effort. If either fails, show the user a cover-specific error and continue without blocking audio acquisition or preparation. A cover failure must not fail the import or trigger a whole-import retry. Keep a successfully downloaded cover even if embedding fails. The item can become ready once its audio master is successfully created and verified.
+Preserve existing artwork where practical; successfully embedded supplied artwork replaces it. Cover downloading and embedding are best-effort. If either fails, show the user a cover-specific error and retain usable audio, existing artwork where practical, and any successfully downloaded cover. A cover failure must not fail the import or trigger a whole-import retry. The item can become ready once its audio master is successfully created and verified.
 
 Preserving available chapters does not require a chapter editor.
 
@@ -135,6 +139,8 @@ No backend import starts before approval. The submitted metadata becomes the lib
 
 After acceptance, the backend continues independently of the extension or browser. The web application owns progress, failures, retries, and access to completed masters.
 
+Both clients disable repeated submission while acceptance is pending. Creation is non-idempotent; uncertain acceptance directs the user to check the library before submitting again, without automatic replay or additional idempotency infrastructure.
+
 ## One job handles each import
 
 Use one library record per audio item. The record holds metadata, a master-file reference, and a status of processing, ready, or failed. The library item exists independently of job history.
@@ -161,7 +167,9 @@ Show cover-specific errors separately, including when the audio item is ready. D
 
 ## Retries repeat the import
 
-Allow a bounded number of automatic attempts using Oban's existing retry behavior. Choose the attempt limit during implementation. After those attempts fail, allow a manual retry.
+Use Oban's standard retry/recovery facilities with a bounded number of attempts. The proposed default is three total automatic attempts including the initial attempt. Ordinary processing failures become failed items after exhaustion and allow manual retry.
+
+Rare hard crashes may leave an item needing manual intervention. Document an operator procedure to confirm no worker/subprocess is active before safely using the existing lifecycle/retry actions. Do not promise automatic application-state repair after every interruption or add a custom reconciliation subsystem.
 
 Retry the whole import from the beginning. Do not initially implement HLS segment recovery, processing checkpoints, or resumable pipeline stages. Repeated acquisition and preparation are an accepted cost of simpler recovery.
 
@@ -183,6 +191,6 @@ The accepted tradeoff is that any client permitted through the Tailscale boundar
 
 API responses, encoder settings, retry limits, master verification, and temporary-file handling are implementation details. Choose straightforward defaults and verify them against real imports. They do not require separate architecture interviews or additional user-facing features.
 
-The allowed destinations for server-side HLS and cover requests remain deferred. The proposed public-web-only restriction has not been agreed. Deferring the policy does not approve unrestricted URL fetching.
+Server-side HLS and cover fetching is restricted to public HTTPS destinations. Block private/local and other non-public IPv4/IPv6 addresses at the actual connection boundary, including nested playlists, segments, initialization maps, keys, and redirects. Explicitly enable trusted certificate-chain and hostname verification in the chosen fetch implementation; do not rely on FFmpeg defaults. A top-level URL/DNS precheck is not sufficient if later requests bypass it. If one simple implementation cannot enforce the policy, ask before changing the architecture or restriction.
 
 Yoto, additional sources, and music remain future work as described in the product scope. Design their concrete requirements when that work begins.
