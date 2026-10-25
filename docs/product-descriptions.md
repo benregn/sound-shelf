@@ -4,7 +4,7 @@
 
 Build a personal audio application that can acquire audio, prepare files for listening, and keep master copies of any audio. A Chrome extension provides the initial source URL capture workflow.
 
-Agreed architecture decisions are recorded in [System design decisions](system-design.md).
+Agreed architecture decisions are recorded in [System design decisions](system-design.md). The approved [implementation specs](../SPEC.md) cover audiobook imports, the web library, and extension submission. Deployment and backups are outside this implementation effort, not removed from the longer-term requirements.
 
 ## Chrome extension
 
@@ -18,7 +18,11 @@ The application tracks each job and exposes progress, failures, and retries. Use
 
 Audiobook processing includes loudness normalization and preservation of available metadata and chapter information. Loudness target is -16 LUFS. MP3 sources produce MP3 masters. AAC sources produce AAC masters in M4A containers. Other source codecs, encoder settings, and audiobook optimizations remain to be selected. HLS segment boundaries are not chapter boundaries.
 
-Local file upload allows existing audio to enter processing and results in a master copy.
+Local file upload initially accepts MP3 audio in `.mp3` files and AAC audio in MPEG-4/M4A `.m4a` files. Validate actual contents and reject other formats clearly; expand support when a real input requires it.
+
+Entered title and author take precedence. Preserve other metadata, available chapters, and existing artwork where practical; successfully embedded supplied artwork replaces existing artwork. Artwork failure does not invalidate usable audio.
+
+Verify acquisition/processing results, expected output format, plausible duration, and decodable audio. This verifies the supplied recording, not whether it contains the entire original audiobook. Cleanup after readiness is best-effort and cannot turn a successful import into a failure.
 
 ## Future source support
 
