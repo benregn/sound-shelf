@@ -4,7 +4,7 @@ Bib Grabber is a personal Chrome extension for helsbib.dk audiobook pages. Its t
 
 ## Tooling and commands
 
-The project uses [mise](https://mise.jdx.dev/) to manage Node.js **24.21.0** and pnpm **12.12.1**. Install mise, then install the project's pinned tools:
+The project uses [mise](https://mise.jdx.dev/) to manage Node.js and pnpm; `mise.toml` at the repository root owns their versions. Install mise, then install the project's pinned tools:
 
 From the repository root:
 
@@ -48,3 +48,7 @@ Open a material page while signed in if the site requires it, then click the too
 - An unambiguous already-open player is read without clicking; otherwise the site player is activated once and observed for a new modal.
 - If an activation was dispatched but no result was delivered, further extraction is blocked until the helsbib.dk document is reloaded.
 - The extension does not close the player. Modal closure and whether it stops audio have not been verified.
+
+## Requirements and verification
+
+[The approved spec](SPEC.md) owns behavior, constraints, and acceptance criteria. [The verification record](docs/verification.md) records historical Chrome results and remaining checks; installation or a successful build does not establish that every browser case passes. The intended future backend import/approval integration is described in [shared system design](../docs/system-design.md#the-extension-owns-review-and-approval), not the current copy-only contract.

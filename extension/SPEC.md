@@ -1,6 +1,6 @@
 # Spec: helsbib.dk audiobook grabber
 
-Status: Approved by the user. Implementation plan: `tasks/plan.md`; task checklist: `tasks/todo.md`.
+Status: Approved by the user. This is the existing copy-only extension contract, not the future [backend import integration](../docs/system-design.md#the-extension-owns-review-and-approval). [Installation and commands](README.md) and [verification evidence and remaining work](docs/verification.md) have separate homes.
 
 ## Objective
 
@@ -54,7 +54,7 @@ Extraction runs once per popup opening. There is no automatic retry loop. A visi
 
 ## Extraction Rules
 
-The player button and modal selectors below have been verified on the live site. Metadata selectors remain based on the supplied snippets and require real-page verification.
+These rules define extraction behavior. [Live observations](docs/verification.md) confirm the button, modal structure, and metadata on one representative material; broader metadata and no-series verification remains outstanding.
 
 ### Player and URL
 
@@ -105,52 +105,28 @@ Distinguish at least these cases:
 
 The popup has loading, result, and error states. It must not display a previous tab's result while extracting a new one. Long titles, filenames, and URLs must wrap or remain accessible without horizontal layout overflow. Buttons must be keyboard accessible and loading/error/copy feedback must be exposed to assistive technology.
 
-## Tech Stack and Project Structure
+## Execution Constraints
 
-Use the existing WXT, Svelte 5, and TypeScript project with pnpm. Current dependency ranges include WXT `^0.21.3`, Svelte `^5.53.7`, and TypeScript `^5.9.3`.
+Use WXT, Svelte 5, TypeScript, and pnpm. Dependency versions, internal message types, and helper/module layout belong to [package configuration](package.json) and source, not a second declaration here. No bibliotek.dk workflow or general multi-site framework is required.
 
-- `wxt.config.ts`: WXT configuration and extension permissions.
-- `src/entrypoints/popup/`: popup UI and interaction state.
-- `src/entrypoints/`: existing extension entrypoints; page-execution approach is deferred to planning.
-- `src/lib/`: extraction and filename helpers, if separation makes testing simpler.
-- Tests: colocated `*.test.ts` files for extraction and formatting helpers.
-- `SPEC.md`: this feature's requirements.
-
-The inspected project is a starter template; the existing content script targets Google. No implemented bibliotek.dk workflow was found in the inspected entrypoints. This spec does not require supporting or replacing a bibliotek.dk feature.
-
-## Commands
-
-Existing commands:
-
-```sh
-pnpm install
-pnpm dev
-pnpm check
-pnpm build
-```
-
-No test or lint script currently exists. Approved test tooling: Vitest with a suitable DOM environment. Once configured, the test command will be `pnpm exec vitest run`. This command is not operational until the tooling is added.
-
-## Code Style
-
-Follow the existing TypeScript/Svelte style, use descriptive names, and keep DOM parsing separate from popup rendering where useful. Prefer small functions and explicit absence handling rather than non-null assertions on page content. Do not introduce a general multi-site framework.
-
-Example convention:
-
-```ts
-function normalizeText(value: string | null | undefined): string | undefined {
-  const text = value?.replace(/\s+/g, " ").trim();
-  return text || undefined;
-}
-```
+- The popup validates the active tab against the exact supported HTTPS hosts and connects to the top-frame content script through a named port. Accept one extraction request per port. Keep loading/result/error state separate from clipboard feedback; validate incoming message shapes and the fixed result URL origin/path before rendering or copying.
+- Run the content script at document idle in the default isolated world. Merely visiting a page must not click, extract metadata, or inject UI. Do not add service-worker orchestration for this flow.
+- Bind extraction to the starting page/material. Navigation or material replacement must cancel or fail, never combine stale metadata and a new UUID. Revalidate the result against the current unambiguous player before delivery.
+- Cancel waiting on popup/port disconnect, content-script invalidation, or replacement by a newer request. Check cancellation before side effects; clean up timers, observers, and request listeners on every exit. Do not deliver late results after cancellation. Overlapping requests must not dispatch duplicate activations.
+- Observe before dispatching so synchronous modal creation cannot be missed; check immediately afterward as well as waiting for later candidates. Distinct UUIDs fail as ambiguous, rather than selecting the first. The already-open no-click path must have no ownership conflict.
+- A dispatched activation cannot cancel the site's own pending work. If it does not deliver a result, block subsequent extraction until document reload rather than risk attributing stale site activity to another request.
+- Use `activeTab` and only the two supported content-script match patterns. Avoid broad `tabs`, `scripting`, storage, downloads, or audio-host permissions. Clipboard writes come directly from the user's Copy URL action; additional clipboard permission needs demonstrated necessity and approval.
+- Keep message contracts internal and unversioned, without a messaging/schema dependency. Port lifetime supplies cancellation, not a background protocol. Use plain typed port/clipboard fakes and real Chrome popup checks rather than adding a component-test framework.
+- Optional player cleanup must use verified site controls associated with the player opened by this request. Do not guess selectors, remove modal DOM nodes, or interfere with an already-open user player. Reliable cleanup is not a release gate; record deferral rather than imply it works.
 
 ## Testing Strategy
 
 - Unit/DOM-fixture tests: metadata parsing, UUID validation, URL construction, optional series, missing fields, filename sanitization, and malformed DOM.
-- Interaction tests: event order/options, delayed modal creation, already-open player, stale/ambiguous modals, timeout, and clipboard success/failure.
+- Interaction tests: event order/options, synchronous and delayed modal creation, already-open player, stale/ambiguous modals, timeout, and clipboard success/failure. Use fake timers and typed port fakes for disconnect, replacement, navigation/material changes, and invalidation. The test harness must not evaluate browser entrypoints or require WXT runtime globals.
 - Popup tests or browser checks: loading, result, error, unsupported-tab behavior, keyboard operation, and long content.
-- Real Chrome verification on helsbib.dk: confirm synthetic events open the player, identify the correct modal, and copy the expected URL. Use the user's signed-in session only with permission; never save credentials or private session data in fixtures.
-- Run `pnpm check`, automated tests once configured, and `pnpm build` before declaring implementation complete. A successful build alone does not verify site behavior.
+- Real Chrome verification on helsbib.dk: confirm synthetic events open the player, identify the correct modal, and copy the expected URL. Inspect the production manifest and test the unpacked build in a dedicated Chrome profile, including a representative material and a no-series example. Use the user's signed-in session only with permission; never save credentials or private session data in fixtures or authenticated network captures, and do not inspect unrelated tabs.
+- Run `pnpm check`, `pnpm exec vitest run`, and `pnpm build` from `extension/` before declaring implementation complete. Verify that the manifest has only intended permissions and top-frame HTTPS host matches, with no Google or broad wildcard access. A successful build alone does not verify site behavior.
+- Do not mark browser-dependent cases complete from fixtures alone. If synthetic activation fails, another execution world appears necessary, or player focus consistently closes the popup, report the blocker rather than silently expanding permissions or adding persistence. Recheck the full popup flow after behavior changes; fix defects in the relevant behavior instead of expanding scope.
 
 No numerical coverage threshold is proposed for this small personal extension; each acceptance case must have automated or documented browser verification.
 
@@ -172,10 +148,8 @@ No numerical coverage threshold is proposed for this small personal extension; e
 8. Waiting is bounded to 10 seconds and temporary observers/timers are cleaned up after success, failure, or cancellation.
 9. The extension does not download audio, issue stream/playlist requests, or inject an in-page button. Opening the site's player may trigger the site's own audio requests.
 10. Player cleanup, if implemented, is best-effort and never changes a successful extraction into a failure.
-11. Type checking, automated tests once configured, production build, and documented real-browser verification pass.
+11. Type checking, automated tests, production build, and documented real-browser verification pass.
 
-## Remaining Verification Questions
+## Verification Status
 
-The defaults and addition of Vitest with a suitable DOM environment are approved. Additional dependencies still require approval.
-
-Remaining live-site questions: verify the installed extension and toolbar-popup integration against the confirmed modal structure; confirm metadata and series-number selectors on representative materials; and determine whether closing the player also stops audio.
+Vitest and one suitable DOM environment were approved and are now configured. Additional dependencies still require approval. [The verification record](docs/verification.md#remaining-work) owns remaining checks and optional cleanup deferral; approval of this spec is not evidence that every acceptance criterion has passed.

@@ -4,6 +4,8 @@ Converts [addyosmani/agent-skills](https://github.com/addyosmani/agent-skills) `
 
 ## Usage
 
+Run from `scripts/toml2pi/` (with Node.js and pnpm installed through the repository's Mise toolchain):
+
 ```sh
 pnpm install
 pnpm convert                              # default output (see below)
@@ -25,14 +27,14 @@ Run `/reload` in an active Pi session (or restart Pi) after converting to pick u
 
 ## Output
 
-Defaults (relative to this directory, i.e. the project root's `.pi/`):
+Defaults are relative to this script's directory and resolve to the repository root's `.pi/`:
 
 - `../../.pi/prompts/` — project-local prompt templates (loaded after project trust is granted)
 - `../../.pi/agents/` — pi-subagents definitions
 
 For global commands, pass `~/.pi/agent/prompts` as the first argument.
 
-Currently generated: 9 command templates (`build`, `code-simplify`, `constraints`, `planning`, `review`, `ship`, `spec`, `test`, `webperf`) and 4 agent personas (`code-reviewer`, `security-auditor`, `test-engineer`, `web-performance-auditor`).
+The upstream files determine the generated command and agent names. Conversion overwrites matching output files; review the resulting diff before using them.
 
 ## Caveats
 

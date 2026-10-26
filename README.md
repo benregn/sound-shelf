@@ -1,18 +1,20 @@
 # SoundShelf
 
-A personal audio project containing a Chrome extension and a planned Elixir/Phoenix/Ash backend for audio processing and Yoto playlist management.
+A personal audio project containing the Bib Grabber Chrome extension and an Elixir/Phoenix/Ash backend under development for audiobook import and preparation. Yoto playlist delivery is future scope.
 
-## Repository structure
+## Start here
 
-- [`extension/`](extension/README.md) contains the Bib Grabber Chrome extension, its package files, tests, and extension-specific documentation.
-- [`docs/`](docs/) contains the shared [project structure](docs/project-structure.md) and [product descriptions](docs/product-descriptions.md).
-- `backend/` is planned and has not been created.
-
-Git, Mise tool versions, editor settings, Chrome DevTools MCP configuration, and Lefthook configuration stay at the repository root. The extension manages its own dependencies with pnpm.
+- [Extension setup, installation, and use](extension/README.md): capture and copy an audiobook stream URL from helsbib.dk.
+- [Backend setup and development](backend/README.md): run the existing Phoenix application locally. The complete import workflow is not yet implemented.
+- [Product scope and success criteria](docs/product-descriptions.md): what should be built and why.
+- [System design decisions](docs/system-design.md): agreed policies for processing, storage, deployment, access, and recovery.
+- [Program design](docs/program-design.md): backend responsibility boundaries and implementation guarantees.
+- Verification and remaining work: [extension](extension/docs/verification.md), [backend](backend/docs/verification.md). Requirements and design approval do not establish successful implementation.
+- [toml2pi](scripts/toml2pi/README.md): optional prompt-conversion utility, separate from application development.
 
 ## Extension development
 
-From the repository root:
+Install [mise](https://mise.jdx.dev/), then from the repository root:
 
 ```sh
 mise install
@@ -24,4 +26,10 @@ pnpm exec vitest run
 pnpm build
 ```
 
-Run `pnpm dev` from `extension/` for development. The production Chrome extension is built into `extension/.output/chrome-mv3` relative to the repository root. See the [extension README](extension/README.md) for installation and usage.
+`mise.toml` owns tool versions. `pnpm exec lefthook install` enables the repository's Git hooks; their definitions are in `lefthook.yml`.
+
+Run `pnpm dev` from `extension/` for development. Load `extension/.output/chrome-mv3` as an unpacked Chrome extension after building; reload the helsbib.dk page after installation or updates. See the [extension README](extension/README.md) for the full procedure and usage limits.
+
+## Repository layout
+
+`extension/` and `backend/` own their dependencies, tests, and build commands. Shared product and design documentation lives in `docs/`. Git, Mise, editor, Chrome DevTools MCP, and Lefthook configuration live at the root. `scratch/` is ignored working material, not authoritative documentation.

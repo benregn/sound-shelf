@@ -1,6 +1,6 @@
 # System design decisions
 
-This document records the decisions agreed during the architecture discussion. It describes the intended design, not an implemented system. [Product descriptions](product-descriptions.md) defines the product scope. [Program design](program-design.md) describes the proposed modules, database model, state machine, and import execution.
+This document records the decisions agreed during the architecture discussion. It defines intended behavior and architecture, not implementation or verification status. [Product scope](product-descriptions.md) defines capabilities and success criteria. [Program design](program-design.md) defines backend responsibility boundaries and implementation guarantees. [Backend verification](../backend/docs/verification.md) distinguishes existing code from outstanding integration and real-import checks.
 
 ## Simplicity is a design constraint
 
@@ -14,7 +14,7 @@ Use ordinary modules inside one application. Do not introduce separate services,
 
 ## One application owns the workflow
 
-Use the technology choices established in [AGENTS.md](../AGENTS.md).
+The technology choices below are architectural decisions. Tool and dependency versions belong to repository configuration and project dependency files, not this design.
 
 - Phoenix provides the web interface and API.
 - Ash models persistent resources and application actions.
@@ -42,7 +42,7 @@ Mount the audio storage directory from the VM into the application container. Ma
 
 Container networking must preserve the restricted Tailscale access boundary. Do not expose an alternative unrestricted route through published container ports.
 
-Configure backups as part of the initial deployment setup. Backup management belongs to deployment and homelab operations. The application does not schedule backups, manage retention, or provide backup and restore features.
+Configure offsite backups using restic as part of the initial deployment setup. Backup management belongs to deployment and homelab operations. The application does not schedule backups, manage retention, or provide backup and restore features.
 
 ## The master is the finished file
 

@@ -1,45 +1,40 @@
-# Product descriptions
+# Product scope and success criteria
 
-## Purpose and scope
+This document owns product intent, initial capabilities, and future scope. The audiobook-import motivation and success criteria were confirmed by the user during the product interview. [System design decisions](system-design.md) owns the agreed architecture and processing policies; [program design](program-design.md) owns backend responsibility boundaries and implementation guarantees. These describe intended behavior, not proof of implementation.
 
-Build a personal audio application that can acquire audio, prepare files for listening, and keep master copies of any audio. A Chrome extension provides the initial source URL capture workflow.
+## Purpose and user
 
-Agreed architecture decisions are recorded in [System design decisions](system-design.md).
+Build a simple personal audio application to acquire audio, prepare files for listening, and keep master copies. The initial focus is reducing the manual work between finding an audiobook and having a finished, listening-ready master. It runs on the user's homelab, accessible through Tailscale.
 
-## Chrome extension
+The current friction is downloading, processing, preparing, transferring, and preparing playback. Preparation includes loudness normalization, metadata and artwork cleanup, and producing a compatible audio file. The current delivery workflow involves creating a Yoto playlist and uploading files.
 
-The existing Bib Grabber extension extracts an HLS stream URL from audiobook pages on helsbib.dk. It displays the URL and metadata such as title, author, and a suggested filename. It currently supports copying the URL and does not download audio.
+Collection management is not the largest source of friction today, but keeping the collection safe is a requirement, not merely a by-product. Retain one finished master in readable local storage, usable independently of the application. Set up offsite backup using restic during homelab deployment; backup operation stays outside the application.
 
-## Audio downloading and preparation
+## Initial capabilities
 
-The initial capability downloads an HLS stream, identified by an `.m3u8` playlist URL, and produces a regular audio file suitable for audiobook listening.
+- Accept completed HLS recordings identified by an `.m3u8` playlist URL and approved metadata, through either the extension or the web application.
+- Accept local audio uploads for the same audiobook preparation workflow.
+- Produce a regular audiobook master suitable for listening, with loudness normalization and preservation of available metadata and chapters. Exact codec, loudness, artwork, and storage policies are in [system design](system-design.md#the-master-is-the-finished-file).
+- Provide a basic library with progress, visible failures, retries, and downloads of completed masters.
 
-The application tracks each job and exposes progress, failures, and retries. Users can download completed files.
+### Initial success
 
-Audiobook processing includes loudness normalization and preservation of available metadata and chapter information. Loudness target is -16 LUFS. MP3 sources produce MP3 masters. AAC sources produce AAC masters in M4A containers. Other source codecs, encoder settings, and audiobook optimizations remain to be selected. HLS segment boundaries are not chapter boundaries.
+The user can approve an audiobook import, leave the browser, and later download a finished master without manually downloading or processing the audio. Failed imports remain visible and can be retried. Both local export and retention of a safe master are intended outcomes.
 
-Local file upload allows existing audio to enter processing and results in a master copy.
+Acquisition and processing are useful on their own. The initial version does not need to automate Yoto delivery to provide enough value for regular use. Yoto playlist creation and uploading remain manual initially; advanced collection management is out of scope.
 
-## Future source support
+## Extension: existing capability and intended integration
 
-Another audiobook source is a planned extension of the same application. Regardless of the audiobook source, they should all go through the same processing pipeline and result in a stored master file.
+The existing Bib Grabber extension extracts an HLS URL from helsbib.dk audiobook pages, displays title, author, optional series and a suggested filename, and lets the user copy the URL. It does not download audio. Its approved copy-only requirements are in [the extension spec](../extension/SPEC.md), with observed results and gaps in [its verification record](../extension/docs/verification.md).
 
-Music is a planned extension of the same application. A new music source may need its own acquisition code, while reusing storage, job tracking, and file export.
+The intended import integration adds metadata review/editing and explicit approval before submission to the backend. The backend then works independently of the browser, with no second approval screen. This future integration is specified by [system design](system-design.md#the-extension-owns-review-and-approval); it is not part of the existing copy-only extension contract or a claim of completed integration.
 
-Music masters preserve the original encoded audio by default. Music should never reuse audiobook-specific defaults, including loudness normalization. Further source and processing requirements will be defined when music work begins.
+## Future scope
 
-## Future exports
+- Additional audiobook sources use the same audiobook preparation workflow and result in a stored master. Add source-specific acquisition only when required.
+- Music may need source-specific acquisition while reusing storage, durable execution, and export capabilities. It has its own future domain model and preservation policy; it must not inherit audiobook processing defaults. Further requirements will be defined when music work begins.
+- Yoto delivery includes uploading audio and basic playlist management (list, create, update).
+- Post-import metadata editing should use the existing master without reacquisition; it is deferred from the initial version.
+- Audiobookshelf integration is a possibility, not planned work.
 
-Uploading audio to Yoto playlists is a planned extension of the same application. This would include basic management of Yoto playlists (list, create, update).
-
-Integrating with OSS project Audiobookshelf is a potential integration in the future but not planned at the moment.
-
-## Initial workflows
-
-- Capture an audiobook URL in Chrome, download and process it, then export the audio locally.
-- Capture and process an audiobook, resulting in a stored master copy.
-
-## Other remarks
-
-- Application will be hosted on a homelab server reachable on the user's Tailscale private network.
-- The initial scope is personal use.
+No deletion workflow has been agreed. See [system design](system-design.md#implementation-details-and-deferred-scope) for unresolved policy and other initial limits.

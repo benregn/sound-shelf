@@ -1,15 +1,20 @@
 # Verification record
 
-This record separates automated/code evidence from live site behavior. Live verification was performed via Chrome DevTools MCP against the production build installed in Chrome, on a real signed-in helsbib.dk session. No credentials or session data are included.
+This record separates historical automated/code evidence from live site behavior. Requirements live in [SPEC.md](../SPEC.md); setup and checks live in [README.md](../README.md).
+
+The evidence below was recorded in Git on 2026-10-13–14, with the live-browser update at `d57c565`, and moved into the monorepo at `0433ab7` on 2026-10-16. These are record dates, not a known exact test timestamp. The original notes do not identify the tested commit or Chrome version. Live checks used Chrome DevTools MCP against the production build installed in Chrome and an authorized signed-in helsbib.dk session. No new extension checks were run during the documentation refactor; these observations are not fresh verification.
+
+The approved plan recorded a planning baseline of WXT 0.21.4, Svelte 5.57.2, TypeScript 5.9.3, Node 24.13.0, and pnpm 12.12.1. It did not establish the exact versions used for every result below. Current tool/dependency versions belong to [root Mise configuration](../../mise.toml), [package configuration](../package.json), and [the lockfile](../pnpm-lock.yaml).
 
 ## Automated evidence
 
-For this working-tree snapshot:
+For the historical working-tree snapshot described by the original record:
 
 - `pnpm exec vitest run`: **142 tests passed across 5 files**.
 - `pnpm check`: **0 errors and 0 warnings**.
 - `pnpm build`: **passed**.
 - The generated Chrome MV3 manifest was inspected: `activeTab` is the only permission; the content script matches only HTTPS `helsbib.dk` and `www.helsbib.dk`, with `all_frames: false` (top frame only).
+- The implementation checklist also reported a final scope/security diff review passing without suppressions or test removal. It supplied no separate dated review report; this is a historical checklist claim, not a review rerun.
 
 ## Live verification — Chrome
 
@@ -30,7 +35,7 @@ The popup rendered the extracted result. The real already-open-player path was a
 - The system clipboard (`pbpaste`) contained exactly the extracted URL after Copy URL was used.
 - “URL copied” feedback rendered in the `role=status` live region.
 - Unsupported-tab and no-receiver errors (including the “reload the page” guidance) rendered correctly with `role=alert`.
-- Screenshot: [`docs/assets/popup-verified.png`](assets/popup-verified.png). It shows the rendered result, normal text wrapping, and copy feedback.
+- Screenshot: [`assets/popup-verified.png`](assets/popup-verified.png). It shows the rendered result, normal text wrapping, and copy feedback.
 
 ### Verified site behavior and modal identity
 
@@ -53,10 +58,23 @@ These observations agree with the extractor's candidate handling: visible elemen
 - **Firefox:** not tested.
 - **Extension scope:** source and manifest inspection found no extension-originated audio/playlist fetch, download, persistence, or injected page button. Opening the player may cause the site itself to make audio requests.
 
-A prior run-3 attempt on an unsettled page dispatched events but produced no candidates within 10 seconds; its cause is unknown. Current live verification confirms activation works when the page is settled. Automated tests cover the extraction deadline and observer/timer cleanup; after a dispatched activation with no result, quarantine remains latched until document reload.
+A prior run-3 attempt on an unsettled page dispatched events but produced no candidates within 10 seconds; its cause is unknown. The recorded successful live check confirms activation on a settled page. Automated tests cover the extraction deadline and observer/timer cleanup; after a dispatched activation with no result, quarantine remains latched until document reload.
 
-## Task 5 — player cleanup
+## Remaining work
 
-**Explicitly deferred.** No verified close-control selector is available, and `tasks/plan.md` forbids guessing selectors or removing DOM nodes. The extension does not attempt modal cleanup. Whether closing the modal stops audio is unverified; no such behavior is claimed.
+The implementation plan and checklist have been consolidated into the spec and this record. Their completion boxes were not evidence that all acceptance criteria passed. Keep the following work discoverable:
+
+- Live no-series material and representative metadata/series-number selectors beyond the Peter Plys example.
+- Popup close/reopen and focus behavior, navigation, and quarantine clearing after a full document reload. Check a real missing-player-button page; the recorded live errors cover unsupported tabs and missing receivers, not every error.
+- Live clipboard rejection, extreme long-content layout, and actual screen-reader announcements.
+- Reconcile keyboard reporting: the retired checklist said “keyboard operation … remain unverified,” while this record contains the specific successful Tab/Enter/clipboard observation above. Both historical statements are retained here; no fresh keyboard check has resolved that reporting discrepancy.
+- Refresh automated checks, inspect the production manifest, and review each of the spec's 11 acceptance criteria against automated or documented browser evidence. The retired checklist's test-harness subcriteria were unchecked despite its task-level completion mark; verify managed-tool execution, entrypoint-independent test loading, type checking, and build rather than relying on those boxes.
+- Complete the final scope/security and sanitized-artifact review, without suppressions or test removal. README/setup and a sanitized record exist; that alone does not establish release readiness. Fix any discovered defects in the relevant behavior, not an unbounded feature bundle.
+
+Firefox verification remains deferred by the approved spec. It is not an initial Chrome release gate. The historical checklist bundled it with unfinished browser checks; no Firefox result is claimed.
+
+### Optional player cleanup
+
+**Explicitly deferred, not a release gate.** No verified close-control selector is available. The spec forbids guessed selectors, removing modal DOM nodes, or interfering with a pre-existing user player. The extension does not attempt cleanup. If implemented later, separately verify modal closure, whether playback stops, and that cleanup failure leaves the result and Copy URL usable. No playback-stopping behavior is claimed.
 
 No credentials, session tokens, private page content, or authenticated captures are included in this record.
