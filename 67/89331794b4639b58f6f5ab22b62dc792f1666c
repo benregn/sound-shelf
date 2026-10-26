@@ -1,0 +1,41 @@
+backend/README.md
+  s_21dac25d3f8c92::t_fcb1af5566921a 3-9,32,47,56
+SPEC-audiobook-backend.md
+  s_21dac25d3f8c92::t_43704a1c2c1eff 88
+  s_21dac25d3f8c92::t_952937e32bc502 14,82,84,86-87,89-91,93-94,98-99,105-108,114-116,121
+extension/SPEC.md
+  s_21dac25d3f8c92::t_db6d75f9823c6d 3,5,26,59,113,120,134,136,160
+SPEC.md
+  s_21dac25d3f8c92::t_380907cc75ee38 3,21,29,36,38,55,58,72,82
+  s_21dac25d3f8c92::t_c17ff9d109d65f 80
+extension/README.md
+  s_21dac25d3f8c92::t_3247e7a2d4341e 3,5,7,9,11
+AGENTS.md
+  s_21dac25d3f8c92::t_abe6284621a20d 13,19,27
+SPEC-web-library.md
+  s_21dac25d3f8c92::t_c63aecee5895a4 53
+extension/docs/verification.md
+  s_21dac25d3f8c92::t_32d7496390c6e9 3,5,7-13,63,70,72
+README.md
+  s_21dac25d3f8c92::t_a96e71702f60a2 9-10,22,53
+extension/AGENTS.md
+  s_21dac25d3f8c92::t_45ea52031293fd 5
+docs/system-design.md
+  s_21dac25d3f8c92::t_ac0c0c4be83db2 3,24,26,44,46,50,58
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "6789331794b4639b58f6f5ab22b62dc792f1666c",
+  "prompts": {},
+  "sessions": {
+    "s_21dac25d3f8c92": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a178eb-6596-7411-b548-258d6bac79c4",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
