@@ -46,37 +46,11 @@ Use labeled inputs, keyboard-accessible controls, clear focus/error behavior, an
 
 Render metadata and diagnostics as escaped text. Preserve Phoenix CSRF, LiveView origin, and security-header protections. No application sign-in/accounts are added; the external restricted-access assumption does not justify disabling browser protections.
 
-## Commands
+## Development guidance
 
-Run from the repository root, with the configured local Postgres service available:
+Use the [backend README](backend/README.md) for setup/check commands and Postgres/media prerequisites. Browser verification requires the running local application and a supported test import; a build alone is not sufficient.
 
-```sh
-(cd backend && mix phx.server)
-(cd backend && mix assets.build)
-(cd backend && mix test)
-(cd backend && mix ci)
-```
-
-Use the same backend setup/compile commands documented in [SPEC.md](SPEC.md#commands). Browser verification requires the running local application and a supported test import; a build alone is not sufficient.
-
-## Project structure
-
-Proposed LiveViews under `backend/lib/sound_shelf_web/live/`: `import_live/new.ex`, `library_live/index.ex`, and `library_live/show.ex`. Share components only where they remove demonstrated duplication; retain existing component and asset conventions.
-
-Routes belong in `backend/lib/sound_shelf_web/router.ex`. LiveView tests belong under `backend/test/sound_shelf_web/live/`; use existing ConnCase/DataCase support and PhoenixTest. Download-controller behavior is specified/tested in the backend capability.
-
-## Code style
-
-Follow `backend/AGENTS.md`, the Phoenix framework guidance, and the existing HEEx formatter. Keep rendering/form events in LiveViews and business rules in Ash. Prefer existing components over one-off form patterns.
-
-Retain the existing browser-pipeline conventions:
-
-```elixir
-plug :protect_from_forgery
-plug :put_secure_browser_headers
-```
-
-Do not interpolate page input into raw HTML or shell commands, or make a LiveView process responsible for long-running acquisition/encoding.
+Follow [backend instructions](backend/AGENTS.md), Phoenix framework guidance, and the existing HEEx formatter. Keep rendering/form events in LiveViews and business rules in Ash; long-running acquisition/encoding must not run in LiveView processes. Do not interpolate page input into raw HTML or shell commands. Prefer existing components; share new components only to remove demonstrated duplication. Download-controller behavior belongs to the backend capability.
 
 ## Testing strategy and acceptance criteria
 

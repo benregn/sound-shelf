@@ -79,27 +79,31 @@ The web application provides `GET /audiobooks/:id/download`. Resolve an existing
 
 ## Persistent model and lifecycle
 
-Extend `Library.Audiobook` rather than replacing it. Retain UUIDv7 identity, approved metadata, chosen directory, timestamps, and the existing state-machine protections. Add HLS and cover fields from the [program design](docs/program-design.md): acquisition kind `hls` or `upload`, playlist/staging reference, cover URL/path/error, and master path.
+Extend `Library.Audiobook` in the `audiobooks` table rather than replacing it. Retain UUIDv7 identity, approved metadata, chosen directory, creation/update timestamps, and the existing state-machine protections. Required data is identity, title, author, acquisition kind (`hls` or `upload`), state, a unique storage directory, and timestamps. Optional data is series, details-page source URL, cover URL/path/error, activity, last audio error, and master path (unique when present). Playlist and durable upload-staging references are required according to acquisition kind, as below.
+
+Title/author/series remain text on the audiobook, not separate records. Approved metadata can be edited only before acceptance. Post-import metadata editing is deferred; it must eventually use the existing master, not require reacquisition or a reimport-and-delete workflow. No deletion behavior is agreed.
 
 - States: `processing`, `ready`, `failed`. Creation starts processing; dedicated atomic actions transition processing → ready, processing → failed, and failed → processing.
 - Activities: acquiring, preparing, verifying. Queued/retry-wait/running information comes from actual job execution, not a stale activity value alone.
 - HLS requires a playlist URL. Uploads retain their durable source and staging reference until successful processing and cleanup; a ready item may still have a staging reference when cleanup fails. HLS rows must not be blocked by the current upload-only database constraint.
 - Ready requires the owned, published, verified master. Approved metadata and the reserved directory are immutable during processing/retry.
 - Reserve unique readable storage directories; master references are unique when present. Use application validations and suitable database constraints.
-- No author, series, chapter, file catalogue, or import-history tables. The logical Oban relationship is an audiobook ID in job args, not a required permanent execution-history record.
+- No separate author, series, chapter, cover, file catalogue, or import-history tables. Chapters remain in the master; file/cover references belong to the audiobook. The logical Oban relationship is `audiobook_id` in job args, not a foreign key requiring permanent execution history. Oban may prune jobs without affecting the library.
+- General updates cannot change state or approved metadata. Dedicated atomic transitions check persisted state; activity updates must also reject stale workers after completion/failure. Use Ash validations and suitable database constraints, including allowing an upload reference to clear after completion.
 
 ## Execution, preparation, and storage
 
+- Keep long-running media/filesystem work outside database transactions. Short Ash actions persist activity and lifecycle updates; database side effects use action hooks and participate in the corresponding record transaction. Acceptance reserves the directory and, for uploads, durably stages the source before making the job runnable.
 - Acceptance commits the record and Oban insertion together; failed acceptance leaves no runnable orphan job. Attempt safe cleanup of owned staging/reservations if acceptance fails; log cleanup failures rather than building an orphan-file recovery system.
 - One end-to-end job per execution, import queue concurrency one. Proposed ordinary default: three total automatic attempts including the initial attempt. Use Oban's standard retry/recovery facilities. Ordinary processing failures become failed items after exhaustion and expose manual retry.
 - Rare hard crashes may leave an audiobook needing manual intervention. Document a short operator procedure to inspect execution, confirm no worker/subprocess is still active, and safely use the existing lifecycle/retry actions. Do not guarantee automatic application-state repair after every interruption or add a custom reconciliation subsystem.
-- Manual retry preserves the audiobook/metadata/directory and prevents duplicate active jobs. An incomplete attempt repeats acquisition/preparation; no segment recovery or stage checkpoints.
+- Manual retry transactionally connects the state change and job insertion, preserves the audiobook/metadata/directory, and prevents duplicate active jobs. An incomplete attempt repeats acquisition/preparation; no segment recovery or stage checkpoints.
 - Prefer FFmpeg HLS acquisition with stream copying and a compatible intermediate container. Verify the selected media playlist is complete (`EXT-X-ENDLIST`); reject ongoing/live streams. Handle variant selection deterministically and test it. Do not infer chapters from segments.
 - Source MP3 produces an MP3 master; source AAC produces AAC in M4A. Uploads use the narrow list above. Report other codecs as unsupported until an actual need justifies a policy; do not silently convert every input to AAC.
 - Normalize audiobook masters to -16 LUFS, without a lossy intermediate encode or an extra audio encode for artwork. Choose straightforward encoder settings and record them with real-import evidence. Do not introduce a format picker, music policy, dynamic-compression controls, or stereo controls.
 - Entered title and author take precedence over source tags. Apply supplied optional metadata and preserve other existing metadata and available chapters where supported. Inspect/probe the audio rather than assuming the playlist contains metadata; document straightforward tag-mapping defaults during implementation.
 - Preserve existing artwork where practical. When a cover URL is supplied, download and validate bounded image content, keep the image beside the master, and attempt embedding with FFmpeg. Successfully embedded supplied artwork replaces existing artwork. On download/embedding failure, retain usable audio, existing artwork where practical, and any successfully downloaded cover; record a separate warning without failing or retrying the audio import.
-- Store masters as `Author/Book title/Book title.mp3` or `.m4a`, with an optional adjacent cover. Sanitize on the server; distinguish collisions with a suffix; persist the chosen directory for retries. Store relative references independent of mount paths.
+- Store masters as `Author/Book title/Book title.mp3` or `.m4a`, with an optional adjacent cover. Keep series in metadata, not an extra directory level. Sanitize on the server; distinguish collisions with a suffix on the book directory; persist the chosen directory for retries. Reserve it before the eventual codec is known. Store relative references independent of mount paths; the cover filename/format need not be fixed.
 - Create temporary masters on the destination filesystem. Check acquisition and processing results, then verify the expected codec/container, nonzero plausible duration relative to the acquired input or playlist where reliable, and decodable audio before atomic publication. Check metadata, available chapters, and normalization with automated fixtures and representative real imports. Detect known corruption and obvious processing truncation; do not promise to prove that the supplied recording contains the entire original audiobook.
 - A database transition and filesystem rename cannot commit together. If execution runs again, recognize a previously published owned master after verification and finish the ready update without encoding again. Do not treat a partial or arbitrary existing file as a completed master. This safe retry path does not require an automatic reconciliation system.
 - Publish the verified master, mark the audiobook ready, then attempt cleanup of owned temporary/source files. Failed uploads retain their durable source for retry. Cleanup is best-effort: log failure, leave the audiobook ready, and return job success without scheduling another acquisition/encode. Occasional leftover files are acceptable; no cleanup worker or periodic sweep is required.
@@ -119,39 +123,9 @@ Assets include the stored collection, database, and private homelab services. Tr
 - Canonicalize and check paths under configured roots, including symlinks and ownership before deletion/publication. Never overwrite another audiobook or expose staging files.
 - Render metadata as escaped text. Bound stored/displayed diagnostics and redact sensitive URLs/query tokens, credentials, and private paths from logs and errors.
 
-## Commands
+## Development guidance
 
-From the repository root, with local Postgres and media executables available:
-
-```sh
-(cd backend && mix setup)
-(cd backend && mix phx.server)
-(cd backend && mix compile --warnings-as-errors)
-(cd backend && mix test)
-(cd backend && mix ci)
-ffmpeg -version
-ffprobe -version
-```
-
-## Project structure
-
-Keep `library.ex` and `library/audiobook.ex`. Proposed additions follow the existing program design: `library/actions/process_import.ex`, `library/changes/enqueue_import.ex`, `workers/import_audiobook.ex`, `acquisition/hls.ex`, `audio/{ffmpeg,probe,audiobook}.ex`, `storage.ex`, and `covers.ex`, all under `backend/lib/sound_shelf/`. Explicit controllers live under `backend/lib/sound_shelf_web/controllers/`.
-
-Use `backend/test/sound_shelf/` for domain/storage/media/worker tests and `backend/test/sound_shelf_web/` for HTTP tests. Keep generated database migrations/snapshots in their existing backend locations. Names describe ownership, not a requirement for a separate process per module.
-
-## Code style
-
-Follow `backend/AGENTS.md` and `.formatter.exs`: descriptive modules, snake_case functions, result tuples, regular Ash actions before generic actions, no functions defined on resources, and no `authorize?: false`. Persistent side effects use the appropriate Ash hooks/transactions; long-running work stays outside database transactions.
-
-Existing trusted-action test style:
-
-```elixir
-assert {:ok, book} =
-         Library.record_activity(audiobook, %{}, private_arguments: %{activity: :preparing})
-
-assert book.activity == :preparing
-assert book.state == :processing
-```
+Setup/check commands and Postgres/media prerequisites belong in the [backend README](backend/README.md). Follow [backend instructions](backend/AGENTS.md), the formatter/linter configuration, and existing migration/snapshot and test conventions. Use descriptive modules, snake_case functions, and explicit result tuples. [System design](docs/system-design.md) explains responsibility boundaries without prescribing a speculative file tree.
 
 ## Testing strategy and acceptance criteria
 
