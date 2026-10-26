@@ -1,6 +1,6 @@
 # System design decisions
 
-Status: Agreed architecture and rationale, not a claim of implementation. The [initiative spec](../SPEC.md) owns product scope and shared safeguards; [capability specs](../SPEC.md#approved-capability-map) own behavior, contracts, and acceptance criteria.
+Status: Agreed design decisions.
 
 ## Simplicity and responsibility boundaries
 
@@ -21,9 +21,9 @@ The extension owns extraction, review, approval, and acceptance feedback. The we
 
 One library record represents the audiobook independently of execution history. One end-to-end Oban job acquires, prepares, verifies, and publishes its master. Activity labels describe that job, not separately scheduled stages or resumable checkpoints.
 
-Run one import at a time while the web application remains available. This is a simplicity policy, not a measured capacity limit; longer waits for batches are an accepted tradeoff. Do not add resource allocation or parallel-processing controls initially.
+Serial processing is a simplicity policy, not a measured capacity limit; longer waits for batches are an accepted tradeoff. Do not add resource allocation or parallel-processing controls initially.
 
-Retrying the whole acquisition/preparation is an accepted cost of avoiding segment recovery and stage checkpoints. Use standard Oban facilities with bounded attempts; three total attempts including the initial attempt is a proposed default, not a fixed product requirement. Rare hard crashes may require documented manual intervention rather than guaranteed automatic repair. The [backend execution contract](../SPEC-audiobook-backend.md#execution-preparation-and-storage) owns the safe retry, publication, cleanup, and operator-procedure obligations.
+Repeating acquisition/preparation avoids the orchestration complexity of segment recovery and stage checkpoints. Standard Oban facilities and exceptional manual intervention keep recovery bounded without promising automatic repair after every crash. Queue/attempt policy and recovery obligations are defined in the [backend retry contract](../SPEC-audiobook-backend.md#acceptance-and-retries).
 
 ### Lifecycle rationale
 
@@ -41,13 +41,13 @@ Readable author/title folders and filenames make the collection independently us
 
 Audiobook normalization generally decodes and re-encodes compressed audio. Preserving the source codec avoids a blanket conversion policy; it does not make normalization lossless. Acquisition should prefer FFmpeg HLS stream copying into a suitable intermediate container, avoiding lossy intermediate encoding. This preference is conditional on enforcing every remote-fetch restriction; an illustrative FFmpeg command is not a safe production recipe.
 
-The backend spec owns the -16 LUFS target, MP3/AAC formats, upload allowlist, tags/chapters, artwork precedence, and verification limits. HLS segments are not chapters, and verification cannot prove the supplied recording contains the entire original book. Artwork and post-ready cleanup are best-effort so optional operations do not invalidate usable audio. FFmpeg supports [MP3 artwork](https://ffmpeg.org/ffmpeg-formats.html#mp3) and [embedded cover options](https://ffmpeg.org/ffmpeg-doc.html#Main-options) without an extra lossy audio encode.
+Follow the backend's [media preparation policy](../SPEC-audiobook-backend.md#media-preparation) and [upload allowlist](../SPEC-audiobook-backend.md#upload-formats). HLS segments are not chapters, and verification cannot prove the supplied recording contains the entire original book. Artwork and post-ready cleanup are best-effort so optional operations do not invalidate usable audio. FFmpeg supports [MP3 artwork](https://ffmpeg.org/ffmpeg-formats.html#mp3) and [embedded cover options](https://ffmpeg.org/ffmpeg-doc.html#Main-options) without an extra lossy audio encode.
 
-Generic HLS acquisition must not become helsbib-specific scraping. It requires server-fetchable completed recordings, not DRM bypass or browser-only sessions. The [connection-level public-HTTPS/TLS policy](../SPEC-audiobook-backend.md#security-and-resource-limits) applies to all secondary requests and redirects. A top-level URL/DNS check cannot constrain later unrestricted FFmpeg requests. Ask before changing architecture or policy if a simple implementation cannot enforce it.
+Generic HLS acquisition must not become helsbib-specific scraping. It requires server-fetchable completed recordings, not DRM bypass or browser-only sessions. The [connection-level public-HTTPS/TLS policy](../SPEC-audiobook-backend.md#security-and-resource-limits) applies to all secondary requests and redirects. A top-level URL/DNS check cannot constrain later unrestricted FFmpeg requests.
 
 ## Deployment and access
 
-These are agreed decisions for a later deployment effort, **not deliverables or acceptance checks of the current initiative**.
+Deployment is a later effort, outside the [current initiative](../SPEC.md#scope-and-deferred-work).
 
 Deploy with Docker Compose on the existing Proxmox-managed VM, which already hosts Compose applications. Do not introduce a new VM or deployment system. Run Phoenix and Oban together in one application container with FFmpeg installed there; run Postgres separately. No separate worker service, message broker, or storage service is needed.
 
@@ -55,7 +55,7 @@ Mount the VM's audio storage into the application container. Masters and covers 
 
 Expose the web app and API only through Tailscale, with explicit access policy restricting approved devices or identity. Published container ports must not provide an alternative unrestricted route. No application accounts, passwords, or roles are initially needed: every permitted client has full control. This full-trust access is an accepted tradeoff and depends on enforcing the network boundary.
 
-Keep browser-request protections: a website visited from a permitted device can still send unwanted requests. Tailscale does not relax the backend's remote-fetch restrictions. Deployment and backup/restore verification remain outstanding work for that later effort; local development setup is not evidence of a secure deployment.
+Keep browser-request protections: a website visited from a permitted device can still send unwanted requests. Tailscale does not relax the backend's remote-fetch restrictions. Deployment and backup/restore verification belong to that later effort.
 
 ## Future models and reuse
 

@@ -70,7 +70,3 @@ Also verify the installed Chrome extension on a representative helsbib.dk page w
 - **Always:** Follow [initiative boundaries](SPEC.md#boundaries), preserve extraction safeguards, require explicit approval, validate responses, and distinguish accepted/ready/unknown outcomes.
 - **Ask first:** Add source domains, scraping requirements, persistent settings/history, unplanned dependencies/permissions, auto-retry/idempotency infrastructure, or destination integrations.
 - **Never:** Fetch audiobook media/playlists, forward source sessions, submit before approval, auto-replay uncertain requests, loosen backend CORS globally, or claim acceptance means a finished master.
-
-## Open questions
-
-No unresolved product questions. The configured development/production backend origins and extension IDs are environment values to document during implementation, not reasons to add a settings framework or deployment work.

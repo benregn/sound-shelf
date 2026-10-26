@@ -1,8 +1,8 @@
 # Spec: helsbib.dk audiobook grabber
 
-Status: Approved by the user. This spec owns extraction behavior and the surviving design constraints from its approved implementation plan. [Verification evidence and outstanding checks](docs/verification.md) are separate from requirements.
+Status: Approved by the user. See [implementation status](README.md#implementation-status) and the [verification record](docs/verification.md).
 
-The [extension submission spec](../SPEC-extension-import.md) owns the approved addition of metadata review and explicit backend submission, including its minimal backend configuration/permission exception. It does not change extraction safeguards or permit playlist/media requests. Submission is not yet implemented.
+The [extension submission spec](../SPEC-extension-import.md) owns the approved addition of metadata review and explicit backend submission, including its minimal backend configuration/permission exception. It does not change extraction safeguards or permit playlist/media requests.
 
 ## Objective
 
@@ -23,7 +23,7 @@ Success means obtaining the URL and useful metadata without opening developer to
 
 ### Nice-to-have
 
-Close the site's player after extraction if practical, using only a verified close control associated with a player opened by this request. Do not guess selectors, remove DOM nodes, or interfere with an already-open user player. Cleanup failure must not discard successfully extracted information. Closing the modal may not stop playback; verify actual behavior before claiming that it does. Cleanup is currently deferred and is not a release gate.
+Close the site's player after extraction if practical, using only a verified close control associated with a player opened by this request. Do not guess selectors, remove DOM nodes, or interfere with an already-open user player. Cleanup failure must not discard successfully extracted information. Closing the modal may not stop playback; verify actual behavior before claiming that it does.
 
 ### Out of scope
 
@@ -56,7 +56,7 @@ Extraction runs once per popup opening. There is no automatic retry loop. A visi
 
 ## Extraction Rules
 
-The selectors below define the approved extraction behavior. Historical live observations and remaining representative-page checks are in the [verification record](docs/verification.md); they do not establish that every material page works.
+The selectors below define the approved extraction behavior.
 
 ### Player and URL
 
@@ -110,14 +110,14 @@ The popup has loading, result, and error states. It must not display a previous 
 
 ## Execution constraints
 
-Retain WXT, Svelte 5, TypeScript, and pnpm. Current versions and internal message/type declarations belong to package files, lockfiles, and code; [the README](README.md) owns setup, checks, installation, and popup debugging.
+Retain WXT, Svelte 5, TypeScript, and pnpm. Use package files, lockfiles, and code for current versions and internal message/type declarations.
 
 The approved extraction design uses a popup connection to the top-frame content script, in the default isolated world. It does not require page-JavaScript globals or a background/service-worker orchestration layer. Register at document idle; page visits alone must not click, read metadata, inject UI, or extract. Accept one extraction request per named port and one per popup opening.
 
 - Keep loading/result/error state separate from clipboard feedback. Use the clipboard API directly from the user's Copy URL action.
 - Bind each request to its starting page/material. Abort on port disconnect, context invalidation, replacement, or navigation/material changes. Prevent overlapping activations and stop late result delivery; never combine a prior UUID with a new material's metadata.
 - Observe before event dispatch so synchronous modal creation is not missed; check immediately after dispatch and wait only within the deadline. Check cancellation before side effects. Release timers, observers, and listeners on every exit, including abort.
-- Revalidate current-player identity before delivery. Do not invent broader correlation rules or choose an arbitrary candidate when evidence is ambiguous. After dispatched activation without a delivered result, quarantine remains until full document reload.
+- Revalidate current-player identity before delivery. Do not invent broader correlation rules or choose an arbitrary candidate when evidence is ambiguous.
 - Validate incoming message shapes and the result URL's fixed origin/path before rendering/copying. Missing metadata is explicit absence, never a reason to invent values. Internal message field names are owned by code, not a second protocol declaration here.
 - Keep permissions minimal: `activeTab` and the two approved top-frame content-script patterns; no broad `tabs`, `scripting`, storage, downloads, or audio-host access for extraction. Add clipboard permission only after demonstrated need and approval. The backend-origin permission exception belongs to the submission spec.
 - If synthetic clicks or the execution world cannot support the workflow, report the blocker rather than silently expanding permissions or adding debugger/access-control workarounds. If opening the player closes the popup or conflicts with its lifetime, report that conflict instead of adding persistence.
@@ -131,8 +131,9 @@ Follow [extension instructions](AGENTS.md), strict TypeScript/Svelte style, and 
 - Popup tests or browser checks: loading, result, error, unsupported-tab behavior, keyboard operation, and long content.
 - Real Chrome verification on helsbib.dk: confirm synthetic events open the player, identify the correct modal, and copy the expected URL. Use the user's signed-in session only with permission; never save credentials or private session data in fixtures.
 - Use the approved Vitest/jsdom harness, independent of WXT entrypoint/runtime loading, with fake timers and small typed port/clipboard fakes. Use these fakes rather than adding mocking/UI-testing packages without approval.
-- Run `pnpm check`, `pnpm exec vitest run`, and `pnpm build`; inspect the production manifest's exact source matches/top-frame scope and absence of Google/broad access. Load the production build in a dedicated Chrome testing profile. A successful build or fixture suite alone does not verify site behavior.
+- Run the [README checks and production build](README.md#tooling-and-commands). Inspect the production manifest's exact source matches/top-frame scope and absence of Google/broad access. Load the production build in a dedicated Chrome testing profile and verify real-site behavior.
 - Use only authorized material pages and signed-in test sessions; do not inspect unrelated tabs, credentials, or tokens or commit authenticated captures. Request representative/no-series materials when needed. Record each acceptance case as automated, browser-observed, or still unverified. If checks find defects, add regression evidence for that behavior rather than marking browser-dependent criteria complete from fixtures.
+- Before declaring completion, review all 11 acceptance cases and perform a final scope/security review without suppressions or test removal.
 
 No numerical coverage threshold is proposed for this small personal extension; each acceptance case must have automated or documented browser verification.
 
@@ -156,8 +157,6 @@ No numerical coverage threshold is proposed for this small personal extension; e
 10. Player cleanup, if implemented, is best-effort and never changes a successful extraction into a failure.
 11. Type checking, automated tests, production build, and documented real-browser verification pass.
 
-## Verification status and design references
-
-The [verification record](docs/verification.md) owns observed results, remaining live-site checks, and optional cleanup deferral. It includes successful toolbar/modal integration and metadata on one material, not blanket completion of every browser case. Firefox remains deferred.
+## Design references
 
 Supporting references for the approved design: [WXT execution worlds](https://wxt.dev/guide/essentials/content-scripts.html#isolated-world-vs-main-world), [Chrome ports and lifetime](https://developer.chrome.com/docs/extensions/develop/concepts/messaging#long-lived-connections), [static content scripts](https://developer.chrome.com/docs/extensions/develop/concepts/content-scripts), [activeTab](https://developer.chrome.com/docs/extensions/develop/concepts/activeTab#what-activetab-allows), [clipboard promises](https://developer.mozilla.org/en-US/docs/Web/API/Clipboard/writeText), and [Vitest DOM environments](https://vitest.dev/guide/environment.html).
