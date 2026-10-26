@@ -1,10 +1,14 @@
-# Verification record
+# Extraction verification record
 
-This record separates automated/code evidence from live site behavior. Live verification was performed via Chrome DevTools MCP against the production build installed in Chrome, on a real signed-in helsbib.dk session. No credentials or session data are included.
+Historical evidence for the [extraction spec](../SPEC.md), not verification of the planned backend-submission capability or the current worktree. The original notes were committed on 2026-10-13 (`f381c79`) and updated through 2026-10-14 (`d57c565`), before the extension moved into `extension/` on 2026-10-16 (`0433ab7`). Exact execution times and Chrome/OS versions were not recorded.
 
-## Automated evidence
+The approved plan recorded a baseline of WXT 0.21.4, Svelte 5.57.2, TypeScript 5.9.3, Node 24.13.0, and pnpm 12.12.1. This is a planning snapshot, not proof of the tool versions used in every later check; current versions belong to lockfiles and `mise.toml`.
 
-For this working-tree snapshot:
+Live verification used Chrome DevTools MCP against the production build installed in Chrome, on a real signed-in helsbib.dk session. No credentials or session data are included. Commands below were run from the then-extension project root (now `extension/`). None was rerun as part of documentation consolidation.
+
+## Historical automated evidence
+
+The recorded snapshot reported:
 
 - `pnpm exec vitest run`: **142 tests passed across 5 files**.
 - `pnpm check`: **0 errors and 0 warnings**.
@@ -30,7 +34,7 @@ The popup rendered the extracted result. The real already-open-player path was a
 - The system clipboard (`pbpaste`) contained exactly the extracted URL after Copy URL was used.
 - “URL copied” feedback rendered in the `role=status` live region.
 - Unsupported-tab and no-receiver errors (including the “reload the page” guidance) rendered correctly with `role=alert`.
-- Screenshot: [`docs/assets/popup-verified.png`](assets/popup-verified.png). It shows the rendered result, normal text wrapping, and copy feedback.
+- Screenshot: [`assets/popup-verified.png`](assets/popup-verified.png). It shows the rendered result, normal text wrapping, and copy feedback.
 
 ### Verified site behavior and modal identity
 
@@ -53,10 +57,16 @@ These observations agree with the extractor's candidate handling: visible elemen
 - **Firefox:** not tested.
 - **Extension scope:** source and manifest inspection found no extension-originated audio/playlist fetch, download, persistence, or injected page button. Opening the player may cause the site itself to make audio requests.
 
-A prior run-3 attempt on an unsettled page dispatched events but produced no candidates within 10 seconds; its cause is unknown. Current live verification confirms activation works when the page is settled. Automated tests cover the extraction deadline and observer/timer cleanup; after a dispatched activation with no result, quarantine remains latched until document reload.
+A prior run-3 attempt on an unsettled page dispatched events but produced no candidates within 10 seconds; its cause is unknown. The recorded live verification confirms activation works when the page is settled. Automated tests cover the extraction deadline and observer/timer cleanup; after a dispatched activation with no result, quarantine remains latched until document reload.
 
-## Task 5 — player cleanup
+## Optional player cleanup
 
-**Explicitly deferred.** No verified close-control selector is available, and `tasks/plan.md` forbids guessing selectors or removing DOM nodes. The extension does not attempt modal cleanup. Whether closing the modal stops audio is unverified; no such behavior is claimed.
+**Explicitly deferred.** No verified close-control selector is available. The [extraction spec](../SPEC.md#nice-to-have) requires a verified control associated with a player opened by this request, forbids guessed selectors/DOM removal, and protects an already-open user player. The extension does not attempt modal cleanup. Whether closing the modal stops audio is unverified; no such behavior is claimed.
 
-No credentials, session tokens, private page content, or authenticated captures are included in this record.
+## Outstanding work
+
+The remaining limits above are still open verification work, not completed tasks. Use the [README procedure](../README.md) to build/load a fresh extension and rerun checks before a new completion claim. Finish representative/no-series page coverage, remaining live error/copy-failure cases, popup close/reopen/focus and full-reload quarantine behavior, extreme long-content layout, and actual screen-reader announcements. Review all 11 extraction acceptance cases against the resulting evidence and perform a final scope/security review without suppressions or test removal. Optional cleanup and Firefox remain deferred, not required release gates.
+
+The live Tab/Enter observation does not establish screen-reader behavior. Automated coverage and previously observed core behavior do not close the remaining live cases.
+
+Keep evidence sanitized: no credentials, session tokens, private page content, or authenticated captures. If verification exposes a defect, fix and recheck the relevant behavior rather than treating prior completion checkmarks as proof.

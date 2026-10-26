@@ -2,26 +2,21 @@
 
 This is a personal project with no public distribution or backwards compatibility requirement.
 
-## Structure
+## Working boundaries
 
-- `extension/`: existing TypeScript/WXT/Svelte Chrome extension. Read `extension/AGENTS.md` before changing it.
-- `docs/`: shared project structure and product descriptions.
-- `backend/`: Elixir/Phoenix/Ash application.
-- `scratch/`: git ignored directory for various scratch files. Ignore when searching.
+- `extension/`: TypeScript/WXT/Svelte Chrome extension using pnpm. Read `extension/AGENTS.md` before changing it.
+- `backend/`: Elixir/Phoenix/Ash application. Read `backend/AGENTS.md` before changing it.
+- [Initiative spec](SPEC.md): scope, capability map, and shared safeguards. Consult the relevant linked capability spec when the task requires it; [extraction requirements](extension/SPEC.md) remain separate.
+- [System design](docs/system-design.md): architecture decisions and rationale, including later deployment/backup requirements.
+- `scratch/`: git-ignored working files. Ignore when searching.
 
-## Technology and tooling
+Keep the backend architecture: Phoenix for web/API, Ash for persistent resources/actions, Postgres for records, Oban for durable jobs, and local disk for files. Elixir coordinates external FFmpeg conversion/normalization. These are required choices, not a claim that all capabilities exist.
 
-- The extension retains TypeScript, WXT, Svelte, and pnpm.
-- The backend uses Elixir, Phoenix, and Ash. Phoenix provides the web interface and API. Ash models persistent resources and application actions.
-- Oban is the durable job system.
-- Postgres is the database.
-- Files are stored on local disk.
-- FFmpeg runs as an external process for audio conversion and normalization. Elixir coordinates execution and tracks results.
-- Mise manages tool versions and can provide repository-level development and check tasks. Each project retains its own dependency files and build commands.
+Mise owns repository tool versions; each project owns its dependencies and build commands. Keep extension dependencies and build configuration inside `extension/`. Generated extension files are in `extension/.wxt/` and `extension/.output/`.
 
-Run pnpm commands from `extension/`, or use `pnpm --dir extension` from the root.
+## Extension checks
 
-Extension verification commands, run from `extension/`:
+Run pnpm commands from `extension/`, or use `pnpm --dir extension` from the root. Verification commands, run from `extension/`:
 
 ```sh
 pnpm check
@@ -29,4 +24,4 @@ pnpm exec vitest run
 pnpm build
 ```
 
-Generated extension files are in `extension/.wxt/` and `extension/.output/`. Keep extension dependencies and build configuration inside `extension/`.
+[Extension](extension/README.md) and [backend](backend/README.md) READMEs own setup and development procedures. Requirements and historical verification records are not evidence of fresh runtime verification.

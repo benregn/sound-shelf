@@ -4,11 +4,18 @@ Converts [addyosmani/agent-skills](https://github.com/addyosmani/agent-skills) `
 
 ## Usage
 
+Requires Git, network access to the source repository, and the Node/pnpm tools managed by the root `mise.toml`. From the repository root:
+
 ```sh
+mise install
+cd scripts/toml2pi
 pnpm install
 pnpm convert                              # default output (see below)
-node toml2pi.mjs [prompts-dir] [agents-dir]
+# Alternatively, choose output directories:
+# node toml2pi.mjs [prompts-dir] [agents-dir]
 ```
+
+Conversion overwrites same-named output files. It also hard-resets an existing `/tmp/agent-skills` clone to `origin/main`; do not keep unrelated work there. Review generated diffs before committing.
 
 Run `/reload` in an active Pi session (or restart Pi) after converting to pick up the new commands.
 
@@ -32,7 +39,7 @@ Defaults (relative to this directory, i.e. the project root's `.pi/`):
 
 For global commands, pass `~/.pi/agent/prompts` as the first argument.
 
-Currently generated: 9 command templates (`build`, `code-simplify`, `constraints`, `planning`, `review`, `ship`, `spec`, `test`, `webperf`) and 4 agent personas (`code-reviewer`, `security-auditor`, `test-engineer`, `web-performance-auditor`).
+The source repository determines the generated names. The [converter](toml2pi.mjs) owns the transformation; inspect `.pi/prompts/` and `.pi/agents/` for current output rather than maintaining a separate inventory here.
 
 ## Caveats
 

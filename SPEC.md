@@ -1,83 +1,54 @@
 # Spec: Personal audiobook acquisition and preparation
 
-Status: Approved by the user. Planning and implementation have not started.
+Status: Approved by the user. Planning and implementation of this initiative have not started; an upload-only backend resource and the extraction extension already exist. Approval is not evidence of completed or verified functionality.
 
 ## Objective
 
-For one personal user, remove the manual downloading and processing between finding an audiobook and obtaining a finished, listening-ready master. The backend continues after the browser closes. Retain one readable, independently usable master per audiobook.
+The broader product goal is to acquire and prepare personal audio and preserve its masters; this initiative covers audiobooks.
+
+For one personal user, remove the manual downloading and processing between finding an audiobook and obtaining a finished, listening-ready master. The current friction includes downloading, loudness normalization, metadata/artwork cleanup, transferring files, and preparing playback. The backend must continue after the browser closes. Retain one readable, independently usable master per audiobook.
 
 Acquisition and preparation provide value without Yoto automation. Creating Yoto playlists and uploading files remain manual. Collection preservation is a requirement; advanced collection management is not the initial goal.
 
-Sources: [confirmed intent](docs/intent/audiobook-import.md), [product scope](docs/product-descriptions.md), [system decisions](docs/system-design.md), and [program design](docs/program-design.md).
+## Documentation ownership
+
+- This spec owns initiative scope, capability boundaries, shared implementation safeguards, and success criteria. It incorporates the confirmed product interview and product scope.
+- The capability specs below own intended behavior and acceptance cases. The backend spec owns shared provider contracts; clients must not redefine them.
+- [System design](docs/system-design.md) owns architecture, rationale, and agreed later deployment decisions.
+- [Backend](backend/README.md) and [extension](extension/README.md) READMEs own setup, use, and check procedures. Code, configuration, and lockfiles own current implementation declarations and versions.
+- [Extension extraction spec](extension/SPEC.md) owns the existing extraction workflow. Its [verification record](extension/docs/verification.md) describes historical observations and remaining checks, not completion of this initiative.
 
 ## Approved capability map
 
-The user approved these capability boundaries and dependency direction. Deployment was subsequently excluded at the user's request. These are specification boundaries inside one application, not services or a generic module framework.
+These are specification boundaries inside one application, not services or a generic module framework.
 
 - `audiobook-backend`: Import acceptance, HLS/upload acquisition, durable execution, preparation, verification, storage, and master access. Depends on no other capability. Spec: [SPEC-audiobook-backend.md](SPEC-audiobook-backend.md).
 - `web-library`: Import forms, library, activity, errors, retries, and downloads. Depends on `audiobook-backend`. Spec: [SPEC-web-library.md](SPEC-web-library.md).
 - `extension-import`: Review/edit extracted metadata, explicitly approve submission, and confirm acceptance. Depends on `audiobook-backend`. Spec: [SPEC-extension-import.md](SPEC-extension-import.md).
 
-Build order: `audiobook-backend` → `web-library` → `extension-import`. The two clients may be developed independently after the backend contract exists. Provider contracts belong in the backend spec, not in competing client definitions.
+Build order: `audiobook-backend` → `web-library` → `extension-import`. The two clients may be developed independently after the backend contract exists.
 
-## Tech stack and baseline
+## Scope and deferred work
 
-- One existing Elixir/Phoenix/Ash application with Postgres and local disk. FFmpeg and FFprobe are external executables.
-- Locked backend versions inspected: Ash 3.36.1, AshStateMachine 0.2.13, Phoenix 1.8.15, LiveView 1.2.12.
-- Add Oban for durable jobs and PhoenixTest for LiveView tests. These dependencies are required by these specs; approval of the specs authorizes their addition, not arbitrary dependencies or upgrades.
-- Retain WXT, Svelte 5, TypeScript, pnpm, Vitest, and jsdom in `extension/`.
-- Retain repository-managed tool versions from `mise.toml` and each project's authoritative lockfile.
-- Existing code includes an upload-only Ash audiobook resource, guarded lifecycle actions, database tests, and the working extraction extension. Extend that baseline; do not regenerate either project or assume the whole design is implemented.
+The initial workflows are capture an audiobook URL, approve acquisition/preparation, and return to a stored master that can be exported locally; local-file uploads use the same preparation pipeline. The basic library, activity, errors, retries, and downloads remain in scope. All audiobook sources use the same preparation policy rather than source-specific processing pipelines.
 
-## Commands
+Later work, not deliverables of this initiative:
 
-Run from the repository root. Setup/tests need the configured local Postgres database; media verification also needs FFmpeg and FFprobe on PATH. Setup changes the local database and is not a read-only check.
+- Homelab deployment through Docker Compose and restricted Tailscale access, with restic offsite backup. These remain requirements for a later deployment effort; backup operation stays outside the application.
+- Additional audiobook sources, with source-specific acquisition only when demonstrated necessary.
+- Music, with a separate preservation/preparation policy rather than audiobook defaults.
+- Yoto upload and basic playlist management (list, create, update).
+- Post-import metadata editing using the existing master, without acquiring/uploading again. No reimport-and-delete workaround or deletion behavior has been agreed.
+- Advanced collection management. Audiobookshelf is a possible integration, not planned work.
 
-```sh
-# Install backend dependencies and initialize the development database/assets
-(cd backend && mix setup)
-# Development servers, in separate terminals
-(cd backend && mix phx.server)
-pnpm --dir extension dev
-# Backend compile, assets, tests, and existing quality gates
-(cd backend && mix compile --warnings-as-errors)
-(cd backend && mix assets.build)
-(cd backend && mix test)
-(cd backend && mix ci)
-# Extension checks and production build
-pnpm --dir extension check
-pnpm --dir extension exec vitest run
-pnpm --dir extension build
-# External media executables
-ffmpeg -version
-ffprobe -version
-```
+## Implementation baseline and constraints
 
-`mix ci` currently checks compilation, formatting, tests, Credo, duplicate code, and architecture/smell rules. Do not weaken it. Commands are drawn from repository configuration; listing them is not evidence they have passed.
+- Extend the existing Elixir/Phoenix/Ash application with Postgres and local disk. FFmpeg and FFprobe are external executables. Do not regenerate either project or assume the full design exists.
+- Retain AshStateMachine and add Oban for durable jobs and PhoenixTest for LiveView tests. Approval authorizes these required dependencies, not arbitrary dependencies or upgrades.
+- Retain WXT, Svelte 5, TypeScript, pnpm, Vitest, and jsdom in `extension/`. Tool versions belong to `mise.toml`; dependency versions belong to each project's lockfile.
+- Follow applicable `AGENTS.md` instructions and existing formatter/linter configuration. Persistent business rules belong in Ash actions, not controllers, workers, or service-layer wrappers; technical media/storage operations remain separate.
 
-## Project structure
-
-- `backend/lib/sound_shelf/`: Ash library rules, workers, acquisition, audio operations, and safe storage.
-- `backend/lib/sound_shelf_web/`: Explicit import/download controllers, LiveViews, and shared components.
-- `backend/test/`: ExUnit database, domain, media, HTTP, and PhoenixTest tests; shared support under `test/support/`.
-- `backend/priv/repo/migrations/` and `backend/priv/resource_snapshots/`: Persistent schema changes and Ash snapshots.
-- `extension/src/entrypoints/`: Existing content/background entrypoints and popup UI.
-- `extension/src/lib/`: Extraction and narrowly scoped submission helpers; colocated `*.test.ts` tests.
-- `docs/`: Product/design context and documented runtime verification evidence.
-- Root `SPEC.md` and `SPEC-<module-id>.md`: Initiative index and capability requirements. Do not replace the existing extraction spec in `extension/SPEC.md`.
-
-## Code style
-
-Follow each project's instructions and existing formatter/linter configuration. Elixir modules use descriptive names and explicit result tuples. TypeScript remains strict, uses explicit nullable/optional values, and renders untrusted text as text.
-
-Existing backend test style:
-
-```elixir
-assert {:error, error} = Library.mark_ready(audiobook, %{})
-assert %Ash.Error.Invalid{} = error
-```
-
-Business rules belong in Ash actions, not controllers, workers, or service-layer wrappers. Use dedicated state transitions and UUIDv7 resources. Keep technical media/storage operations separate from persistent changes. Read the applicable backend framework skills before implementation.
+The backend baseline has an upload-only Ash audiobook resource, guarded lifecycle actions, and database tests. It is not an end-to-end import implementation. The extraction extension captures/copies URLs; approved backend submission is additional work.
 
 ## Testing strategy
 
@@ -87,6 +58,8 @@ Business rules belong in Ash actions, not controllers, workers, or service-layer
 - No numerical coverage threshold is required. Passing builds or mocks alone do not establish end-to-end success.
 - No deployment, network infrastructure, restic, backup, or restore verification is included in this effort.
 
+Commands and prerequisites are in the component READMEs. Listing a command, an approved requirement, or an existing test is not evidence it has passed for a new implementation.
+
 ## Boundaries
 
 ### Always do
@@ -94,7 +67,7 @@ Business rules belong in Ash actions, not controllers, workers, or service-layer
 - Validate external input on the server; preserve browser request protections for both clients.
 - Permit server-side remote fetching only over public HTTPS, including every secondary URL and redirect. Block private/local and other non-public destinations for IPv4 and IPv6; explicitly verify TLS certificates and hostnames.
 - Publish only verified, usable masters, never unfinished candidates; preserve approved metadata, retry identity, and storage ownership. Verification concerns the supplied recording, not proof that the source contains the entire original book.
-- Run relevant tests/checks before commits and report verification gaps honestly.
+- Run relevant tests/checks before commits and report verification gaps honestly. Do not weaken the existing quality gates.
 - Prefer simple ordinary modules, one end-to-end Oban job per import, and one active import at a time. Use standard Oban retry/recovery facilities; allow documented manual intervention after rare hard crashes.
 - Mark successfully published audio ready before best-effort cleanup. Cleanup failure must not fail the import or trigger another download/encode; occasional leftover files are acceptable.
 
@@ -111,18 +84,14 @@ Business rules belong in Ash actions, not controllers, workers, or service-layer
 - Add a custom reconciliation subsystem, cleanup scheduler, format registry, or idempotency infrastructure for this initial workflow. Do not add services, plugin systems, generic workflow engines, or source-specific acquisition without demonstrated need and approval.
 - Implement deployment, Docker Compose, Tailscale policy configuration, restic, backup, or restore work under these specs.
 
-The operational assumption remains that access will be restricted through Tailscale with no application accounts. That deployment prerequisite is not delivered or verified here. Restic remains part of the recorded intent for a later deployment effort, not a current deliverable.
+The operational assumption is restricted Tailscale access with no application accounts. That deployment prerequisite is not delivered or verified here. Minimal local/build-time backend configuration is included; persistent settings/history remain out of scope.
 
-## Success criteria
+Only explicit approved backend submission and its minimal configuration/permissions are permitted additions to the extraction workflow. Extension-side media fetching and all other extraction safeguards remain unchanged.
+
+## Success criteria and next steps
 
 All module acceptance cases pass automated tests and the stated real-media/browser checks. An approved import can complete independently of the browser; its verified master is downloadable and readable directly on disk. Ordinary failures remain visible and safely retryable, while rare hard-crash intervention has a documented operator procedure rather than guaranteed automatic repair. Cover and cleanup failures do not invalidate successful audio.
 
-## Open questions and next steps
+No unresolved product questions remain in the approved specs. Encoder settings, bounded resource-limit values, tag mappings, and the mechanism enforcing secondary-fetch restrictions are implementation details that must be documented and tested, not excuses to relax requirements. If the restrictions cannot be enforced, stop and ask rather than ship unrestricted FFmpeg fetching.
 
-No unresolved product questions remain. Encoder settings, bounded resource-limit values, and the mechanism enforcing secondary-fetch restrictions are implementation details that must be documented and tested, not excuses to relax the requirements. If the required restrictions cannot be enforced, stop and ask rather than ship unrestricted FFmpeg fetching.
-
-The approved public-HTTPS policy replaces the earlier design documents' deferred fetch policy. Only the explicitly approved extension-submission changes supersede the extraction spec's no-network boundary. Minimal local/build-time backend configuration is included; persistent settings/history remain out of scope. Other extraction requirements remain in force.
-
-The older design documents are aligned with the fetch/TLS policy, practical verification, standard retry/manual-recovery limits, and best-effort cleanup. They distinguish this implementation effort from later deployment and backup work while preserving readable storage, collection safety, and offsite backup requirements.
-
-The requirements in this document and its three module specs are approved. Planning and implementation are separate next steps.
+Planning and implementation are separate next steps. They must include the operator recovery procedure and fresh verification evidence; neither is supplied by approval of these documents.

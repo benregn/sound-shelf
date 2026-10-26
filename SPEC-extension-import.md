@@ -13,7 +13,7 @@ Extend the existing helsbib.dk extraction popup so the user can review/edit meta
 
 Retain WXT, Svelte 5, TypeScript, pnpm, and existing Vitest/jsdom tooling. Reuse the current extraction/content-message boundary and keep the established extraction safeguards and Copy URL workflow.
 
-The existing [extraction spec](extension/SPEC.md) remains authoritative for supported source domains, player activation, UUID validation, timeouts, missing-metadata extraction behavior, cancellation/staleness, and clipboard behavior. This module supersedes its no-network boundary only for explicit approved backend submission and the minimal backend-origin configuration/permissions needed for that submission. It does not permit extension-side playlist/media fetching, stream checks, or downloading.
+The existing [extraction spec](extension/SPEC.md) owns supported source domains, player activation, UUID validation, timeouts, missing-metadata extraction behavior, cancellation/staleness, and clipboard behavior. Network access is permitted only for explicit approved backend submission and the minimal backend-origin configuration/permissions needed for it. Extension-side playlist/media fetching, stream checks, and downloading remain prohibited.
 
 Consume the [backend HTTP contract](SPEC-audiobook-backend.md#extension-http-boundary), including its snake_case fields, structured errors, required request header, protected origins, relative `web_path`, and non-idempotent creation semantics. Do not invent a second import API.
 
@@ -41,45 +41,13 @@ The submission has no advertised idempotency protection. Never automatically ret
 
 Use a finite request timeout and safe error messages. Do not log signed playlist/cover URLs, session data, or raw sensitive backend errors. Render metadata as text and keep buttons/feedback keyboard- and assistive-technology-accessible.
 
-## Commands
+## Development guidance
 
-Run from the repository root:
+Use the [extension README](extension/README.md) for commands/installation and the [backend README](backend/README.md) for the server, database, and media prerequisites. Integrated verification needs matching backend-origin and extension-origin configuration, to be documented in the extension README when implemented. Do not weaken request protections to work around a mismatch.
 
-```sh
-pnpm --dir extension dev
-pnpm --dir extension check
-pnpm --dir extension exec vitest run
-pnpm --dir extension build
-```
+Follow [extension instructions](extension/AGENTS.md), strict TypeScript/Svelte conventions, and formatter/linter configuration. Use explicit loading/success/error states and parse unknown messages/responses before use. Keep network handling out of metadata extraction helpers and use a narrowly scoped typed backend client rather than a general fetch framework.
 
-For integrated browser verification, also run `(cd backend && mix phx.server)` with its configured database and media executables. Configure the extension's backend origin and matching backend request protections before testing submission. Do not weaken checks to work around a configuration mismatch.
-
-## Project structure
-
-- `extension/src/entrypoints/popup/App.svelte` and `app.css`: Existing popup, editable review, submission state, and acceptance/error feedback.
-- `extension/src/lib/`: A narrowly scoped typed backend client/response parser and tests, reusing existing metadata types where appropriate rather than changing extraction semantics.
-- `extension/src/entrypoints/`: Existing content/background boundaries; add only the trusted request handling needed by the chosen WXT architecture.
-- `extension/wxt.config.ts`: Minimum backend host permission/configuration.
-- Colocated `*.test.ts`: Vitest/jsdom contracts and popup/submission interaction tests.
-- `extension/README.md`: Local backend configuration and installed-Chrome verification instructions when implemented.
-
-Generated `.wxt/` and `.output/` stay generated. Keep dependencies/build configuration inside `extension/`.
-
-## Code style
-
-Follow the existing strict TypeScript style, Svelte conventions, and formatter/linter configuration. Use explicit loading/success/error states and parse unknown messages/responses before use. Keep network handling out of metadata extraction helpers.
-
-Existing type style:
-
-```ts
-export interface AudiobookMetadata {
-  readonly title: string | null;
-  readonly author: string | null;
-  readonly series: AudiobookSeries | null;
-}
-```
-
-Keep the extraction model distinct from the approved API input: a nullable extracted title is valid extraction data, not a valid approved import. Do not use assertions to hide that distinction.
+Keep the extraction model distinct from approved API input: a nullable extracted title is valid extraction data, not a valid approved import. Do not use assertions to hide that distinction. Generated `.wxt/` and `.output/` stay generated; dependencies/build configuration stay inside `extension/`.
 
 ## Testing strategy and acceptance criteria
 
