@@ -8,7 +8,7 @@ A personal audio project containing the Bib Grabber Chrome extension and an Elix
 - [Backend setup and development](backend/README.md): run the existing Phoenix application locally. The complete import workflow is not yet implemented.
 - [Shared spec](SPEC.md): product intent, scope, success criteria, and agreed architecture policies for processing, storage, deployment, access, and recovery.
 - [Backend spec](backend/SPEC.md): backend responsibilities, invariants, and acceptance criteria. [Extension spec](extension/SPEC.md): the existing copy-only contract.
-- Verification and remaining work: [extension](extension/docs/verification.md), [backend](backend/docs/verification.md). Requirements and design approval do not establish successful implementation.
+- [Extension verification](extension/docs/verification.md): historical browser evidence and remaining checks. Backend testing obligations and open questions live in [its spec](backend/SPEC.md#testing-strategy). Requirements and design approval do not establish successful implementation.
 - [toml2pi](scripts/toml2pi/README.md): optional prompt-conversion utility, separate from application development.
 
 ## Extension development
@@ -31,4 +31,4 @@ Run `pnpm dev` from `extension/` for development. Load `extension/.output/chrome
 
 ## Repository layout
 
-`extension/` and `backend/` own their dependencies, tests, and build commands. `SPEC.md` owns shared product and architecture requirements; component specs live beside their projects, with verification records in their `docs/` directories. Git, Mise, editor, Chrome DevTools MCP, and Lefthook configuration live at the root. `scratch/` is ignored working material, not authoritative documentation.
+`extension/` and `backend/` own their dependencies, tests, and build commands. `SPEC.md` owns shared product and architecture requirements; component specs live beside their projects. Git, Mise, editor, Chrome DevTools MCP, and Lefthook configuration live at the root. `scratch/` is ignored working material, not authoritative documentation.

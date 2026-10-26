@@ -1,6 +1,6 @@
 # Spec: SoundShelf backend
 
-This spec owns backend responsibilities, invariants, and acceptance criteria under the [shared product and architecture spec](../SPEC.md). It describes intended behavior, not current implementation. Choices marked proposed remain proposals. This spec's organization is pending review and does not authorize implementation. [The verification record](docs/verification.md) owns source-inspection findings, historical evidence, and outstanding checks.
+This spec owns backend responsibilities, invariants, and acceptance criteria under the [shared product and architecture spec](../SPEC.md). It describes intended behavior, not current implementation. Choices marked proposed remain proposals. This spec's organization is pending review and does not authorize implementation. End-to-end import and deployment verification remain outstanding; the testing strategy and open questions below define the pending checks.
 
 ## Objective
 
@@ -76,7 +76,7 @@ All work is within one job, not independently scheduled stages. Audio failures f
 
 Prefer FFmpeg's HLS input with stream copying over a custom segment downloader, subject to real-input verification. Audio stream selection and the intermediate container must suit the actual source. Acquisition stream copying does not normalize audio; preparation subsequently decodes and encodes without a lossy intermediate encode.
 
-The acquisition wrapper checks source suitability, including completed recordings. Do not implement a custom downloader unless testing demonstrates a need. The outstanding real-input checks are in [backend verification](docs/verification.md#remaining-integration-and-real-import-checks).
+The acquisition wrapper checks source suitability, including completed recordings. Do not implement a custom downloader unless testing demonstrates a need. The real-input checks are described in [testing strategy](#testing-strategy).
 
 ### Safe storage and publication
 
@@ -106,9 +106,11 @@ Extract shared persistent file records only when a demonstrated requirement just
 
 Use the existing ExUnit resource and database test support to check input validation, immutable approved metadata, persisted-state transitions, required references, uniqueness, and database constraints. Resource tests cannot establish that a file was durably staged, verified, or published.
 
-Queue/filesystem/media integration checks cover transactional enqueueing, serial execution, automatic and manual retry, interrupted/killed jobs, publication recovery, and non-blocking artwork failure. Real completed-HLS inputs are needed to establish FFmpeg acquisition, codec/container handling, metadata/chapters, normalization, and useful failure reporting. Web checks cover browser-independent progress, warnings, errors, retry, and completed-master downloads. Follow the PhoenixTest rule in [AGENTS.md](AGENTS.md) when writing LiveView tests.
+Queue/filesystem/media integration checks cover transactional enqueueing, serial execution, automatic and manual retry, interrupted/killed jobs, publication recovery, and non-blocking artwork failure. Real completed-HLS inputs are needed to establish FFmpeg acquisition, including selected variants and referenced-media access, codec/container handling, metadata/chapters, normalization, and useful failure reporting. Web checks cover browser-independent progress, warnings, errors, retry, and completed-master downloads. Follow the PhoenixTest rule in [AGENTS.md](AGENTS.md) when writing LiveView tests.
 
-These levels correspond to the existing guarantees and [remaining verification work](docs/verification.md#remaining-integration-and-real-import-checks). No numerical coverage threshold is introduced. Record results with their environment and limitations; source inspection, fixtures, and successful compilation do not prove real-import or deployment behavior.
+Deployment checks cover restricted Tailscale access without a container-port bypass, preserved browser request protections, readable mounted storage, and offsite restic backup configured outside the application.
+
+These checks cover the guarantees and acceptance criteria in this spec. No numerical coverage threshold is introduced. Record results with their environment and limitations; source inspection, fixtures, and successful compilation do not prove real-import or deployment behavior.
 
 ## Boundaries
 
@@ -136,4 +138,4 @@ The allowed destinations for server-side HLS and cover requests remain unresolve
 
 Three automatic attempts is a proposal. Encoder settings, the actual attempt limit, master verification, and temporary-file handling remain implementation defaults to choose and verify against real imports; they do not require another architecture interview.
 
-[The verification record](docs/verification.md) tracks outstanding integration, real-import, and deployment checks. This spec does not close those gaps or introduce application backup/restore features. Review this reorganization before proceeding to any new implementation plan.
+Integration, real-import, and deployment checks remain outstanding. This spec does not close those gaps or introduce application backup/restore features. Review this reorganization before proceeding to any new implementation plan.

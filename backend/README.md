@@ -1,6 +1,6 @@
 # SoundShelf backend
 
-Elixir/Phoenix/Ash application under development. The audiobook resource and lifecycle exist, but the complete HLS/upload processing workflow and extension integration are not yet available. See [implementation status and remaining verification](docs/verification.md), [shared product/architecture spec](../SPEC.md), and [backend spec](SPEC.md).
+Elixir/Phoenix/Ash application under development. The audiobook resource and lifecycle exist, but the complete HLS/upload processing workflow and extension integration are not yet available. See the [shared product/architecture spec](../SPEC.md) and [backend spec](SPEC.md), including its [testing strategy and pending checks](SPEC.md#testing-strategy).
 
 ## Local setup
 

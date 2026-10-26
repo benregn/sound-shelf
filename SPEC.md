@@ -2,7 +2,7 @@
 
 This spec owns product intent, scope, success criteria, and shared architecture decisions. The audiobook-import motivation and success criteria were confirmed by the user during the product interview; the architecture and processing policies below were agreed during the architecture discussion. Implementation requires authorization; the decisions below retain their existing approval status.
 
-[The backend spec](backend/SPEC.md) owns backend responsibilities and implementation guarantees. [The extension spec](extension/SPEC.md) owns the existing copy-only extension contract; the intended import integration below is separate work. Requirements are not proof of implementation: [backend](backend/docs/verification.md) and [extension](extension/docs/verification.md) verification records own observed results and remaining gaps. READMEs own setup and operating procedures; agent instructions own working rules.
+[The backend spec](backend/SPEC.md) owns backend responsibilities and implementation guarantees. [The extension spec](extension/SPEC.md) owns the existing copy-only extension contract; the intended import integration below is separate work. Requirements are not proof of implementation. [The extension verification record](extension/docs/verification.md) retains observed browser results and remaining gaps; backend validation obligations live in [its testing strategy](backend/SPEC.md#testing-strategy). READMEs own setup and operating procedures; agent instructions own working rules.
 
 ## Purpose and user
 
