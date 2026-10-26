@@ -51,4 +51,4 @@ Open a material page while signed in if the site requires it, then click the too
 
 ## Requirements and verification
 
-[The approved spec](SPEC.md) owns behavior, constraints, and acceptance criteria. [The verification record](docs/verification.md) records historical Chrome results and remaining checks; installation or a successful build does not establish that every browser case passes. The intended future backend import/approval integration is described in [shared system design](../docs/system-design.md#the-extension-owns-review-and-approval), not the current copy-only contract.
+[The approved spec](SPEC.md) owns behavior, constraints, and acceptance criteria. [The verification record](docs/verification.md) records historical Chrome results and remaining checks; installation or a successful build does not establish that every browser case passes. The intended future backend import/approval integration is described in [the shared spec](../SPEC.md#the-extension-owns-review-and-approval), not the current copy-only contract.

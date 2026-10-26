@@ -1,6 +1,6 @@
 # SoundShelf backend
 
-Elixir/Phoenix/Ash application under development. The audiobook resource and lifecycle exist, but the complete HLS/upload processing workflow and extension integration are not yet available. See [implementation status and remaining verification](docs/verification.md), [product scope](../docs/product-descriptions.md), and [backend design](../docs/program-design.md).
+Elixir/Phoenix/Ash application under development. The audiobook resource and lifecycle exist, but the complete HLS/upload processing workflow and extension integration are not yet available. See [implementation status and remaining verification](docs/verification.md), [shared product/architecture spec](../SPEC.md), and [backend spec](SPEC.md).
 
 ## Local setup
 
@@ -38,4 +38,4 @@ mix ci
 
 ## Intended deployment
 
-The agreed deployment is Docker Compose on the existing VM, restricted through Tailscale, with readable mounted audio storage and offsite restic backups operated outside the application. [System design](../docs/system-design.md#docker-compose-on-the-existing-vm) owns these constraints. Local startup does not verify deployment safety or media processing.
+The agreed deployment is Docker Compose on the existing VM, restricted through Tailscale, with readable mounted audio storage and offsite restic backups operated outside the application. [The shared spec](../SPEC.md#docker-compose-on-the-existing-vm) owns these constraints. Local startup does not verify deployment safety or media processing.

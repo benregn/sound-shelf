@@ -1,6 +1,6 @@
 # Spec: helsbib.dk audiobook grabber
 
-Status: Approved by the user. This is the existing copy-only extension contract, not the future [backend import integration](../docs/system-design.md#the-extension-owns-review-and-approval). [Installation and commands](README.md) and [verification evidence and remaining work](docs/verification.md) have separate homes.
+Status: Approved by the user. This is the existing copy-only extension contract, not the future [backend import integration](../SPEC.md#the-extension-owns-review-and-approval). [Installation and commands](README.md) and [verification evidence and remaining work](docs/verification.md) have separate homes.
 
 ## Objective
 

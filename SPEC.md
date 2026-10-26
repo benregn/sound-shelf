@@ -1,6 +1,45 @@
-# System design decisions
+# Spec: SoundShelf
 
-This document records the decisions agreed during the architecture discussion. It defines intended behavior and architecture, not implementation or verification status. [Product scope](product-descriptions.md) defines capabilities and success criteria. [Program design](program-design.md) defines backend responsibility boundaries and implementation guarantees. [Backend verification](../backend/docs/verification.md) distinguishes existing code from outstanding integration and real-import checks.
+This spec owns product intent, scope, success criteria, and shared architecture decisions. The audiobook-import motivation and success criteria were confirmed by the user during the product interview; the architecture and processing policies below were agreed during the architecture discussion. Implementation requires authorization; the decisions below retain their existing approval status.
+
+[The backend spec](backend/SPEC.md) owns backend responsibilities and implementation guarantees. [The extension spec](extension/SPEC.md) owns the existing copy-only extension contract; the intended import integration below is separate work. Requirements are not proof of implementation: [backend](backend/docs/verification.md) and [extension](extension/docs/verification.md) verification records own observed results and remaining gaps. READMEs own setup and operating procedures; agent instructions own working rules.
+
+## Purpose and user
+
+Build a simple personal audio application to acquire audio, prepare files for listening, and keep master copies. The initial focus is reducing the manual work between finding an audiobook and having a finished, listening-ready master. It runs on the user's homelab, accessible through Tailscale.
+
+The current friction is downloading, processing, preparing, transferring, and preparing playback. Preparation includes loudness normalization, metadata and artwork cleanup, and producing a compatible audio file. The current delivery workflow involves creating a Yoto playlist and uploading files.
+
+Collection management is not the largest source of friction today, but keeping the collection safe is a requirement, not merely a by-product. Retain one finished master in readable local storage, usable independently of the application. Set up offsite backup using restic during homelab deployment; backup operation stays outside the application.
+
+## Initial capabilities
+
+- Accept completed HLS recordings identified by an `.m3u8` playlist URL and approved metadata, through either the extension or the web application.
+- Accept local audio uploads for the same audiobook preparation workflow.
+- Produce a regular audiobook master suitable for listening, with loudness normalization and preservation of available metadata and chapters. Exact codec, loudness, artwork, and storage policies are in [the master policy](#the-master-is-the-finished-file).
+- Provide a basic library with progress, visible failures, retries, and downloads of completed masters.
+
+### Initial success
+
+The user can approve an audiobook import, leave the browser, and later download a finished master without manually downloading or processing the audio. Failed imports remain visible and can be retried. Both local export and retention of a safe master are intended outcomes.
+
+Acquisition and processing are useful on their own. The initial version does not need to automate Yoto delivery to provide enough value for regular use. Yoto playlist creation and uploading remain manual initially; advanced collection management is out of scope.
+
+## Extension: existing capability and intended integration
+
+The existing Bib Grabber extension extracts an HLS URL from helsbib.dk audiobook pages, displays title, author, optional series and a suggested filename, and lets the user copy the URL. It does not download audio. Its approved copy-only requirements are in [the extension spec](extension/SPEC.md), with observed results and gaps in [its verification record](extension/docs/verification.md).
+
+The intended import integration adds metadata review/editing and explicit approval before submission to the backend. The backend then works independently of the browser, with no second approval screen. This future integration is specified under [review and approval](#the-extension-owns-review-and-approval); it is not part of the existing copy-only extension contract or a claim of completed integration.
+
+## Future scope
+
+- Additional audiobook sources use the same audiobook preparation workflow and result in a stored master. Add source-specific acquisition only when required.
+- Music may need source-specific acquisition while reusing storage, durable execution, and export capabilities. It has its own future domain model and preservation policy; it must not inherit audiobook processing defaults. Further requirements will be defined when music work begins.
+- Yoto delivery includes uploading audio and basic playlist management (list, create, update).
+- Post-import metadata editing should use the existing master without reacquisition; it is deferred from the initial version.
+- Audiobookshelf integration is a possibility, not planned work.
+
+No deletion workflow has been agreed. See [implementation details and deferred scope](#implementation-details-and-deferred-scope) for unresolved policy and other initial limits.
 
 ## Simplicity is a design constraint
 
@@ -185,4 +224,4 @@ API responses, encoder settings, retry limits, master verification, and temporar
 
 The allowed destinations for server-side HLS and cover requests remain deferred. The proposed public-web-only restriction has not been agreed. Deferring the policy does not approve unrestricted URL fetching.
 
-Yoto, additional sources, and music remain future work as described in the product scope. Design their concrete requirements when that work begins.
+Yoto, additional sources, and music remain future work as described in [future scope](#future-scope). Design their concrete requirements when that work begins.

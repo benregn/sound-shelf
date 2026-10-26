@@ -1,6 +1,6 @@
 # Backend implementation and verification status
 
-[Product scope](../../docs/product-descriptions.md), [system design](../../docs/system-design.md), and [program design](../../docs/program-design.md) describe intended behavior. This record separates that intent from source inspection and runtime evidence.
+[The shared spec](../../SPEC.md) and [backend spec](../SPEC.md) describe intended behavior. This record separates that intent from source inspection and runtime evidence.
 
 ## Source-inspection baseline
 

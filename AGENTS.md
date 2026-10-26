@@ -6,10 +6,10 @@ This is a personal project with no public distribution or backwards compatibilit
 
 - `extension/`: TypeScript/WXT/Svelte Chrome extension using pnpm. Read `extension/AGENTS.md` before changing it.
 - `backend/`: Elixir/Phoenix/Ash application. Read `backend/AGENTS.md` before changing it.
-- `docs/`: shared product scope and design decisions. Consult [product scope](docs/product-descriptions.md) for capabilities, [system design](docs/system-design.md) for agreed policies, and [program design](docs/program-design.md) for backend boundaries when relevant to the task.
+- [Shared spec](SPEC.md): product scope and agreed architecture policies. Consult [backend](backend/SPEC.md) or [extension](extension/SPEC.md) specs for component requirements when relevant to the task.
 - `scratch/`: git-ignored working files. Ignore when searching.
 
-The backend uses Phoenix for web/API, Ash for persistent resources/actions, Postgres for records, Oban for durable jobs, and local disk for files. Elixir coordinates external FFmpeg conversion/normalization. Keep those architecture choices; rationale and policies live in system design.
+The backend uses Phoenix for web/API, Ash for persistent resources/actions, Postgres for records, Oban for durable jobs, and local disk for files. Elixir coordinates external FFmpeg conversion/normalization. Keep those architecture choices; rationale and policies live in the shared spec.
 
 Mise owns repository tool versions; each project owns its dependencies and build commands. Keep extension dependencies and build configuration inside `extension/`. Generated extension files are in `extension/.wxt/` and `extension/.output/`.
 
