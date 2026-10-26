@@ -50,7 +50,7 @@ Render metadata and diagnostics as escaped text. Preserve Phoenix CSRF, LiveView
 
 Use the [backend README](backend/README.md) for setup/check commands and Postgres/media prerequisites. Browser verification requires the running local application and a supported test import; a build alone is not sufficient.
 
-Follow [backend instructions](backend/AGENTS.md), Phoenix framework guidance, and the existing HEEx formatter. Keep rendering/form events in LiveViews and business rules in Ash; long-running acquisition/encoding must not run in LiveView processes. Do not interpolate page input into raw HTML or shell commands. Prefer existing components; share new components only to remove demonstrated duplication. Download-controller behavior belongs to the backend capability.
+Follow [backend instructions](backend/AGENTS.md), Phoenix framework guidance, and the existing HEEx formatter. Keep rendering/form events in LiveViews and business rules in Ash; long-running acquisition/encoding must not run in LiveView processes. Do not interpolate page input into raw HTML or shell commands. Prefer existing components; share new components only to remove demonstrated duplication. Download-controller behavior belongs to the backend capability. Visual layout and the status-update mechanism are implementation choices within these usability and correctness requirements.
 
 ## Testing strategy and acceptance criteria
 
@@ -73,7 +73,3 @@ Also perform real-browser HLS and upload flows, close/reopen the browser during 
 - **Always:** Follow [initiative boundaries](SPEC.md#boundaries), share backend actions/validations, keep the web app responsive during jobs, and distinguish audio failures from cover warnings.
 - **Ask first:** Add library search/filtering beyond pagination, extra frontend dependencies, metadata editing after acceptance, deletion, accounts, or delivery integrations.
 - **Never:** Add a second extension-approval screen, run encoding in request/LiveView processes, expose temporary files, invent progress estimates, or disable CSRF/origin protections.
-
-## Open questions
-
-No unresolved product questions. Exact visual layout and status-update mechanism are implementation choices subject to these usability and correctness requirements.

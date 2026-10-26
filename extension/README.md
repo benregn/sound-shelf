@@ -1,14 +1,14 @@
 # Bib Grabber
 
-Bib Grabber is a personal Chrome extension for helsbib.dk audiobook pages. Its toolbar popup opens the site's internal player, displays the title, author, optional series, and a suggested filename, and lets you copy the HLS stream URL. It does **not** download audio. Backend submission is [approved work](../SPEC-extension-import.md), not an installed feature; no backend-origin configuration is implemented yet.
+Bib Grabber is a personal Chrome extension for helsbib.dk audiobook pages. Its toolbar popup opens the site's internal player, displays the title, author, optional series, and a suggested filename, and lets you copy the HLS stream URL. It does **not** download audio.
 
-[Extraction requirements](SPEC.md) define the workflow; the [historical verification record](docs/verification.md) lists observed behavior and unfinished browser checks. A working build is not proof of site integration.
+## Implementation status
+
+Extraction and Copy URL are implemented. [Backend submission](../SPEC-extension-import.md) remains to be built; backend-origin configuration is not available yet. See the [verification record](docs/verification.md) for observed behavior and unfinished browser checks.
 
 ## Tooling and commands
 
-The project uses [mise](https://mise.jdx.dev/) to manage the Node.js/pnpm versions pinned in [`../mise.toml`](../mise.toml). Install mise, then install the project's pinned tools:
-
-From the repository root:
+Install [mise](https://mise.jdx.dev/) to manage the Node.js/pnpm versions pinned in [`../mise.toml`](../mise.toml). From the repository root:
 
 ```sh
 mise install

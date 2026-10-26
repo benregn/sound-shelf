@@ -6,6 +6,8 @@ The approved [audiobook initiative](SPEC.md) specifies durable HLS/upload import
 
 ## Development
 
+The [extension](extension/README.md#tooling-and-commands) and [backend](backend/README.md#local-setup) READMEs are the canonical procedures; the quick starts below cover the common path.
+
 Install [mise](https://mise.jdx.dev/), then install the pinned repository tools:
 
 ```sh
@@ -17,7 +19,7 @@ For the extension, from the repository root:
 ```sh
 cd extension
 pnpm install
-pnpm exec lefthook install  # Optional: install the repository Git hooks
+pnpm exec lefthook install  # Install the repository Git hooks
 pnpm dev
 ```
 
@@ -48,7 +50,7 @@ Visit `http://localhost:4000` (default port). Setup changes the database; it is 
 - [Extraction spec](extension/SPEC.md): existing source-page workflow and safeguards.
 - [Architecture](docs/system-design.md): responsibilities, rationale, future models, and later deployment/backup decisions.
 - [Extraction verification](extension/docs/verification.md): dated historical evidence and remaining browser checks, not fresh runtime verification.
-- [`extension/`](extension/README.md) and [`backend/`](backend/README.md): component setup/use; each owns its dependencies and build commands. Root Git, Mise, editor settings, Chrome DevTools MCP, and Lefthook configuration stay shared.
+- [`extension/`](extension/README.md) and [`backend/`](backend/README.md): implementation status, component setup/use, and canonical check procedures; each owns its dependencies and build commands. Root Git, Mise, editor settings, Chrome DevTools MCP, and Lefthook configuration stay shared.
 - [`scripts/toml2pi/`](scripts/toml2pi/README.md): developer utility for regenerating agent templates; separate from application setup.
 
 Current versions/settings and internal interfaces live in code, configuration, and lockfiles. Applicable `AGENTS.md` files contain working rules. Generated output, reusable skills/prompts, and git-ignored `scratch/` are not project requirement documents.
