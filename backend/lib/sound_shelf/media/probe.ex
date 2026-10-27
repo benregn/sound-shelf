@@ -11,12 +11,51 @@ defmodule SoundShelf.Media.Probe do
   alias SoundShelf.Media.Runner
   alias SoundShelf.Media.UploadFormats
 
+  @tags Zoi.map(Zoi.string(), Zoi.string())
+  @stream Zoi.map(
+            %{
+              "index" => Zoi.integer() |> Zoi.non_negative(),
+              "codec_type" => Zoi.string(),
+              "tags" => Zoi.optional(@tags),
+              "disposition" => Zoi.optional(Zoi.map())
+            },
+            unrecognized_keys: :preserve
+          )
+  @chapter Zoi.map(
+             %{
+               "id" => Zoi.integer(),
+               "start_time" => Zoi.string(),
+               "end_time" => Zoi.string(),
+               "tags" => Zoi.optional(@tags)
+             },
+             unrecognized_keys: :preserve
+           )
+  @probe_schema Zoi.map(%{
+                  "format" =>
+                    Zoi.map(%{
+                      "format_name" => Zoi.string(),
+                      "duration" => Zoi.string(),
+                      "tags" => Zoi.optional(@tags)
+                    }),
+                  "streams" => Zoi.array(@stream),
+                  "chapters" => Zoi.optional(Zoi.array(@chapter))
+                })
+
+  @type tags :: unquote(Zoi.type_spec(@tags))
+  @type stream :: %{
+          index: non_neg_integer(),
+          type: String.t(),
+          codec: term(),
+          sample_rate: term(),
+          channels: term(),
+          tags: tags()
+        }
   @type t :: %{
           codec: String.t(),
           container: String.t(),
           duration: float(),
-          streams: [map()],
-          tags: %{String.t() => String.t()},
+          streams: [stream()],
+          tags: tags(),
           chapters: [map()],
           artwork: [map()]
         }
@@ -61,16 +100,13 @@ defmodule SoundShelf.Media.Probe do
       ]
   end
 
-  defp validate(%{"format" => info, "streams" => streams} = data, format)
-       when is_map(info) and is_list(streams) do
-    audio = Enum.filter(streams, &(is_map(&1) and &1["codec_type"] == "audio"))
-
-    with true <- Enum.all?(streams, &valid_stream?/1),
-         true <- tags?(Map.get(info, "tags", %{})),
-         chapters when is_list(chapters) <- Map.get(data, "chapters", []),
-         true <- Enum.all?(chapters, &valid_chapter?/1),
+  defp validate(data, format) do
+    with {:ok, %{"format" => info, "streams" => streams} = data} <- Zoi.parse(@probe_schema, data),
+         true <- Enum.all?(streams, &artwork_only?/1),
+         chapters = Map.get(data, "chapters", []),
+         true <- Enum.all?(chapters, &ordered_chapter?/1),
          true <- container?(info, format),
-         [stream] <- audio,
+         [stream] <- Enum.filter(streams, &(&1["codec_type"] == "audio")),
          true <- stream["codec_name"] == format.codec,
          duration_text when is_binary(duration_text) <- info["duration"],
          {duration, ""} when duration > 0 <- Float.parse(duration_text),
@@ -92,8 +128,6 @@ defmodule SoundShelf.Media.Probe do
     end
   end
 
-  defp validate(_, _), do: {:error, :invalid_media}
-
   defp container?(%{"format_name" => name} = info, format) when is_binary(name) do
     format.demuxer in String.split(name, ",") and
       (format.brands == [] or get_in(info, ["tags", "major_brand"]) in format.brands)
@@ -101,31 +135,18 @@ defmodule SoundShelf.Media.Probe do
 
   defp container?(_, _), do: false
 
-  defp valid_stream?(%{"index" => index, "codec_type" => type} = stream) do
-    is_integer(index) and index >= 0 and is_binary(type) and
-      is_map(Map.get(stream, "disposition", %{})) and
-      (type != "video" or get_in(stream, ["disposition", "attached_pic"]) == 1) and
-      tags?(Map.get(stream, "tags", %{}))
+  defp artwork_only?(stream) do
+    stream["codec_type"] != "video" or get_in(stream, ["disposition", "attached_pic"]) == 1
   end
 
-  defp valid_stream?(_), do: false
-
-  defp valid_chapter?(%{"id" => id, "start_time" => start, "end_time" => stop} = chapter)
-       when is_integer(id) and is_binary(start) and is_binary(stop) do
+  defp ordered_chapter?(%{"start_time" => start, "end_time" => stop}) do
     with {first, ""} when first >= 0 <- Float.parse(start),
          {last, ""} when last >= first <- Float.parse(stop) do
-      tags?(Map.get(chapter, "tags", %{}))
+      true
     else
       _ -> false
     end
   end
-
-  defp valid_chapter?(_), do: false
-
-  defp tags?(tags) when is_map(tags),
-    do: Enum.all?(tags, fn {key, value} -> is_binary(key) and is_binary(value) end)
-
-  defp tags?(_), do: false
 
   defp stream_info(stream) do
     %{
