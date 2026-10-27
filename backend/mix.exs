@@ -105,7 +105,9 @@ defmodule SoundShelf.MixProject do
       {:bandit, "~> 1.5"},
       {:hls, "~> 0.1.4"},
       {:ash_credo, "~> 0.19", only: [:dev, :test], runtime: false},
-      {:quokka, github: "emkguts/quokka", ref: "a255eda", only: [:dev, :test], runtime: false}
+      {:quokka, github: "emkguts/quokka", ref: "a255eda", only: [:dev, :test], runtime: false},
+      {:oban, "~> 2.24"},
+      {:phoenix_test, "~> 0.12", only: :test, runtime: false}
     ]
   end
 
