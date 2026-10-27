@@ -1,0 +1,25 @@
+tasks/todo.md
+  s_bc6ca0f11d117e::t_d5f8952cbe7e46 15-16,95
+  s_bc6ca0f11d117e::t_69a2a0223e5aca 12-13,50,185,187,190,192,197,203,206,208,217,232,241,246,264
+  s_bc6ca0f11d117e::t_4cc271a1f8b1e6 1-11,14,17-49,51-94,96-184,186,188-189,191,193-196,198-202,204-205,207,209-216,218-231,233-240,242-245,247-263,265-380
+tasks/plan.md
+  s_bc6ca0f11d117e::t_fc772ec5928e76 1-26,28-99,101-121,123-139,141-156,158-171,173,185-193,195-204,206-207,209-219
+  s_bc6ca0f11d117e::t_e1f002a9a04fa3 27,100,122,140,157,172,174-175,178-184,194,208
+  s_bc6ca0f11d117e::t_a783fcb9cd9032 176-177,205
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "95eb3c0f8d033085c1935bda687bade12b3ccfb3",
+  "prompts": {},
+  "sessions": {
+    "s_bc6ca0f11d117e": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a17e74-6aca-7125-a348-6a73b7893cfb",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
