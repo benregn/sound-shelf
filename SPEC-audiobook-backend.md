@@ -134,10 +134,6 @@ Assets include the stored collection, database, and private homelab services. Tr
 - Canonicalize and check paths under configured roots, including symlinks and ownership before deletion/publication. Never overwrite another audiobook or expose staging files.
 - Render metadata as escaped text. Bound stored/displayed diagnostics and redact sensitive URLs/query tokens, credentials, and private paths from logs and errors.
 
-## Development guidance
-
-Setup/check commands and Postgres/media prerequisites belong in the [backend README](backend/README.md). Follow [backend instructions](backend/AGENTS.md), the formatter/linter configuration, and existing migration/snapshot and test conventions. Use descriptive modules, snake_case functions, and explicit result tuples. [System design](docs/system-design.md) explains responsibility boundaries without prescribing a speculative file tree.
-
 ## Testing strategy and acceptance criteria
 
 Use ExUnit, existing DataCase/ConnCase, Postgres constraint tests, Oban testing helpers, isolated temporary directories, and generated/redistributable short MP3/AAC fixtures. Exercise actual FFmpeg for media integration tests. Resolver/transport test doubles may simulate hostile DNS/redirects without contacting private services. Never commit real signed URLs or library content.
