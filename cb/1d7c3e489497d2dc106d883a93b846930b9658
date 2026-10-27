@@ -1,0 +1,14 @@
+backend/AGENTS.md
+  h_9889e896d9694b 19,33
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "cb1d7c3e489497d2dc106d883a93b846930b9658",
+  "prompts": {},
+  "humans": {
+    "h_9889e896d9694b": {
+      "author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
