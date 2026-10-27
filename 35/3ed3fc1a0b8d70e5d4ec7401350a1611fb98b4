@@ -1,0 +1,23 @@
+tasks/plan.md
+  s_7106355eaed357::t_36eb1f990200df 1-8,14-16,20-21,24-25,27-32,34,36-37,41,43-45,47-49,51,53-54,58,60,62,64-68,70-71,73-75,77-87,89
+  s_7106355eaed357::t_7790af522a3291 9-13,17-19,22-23,26,33,35,38-40,42,46,50,52,55-57,59,61,63,69,72,76,88,90
+tasks/todo.md
+  s_7106355eaed357::t_28c27b4adc0d7b 3-9,12-13,17-19
+  s_7106355eaed357::t_f7577006589151 1-2,10-11,14-16,20-23
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "353ed3fc1a0b8d70e5d4ec7401350a1611fb98b4",
+  "prompts": {},
+  "sessions": {
+    "s_7106355eaed357": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a17d57-8ac7-7125-a348-6a6dd439861e",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
