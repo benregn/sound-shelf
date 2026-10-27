@@ -1,0 +1,18 @@
+SPEC.md
+  h_9889e896d9694b 3,9,11,21,29,34,80
+backend/README.md
+  h_9889e896d9694b 10,25,37
+docs/system-design.md
+  h_9889e896d9694b 5,9,11,13,17,19,31,33,35
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "8391f3e50b1608336a07fce3fc515cd2e81476b5",
+  "prompts": {},
+  "humans": {
+    "h_9889e896d9694b": {
+      "author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
