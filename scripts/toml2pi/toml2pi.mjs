@@ -2,9 +2,10 @@
 // Convert addyosmani/agent-skills command TOMLs into Pi prompt templates.
 //
 // Usage:
-//   node toml2pi.mjs [prompts-dir] [agents-dir]
+//   node toml2pi.mjs [prompts-dir] [agents-dir] [bundle-dir]
 //   prompts-dir defaults to ../../.pi/prompts (project prompts)
 //   agents-dir  defaults to ../../.pi/agents (pi-subagents definitions)
+//   bundle-dir  defaults to ../../.agents/skills/agent-skills (skill bundle)
 //
 // What it does:
 //   1. Shallow-clones the source repo into /tmp/agent-skills (reused if
@@ -19,9 +20,13 @@
 //   4. Converts agents/*.md subagent definitions into subagent prompt
 //      templates and pi-subagents agent definitions (name + description +
 //      system prompt, with inheritProjectContext matching Claude Code).
+//   5. Copies the upstream skills/ and references/ trees into the skill
+//      bundle directory, preserving the source layout so a skill's relative
+//      ../../references/... links resolve inside the bundle and Pi's native
+//      skill discovery loads each nested SKILL.md.
 
 import { execFileSync } from "node:child_process";
-import { readdirSync, readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync, mkdirSync, existsSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse } from "smol-toml";
@@ -48,12 +53,39 @@ function splitFrontmatter(text) {
   return { fm, body: text.slice(m[0].length) };
 }
 
+// Copies a tree recursively, creating destination directories as needed.
+function copyTree(src, dest) {
+  mkdirSync(dest, { recursive: true });
+  for (const entry of readdirSync(src, { withFileTypes: true })) {
+    const s = join(src, entry.name);
+    const d = join(dest, entry.name);
+    if (entry.isDirectory()) copyTree(s, d);
+    else writeFileSync(d, readFileSync(s));
+  }
+}
+
+// Replaces <bundle>/skills and <bundle>/references with the upstream trees.
+// Only those two generated subtrees are touched, so unrelated bundle-root
+// content (e.g. hand-written skills) survives re-runs. A subtree missing from
+// the source is skipped rather than deleted.
+export function refreshSkillBundle(sourceDir, bundleDir) {
+  mkdirSync(bundleDir, { recursive: true });
+  for (const subtree of ["skills", "references"]) {
+    const src = join(sourceDir, subtree);
+    if (!existsSync(src)) continue;
+    rmSync(join(bundleDir, subtree), { recursive: true, force: true });
+    copyTree(src, join(bundleDir, subtree));
+    console.log(`wrote ${resolve(join(bundleDir, subtree))}`);
+  }
+}
+
 // Tests import this module for its exported helpers without triggering the
 // network clone or overwriting generated output, so main() only runs when
 // the file itself is the entry point.
 function main() {
   const outDir = resolve(process.argv[2] ?? join(here, "..", "..", ".pi", "prompts"));
   const agentsDir = resolve(process.argv[3] ?? join(here, "..", "..", ".pi", "agents"));
+  const bundleDir = resolve(process.argv[4] ?? join(here, "..", "..", ".agents", "skills", "agent-skills"));
 
   // 1. Clone or refresh
   if (existsSync(join(cloneDir, ".git"))) {
@@ -112,7 +144,11 @@ function main() {
     console.log(`wrote ${resolve(tpl)} (template) and ${resolve(agent)} (agent)`);
   }
 
-  console.log(`\n${files.length} command(s), ${agentFiles.length} agent(s) -> ${resolve(outDir)} + ${resolve(agentsDir)}`);
+  // 5. Copy the skill bundle: upstream skills/ plus the shared references/ it
+  //    links into, keeping the source-relative layout.
+  refreshSkillBundle(cloneDir, bundleDir);
+
+  console.log(`\n${files.length} command(s), ${agentFiles.length} agent(s) -> ${resolve(outDir)} + ${resolve(agentsDir)} + ${resolve(bundleDir)}`);
   console.log("Run /reload (or restart Pi) to pick up the new slash commands.");
 }
 

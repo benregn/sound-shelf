@@ -16,11 +16,11 @@ Extend `scripts/toml2pi` to emit the upstream `skills/` tree and shared `referen
 
 ### Phase 1: Prove bundle behavior
 - [x] Task 1: Add offline tests for nested output layout, reference resolution, and refresh behavior.
-- [ ] Task 2: Implement configurable skill bundle output in `toml2pi.mjs`.
+- [x] Task 2: Implement configurable skill bundle output in `toml2pi.mjs`.
 
 ### Checkpoint: Bundle output
-- [ ] Tests pass without network access.
-- [ ] Existing prompt and agent output remains unchanged.
+- [x] Tests pass without network access.
+- [x] Existing prompt and agent output remains unchanged.
 
 ### Phase 2: Usage documentation
 - [ ] Task 3: Document the new output, third argument, global invocation, and Pi `/reload` step.
@@ -52,9 +52,9 @@ Extend `scripts/toml2pi` to emit the upstream `skills/` tree and shared `referen
 **Description:** Add the third optional CLI argument for the skills bundle root, defaulting to `../../.agents/skills/agent-skills`. Copy the source repository’s complete `skills/` and `references/` trees beneath it while preserving existing prompt and agent argument behavior.
 
 **Acceptance criteria:**
-- [ ] Output has `<bundle>/skills/<skill-name>/SKILL.md` and `<bundle>/references/...` with upstream relative paths intact.
-- [ ] Existing prompt and pi-subagents agent generation is unchanged.
-- [ ] Refresh replaces only the generated subtrees and removes stale upstream files.
+- [x] Output has `<bundle>/skills/<skill-name>/SKILL.md` and `<bundle>/references/...` with upstream relative paths intact.
+- [x] Existing prompt and pi-subagents agent generation is unchanged.
+- [x] Refresh replaces only the generated subtrees and removes stale upstream files.
 
 **Verification:** Run offline tests, then run the converter against its source checkout and inspect generated paths and a representative shared-reference link.
 
