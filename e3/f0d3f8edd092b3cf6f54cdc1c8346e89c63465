@@ -1,0 +1,31 @@
+backend/mix.exs
+  s_0cedd85827fee4::t_2a97d0d5d0cd3c 111
+backend/test/sound_shelf/media/probe_test.exs
+  s_0cedd85827fee4::t_64c2b849ffe771 332-333,335-339,341-342,344-352,356,369-373,377,380-382,395-404
+  s_0cedd85827fee4::t_f617d3f5e9e490 334,353-355,357-368,374-376,378-379,383-394
+  s_0cedd85827fee4::t_f6c303312bfe79 340,343
+backend/lib/sound_shelf/media/probe.ex
+  s_0cedd85827fee4::t_f4a2590b002ab1 14
+  s_0cedd85827fee4::t_29f4b651d9d8f3 15-33,40-45,52,57-58,103-107,109,138-139,142,145
+  s_0cedd85827fee4::t_e5dffd6cd7d5db 34-39,46-51
+backend/README.md
+  s_0cedd85827fee4::t_f639f7dc81ebbb 50-51
+backend/mix.lock
+  s_0cedd85827fee4::t_604189676e0197 87
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "e3f0d3f8edd092b3cf6f54cdc1c8346e89c63465",
+  "prompts": {},
+  "sessions": {
+    "s_0cedd85827fee4": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a17f07-cbe0-7125-a348-6a77d5389a44",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
