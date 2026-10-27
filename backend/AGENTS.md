@@ -6,17 +6,6 @@ This is a web application written using the Ash framework and Phoenix web framew
 
 Always consult the "ash-framework" skill before writing any Ash code (almost always the case for files in `lib/sound_shelf`).
 
-## Work Management
-
-This project tracks work with `bw` (beadwork), which persists to git so plans, progress, and decisions remain available across context compaction, session boundaries, and repository changes.
-
-Committing, closing issues, and syncing are considered part of completing a task when appropriate.
-
-## Working rules
-
-- Do not run Beadwork for every prompt. Start reviews, investigations, explanations, and small changes directly.
-- Do not stop to ask for a Beadwork delivery mode when Beadwork is not needed.
-- When work uses Beadwork, keep plans, progress, and decisions in Git. Complete the task by committing, closing the task, and running `bw sync`.
 - Keep changes small and simple.
 - Preserve existing files unless the user asks you to remove them.
 
@@ -27,7 +16,7 @@ Committing, closing issues, and syncing are considered part of completing a task
 - Use regular actions before generic actions
 - Never make "utility modules" that does what a generic action should do (they are just type-validated functions you can plug into other extensions)
 - Never define functions on resources
-    
+
 ### Resources
 
 - Use `uuid_v7_primary_key :id` for new resources
@@ -41,6 +30,7 @@ Committing, closing issues, and syncing are considered part of completing a task
   # Correct
   Resource |> Ash.Changeset.for_create(:action, %{}, actor: actor) |> Ash.create()
   ```
+
 </important>
 
 <important if="writing LiveView tests">
