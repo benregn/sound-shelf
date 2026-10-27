@@ -1,16 +1,8 @@
 # Extraction verification record
 
-Historical evidence for the [extraction spec](../SPEC.md). These checks were not rerun during documentation consolidation.
+Historical evidence for the [extraction spec](../SPEC.md), last updated on 2026-10-14 (`d57c565`).
 
-Record provenance:
-
-- Original notes: committed on 2026-10-13 (`f381c79`).
-- Last evidence update: 2026-10-14 (`d57c565`).
-- Move into `extension/`: 2026-10-16 (`0433ab7`).
-
-Exact execution times and Chrome/OS versions were not recorded. The plan's baseline was WXT 0.21.4, Svelte 5.57.2, TypeScript 5.9.3, Node 24.13.0, and pnpm 12.12.1; it is not a per-run environment record.
-
-Live verification used Chrome DevTools MCP against the production build installed in Chrome, on a real signed-in helsbib.dk session. Commands below were run from the then-extension project root (now `extension/`).
+Live verification used Chrome DevTools MCP against the production build installed in Chrome, on a real signed-in helsbib.dk session. Exact execution times and Chrome/OS versions were not recorded.
 
 ## Historical automated evidence
 
@@ -21,7 +13,7 @@ The recorded snapshot reported:
 - `pnpm build`: **passed**.
 - The generated Chrome MV3 manifest was inspected: `activeTab` is the only permission; the content script matches only HTTPS `helsbib.dk` and `www.helsbib.dk`, with `all_frames: false` (top frame only).
 
-## Live verification — Chrome
+## Live verification in Chrome
 
 ### Toolbar activation and extraction
 
@@ -63,10 +55,8 @@ These observations agree with the extractor's candidate handling: visible elemen
 - **Firefox:** not tested; deferred.
 - **Extension scope:** source and manifest inspection found no extension-originated audio/playlist fetch, download, persistence, or injected page button. Opening the player may cause the site itself to make audio requests.
 
-A prior run-3 attempt on an unsettled page dispatched events but produced no candidates within 10 seconds; its cause is unknown. The recorded live verification confirms activation works when the page is settled. Automated tests cover the extraction deadline and observer/timer cleanup; after a dispatched activation with no result, quarantine remains latched until document reload.
+An attempt on an unsettled page dispatched events but produced no candidates within 10 seconds; its cause is unknown. The recorded live verification confirms activation works when the page is settled. Automated tests cover the extraction deadline and observer/timer cleanup; after a dispatched activation with no result, quarantine remains latched until document reload.
 
 ## Optional player cleanup
 
-**Deferred.** No verified close-control selector is available, and the extension does not attempt modal cleanup. Whether closing the modal stops audio is unverified. This is [optional work](../SPEC.md#nice-to-have), not a release gate.
-
-Use the [README procedure](../README.md) for the next verification pass. The evidence-and-limits list above records the remaining gaps; follow the [testing strategy](../SPEC.md#testing-strategy) for completion review and sanitized evidence.
+Player cleanup remains [optional](../SPEC.md#nice-to-have). No verified close-control selector is available, and the extension does not attempt modal cleanup. Whether closing the modal stops audio is unverified.

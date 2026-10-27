@@ -11,7 +11,7 @@ Accept approved completed-HLS recordings and local audiobook uploads, process th
 
 ## Tech stack
 
-Use the existing Phoenix/Ash/Postgres application, AshStateMachine, and external FFmpeg/FFprobe. Add Oban for durable execution. Keep all application and worker code in the same application. See the [backend README](backend/README.md#implementation-status) for implementation status.
+Use the existing Phoenix/Ash/Postgres application, AshStateMachine, and external FFmpeg/FFprobe. Expose APIs through Ash packages. Add Oban for durable execution in the same application.
 
 ## Provider contracts
 
@@ -151,7 +151,7 @@ Automated tests must cover every case below:
 9. **B9 — Fetch policy:** Direct/nested/redirected HTTP, local-file, private-address, IPv6/mapped-address, mixed-DNS, and rebinding targets are blocked at actual connection boundaries. Reject untrusted/expired certificates and hostname mismatches; valid public HTTPS fixtures and allowed secondary requests remain usable.
 10. **B10 — Limits and isolation:** Oversize/invalid uploads/images, finite timeouts, nonzero subprocess exits, malformed probe output, secret redaction, and malicious media references fail safely without shell execution or unauthorized reads/fetches.
 
-Also verify a real completed HLS audiobook and a real supported local upload end-to-end, inspect/play/download the resulting masters, and document observed metadata, chapters when available, normalization, and errors. No numerical coverage target or deployment/backup verification is required.
+Also verify a real completed HLS audiobook and a real supported local upload end-to-end, inspect/play/download the resulting masters, and document observed metadata, chapters when available, normalization, and errors.
 
 ## Boundaries
 

@@ -1,6 +1,6 @@
 # Spec: helsbib.dk audiobook grabber
 
-Status: Approved by the user. See [implementation status](README.md#implementation-status) and the [verification record](docs/verification.md).
+Status: Approved by the user.
 
 The [extension submission spec](../SPEC-extension-import.md) owns the approved addition of metadata review and explicit backend submission, including its minimal backend configuration/permission exception. It does not change extraction safeguards or permit playlist/media requests.
 
@@ -33,7 +33,7 @@ Close the site's player after extraction if practical, using only a verified clo
 - Login automation, access-control bypass, and stream-availability checks.
 - Persistent history, general settings, and public distribution. Minimal local/build-time backend configuration is limited to the approved submission capability.
 
-## Approved Defaults
+## Approved defaults
 
 - Target Chrome first; Firefox verification is deferred.
 - Support HTTPS pages on `helsbib.dk` and `www.helsbib.dk`, not arbitrary subdomains.
@@ -41,7 +41,7 @@ Close the site's player after extraction if practical, using only a verified clo
 - Missing title or author does not block extraction of a valid stream URL. Display missing fields as “Not available” and construct the filename from available fields, falling back to `Audiobook.ts`.
 - Closing the popup discards its result. Reopening it performs a fresh extraction; no background completion or persistence is promised.
 
-## User Flow
+## User flow
 
 1. The user opens a material detail page on helsbib.dk, already signed in if the site requires it.
 2. The user clicks the extension's toolbar icon.
@@ -54,9 +54,7 @@ Close the site's player after extraction if practical, using only a verified clo
 
 Extraction runs once per popup opening. There is no automatic retry loop. A visible error may direct the user to reopen the popup to try again.
 
-## Extraction Rules
-
-The selectors below define the approved extraction behavior.
+## Extraction rules
 
 ### Player and URL
 
@@ -84,7 +82,7 @@ This URL is derived from the DOM. Extraction success does not establish that the
 - Series is optional. Missing elements or a missing numeric match must not throw; retain a series name if available and omit the number if unavailable.
 - Verify representative materials, including a no-series page. If unrelated numbers or selector mismatches appear, report them before broadening the approved parsing rule.
 
-### Suggested Filename
+### Suggested filename
 
 ```text
 Author - Series Name Number - Title.ts
@@ -95,7 +93,7 @@ Omit unavailable parts rather than inserting `undefined`, `null`, or empty separ
 
 The filename is a suggestion for an external tool; it does not imply that the extension downloads or converts the HLS stream to a transport-stream file.
 
-## Errors and UI Requirements
+## Errors and UI requirements
 
 Distinguish at least these cases:
 
@@ -110,7 +108,7 @@ The popup has loading, result, and error states. It must not display a previous 
 
 ## Execution constraints
 
-Retain WXT, Svelte 5, TypeScript, and pnpm. Use package files, lockfiles, and code for current versions and internal message/type declarations.
+Retain WXT, Svelte 5, TypeScript, and pnpm.
 
 The approved extraction design uses a popup connection to the top-frame content script, in the default isolated world. It does not require page-JavaScript globals or a background/service-worker orchestration layer. Register at document idle; page visits alone must not click, read metadata, inject UI, or extract. Accept one extraction request per named port and one per popup opening.
 
@@ -118,13 +116,11 @@ The approved extraction design uses a popup connection to the top-frame content 
 - Bind each request to its starting page/material. Abort on port disconnect, context invalidation, replacement, or navigation/material changes. Prevent overlapping activations and stop late result delivery; never combine a prior UUID with a new material's metadata.
 - Observe before event dispatch so synchronous modal creation is not missed; check immediately after dispatch and wait only within the deadline. Check cancellation before side effects. Release timers, observers, and listeners on every exit, including abort.
 - Revalidate current-player identity before delivery. Do not invent broader correlation rules or choose an arbitrary candidate when evidence is ambiguous.
-- Validate incoming message shapes and the result URL's fixed origin/path before rendering/copying. Missing metadata is explicit absence, never a reason to invent values. Internal message field names are owned by code, not a second protocol declaration here.
+- Validate incoming message shapes and the result URL's fixed origin/path before rendering/copying. Missing metadata is explicit absence, never a reason to invent values.
 - Keep permissions minimal: `activeTab` and the two approved top-frame content-script patterns; no broad `tabs`, `scripting`, storage, downloads, or audio-host access for extraction. Add clipboard permission only after demonstrated need and approval. The backend-origin permission exception belongs to the submission spec.
 - If synthetic clicks or the execution world cannot support the workflow, report the blocker rather than silently expanding permissions or adding debugger/access-control workarounds. If opening the player closes the popup or conflicts with its lifetime, report that conflict instead of adding persistence.
 
-Follow [extension instructions](AGENTS.md), strict TypeScript/Svelte style, and existing formatter/linter configuration. Use descriptive names, small functions, and explicit absence handling rather than non-null assertions on page content. Keep parsing separate from rendering where useful; do not introduce a general multi-site framework.
-
-## Testing Strategy
+## Testing strategy
 
 - Unit/DOM-fixture tests: metadata parsing, UUID validation, URL construction, optional series, missing fields, filename sanitization, and malformed DOM.
 - Interaction tests: event order/options, delayed modal creation, already-open player, stale/ambiguous modals, timeout, and clipboard success/failure.
@@ -143,7 +139,7 @@ No numerical coverage threshold is proposed for this small personal extension; e
 - Ask first: add dependencies, expand supported domains, store extracted data, add network requests beyond the approved backend-submission capability, or introduce download functionality.
 - Never: bypass authentication/access restrictions, commit secrets or private session data, fetch audio automatically, suppress checks to obtain a green build, or silently expand scope.
 
-## Acceptance Criteria
+## Acceptance criteria
 
 1. Opening the popup on a supported audiobook page reads and displays an unambiguous already-open player without clicking, or—when no visible player candidate exists—triggers the supplied mouse events once and displays a result after new matching candidates become available.
 2. The displayed URL ends in `/playlist.m3u8` and contains the validated UUID from that player modal.

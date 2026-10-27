@@ -1,10 +1,6 @@
 # Bib Grabber
 
-Bib Grabber is a personal Chrome extension for helsbib.dk audiobook pages. Its toolbar popup opens the site's internal player, displays the title, author, optional series, and a suggested filename, and lets you copy the HLS stream URL. It does **not** download audio.
-
-## Implementation status
-
-Extraction and Copy URL are implemented. [Backend submission](../SPEC-extension-import.md) remains to be built; backend-origin configuration is not available yet. See the [verification record](docs/verification.md) for observed behavior and unfinished browser checks.
+Bib Grabber is a personal Chrome extension for helsbib.dk audiobook pages. Its toolbar popup opens the site's internal player, displays the title, author, optional series, and a suggested filename, and lets you copy the HLS stream URL. It does not download audio.
 
 ## Tooling and commands
 
@@ -14,6 +10,7 @@ Install [mise](https://mise.jdx.dev/) to manage the Node.js/pnpm versions pinned
 mise install
 cd extension
 pnpm install
+pnpm exec lefthook install  # Install the repository Git hooks
 ```
 
 Run the following commands from `extension/`:
@@ -27,7 +24,9 @@ pnpm build               # Build the Chrome extension
 
 ## Development/testing
 
-Use a dedicated Chrome testing profile and only material pages/sessions authorized for testing; do not inspect unrelated tabs or save authenticated captures. To drive the popup against an already-open helsbib.dk tab from Chrome DevTools, open `chrome-extension://<id>/popup.html?tabId=<id>`. `tabId` is the reliable selector: it matches an exact tab ID, which is available even when Chrome hides tab URLs. To discover IDs, open `popup.html` with any query parameter and evaluate `await browser.tabs.query({})` in that popup's DevTools console. Selection precedence is `tabId`, then `tabUrl`, then the active tab in the current window. `tabUrl` selects the first URL starting with its value, but only works while an `activeTab` grant is fresh and Chrome exposes tab URLs.
+Use a dedicated Chrome testing profile and only material pages/sessions authorized for testing; do not inspect unrelated tabs or save authenticated captures. See the [verification record](docs/verification.md) for recorded checks and remaining gaps.
+
+To drive the popup against an already-open helsbib.dk tab from Chrome DevTools, open `chrome-extension://<id>/popup.html?tabId=<id>`. `tabId` is the reliable selector: it matches an exact tab ID, which is available even when Chrome hides tab URLs. To discover IDs, open `popup.html` with any query parameter and evaluate `await browser.tabs.query({})` in that popup's DevTools console. Selection precedence is `tabId`, then `tabUrl`, then the active tab in the current window. `tabUrl` selects the first URL starting with its value, but only works while an `activeTab` grant is fresh and Chrome exposes tab URLs.
 
 ## Install in Chrome
 

@@ -11,7 +11,7 @@ Provide a personal browser interface for approving HLS/upload imports and return
 
 ## Tech stack and provider boundary
 
-Use the existing Phoenix LiveView, HEEx, shared components, and asset stack. Use PhoenixTest for LiveView interaction tests, as required by `backend/AGENTS.md`; add it as a test dependency. Do not introduce a second frontend framework.
+Use the existing Phoenix LiveView, HEEx, shared components, and asset stack, with PhoenixTest for LiveView interaction tests. Do not introduce a second frontend framework.
 
 Consume the domain operations and master route defined in [the backend spec](SPEC-audiobook-backend.md#provider-contracts). LiveViews call `SoundShelf.Library`, not direct database writes or duplicated workflow rules. The backend owns staging, acceptance, state transitions, queue truth, fetch policy, and download authorization/path resolution.
 
@@ -46,12 +46,6 @@ Use labeled inputs, keyboard-accessible controls, clear focus/error behavior, an
 
 Render metadata and diagnostics as escaped text. Preserve Phoenix CSRF, LiveView origin, and security-header protections. No application sign-in/accounts are added; the external restricted-access assumption does not justify disabling browser protections.
 
-## Development guidance
-
-Use the [backend README](backend/README.md) for setup/check commands and Postgres/media prerequisites. Browser verification requires the running local application and a supported test import; a build alone is not sufficient.
-
-Follow [backend instructions](backend/AGENTS.md), Phoenix framework guidance, and the existing HEEx formatter. Keep rendering/form events in LiveViews and business rules in Ash; long-running acquisition/encoding must not run in LiveView processes. Do not interpolate page input into raw HTML or shell commands. Prefer existing components; share new components only to remove demonstrated duplication. Download-controller behavior belongs to the backend capability. Visual layout and the status-update mechanism are implementation choices within these usability and correctness requirements.
-
 ## Testing strategy and acceptance criteria
 
 Use PhoenixTest with real Ash/database actions and deterministic Oban execution controls. Mock technical operations only where media execution is not the concern; the backend's real-media integration tests remain mandatory.
@@ -66,7 +60,7 @@ Automated coverage is required for each case:
 6. **W6 — Files and covers:** Ready items expose the correct master download; other states do not. Missing masters fail clearly. A ready audiobook with a cover warning or leftover staging files remains usable/downloadable without presenting whole-import failure.
 7. **W7 — Safe accessible UI:** Untrusted metadata is escaped; browser protections reject unsafe mutations. Form errors, busy/status feedback, and controls are accessible, with automated markup/interaction assertions and no long-content overflow in the tested layouts.
 
-Also perform real-browser HLS and upload flows, close/reopen the browser during processing, observe live progress and retry/error behavior, download/play a finished master, and check keyboard operation, narrow/desktop layout, console errors, and network failures. Capture secret-free evidence. There is no numerical coverage target or deployment/backup verification.
+Also perform real-browser HLS and upload flows, close/reopen the browser during processing, observe live progress and retry/error behavior, download/play a finished master, and check keyboard operation, narrow/desktop layout, console errors, and network failures. Capture secret-free evidence.
 
 ## Boundaries
 
