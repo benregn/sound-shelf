@@ -14,10 +14,10 @@
 - [x] `../../references/...` resolves from a generated nested skill.
 
 ## Phase 2: Documentation
-- [ ] Task 3: Update `scripts/toml2pi/README.md` with the new output, third argument, global invocation, and `/reload` guidance.
+- [x] Task 3: Update `scripts/toml2pi/README.md` with the new output, third argument, global invocation, and `/reload` guidance.
   - Acceptance: Examples reflect the argument order and preserve the nested layout.
   - Verification: Check examples against the implementation.
 
 ## Checkpoint: Complete
-- [ ] Focused tests pass.
-- [ ] README matches tested behavior.
+- [x] Focused tests pass.
+- [x] README matches tested behavior.

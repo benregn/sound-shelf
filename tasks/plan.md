@@ -23,10 +23,10 @@ Extend `scripts/toml2pi` to emit the upstream `skills/` tree and shared `referen
 - [x] Existing prompt and agent output remains unchanged.
 
 ### Phase 2: Usage documentation
-- [ ] Task 3: Document the new output, third argument, global invocation, and Pi `/reload` step.
+- [x] Task 3: Document the new output, third argument, global invocation, and Pi `/reload` step.
 
 ### Checkpoint: Complete
-- [ ] Focused tests pass and documented usage matches the implemented CLI.
+- [x] Focused tests pass and documented usage matches the implemented CLI.
 
 ## Task Details
 
@@ -69,9 +69,9 @@ Extend `scripts/toml2pi` to emit the upstream `skills/` tree and shared `referen
 **Description:** Update the README to explain the generated nested skill bundle, default project output, optional third argument, and a global invocation targeting `~/.agents/skills/agent-skills`.
 
 **Acceptance criteria:**
-- [ ] Existing invocations remain valid and documented.
-- [ ] Global example preserves the bundle root expected by `../../references/...` links.
-- [ ] README notes that Pi discovers skills natively and `/reload` refreshes discovery.
+- [x] Existing invocations remain valid and documented.
+- [x] Global example preserves the bundle root expected by `../../references/...` links.
+- [x] README notes that Pi discovers skills natively and `/reload` refreshes discovery.
 
 **Verification:** Check examples against the implemented CLI and inspect Markdown paths manually.
 
