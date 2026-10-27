@@ -1,0 +1,602 @@
+defmodule SoundShelf.Storage do
+  @moduledoc """
+  Owns durable upload reservations beneath a private local storage root.
+
+  References contain only server-generated identity and relative paths. Resolve
+  them against the current root and revalidate the private owner marker before
+  accessing the staged source.
+  """
+
+  require Logger
+
+  alias SoundShelf.Media.{Probe, UploadFormats}
+
+  @owner_file ".sound-shelf-owner"
+  @max_component_bytes 180
+  @max_relative_bytes 1024
+  @default_limit 1_073_741_824
+  @copy_chunk_bytes 65_536
+
+  def stage_upload(upload, metadata, opts \\ [])
+
+  def stage_upload(%{path: input, filename: filename}, %{author: author, title: title}, opts) do
+    with {:ok, root, limit} <- options(opts),
+         {:ok, format} <- submitted_format(filename),
+         {:ok, input} <- validate_input(input),
+         {:ok, author, title} <- labels(author, title, format.extension),
+         :ok <- ensure_root(root),
+         {:ok, reservation} <- reserve(root, author, title, format.extension) do
+      stage_reserved(input, reservation, limit, opts)
+    else
+      {:error, reason} -> {:error, safe_reason(reason)}
+      _ -> {:error, :staging_failed}
+    end
+  end
+
+  def stage_upload(_, _, _), do: {:error, :invalid_upload}
+
+  @doc "Resolves and revalidates an owned staged source under the supplied root."
+  def resolve_upload(reference, opts \\ []) do
+    with {:ok, root, _limit} <- options(opts),
+         {:ok, identity, directory, upload_path, _extension} <- reference_parts(reference),
+         :ok <- validate_root(root),
+         book_path = Path.join(root, directory),
+         :ok <- validate_owned_book(book_path, identity, directory, upload_path),
+         source = Path.join(root, upload_path),
+         :ok <- regular_private_file(source) do
+      {:ok, source}
+    else
+      _ -> {:error, :invalid_reference}
+    end
+  end
+
+  @doc "Discards only an owned reservation that has not been accepted."
+  def discard_upload(reference, opts \\ []) do
+    with {:ok, root, _limit} <- options(opts),
+         {:ok, identity, directory, upload_path, _extension} <- reference_parts(reference),
+         :ok <- validate_root(root),
+         book_path = Path.join(root, directory),
+         :ok <- validate_owned_book(book_path, identity, directory, upload_path),
+         :ok <- remove_owned_source(Path.join(root, upload_path)),
+         :ok <- only_owner_marker?(book_path),
+         :ok <- remove_marker(book_path, identity, directory, upload_path),
+         :ok <- File.rmdir(book_path),
+         :ok <- sync_directory(Path.dirname(book_path)) do
+      :ok
+    else
+      {:error, :enoent} -> :ok
+      _ -> {:error, :not_owned}
+    end
+  end
+
+  defp options(opts) do
+    config = Application.get_env(:sound_shelf, __MODULE__, [])
+    root = Keyword.get(opts, :root, Keyword.get(config, :root))
+
+    limit =
+      Keyword.get(opts, :max_upload_bytes, Keyword.get(config, :max_upload_bytes, @default_limit))
+
+    cond do
+      not is_integer(limit) or limit <= 0 -> {:error, :invalid_limit}
+      not is_binary(root) or Path.type(root) != :absolute -> {:error, :storage_not_configured}
+      true -> {:ok, Path.expand(root), limit}
+    end
+  end
+
+  defp submitted_format(filename) when is_binary(filename) do
+    if valid_submitted_filename?(filename) do
+      UploadFormats.for_path(filename)
+    else
+      {:error, :invalid_filename}
+    end
+  end
+
+  defp submitted_format(_), do: {:error, :invalid_filename}
+
+  defp valid_submitted_filename?(filename) do
+    String.valid?(filename) and filename != "" and
+      not String.contains?(filename, ["/", "\\", <<0>>]) and
+      not Regex.match?(~r/[\x00-\x1F\x7F]/u, filename) and
+      Path.basename(filename) == filename
+  end
+
+  defp validate_input(path) when is_binary(path) do
+    with true <- Path.type(path) == :absolute,
+         :ok <- safe_path_components(Path.dirname(Path.expand(path))),
+         {:ok, %File.Stat{type: :regular, uid: uid}} <- File.lstat(path),
+         true <- uid == current_uid() do
+      {:ok, Path.expand(path)}
+    else
+      _ -> {:error, :invalid_upload}
+    end
+  end
+
+  defp validate_input(_), do: {:error, :invalid_upload}
+
+  defp labels(author, title, extension) do
+    with {:ok, author} <- sanitize_component(author),
+         {:ok, title} <- sanitize_component(title),
+         true <-
+           byte_size(author) + byte_size(title) + byte_size(extension) + 64 <= @max_relative_bytes do
+      {:ok, author, title}
+    else
+      _ -> {:error, :invalid_metadata_labels}
+    end
+  end
+
+  defp sanitize_component(value) when is_binary(value) do
+    with true <- String.valid?(value),
+         normalized <- :unicode.characters_to_nfc_binary(value),
+         cleaned <-
+           normalized
+           |> String.replace(~r/[\\\/\x00-\x1F\x7F]/u, " ")
+           |> String.replace(~r/\s+/u, " ")
+           |> String.trim()
+           |> String.trim_trailing(".")
+           |> String.trim_trailing(" "),
+         cleaned <- String.trim_leading(cleaned, "."),
+         cleaned <- String.trim(cleaned),
+         true <- cleaned not in ["", ".", "..", @owner_file, ".upload.mp3", ".upload.m4a"],
+         clipped <- truncate_utf8(cleaned, @max_component_bytes),
+         clipped <- clipped |> String.trim() |> String.trim_trailing("."),
+         true <- clipped not in ["", ".", ".."] do
+      {:ok, clipped}
+    else
+      _ -> {:error, :invalid_metadata_labels}
+    end
+  rescue
+    _ -> {:error, :invalid_metadata_labels}
+  end
+
+  defp sanitize_component(_), do: {:error, :invalid_metadata_labels}
+
+  defp truncate_utf8(value, max_bytes) when byte_size(value) <= max_bytes, do: value
+
+  defp truncate_utf8(value, max_bytes) do
+    value
+    |> String.graphemes()
+    |> Enum.reduce_while(<<>>, fn grapheme, acc ->
+      if byte_size(acc) + byte_size(grapheme) <= max_bytes,
+        do: {:cont, acc <> grapheme},
+        else: {:halt, acc}
+    end)
+  end
+
+  defp ensure_root(root) do
+    case File.lstat(root) do
+      {:ok, %File.Stat{type: :directory}} ->
+        validate_root(root)
+
+      {:error, :enoent} ->
+        with :ok <- safe_path_components(Path.dirname(root)),
+             :ok <- File.mkdir_p(root),
+             :ok <- File.chmod(root, 0o700),
+             :ok <- validate_root(root) do
+          sync_directory(Path.dirname(root))
+        end
+
+      _ ->
+        {:error, :unsafe_storage_root}
+    end
+  end
+
+  defp validate_root(root) do
+    with true <- Path.type(root) == :absolute,
+         false <- under_static?(root),
+         :ok <- safe_path_components(root),
+         {:ok, %File.Stat{type: :directory, mode: mode, uid: uid}} <- File.lstat(root),
+         true <- private_mode?(mode),
+         true <- uid == current_uid() do
+      :ok
+    else
+      _ -> {:error, :unsafe_storage_root}
+    end
+  end
+
+  defp under_static?(root) do
+    static = Application.app_dir(:sound_shelf, "priv/static")
+    relative = Path.relative_to(root, static)
+    relative == "." or (relative != root and not String.starts_with?(relative, "../"))
+  end
+
+  # A configured private root may sit beneath system-owned sticky directories
+  # such as /tmp, but never beneath an untrusted writable ancestor.
+  defp safe_path_components(path) do
+    path
+    |> Path.expand()
+    |> Path.split()
+    |> Enum.reduce_while("", fn component, parent ->
+      current = if parent == "", do: component, else: Path.join(parent, component)
+
+      case inspect_directory(current) do
+        :ok -> {:cont, current}
+        error -> {:halt, error}
+      end
+    end)
+    |> case do
+      {:error, _} -> {:error, :unsafe_path}
+      _ -> :ok
+    end
+  end
+
+  defp inspect_directory(path) do
+    with {:ok, %File.Stat{type: :directory, mode: mode, uid: uid}} <- File.lstat(path),
+         true <- trusted_directory?(mode, uid) do
+      :ok
+    else
+      _ -> {:error, :unsafe_path}
+    end
+  end
+
+  defp trusted_directory?(mode, uid) do
+    owner_writable = Bitwise.band(mode, 0o200) != 0
+    group_or_other_write = Bitwise.band(mode, 0o022) != 0
+    root_owned_sticky = uid == 0 and Bitwise.band(mode, 0o1000) != 0
+    (not group_or_other_write and owner_writable) or root_owned_sticky
+  end
+
+  defp private_mode?(mode), do: Bitwise.band(mode, 0o077) == 0
+
+  defp current_uid do
+    case System.cmd("/usr/bin/id", ["-u"], stderr_to_stdout: true) do
+      {uid, 0} -> uid |> String.trim() |> String.to_integer()
+      _ -> -1
+    end
+  end
+
+  defp reserve(root, author, title, extension) do
+    author_path = Path.join(root, author)
+
+    with :ok <- ensure_author_directory(author_path) do
+      reserve_book(root, author_path, author, title, extension, 0)
+    end
+  end
+
+  defp ensure_author_directory(path) do
+    case File.mkdir(path) do
+      :ok ->
+        case File.chmod(path, 0o700) do
+          :ok -> sync_directory(Path.dirname(path))
+          error -> error
+        end
+
+      {:error, :eexist} ->
+        verify_private_directory(path)
+
+      error ->
+        error
+    end
+  end
+
+  defp reserve_book(_root, _author_path, _author, _title, _extension, 100),
+    do: {:error, :reservation_exhausted}
+
+  defp reserve_book(root, author_path, author, title, extension, attempt) do
+    suffix = if attempt == 0, do: "", else: " (#{attempt})"
+    available = @max_component_bytes - byte_size(suffix)
+    book = truncate_utf8(title, available) <> suffix
+    directory = author <> "/" <> book
+    book_path = Path.join(root, directory)
+
+    case File.mkdir(book_path) do
+      :ok ->
+        id = Ash.UUIDv7.generate()
+        upload_path = directory <> "/.upload" <> extension
+        source = Path.join(root, upload_path)
+        reference = %{audiobook_id: id, storage_directory: directory, upload_path: upload_path}
+
+        with :ok <- File.chmod(book_path, 0o700),
+             :ok <- sync_directory(author_path),
+             :ok <- write_marker(book_path, id, directory, upload_path),
+             :ok <- sync_directory(book_path) do
+          {:ok,
+           %{
+             author_path: author_path,
+             book_path: book_path,
+             source: source,
+             reference: reference,
+             id: id,
+             directory: directory,
+             upload_path: upload_path,
+             marker_created?: true
+           }}
+        else
+          error ->
+            cleanup_created_book(book_path, id, directory, upload_path)
+            error
+        end
+
+      {:error, :eexist} ->
+        reserve_book(root, author_path, author, title, extension, attempt + 1)
+
+      error ->
+        error
+    end
+  end
+
+  defp stage_reserved(input, reservation, limit, opts) do
+    result =
+      with :ok <- copy_upload(input, reservation.source, limit),
+           {:ok, _media} <- Probe.probe(reservation.source, Keyword.get(opts, :probe, [])),
+           :ok <- sync_directory(reservation.book_path),
+           :ok <- sync_directory(reservation.author_path),
+           :ok <- sync_directory(Path.dirname(reservation.author_path)) do
+        {:ok, reservation.reference}
+      end
+
+    case result do
+      {:ok, _reference} = success ->
+        success
+
+      {:error, reason} ->
+        case cleanup_created_book(
+               reservation.book_path,
+               reservation.id,
+               reservation.directory,
+               reservation.upload_path
+             ) do
+          :ok ->
+            :ok
+
+          {:error, _} ->
+            Logger.warning(
+              "upload_staging_cleanup_failed event=upload_staging_cleanup_failed id=#{reservation.id} operation=discard reason=#{safe_reason(reason)}"
+            )
+        end
+
+        {:error, safe_reason(reason)}
+    end
+  end
+
+  defp copy_upload(input, destination, limit) do
+    with :ok <- trusted_regular_file(input),
+         {:ok, source} <- File.open(input, [:read, :binary]) do
+      result =
+        case File.open(destination, [:write, :binary, :exclusive]) do
+          {:ok, target} ->
+            copy_to_open_file(source, target, destination, limit)
+
+          _ ->
+            {:error, :copy_failed}
+        end
+
+      source_close = File.close(source)
+      if result == :ok and source_close == :ok, do: :ok, else: {:error, :copy_failed}
+    else
+      _ -> {:error, :copy_failed}
+    end
+  end
+
+  defp copy_to_open_file(source, target, destination, limit) do
+    result =
+      with :ok <- File.chmod(destination, 0o600),
+           :ok <- stream_copy(source, target, limit, 0),
+           :ok <- :file.sync(target) do
+        :ok
+      else
+        {:error, reason} -> {:error, reason}
+        _ -> {:error, :copy_failed}
+      end
+
+    close_result = File.close(target)
+
+    with :ok <- result,
+         :ok <- close_result,
+         :ok <- sync_file(destination),
+         :ok <- regular_private_file(destination) do
+      :ok
+    else
+      {:error, reason} -> {:error, reason}
+      _ -> {:error, :copy_failed}
+    end
+  end
+
+  defp stream_copy(source, target, limit, copied) do
+    case IO.binread(source, min(@copy_chunk_bytes, limit - copied + 1)) do
+      bytes when is_binary(bytes) and copied + byte_size(bytes) <= limit ->
+        case IO.binwrite(target, bytes) do
+          :ok -> stream_copy(source, target, limit, copied + byte_size(bytes))
+          _ -> {:error, :copy_failed}
+        end
+
+      bytes when is_binary(bytes) ->
+        {:error, :upload_too_large}
+
+      :eof ->
+        if copied > 0, do: :ok, else: {:error, :empty_upload}
+
+      _ ->
+        {:error, :copy_failed}
+    end
+  end
+
+  defp trusted_regular_file(path) do
+    with :ok <- safe_path_components(Path.dirname(path)),
+         {:ok, %File.Stat{type: :regular, uid: uid}} <- File.lstat(path),
+         true <- uid == current_uid() do
+      :ok
+    else
+      _ -> {:error, :unsafe_file}
+    end
+  end
+
+  defp regular_private_file(path) do
+    with :ok <- safe_path_components(Path.dirname(path)),
+         {:ok, %File.Stat{type: :regular, mode: mode, uid: uid}} <- File.lstat(path),
+         true <- uid == current_uid(),
+         true <- private_mode?(mode) do
+      :ok
+    else
+      _ -> {:error, :unsafe_file}
+    end
+  end
+
+  defp sync_file(path) do
+    case File.open(path, [:read, :binary]) do
+      {:ok, file} ->
+        sync_result = :file.sync(file)
+        close_result = File.close(file)
+        if sync_result == :ok and close_result == :ok, do: :ok, else: {:error, :sync_failed}
+
+      _ ->
+        {:error, :sync_failed}
+    end
+  end
+
+  defp verify_private_directory(path) do
+    with {:ok, %File.Stat{type: :directory, mode: mode, uid: uid}} <- File.lstat(path),
+         true <- uid == current_uid(),
+         true <- private_mode?(mode) do
+      :ok
+    else
+      _ -> {:error, :unsafe_directory}
+    end
+  end
+
+  defp write_marker(book_path, identity, directory, upload_path) do
+    marker = Path.join(book_path, @owner_file)
+
+    contents =
+      Jason.encode!(%{
+        version: 1,
+        audiobook_id: identity,
+        storage_directory: directory,
+        upload_path: upload_path
+      })
+
+    case File.open(marker, [:write, :binary, :exclusive]) do
+      {:ok, file} ->
+        write_result = with :ok <- IO.binwrite(file, contents), do: :file.sync(file)
+        close_result = File.close(file)
+
+        with :ok <- write_result,
+             :ok <- close_result,
+             :ok <- File.chmod(marker, 0o600),
+             :ok <- sync_file(marker) do
+          :ok
+        else
+          _ -> {:error, :marker_failed}
+        end
+
+      _ ->
+        {:error, :marker_failed}
+    end
+  end
+
+  defp reference_parts(%{
+         audiobook_id: identity,
+         storage_directory: directory,
+         upload_path: upload_path
+       })
+       when is_binary(identity) and is_binary(directory) and is_binary(upload_path) do
+    with true <- uuid_v7?(identity),
+         [author, book] <- String.split(directory, "/"),
+         true <- author not in ["", ".", ".."] and book not in ["", ".", ".."],
+         true <- byte_size(directory) <= @max_relative_bytes,
+         true <- upload_path in [directory <> "/.upload.mp3", directory <> "/.upload.m4a"] do
+      extension = Path.extname(upload_path)
+      {:ok, identity, directory, upload_path, extension}
+    else
+      _ -> {:error, :invalid_reference}
+    end
+  end
+
+  defp reference_parts(_), do: {:error, :invalid_reference}
+
+  defp uuid_v7?(identity),
+    do: match?({:ok, _}, Ecto.UUID.dump(identity)) and String.at(identity, 14) == "7"
+
+  defp validate_owned_book(book_path, identity, directory, upload_path) do
+    with :ok <- safe_path_components(book_path),
+         :ok <- verify_private_directory(book_path),
+         {:ok, %File.Stat{type: :regular, mode: mode, uid: uid}} <-
+           File.lstat(Path.join(book_path, @owner_file)),
+         true <- uid == current_uid() and private_mode?(mode),
+         {:ok, contents} <- File.read(Path.join(book_path, @owner_file)),
+         {:ok, marker} <- Jason.decode(contents),
+         true <-
+           marker == %{
+             "version" => 1,
+             "audiobook_id" => identity,
+             "storage_directory" => directory,
+             "upload_path" => upload_path
+           } do
+      :ok
+    else
+      _ -> {:error, :not_owned}
+    end
+  end
+
+  defp remove_owned_source(path) do
+    case File.lstat(path) do
+      {:error, :enoent} ->
+        :ok
+
+      {:ok, %File.Stat{type: :regular}} ->
+        with :ok <- regular_private_file(path), do: File.rm(path)
+
+      _ ->
+        {:error, :unsafe_file}
+    end
+  end
+
+  defp only_owner_marker?(book_path) do
+    case File.ls(book_path) do
+      {:ok, [@owner_file]} -> :ok
+      _ -> {:error, :unexpected_files}
+    end
+  end
+
+  defp remove_marker(book_path, identity, directory, upload_path) do
+    case validate_owned_book(book_path, identity, directory, upload_path) do
+      :ok -> File.rm(Path.join(book_path, @owner_file))
+      error -> error
+    end
+  end
+
+  defp cleanup_created_book(book_path, identity, directory, upload_path) do
+    with :ok <- validate_owned_book(book_path, identity, directory, upload_path),
+         :ok <- remove_owned_source(Path.join(book_path, Path.basename(upload_path))),
+         :ok <- only_owner_marker?(book_path),
+         :ok <- remove_marker(book_path, identity, directory, upload_path),
+         :ok <- File.rmdir(book_path) do
+      :ok
+    else
+      _ -> {:error, :cleanup_failed}
+    end
+  end
+
+  defp sync_directory(path) do
+    # OTP's :directory open mode exposes a directory descriptor for fsync;
+    # Elixir's File API has no equivalent directory-handle operation.
+    case :file.open(String.to_charlist(path), [:read, :directory]) do
+      {:ok, descriptor} ->
+        sync_result = :file.sync(descriptor)
+        close_result = :file.close(descriptor)
+        if sync_result == :ok and close_result == :ok, do: :ok, else: {:error, :sync_failed}
+
+      _ ->
+        {:error, :sync_failed}
+    end
+  end
+
+  defp safe_reason(reason)
+       when reason in [
+              :invalid_limit,
+              :storage_not_configured,
+              :unsafe_storage_root,
+              :unsupported_format,
+              :invalid_filename,
+              :invalid_upload,
+              :invalid_metadata_labels,
+              :upload_too_large,
+              :empty_upload,
+              :invalid_media,
+              :sync_failed,
+              :copy_failed,
+              :reservation_exhausted
+            ],
+       do: reason
+
+  defp safe_reason(_), do: :staging_failed
+end

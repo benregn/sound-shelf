@@ -22,6 +22,39 @@ end
 
 config :sound_shelf, SoundShelfWeb.Endpoint, http: [port: String.to_integer(System.get_env("PORT", "4000"))]
 
+storage_root = System.get_env("SOUND_SHELF_STORAGE_ROOT")
+storage_limit = System.get_env("SOUND_SHELF_MAX_UPLOAD_BYTES", "1073741824")
+
+storage_limit =
+  case Integer.parse(storage_limit) do
+    {value, ""} when value > 0 -> value
+    _ -> raise "SOUND_SHELF_MAX_UPLOAD_BYTES must be a positive integer"
+  end
+
+storage_static_root = Path.expand("../priv/static", __DIR__)
+storage_root_expanded = if storage_root, do: Path.expand(storage_root)
+
+storage_root_relative_to_static =
+  if storage_root_expanded, do: Path.relative_to(storage_root_expanded, storage_static_root)
+
+storage_root_is_static =
+  storage_root_relative_to_static == "." or
+    (storage_root_relative_to_static != storage_root_expanded and
+       not String.starts_with?(storage_root_relative_to_static, "../"))
+
+if storage_root &&
+     (Path.type(storage_root) != :absolute or storage_root_is_static) do
+  raise "SOUND_SHELF_STORAGE_ROOT must be an absolute path outside priv/static"
+end
+
+if config_env() == :prod and is_nil(storage_root) do
+  raise "SOUND_SHELF_STORAGE_ROOT is required in production"
+end
+
+config :sound_shelf, SoundShelf.Storage,
+  root: storage_root && Path.expand(storage_root),
+  max_upload_bytes: storage_limit
+
 if config_env() == :dev do
   # Reload browser tabs when matching files change.
   config :sound_shelf, SoundShelfWeb.Endpoint,
