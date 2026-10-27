@@ -1,0 +1,19 @@
+backend/lib/sound_shelf_web.ex
+  s_0cedd85827fee4::t_a51cd5402380f0 92
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "bf4477bf8f96052bd4d3c1a558a6e6c22773d590",
+  "prompts": {},
+  "sessions": {
+    "s_0cedd85827fee4": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a17f07-cbe0-7125-a348-6a77d5389a44",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
