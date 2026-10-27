@@ -1,14 +1,14 @@
 # Spec: Personal audiobook acquisition and preparation
 
-Status: Approved by the user. See the [backend](backend/README.md#implementation-status) and [extension](extension/README.md#implementation-status) READMEs for implementation status.
+Status: Approved by the user.
 
 ## Objective
 
 The broader product goal is to acquire and prepare personal audio and preserve its masters; this initiative covers audiobooks.
 
-For one personal user, remove the manual downloading and processing between finding an audiobook and obtaining a finished, listening-ready master. The current friction includes downloading, loudness normalization, metadata/artwork cleanup, transferring files, and preparing playback. The backend must continue after the browser closes. Retain one readable, independently usable master per audiobook.
+For one personal user, remove the manual downloading and processing between finding an audiobook and obtaining a finished, listening-ready master. The current friction includes downloading, loudness normalization, metadata/artwork cleanup, transferring files, and preparing playback. Retain one readable, independently usable master per audiobook.
 
-Acquisition and preparation provide value without Yoto automation. Creating Yoto playlists and uploading files remain manual. Collection preservation is a requirement; advanced collection management is not the initial goal.
+Collection preservation is a requirement; advanced collection management is not the initial goal.
 
 ## Approved capability map
 
@@ -18,7 +18,7 @@ These are specification boundaries inside one application, not services or a gen
 - `web-library`: Import forms, library, activity, errors, retries, and downloads. Depends on `audiobook-backend`. Spec: [SPEC-web-library.md](SPEC-web-library.md).
 - `extension-import`: Review/edit extracted metadata, explicitly approve submission, and confirm acceptance. Depends on `audiobook-backend`. Spec: [SPEC-extension-import.md](SPEC-extension-import.md).
 
-Build order: `audiobook-backend` → `web-library` → `extension-import`. The two clients may be developed independently after the backend contract exists. Shared provider contracts belong in the backend spec; clients must not redefine them.
+Build order: `audiobook-backend` → `web-library` → `extension-import`. The two clients may be developed independently after the backend contract exists.
 
 ## Scope and deferred work
 
@@ -26,12 +26,12 @@ The initial workflows are capture an audiobook URL, approve acquisition/preparat
 
 Later work, not deliverables of this initiative:
 
-- [Homelab deployment and access](docs/system-design.md#deployment-and-access) through Docker Compose and restricted Tailscale access, with restic offsite backup. These remain requirements for a later deployment effort; backup operation stays outside the application.
+- Deployment and access remain for a later effort, backup operation stays outside the application.
 - Additional audiobook sources, with source-specific acquisition only when demonstrated necessary.
 - Music, with a separate preservation/preparation policy rather than audiobook defaults.
 - Yoto upload and basic playlist management (list, create, update).
 - Post-import metadata editing using the existing master, without acquiring/uploading again. No reimport-and-delete workaround or deletion behavior has been agreed.
-- Advanced collection management. Audiobookshelf is a possible integration, not planned work.
+- Advanced collection management. Audiobookshelf is a possible integration, not planned.
 
 ## Implementation constraints
 
@@ -77,6 +77,4 @@ Only explicit approved backend submission and its minimal configuration/permissi
 
 All module acceptance cases pass automated tests and the stated real-media/browser checks. An approved import can complete independently of the browser; its verified master is downloadable and readable directly on disk. Ordinary failures remain visible and safely retryable, while rare hard-crash intervention has a documented operator procedure rather than guaranteed automatic repair. Cover and cleanup failures do not invalidate successful audio.
 
-No unresolved product questions remain in the approved specs. Encoder settings, bounded resource-limit values, tag mappings, and the mechanism enforcing secondary-fetch restrictions are implementation details to document and test under the backend contract. If required storage, TLS, or fetch safeguards need an architecture or policy change, stop for approval.
-
-Implementation must include the operator recovery procedure and fresh verification evidence.
+If required storage, TLS, or fetch safeguards need an architecture or policy change, stop for approval.
