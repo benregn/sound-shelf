@@ -1,6 +1,6 @@
 # toml2pi
 
-Converts [addyosmani/agent-skills](https://github.com/addyosmani/agent-skills) `commands/*.toml` and `agents/*.md` files into [Pi prompt templates](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/prompt-templates.md) — a built-in Pi feature where Markdown files in a prompt directory become `/` slash commands.
+Converts [addyosmani/agent-skills](https://github.com/addyosmani/agent-skills) `commands/*.toml` and `agents/*.md` files into [Pi prompt templates](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/prompt-templates.md) — a built-in Pi feature where Markdown files in a prompt directory become `/` slash commands — and copies the source repo's `skills/` tree together with its shared `references/` tree so the skills the commands refer to resolve under Pi.
 
 ## Usage
 
@@ -10,14 +10,15 @@ Requires Git, network access to the source repository, and the Node/pnpm tools m
 mise install
 cd scripts/toml2pi
 pnpm install
-pnpm convert                              # default output (see below)
+pnpm convert                                   # default output (see below)
 # Alternatively, choose output directories:
-# node toml2pi.mjs [prompts-dir] [agents-dir]
+# node toml2pi.mjs [prompts-dir] [agents-dir] [bundle-dir]
+pnpm test                                      # offline bundle-behavior tests
 ```
 
-Conversion overwrites same-named output files. It also hard-resets an existing `/tmp/agent-skills` clone to `origin/main`; do not keep unrelated work there. Review generated diffs before committing.
+Conversion overwrites same-named output files. The skill bundle subtrees (`skills/`, `references/` inside the bundle dir) are re-copied on every run: upstream files removed since the last run are dropped, and anything else inside the bundle dir is left alone. It also hard-resets an existing `/tmp/agent-skills` clone to `origin/main`; do not keep unrelated work there. Review generated diffs before committing.
 
-Run `/reload` in an active Pi session (or restart Pi) after converting to pick up the new commands.
+Run `/reload` in an active Pi session (or restart Pi) after converting to pick up the new slash commands and skills.
 
 ## What it does
 
@@ -29,20 +30,32 @@ Run `/reload` in an active Pi session (or restart Pi) after converting to pick u
 3. For each `agents/*.md` (Claude Code subagent definition: `name`/`description` frontmatter + system prompt), writes:
    - a prompt template `<agent>.md` into the prompts dir with `subagent: true` frontmatter, and
    - a pi-subagents agent definition `<agent>.md` into the agents dir, with `inheritProjectContext: true` so children see the repo's `AGENTS.md` (Claude Code subagents get the project `CLAUDE.md` the same way).
+4. Copies the source repo's `skills/` tree and its shared `references/` tree into the bundle directory, preserving the source layout:
+   - `<bundle-dir>/skills/<skill-name>/SKILL.md`, including each skill's supporting files and per-skill `references/` subdirectories
+   - `<bundle-dir>/references/<file>.md`
+
+   The two trees stay siblings at the bundle root, so a skill's relative `../../references/...` links resolve inside the bundle. Pi discovers skills recursively and needs no extension: each nested `SKILL.md` is loaded natively.
 
 ## Output
 
-Defaults (relative to this directory, i.e. the project root's `.pi/`):
+Defaults (relative to this directory, i.e. the project root's `.pi/` and `.agents/`):
 
 - `../../.pi/prompts/` — project-local prompt templates (loaded after project trust is granted)
 - `../../.pi/agents/` — pi-subagents definitions
+- `../../.agents/skills/agent-skills/` — the skill bundle described above
 
-For global commands, pass `~/.pi/agent/prompts` as the first argument.
+For global commands, pass `~/.pi/agent/prompts` as the first argument (and `~/.pi/agent/agents` as the second). For a global skill bundle, pass a directory as the third argument, e.g.:
 
-The source repository determines the generated names. The [converter](toml2pi.mjs) owns the transformation; inspect `.pi/prompts/` and `.pi/agents/` for current output rather than maintaining a separate inventory here.
+```sh
+node toml2pi.mjs ~/.pi/agent/prompts ~/.pi/agent/agents ~/.agents/skills/agent-skills
+```
+
+Whatever the bundle root is, it must be the directory that *contains* the generated `skills/` and `references/` subtrees — the skills' `../../references/...` links resolve relative to it.
+
+The source repository determines the generated names. The [converter](toml2pi.mjs) owns the transformation; inspect `.pi/prompts/`, `.pi/agents/`, and `.agents/skills/agent-skills/` for current output rather than maintaining a separate inventory here.
 
 ## Caveats
 
 - **Only `description` and `argument-hint` are built-in frontmatter keys.** Built-in Pi ignores everything else. The `model:` key and the agents' `subagent: true` key only take effect with the [pi-prompt-template-model](https://github.com/nicobailon/pi-prompt-template-model) extension installed; without it, those templates simply run inline. The `.pi/agents/` definitions need the pi-subagents extension.
-- Several source prompts reference skills from the repo's `skills/` directory (e.g. "spec-driven-development") that this script does not copy. The commands still work as plain prompts, but their skill-referenced behavior degrades to the prompt text alone.
-- Conventional prompt directories only load direct `.md` children; the output flat-map assumes command/agent file names don't collide.
+- Skill copies are verbatim: some skill bodies use repo-root-relative commands that assume the source repo's working directory. They are not rewritten; if such a command is important, run it from a checkout of [addyosmani/agent-skills](https://github.com/addyosmani/agent-skills) instead.
+- Prompt templates only load direct `.md` children, so the command/agent output stays flat and file names must not collide. Skill discovery, by contrast, is recursive — which is why the bundle preserves the nested layout instead of flattening it.
