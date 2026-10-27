@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "convert": "node toml2pi.mjs"
+    "convert": "node toml2pi.mjs",
+    "test": "node --test"
   },
   "dependencies": {
     "smol-toml": "^1.4.2"

@@ -27,53 +27,16 @@ import { fileURLToPath } from "node:url";
 import { parse } from "smol-toml";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const outDir = resolve(process.argv[2] ?? join(here, "..", "..", ".pi", "prompts"));
-const agentsDir = resolve(process.argv[3] ?? join(here, "..", "..", ".pi", "agents"));
 const cloneDir = "/tmp/agent-skills";
 const REPO_URL = "https://github.com/addyosmani/agent-skills";
 
-// 1. Clone or refresh
-if (existsSync(join(cloneDir, ".git"))) {
-  execFileSync("git", ["-C", cloneDir, "fetch", "--depth", "1", "origin", "main"], { stdio: "ignore" });
-  execFileSync("git", ["-C", cloneDir, "reset", "--hard", "origin/main"], { stdio: "ignore" });
-} else {
-  execFileSync("git", ["clone", "--depth", "1", "--branch", "main", REPO_URL, cloneDir], { stdio: "inherit" });
-}
-
-// 2-3. Convert each command
 function toYamlString(s) {
   // description values are short single-line strings; double-quote and escape
   return `"${s.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 }
 
-mkdirSync(outDir, { recursive: true });
-const files = readdirSync(join(cloneDir, "commands")).filter((f) => f.endsWith(".toml"));
-
-for (const file of files) {
-  const name = file.replace(/\.toml$/, "");
-  const toml = parse(readFileSync(join(cloneDir, "commands", file), "utf8"));
-  if (typeof toml.prompt !== "string") {
-    console.error(`skip ${file}: no prompt field`);
-    continue;
-  }
-  const lines = ["---"];
-  if (toml.description) lines.push(`description: ${toYamlString(toml.description)}`);
-  if (toml.model) lines.push(`model: ${toYamlString(toml.model)}`);
-  lines.push("---", toml.prompt.trim(), "");
-  const out = join(outDir, `${name}.md`);
-  writeFileSync(out, lines.join("\n"));
-  console.log(`wrote ${resolve(out)}`);
-}
-
-// 4. Convert agent definitions (agents/*.md) into (a) subagent prompt
-//    templates and (b) pi-subagents agent definitions.
-//    The source files are Claude Code subagent definitions: name/description
-//    frontmatter + system-prompt body.
-//    - Templates: Pi derives the slash command from the filename, so name: is
-//      dropped; subagent: true runs the body in an isolated subagent.
-//    - Agent definitions: same frontmatter format pi-subagents uses, plus
-//      inheritProjectContext: true so children see the repo's AGENTS.md,
-//      which mirrors Claude Code subagents receiving the project CLAUDE.md.
+// The source files are Claude Code subagent definitions: name/description
+// frontmatter + system-prompt body.
 function splitFrontmatter(text) {
   const m = text.match(/^---\n([\s\S]*?)\n---\r?\n?/);
   if (!m) return { fm: {}, body: text };
@@ -85,27 +48,74 @@ function splitFrontmatter(text) {
   return { fm, body: text.slice(m[0].length) };
 }
 
-const agentFiles = readdirSync(join(cloneDir, "agents")).filter((f) => f.endsWith(".md"));
-mkdirSync(agentsDir, { recursive: true });
-for (const file of agentFiles) {
-  const name = file.replace(/\.md$/, "");
-  const { fm, body } = splitFrontmatter(readFileSync(join(cloneDir, "agents", file), "utf8"));
-  const descLine = fm.description ? `description: ${toYamlString(fm.description)}` : null;
+// Tests import this module for its exported helpers without triggering the
+// network clone or overwriting generated output, so main() only runs when
+// the file itself is the entry point.
+function main() {
+  const outDir = resolve(process.argv[2] ?? join(here, "..", "..", ".pi", "prompts"));
+  const agentsDir = resolve(process.argv[3] ?? join(here, "..", "..", ".pi", "agents"));
 
-  const tplLines = ["---"];
-  if (descLine) tplLines.push(descLine);
-  tplLines.push("subagent: true", "---", body.trim(), "");
-  const tpl = join(outDir, `${name}.md`);
-  writeFileSync(tpl, tplLines.join("\n"));
+  // 1. Clone or refresh
+  if (existsSync(join(cloneDir, ".git"))) {
+    execFileSync("git", ["-C", cloneDir, "fetch", "--depth", "1", "origin", "main"], { stdio: "ignore" });
+    execFileSync("git", ["-C", cloneDir, "reset", "--hard", "origin/main"], { stdio: "ignore" });
+  } else {
+    execFileSync("git", ["clone", "--depth", "1", "--branch", "main", REPO_URL, cloneDir], { stdio: "inherit" });
+  }
 
-  const agentLines = ["---", `name: ${fm.name ?? name}`];
-  if (descLine) agentLines.push(descLine);
-  agentLines.push("inheritProjectContext: true", "---", body.trim(), "");
-  const agent = join(agentsDir, `${name}.md`);
-  writeFileSync(agent, agentLines.join("\n"));
+  // 2-3. Convert each command
+  mkdirSync(outDir, { recursive: true });
+  const files = readdirSync(join(cloneDir, "commands")).filter((f) => f.endsWith(".toml"));
 
-  console.log(`wrote ${resolve(tpl)} (template) and ${resolve(agent)} (agent)`);
+  for (const file of files) {
+    const name = file.replace(/\.toml$/, "");
+    const toml = parse(readFileSync(join(cloneDir, "commands", file), "utf8"));
+    if (typeof toml.prompt !== "string") {
+      console.error(`skip ${file}: no prompt field`);
+      continue;
+    }
+    const lines = ["---"];
+    if (toml.description) lines.push(`description: ${toYamlString(toml.description)}`);
+    if (toml.model) lines.push(`model: ${toYamlString(toml.model)}`);
+    lines.push("---", toml.prompt.trim(), "");
+    const out = join(outDir, `${name}.md`);
+    writeFileSync(out, lines.join("\n"));
+    console.log(`wrote ${resolve(out)}`);
+  }
+
+  // 4. Convert agent definitions (agents/*.md) into (a) subagent prompt
+  //    templates and (b) pi-subagents agent definitions.
+  //    - Templates: Pi derives the slash command from the filename, so name: is
+  //      dropped; subagent: true runs the body in an isolated subagent.
+  //    - Agent definitions: same frontmatter format pi-subagents uses, plus
+  //      inheritProjectContext: true so children see the repo's AGENTS.md,
+  //      which mirrors Claude Code subagents receiving the project CLAUDE.md.
+  const agentFiles = readdirSync(join(cloneDir, "agents")).filter((f) => f.endsWith(".md"));
+  mkdirSync(agentsDir, { recursive: true });
+  for (const file of agentFiles) {
+    const name = file.replace(/\.md$/, "");
+    const { fm, body } = splitFrontmatter(readFileSync(join(cloneDir, "agents", file), "utf8"));
+    const descLine = fm.description ? `description: ${toYamlString(fm.description)}` : null;
+
+    const tplLines = ["---"];
+    if (descLine) tplLines.push(descLine);
+    tplLines.push("subagent: true", "---", body.trim(), "");
+    const tpl = join(outDir, `${name}.md`);
+    writeFileSync(tpl, tplLines.join("\n"));
+
+    const agentLines = ["---", `name: ${fm.name ?? name}`];
+    if (descLine) agentLines.push(descLine);
+    agentLines.push("inheritProjectContext: true", "---", body.trim(), "");
+    const agent = join(agentsDir, `${name}.md`);
+    writeFileSync(agent, agentLines.join("\n"));
+
+    console.log(`wrote ${resolve(tpl)} (template) and ${resolve(agent)} (agent)`);
+  }
+
+  console.log(`\n${files.length} command(s), ${agentFiles.length} agent(s) -> ${resolve(outDir)} + ${resolve(agentsDir)}`);
+  console.log("Run /reload (or restart Pi) to pick up the new slash commands.");
 }
 
-console.log(`\n${files.length} command(s), ${agentFiles.length} agent(s) -> ${resolve(outDir)} + ${resolve(agentsDir)}`);
-console.log("Run /reload (or restart Pi) to pick up the new slash commands.");
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main();
+}

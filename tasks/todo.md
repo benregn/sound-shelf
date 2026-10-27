@@ -1,7 +1,7 @@
 # Tasks: toml2pi Skill Bundle
 
 ## Phase 1: Prove bundle behavior
-- [ ] Task 1: Add offline tests for bundle output in `scripts/toml2pi/`.
+- [x] Task 1: Add offline tests for bundle output in `scripts/toml2pi/`.
   - Acceptance: Test nested skill and shared reference paths, relative-link resolution, stale-file cleanup, unrelated content preservation, and no network dependency.
   - Verification: Focused Node test command; tests fail before feature implementation.
 - [ ] Task 2: Implement configurable skill bundle output in `scripts/toml2pi/toml2pi.mjs`.
