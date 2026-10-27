@@ -1,16 +1,19 @@
 # Tasks: Local upload to verified audiobook master
 
-Status: **Plan approved. T1 blocked at process-containment discovery; no task completed.**
+Status: **Plan approved. T1 complete; T2 is next. Single-task execution stopped after T1.**
 
 ## T1 baseline and stop-gate evidence
 
 - User approved the plan and separately authorized repairing the pre-existing CI alias-ordering failure. Commit `bf4477b` fixes only that ordering.
 - Baseline `mix compile --warnings-as-errors` and `mix assets.build` passed. After the prerequisite fix, `mix ci` passed: 56 tests, Credo, duplication and architecture checks.
-- Installed FFmpeg/FFprobe: 8.1.1. MOV demuxer exposes `enable_drefs` and `use_absolute_path`, both defaulting to false. Hostile-fixture local-read/network isolation is not yet proved.
+- Installed FFmpeg/FFprobe: 8.1.1. MOV demuxer exposes `enable_drefs` and `use_absolute_path`, both defaulting to false. The implementation explicitly disables both and forces the approved demuxer; real hostile-fixture tests now pass.
 - A controlled built-in-port experiment started `/bin/sleep` with an argument array, obtained its owned OS PID, closed the port, then checked that exact PID using `/bin/kill -0`. The child was still alive. The experiment explicitly sent SIGKILL to its own child afterward. Closing a port is therefore not sufficient termination evidence on this host.
-- Request approval to add **erlexec**, a native process-manager dependency, solely for shell-free argv execution, linked child lifetime, bounded TERM/KILL escalation, process-group cleanup and exit acknowledgement. Run it unprivileged: no root, sudo, SUID, capabilities or user switching. Version-specific behavior still requires tests; this dependency does not itself establish filesystem/network isolation.
-- Upstream reference: https://github.com/saleyn/erlexec (README documents argv execution, linked lifetime, process groups and child cleanup). No dependency has been added. An explicit builtin OS-PID signaling design remains an alternative, but its lifetime/race/reaping guarantees have not been proved.
-- Stop under T1's approved containment/dependency gate rather than treating port closure as child termination. All T1 acceptance and verification boxes remain unchecked.
+- The user explicitly approved adding **erlexec**; resolved/locked 2.5.0 without upgrading other dependencies. Run it unprivileged: no root, sudo, SUID, capabilities or user switching. Native process ownership is distinct from filesystem/network isolation. Upstream: https://github.com/saleyn/erlexec.
+- RED: the initial five tests failed without the modules; later malformed-output, diagnostic-cap and QuickTime-container regressions failed before fixes. GREEN: 20 new async tests exercise real codecs, tags/chapters/artwork, invalid JSON and output caps, shell-free argv/null stdin, timeout/TERM resistance, caller/runner death, isolated VM shutdown and hostile references. Each filesystem test uses ExUnit `:tmp_dir`; outside sentinels are in sibling directories beneath it.
+- Positive controls prove MOV aliases/concat can block on test-owned FIFO sentinels and unconstrained HLS can reach the test's own loopback listener. Mutation review found that absolute concat paths were also protected by concat's default safe mode; strengthened the fixture to use a safe-looking relative symlink into the sibling sentinel. Removing the forced demuxer now fails that regression; restored the control afterward.
+- An erlexec 2.5.0 `stop/1` race with short-lived commands lost exit acknowledgement. Explicit TERM/KILL through the owned handle avoids that API race; tests verify OS termination rather than equating an Erlang monitor with reaping. Native dependency shutdown uses an isolated VM, not shared application state.
+- Final gates: `mix compile --warnings-as-errors`, `mix assets.build`, and `mix ci` pass (76 tests; seed 764542; Credo, zero-clone and architecture checks clean). Full suite also passes seed 812347. No tests skipped and no thresholds weakened. Implementation/limits and upstream sources are documented in `backend/README.md`.
+- Only the five planned primary files, the expressly approved dependency/lock entries, README and this status update are part of T1. No Ash/resource/storage/job/UI changes; T2 and later tasks remain pending.
 
 ## Execution rules
 
@@ -31,14 +34,14 @@ Status: **Plan approved. T1 blocked at process-containment discovery; no task co
 **Description:** Exercise real FFprobe through a managed executable runner, accepting only MP3/MP3 and M4A/AAC content. Retire local-read/network/process-lifetime risks before integration.
 
 **Acceptance criteria:**
-- [ ] A single backend-owned format allowlist drives narrow demuxer/codec validation; valid MP3/M4A probe into bounded typed results containing duration, streams, tags, chapters, and artwork information. Spoofed extensions/MIME, wrong codecs/containers, malformed output, and unsupported bytes fail safely.
-- [ ] Argument-array invocation has finite wall time/output, safe diagnostics, no shell/standard-input interaction, and proven owned-process termination on timeout and caller exit. Nonzero exit and oversized probe output cannot become successful media results.
-- [ ] Hostile playlist/concat/disguised-M4A/external-reference fixtures cannot fetch network data or read an unrelated sentinel file. Forced demuxers/reference-disabling controls are verified against the installed build; inability to enforce them stops implementation for approval, not a weakened test.
+- [x] A single backend-owned format allowlist drives narrow demuxer/codec validation; valid MP3/M4A probe into bounded typed results containing duration, streams, tags, chapters, and artwork information. Spoofed extensions/MIME, wrong codecs/containers, malformed output, and unsupported bytes fail safely.
+- [x] Argument-array invocation has finite wall time/output, safe diagnostics, no shell/standard-input interaction, and proven owned-process termination on timeout and caller exit. Nonzero exit and oversized probe output cannot become successful media results.
+- [x] Hostile playlist/concat/disguised-M4A/external-reference fixtures cannot fetch network data or read an unrelated sentinel file. Forced demuxers/reference-disabling controls are verified against the installed build; inability to enforce them stops implementation for approval, not a weakened test.
 
 **Verification:**
-- [ ] `mix test test/sound_shelf/media/probe_test.exs`
-- [ ] `mix compile --warnings-as-errors`
-- [ ] Inspect real subprocess behavior/options and sentinel access evidence; confirm no owned child remains after the controlled timeout/owner-exit tests. No private files or services are used as attack targets.
+- [x] `mix test test/sound_shelf/media/probe_test.exs`
+- [x] `mix compile --warnings-as-errors`
+- [x] Inspect real subprocess behavior/options and sentinel access evidence; confirm no owned child remains after the controlled timeout/owner-exit tests. No private files or services are used as attack targets.
 
 **Dependencies:** None; baseline/prerequisite checks above.
 

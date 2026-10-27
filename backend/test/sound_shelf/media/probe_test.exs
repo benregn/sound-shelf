@@ -1,0 +1,374 @@
+defmodule SoundShelf.Media.ProbeTest do
+  use ExUnit.Case, async: true
+
+  alias SoundShelf.Media.Probe
+  alias SoundShelf.Media.Runner
+  alias SoundShelf.MediaFixtures
+
+  @moduletag :tmp_dir
+
+  test "runner passes literal arguments without a shell or inherited stdin" do
+    assert {:ok, %{stdout: "$(echo injected); *\n", stderr: ""}} =
+             Runner.run("/bin/echo", ["$(echo injected); *"])
+
+    assert {:ok, %{stdout: ""}} = Runner.run("/bin/cat", [])
+  end
+
+  test "runner rejects nonzero exits without returning private diagnostics" do
+    assert {:error, :command_failed} = Runner.run("/bin/ls", ["/private/not-a-real-file"])
+  end
+
+  test "runner rejects nonfinite or negative resource bounds" do
+    for opts <- [[timeout: :infinity], [output_limit: -1], [diagnostic_limit: :infinity]] do
+      assert {:error, :invalid_limits} = Runner.run("/bin/echo", ["test"], opts)
+    end
+  end
+
+  test "runner bounds captured output and wall time" do
+    assert {:error, :output_limit} = Runner.run("/usr/bin/yes", [], output_limit: 128)
+    assert {:error, :timeout} = Runner.run("/bin/sleep", ["60"], timeout: 20)
+  end
+
+  test "timeout acknowledges OS termination before returning" do
+    observer = self()
+
+    task =
+      Task.async(fn -> Runner.run("/bin/sleep", ["60"], timeout: 100, observer: observer) end)
+
+    assert_receive {:media_process_started, _runner, _child, os_pid}
+    assert {:error, :timeout} = Task.await(task)
+    assert_dead(os_pid)
+  end
+
+  test "TERM-resistant children are killed and reaped within the escalation bound", %{
+    tmp_dir: root
+  } do
+    ready = Path.join(root, "ready")
+    executable = Path.join(root, "ignore-term")
+
+    File.write!(
+      executable,
+      "#!/bin/sh\ntrap '' TERM\nprintf 'ready' > '#{ready}'\nexec /bin/sleep 60\n"
+    )
+
+    File.chmod!(executable, 0o700)
+    assert {:error, :timeout} = Runner.run(executable, [], timeout: 500, observer: self())
+    assert File.read!(ready) == "ready"
+    assert_receive {:media_process_started, _runner, _child, os_pid}
+    assert_dead(os_pid)
+  end
+
+  test "caller exit terminates and reaps its child" do
+    observer = self()
+    caller = spawn(fn -> Runner.run("/bin/sleep", ["60"], observer: observer) end)
+    assert_receive {:media_process_started, runner, child, os_pid}
+    ref = Process.monitor(runner)
+    child_ref = Process.monitor(child)
+    Process.exit(caller, :kill)
+    assert_receive {:DOWN, ^child_ref, :process, ^child, _}, 3_000
+    assert_receive {:DOWN, ^ref, :process, ^runner, _}, 3_000
+    assert_dead(os_pid)
+  end
+
+  test "abrupt runner death is contained by the native linked owner" do
+    observer = self()
+    task = Task.async(fn -> Runner.run("/bin/sleep", ["60"], observer: observer) end)
+    assert_receive {:media_process_started, runner, child, os_pid}
+    ref = Process.monitor(child)
+    Process.exit(runner, :kill)
+    assert {:error, :runner_failed} = Task.await(task)
+    assert_receive {:DOWN, ^ref, :process, ^child, _}, 3_000
+    # Linked-owner death triggers native cleanup asynchronously, unlike the
+    # runner's acknowledged timeout/caller-exit path. Bound that cleanup too.
+    assert_eventually_dead(os_pid, System.monotonic_time(:millisecond) + 3_000)
+  end
+
+  test "managed application shutdown reaps OS children in an isolated VM" do
+    code = """
+    {:ok, _} = Application.ensure_all_started(:erlexec)
+    {:ok, _, os_pid} = :exec.run(["/bin/sleep", "60"], [group: 0, kill_timeout: 1])
+    IO.puts("OWNED_CHILD=" <> Integer.to_string(os_pid))
+    :ok = Application.stop(:erlexec)
+    """
+
+    ebin = :erlexec |> :code.lib_dir() |> to_string() |> Path.join("ebin")
+
+    assert {:ok, %{stdout: output}} =
+             Runner.run(
+               System.find_executable("elixir"),
+               ["--erl", "+S 2:2", "-pa", ebin, "-e", code],
+               timeout: 20_000
+             )
+
+    [_, os_pid] = Regex.run(~r/OWNED_CHILD=(\d+)/, output)
+    assert_dead(String.to_integer(os_pid))
+  end
+
+  test "supported local MP3 and M4A return narrow media information", %{tmp_dir: root} do
+    for {extension, encoder, codec} <- [{"mp3", "libmp3lame", "mp3"}, {"m4a", "aac", "aac"}] do
+      path = Path.join(root, "tone.#{extension}")
+      generate(path, encoder)
+      assert {:ok, media} = Probe.probe(path)
+      assert media.codec == codec
+      assert media.duration > 0
+      assert media.tags["title"] == "Test tone"
+      assert [%{codec: ^codec, type: "audio"} | _] = media.streams
+      assert media.chapters == []
+      assert media.artwork == []
+      refute Map.has_key?(media, :filename)
+    end
+  end
+
+  test "probe reports real tags, chapters and attached artwork", %{tmp_dir: root} do
+    for {extension, codec} <- [{"mp3", "libmp3lame"}, {"m4a", "aac"}] do
+      path = MediaFixtures.decorated(root, extension, codec)
+      assert {:ok, media} = Probe.probe(path)
+      assert media.tags["title"] == "Tagged tone"
+      assert [%{"tags" => %{"title" => "Opening"}}] = media.chapters
+      assert [%{"codec_type" => "video", "disposition" => %{"attached_pic" => 1}}] = media.artwork
+    end
+  end
+
+  test "extensions and MIME are not proof of codec or container", %{tmp_dir: root} do
+    mp3 = Path.join(root, "tone.mp3")
+    generate(mp3, "libmp3lame")
+    disguised = Path.join(root, "tone.m4a")
+    File.cp!(mp3, disguised)
+    assert {:error, _} = Probe.probe(disguised)
+    assert {:error, :unsupported_format} = Probe.probe(Path.join(root, "tone.wav"))
+    File.write!(disguised, "not audio")
+    assert {:error, _} = Probe.probe(disguised)
+  end
+
+  test "probe enforces the structured-output cap", %{tmp_dir: root} do
+    path = MediaFixtures.audio(root, "mp3", "libmp3lame")
+    assert {:error, :output_limit} = Probe.probe(path, output_limit: 16)
+  end
+
+  test "probe bounds and discards private failure diagnostics", %{tmp_dir: root} do
+    executable = Path.join(root, "private-probe")
+
+    File.write!(
+      executable,
+      "#!/bin/sh\nprintf '%s' '/private/path https://example.invalid/?token=hidden' >&2\nexit 1\n"
+    )
+
+    File.chmod!(executable, 0o700)
+
+    assert {:error, :command_failed} =
+             Probe.probe(Path.join(root, "input.mp3"), executable: executable)
+
+    assert {:error, :output_limit} =
+             Probe.probe(Path.join(root, "input.mp3"),
+               executable: executable,
+               diagnostic_limit: 16
+             )
+  end
+
+  test "wrong codec in a valid M4A container is rejected", %{tmp_dir: root} do
+    path = Path.join(root, "lossless.m4a")
+    generate(path, "alac")
+    assert {:error, :invalid_media} = Probe.probe(path)
+  end
+
+  test "AAC in a QuickTime MOV is not accepted as an MPEG-4 upload", %{tmp_dir: root} do
+    path = Path.join(root, "quicktime.m4a")
+
+    {_, 0} =
+      System.cmd(
+        "ffmpeg",
+        [
+          "-nostdin",
+          "-v",
+          "error",
+          "-f",
+          "lavfi",
+          "-i",
+          "sine=duration=0.3",
+          "-c:a",
+          "aac",
+          "-f",
+          "mov",
+          path
+        ],
+        stderr_to_stdout: true
+      )
+
+    assert {:error, :invalid_media} = Probe.probe(path)
+  end
+
+  test "MOV external aliases cannot read an unrelated FIFO sentinel", %{tmp_dir: root} do
+    book = Path.join(root, "book")
+    outside = Path.join(root, "outside")
+    File.mkdir_p!(book)
+    File.mkdir_p!(outside)
+    source = MediaFixtures.audio(book, "m4a", "aac")
+    sentinel = Path.join(outside, "sentinel")
+    {_, 0} = System.cmd("mkfifo", [sentinel])
+    hostile = MediaFixtures.external_reference(source, Path.join(book, "alias.m4a"), sentinel)
+
+    # Positive control: the same alias really tries to open our sentinel and
+    # blocks. The fixture must exercise drefs, not merely contain a path string.
+    assert {:error, :timeout} =
+             Runner.run(
+               System.find_executable("ffprobe"),
+               [
+                 "-v",
+                 "error",
+                 "-f",
+                 "mov",
+                 "-enable_drefs",
+                 "1",
+                 "-use_absolute_path",
+                 "1",
+                 "-show_streams",
+                 "-i",
+                 hostile
+               ],
+               timeout: 500
+             )
+
+    assert {:error, :invalid_media} = Probe.probe(hostile, timeout: 2_000)
+  end
+
+  test "disguised concat playlists cannot read a sibling sentinel", %{tmp_dir: root} do
+    book = Path.join(root, "book")
+    outside = Path.join(root, "outside")
+    File.mkdir_p!(book)
+    File.mkdir_p!(outside)
+    sentinel = Path.join(outside, "sentinel")
+    {_, 0} = System.cmd("mkfifo", [sentinel])
+    File.ln_s!(sentinel, Path.join(book, "sentinel"))
+    # A safe-looking relative concat reference can follow a symlink. Concat's
+    # default safe=1 is not a replacement for forcing the approved demuxer.
+    playlist = "ffconcat version 1.0\nfile 'sentinel'\n"
+
+    for extension <- ["mp3", "m4a"] do
+      path = Path.join(book, "hostile.#{extension}")
+      File.write!(path, playlist)
+      assert {:error, :command_failed} = Probe.probe(path, timeout: 2_000)
+    end
+
+    assert {:error, :timeout} =
+             Runner.run(
+               System.find_executable("ffprobe"),
+               [
+                 "-v",
+                 "error",
+                 "-f",
+                 "concat",
+                 "-show_streams",
+                 "-i",
+                 Path.join(book, "hostile.mp3")
+               ],
+               timeout: 500
+             )
+  end
+
+  test "disguised HLS cannot contact a test-owned loopback listener", %{tmp_dir: root} do
+    {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, ip: {127, 0, 0, 1}])
+    on_exit(fn -> :gen_tcp.close(listener) end)
+    {:ok, port} = :inet.port(listener)
+    path = Path.join(root, "playlist.mp3")
+
+    File.write!(
+      path,
+      "#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\nhttp://127.0.0.1:#{port}/segment.mp3\n#EXT-X-ENDLIST\n"
+    )
+
+    assert {:error, :command_failed} = Probe.probe(path, timeout: 2_000)
+    assert {:error, :timeout} = :gen_tcp.accept(listener, 50)
+
+    # Prove the playlist points at a reachable listener when not constrained.
+    responder =
+      Task.async(fn ->
+        {:ok, socket} = :gen_tcp.accept(listener, 2_000)
+        :gen_tcp.send(socket, "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")
+        :gen_tcp.close(socket)
+        :connected
+      end)
+
+    assert {:error, :command_failed} =
+             Runner.run(
+               System.find_executable("ffprobe"),
+               [
+                 "-v",
+                 "error",
+                 "-protocol_whitelist",
+                 "file,http,tcp",
+                 "-f",
+                 "hls",
+                 "-show_streams",
+                 "-i",
+                 path
+               ],
+               timeout: 2_000
+             )
+
+    assert :connected = Task.await(responder)
+  end
+
+  test "malformed and wrongly shaped JSON are rejected safely", %{tmp_dir: root} do
+    for {body, index} <-
+          Enum.with_index([
+            "not json",
+            "null",
+            "[]",
+            ~s({"format":{},"streams":[null]}),
+            ~s({"format":{"format_name":"mp3","duration":"1"},"streams":[{"index":0,"codec_type":"audio","codec_name":"mp3","sample_rate":"44100","channels":1},null]}),
+            ~s({"format":{"format_name":"mp3","duration":"1","tags":[]},"streams":[{"index":0,"codec_type":"audio","codec_name":"mp3","sample_rate":"44100","channels":1}]}),
+            ~s({"format":{"format_name":"mp3","duration":"1"},"streams":[{"index":0,"codec_type":"audio","codec_name":"mp3","sample_rate":"44100","channels":1}],"chapters":{}}),
+            ~s({"format":{"format_name":"mp3","duration":{}},"streams":[{"codec_type":"audio","codec_name":"mp3"}]})
+          ]) do
+      executable = Path.join(root, "probe-#{index}")
+      File.write!(executable, "#!/bin/sh\nprintf '%s' '#{body}'\n")
+      File.chmod!(executable, 0o700)
+
+      assert {:error, :invalid_media} =
+               Probe.probe(Path.join(root, "input.mp3"), executable: executable)
+    end
+  end
+
+  defp assert_eventually_dead(os_pid, deadline) do
+    {_, status} =
+      System.cmd("/bin/kill", ["-0", Integer.to_string(os_pid)], stderr_to_stdout: true)
+
+    if status == 0 do
+      assert System.monotonic_time(:millisecond) < deadline
+
+      receive do
+      after
+        10 -> assert_eventually_dead(os_pid, deadline)
+      end
+    end
+  end
+
+  defp assert_dead(os_pid) do
+    assert {_, status} =
+             System.cmd("/bin/kill", ["-0", Integer.to_string(os_pid)], stderr_to_stdout: true)
+
+    assert status != 0
+  end
+
+  defp generate(path, codec) do
+    {_, 0} =
+      System.cmd(
+        "ffmpeg",
+        [
+          "-nostdin",
+          "-v",
+          "error",
+          "-f",
+          "lavfi",
+          "-i",
+          "sine=duration=0.3",
+          "-c:a",
+          codec,
+          "-metadata",
+          "title=Test tone",
+          path
+        ],
+        stderr_to_stdout: true
+      )
+  end
+end
