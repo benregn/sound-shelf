@@ -88,8 +88,8 @@ defmodule SoundShelfWeb do
       import SoundShelfWeb.CoreComponents
 
       # Common modules used in templates
-      alias SoundShelfWeb.Layouts
       alias Phoenix.LiveView.JS
+      alias SoundShelfWeb.Layouts
 
       # Routes generation with the ~p sigil
       unquote(verified_routes())
