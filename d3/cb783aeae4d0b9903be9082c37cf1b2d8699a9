@@ -1,0 +1,29 @@
+scripts/toml2pi/package.json
+  s_a90783003b1a21::t_cd5bd2c597c9fb 6-7
+scripts/toml2pi/toml2pi.mjs
+  s_a90783003b1a21::t_eba35f34527aa0 38-39,51-84,86-98,100-113,115-116,119-121
+tasks/todo.md
+  s_a90783003b1a21::t_ee2a51daff3919 4
+tasks/plan.md
+  s_a90783003b1a21::t_a87db82b94fe5a 18,38-40
+scripts/toml2pi/test/bundle.test.mjs
+  s_a90783003b1a21::t_82a74740224864 8,142-143
+  s_a90783003b1a21::t_f26096504bd2a2 13-15,22,31-32,34,39,42-43,46-141
+  s_a90783003b1a21::t_d7657e25adf02c 1-7,9-12,16-21,23-30,33,35-38,40-41,44-45,144
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d3cb783aeae4d0b9903be9082c37cf1b2d8699a9",
+  "prompts": {},
+  "sessions": {
+    "s_a90783003b1a21": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a17d84-076d-7125-a348-6a6ecc78fdc4",
+        "model": "qwen-3.8-27b"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
