@@ -1,6 +1,16 @@
 # Tasks: Local upload to verified audiobook master
 
-Status: **Not started — awaiting human approval of [plan.md](plan.md).**
+Status: **Plan approved. T1 blocked at process-containment discovery; no task completed.**
+
+## T1 baseline and stop-gate evidence
+
+- User approved the plan and separately authorized repairing the pre-existing CI alias-ordering failure. Commit `bf4477b` fixes only that ordering.
+- Baseline `mix compile --warnings-as-errors` and `mix assets.build` passed. After the prerequisite fix, `mix ci` passed: 56 tests, Credo, duplication and architecture checks.
+- Installed FFmpeg/FFprobe: 8.1.1. MOV demuxer exposes `enable_drefs` and `use_absolute_path`, both defaulting to false. Hostile-fixture local-read/network isolation is not yet proved.
+- A controlled built-in-port experiment started `/bin/sleep` with an argument array, obtained its owned OS PID, closed the port, then checked that exact PID using `/bin/kill -0`. The child was still alive. The experiment explicitly sent SIGKILL to its own child afterward. Closing a port is therefore not sufficient termination evidence on this host.
+- Request approval to add **erlexec**, a native process-manager dependency, solely for shell-free argv execution, linked child lifetime, bounded TERM/KILL escalation, process-group cleanup and exit acknowledgement. Run it unprivileged: no root, sudo, SUID, capabilities or user switching. Version-specific behavior still requires tests; this dependency does not itself establish filesystem/network isolation.
+- Upstream reference: https://github.com/saleyn/erlexec (README documents argv execution, linked lifetime, process groups and child cleanup). No dependency has been added. An explicit builtin OS-PID signaling design remains an alternative, but its lifetime/race/reaping guarantees have not been proved.
+- Stop under T1's approved containment/dependency gate rather than treating port closure as child termination. All T1 acceptance and verification boxes remain unchecked.
 
 ## Execution rules
 
