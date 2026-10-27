@@ -15,7 +15,7 @@ Extend `scripts/toml2pi` to emit the upstream `skills/` tree and shared `referen
 ## Task List
 
 ### Phase 1: Prove bundle behavior
-- [ ] Task 1: Add offline tests for nested output layout, reference resolution, and refresh behavior.
+- [x] Task 1: Add offline tests for nested output layout, reference resolution, and refresh behavior.
 - [ ] Task 2: Implement configurable skill bundle output in `toml2pi.mjs`.
 
 ### Checkpoint: Bundle output
@@ -35,9 +35,9 @@ Extend `scripts/toml2pi` to emit the upstream `skills/` tree and shared `referen
 **Description:** Establish a small test seam around bundle copying and add temporary-fixture tests for the intended layout and refresh semantics. Avoid invoking the script’s network clone in tests.
 
 **Acceptance criteria:**
-- [ ] Tests assert nested skill and shared reference files land at expected paths, and a `../../references/...` path resolves from a skill directory.
-- [ ] A repeated conversion removes stale files only from the generated `skills/` and `references/` subtrees while preserving unrelated bundle-root content.
-- [ ] Tests are offline and fail before the feature is implemented.
+- [x] Tests assert nested skill and shared reference files land at expected paths, and a `../../references/...` path resolves from a skill directory.
+- [x] A repeated conversion removes stale files only from the generated `skills/` and `references/` subtrees while preserving unrelated bundle-root content.
+- [x] Tests are offline and fail before the feature is implemented.
 
 **Verification:** Run the focused Node test command from `scripts/toml2pi/`.
 
