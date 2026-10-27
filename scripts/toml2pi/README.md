@@ -13,7 +13,7 @@ pnpm install
 pnpm convert                                   # default output (see below)
 # Alternatively, choose output directories:
 # node toml2pi.mjs [prompts-dir] [agents-dir] [bundle-dir]
-pnpm test                                      # offline bundle-behavior tests
+pnpm test                                      # offline agent and bundle tests
 ```
 
 Conversion overwrites same-named output files. The skill bundle subtrees (`skills/`, `references/` inside the bundle dir) are re-copied on every run: upstream files removed since the last run are dropped, and anything else inside the bundle dir is left alone. It also hard-resets an existing `/tmp/agent-skills` clone to `origin/main`; do not keep unrelated work there. Review generated diffs before committing.
@@ -29,7 +29,7 @@ Run `/reload` in an active Pi session (or restart Pi) after converting to pick u
    - `prompt` → the template body, passed through untouched. Built-in Pi natively supports both `$ARGUMENTS` and `$@` plus `$1..$N`, `${1:-default}`, `${@:N}` — so no placeholder rewriting is needed.
 3. For each `agents/*.md` (Claude Code subagent definition: `name`/`description` frontmatter + system prompt), writes:
    - a prompt template `<agent>.md` into the prompts dir with `subagent: true` frontmatter, and
-   - a pi-subagents agent definition `<agent>.md` into the agents dir, with `inheritProjectContext: true` so children see the repo's `AGENTS.md` (Claude Code subagents get the project `CLAUDE.md` the same way).
+   - a pi-subagents agent definition `<agent>.md` into the agents dir, with `inheritProjectContext: true` so children see the repo's `AGENTS.md` and `inheritSkills: true` so they see Pi's discovered skill catalog, including the copied bundle. Skills are available to load on demand, not automatically read into every child prompt.
 4. Copies the source repo's `skills/` tree and its shared `references/` tree into the bundle directory, preserving the source layout:
    - `<bundle-dir>/skills/<skill-name>/SKILL.md`, including each skill's supporting files and per-skill `references/` subdirectories
    - `<bundle-dir>/references/<file>.md`

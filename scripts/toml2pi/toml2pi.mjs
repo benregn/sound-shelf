@@ -19,7 +19,7 @@
 //      passed through untouched.
 //   4. Converts agents/*.md subagent definitions into subagent prompt
 //      templates and pi-subagents agent definitions (name + description +
-//      system prompt, with inheritProjectContext matching Claude Code).
+//      system prompt, with project context and skill catalog inheritance).
 //   5. Copies the upstream skills/ and references/ trees into the skill
 //      bundle directory, preserving the source layout so a skill's relative
 //      ../../references/... links resolve inside the bundle and Pi's native
@@ -51,6 +51,22 @@ function splitFrontmatter(text) {
     if (kv) fm[kv[1]] = kv[2];
   }
   return { fm, body: text.slice(m[0].length) };
+}
+
+// Renders both agent outputs without touching the filesystem or network.
+export function convertAgent(text, fallbackName) {
+  const { fm, body } = splitFrontmatter(text);
+  const descLine = fm.description ? `description: ${toYamlString(fm.description)}` : null;
+
+  const tplLines = ["---"];
+  if (descLine) tplLines.push(descLine);
+  tplLines.push("subagent: true", "---", body.trim(), "");
+
+  const agentLines = ["---", `name: ${fm.name ?? fallbackName}`];
+  if (descLine) agentLines.push(descLine);
+  agentLines.push("inheritProjectContext: true", "inheritSkills: true", "---", body.trim(), "");
+
+  return { template: tplLines.join("\n"), agent: agentLines.join("\n") };
 }
 
 // Copies a tree recursively, creating destination directories as needed.
@@ -121,25 +137,17 @@ function main() {
   //      dropped; subagent: true runs the body in an isolated subagent.
   //    - Agent definitions: same frontmatter format pi-subagents uses, plus
   //      inheritProjectContext: true so children see the repo's AGENTS.md,
-  //      which mirrors Claude Code subagents receiving the project CLAUDE.md.
+  //      and inheritSkills: true so they can discover the copied skill bundle.
   const agentFiles = readdirSync(join(cloneDir, "agents")).filter((f) => f.endsWith(".md"));
   mkdirSync(agentsDir, { recursive: true });
   for (const file of agentFiles) {
     const name = file.replace(/\.md$/, "");
-    const { fm, body } = splitFrontmatter(readFileSync(join(cloneDir, "agents", file), "utf8"));
-    const descLine = fm.description ? `description: ${toYamlString(fm.description)}` : null;
-
-    const tplLines = ["---"];
-    if (descLine) tplLines.push(descLine);
-    tplLines.push("subagent: true", "---", body.trim(), "");
+    const converted = convertAgent(readFileSync(join(cloneDir, "agents", file), "utf8"), name);
     const tpl = join(outDir, `${name}.md`);
-    writeFileSync(tpl, tplLines.join("\n"));
+    writeFileSync(tpl, converted.template);
 
-    const agentLines = ["---", `name: ${fm.name ?? name}`];
-    if (descLine) agentLines.push(descLine);
-    agentLines.push("inheritProjectContext: true", "---", body.trim(), "");
     const agent = join(agentsDir, `${name}.md`);
-    writeFileSync(agent, agentLines.join("\n"));
+    writeFileSync(agent, converted.agent);
 
     console.log(`wrote ${resolve(tpl)} (template) and ${resolve(agent)} (agent)`);
   }
