@@ -31,7 +31,7 @@ Consume the [backend HTTP contract](SPEC-audiobook-backend.md#extension-http-bou
 
 Use one explicitly configured backend base origin, supplied through local/build-time extension configuration; do not add a general settings/history feature. Document the configuration key, build/reload procedure, and matching backend extension-origin configuration during implementation. Permit the configured trusted local development endpoint for development verification without treating it as an allowed remote media destination.
 
-The backend application origin is deliberately a private/Tailscale endpoint; the public-HTTPS media-fetch policy restricts URLs fetched by the backend, not the extension's connection to the trusted backend. Do not confuse these two boundaries.
+The extension connects to a configured trusted private backend origin. The public-HTTPS media-fetch policy applies to URLs fetched by the backend.
 
 Add only the host permissions needed for that backend origin and retain the existing source-page permission model. Perform the backend fetch from a trusted extension context, never by handing privileged request capability to arbitrary content scripts or visited websites. Include `Content-Type: application/json` and `X-Sound-Shelf-Client: extension`; validate the response shape before displaying success.
 
@@ -40,14 +40,6 @@ A successful response's `web_path` must resolve within the configured backend or
 The submission has no advertised idempotency protection. Never automatically retry a request after timeout, popup interruption, or connection loss. Where acceptance is uncertain, say so and offer the configured web-library link for checking before another approval. A failed connection is not proof that no import was created.
 
 Use a finite request timeout and safe error messages. Do not log signed playlist/cover URLs, session data, or raw sensitive backend errors. Render metadata as text and keep buttons/feedback keyboard- and assistive-technology-accessible.
-
-## Development guidance
-
-Use the [extension README](extension/README.md) for commands/installation and the [backend README](backend/README.md) for the server, database, and media prerequisites. Integrated verification needs matching backend-origin and extension-origin configuration, to be documented in the extension README when implemented. Do not weaken request protections to work around a mismatch.
-
-Follow [extension instructions](extension/AGENTS.md), strict TypeScript/Svelte conventions, and formatter/linter configuration. Use explicit loading/success/error states and parse unknown messages/responses before use. Keep network handling out of metadata extraction helpers and use a narrowly scoped typed backend client rather than a general fetch framework.
-
-Keep the extraction model distinct from approved API input: a nullable extracted title is valid extraction data, not a valid approved import. Do not use assertions to hide that distinction. Generated `.wxt/` and `.output/` stay generated; dependencies/build configuration stay inside `extension/`.
 
 ## Testing strategy and acceptance criteria
 
@@ -63,7 +55,7 @@ Automated coverage is required for each case:
 6. **E6 — Safety and accessibility:** Untrusted text/links/responses cannot inject HTML or navigate outside the configured backend. Permissions are constrained; required header/origin integration works; controls and feedback remain accessible with long metadata/URLs.
 7. **E7 — Regression:** Existing supported-page extraction, ambiguity/staleness protection, timeout/cancellation, missing optional metadata, Copy URL, and production build checks continue to pass. No extension-side media requests occur.
 
-Also verify the installed Chrome extension on a representative helsbib.dk page with permission to use the signed-in session: review/edit, explicitly submit to the real backend, inspect the protected request/response, close the popup, find the same item in the web library, and confirm processing continues. Check console/network failures, keyboard operation, and Copy URL regression. Do not save private session data or signed URLs as fixtures. No numerical coverage target or deployment/backup verification is required.
+Also verify the installed Chrome extension on a representative helsbib.dk page with permission to use the signed-in session: review/edit, explicitly submit to the real backend, inspect the protected request/response, close the popup, find the same item in the web library, and confirm processing continues. Check console/network failures, keyboard operation, and Copy URL regression. Do not save private session data or signed URLs as fixtures.
 
 ## Boundaries
 
