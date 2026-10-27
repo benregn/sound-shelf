@@ -1,0 +1,24 @@
+scripts/toml2pi/README.md
+  s_a90783003b1a21::t_10347ebfc65b20 3,13,15-16,19,21,33-37,41,45-51,53,60-61
+  s_a90783003b1a21::t_89a2391a4e8d17 55
+tasks/todo.md
+  s_a90783003b1a21::t_10bb4e95d3e784 17,22-23
+tasks/plan.md
+  s_a90783003b1a21::t_b45e355f108a12 26,29,72-74
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "3587ccf1bfa2735c2ba09b44671a7f6527e06b02",
+  "prompts": {},
+  "sessions": {
+    "s_a90783003b1a21": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a17d84-076d-7125-a348-6a6ecc78fdc4",
+        "model": "qwen-3.8-27b"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
