@@ -329,6 +329,79 @@ defmodule SoundShelf.Media.ProbeTest do
     end
   end
 
+  test "schema defaults apply only to absent fields, not explicit null", %{tmp_dir: root} do
+    data = probe_data()
+
+    assert {:ok, %{tags: %{}, chapters: [], artwork: [], streams: [%{tags: %{}}]}} =
+             probe_json(root, data)
+
+    for invalid <- [
+          put_in(data, ["format", "tags"], nil),
+          put_in(data, ["format", "tags"], %{"private-token" => 42}),
+          Map.put(data, "chapters", nil),
+          put_in(data, ["streams", Access.at(0), "tags"], nil),
+          put_in(data, ["streams", Access.at(0), "tags"], %{"title" => false}),
+          put_in(data, ["streams", Access.at(0), "disposition"], nil),
+          put_in(data, ["streams", Access.at(0), "index"], "0"),
+          put_in(data, ["streams", Access.at(0), "channels"], "1"),
+          put_in(data, ["format", "duration"], 1.0)
+        ] do
+      assert {:error, :invalid_media} = probe_json(root, invalid)
+    end
+  end
+
+  test "schema preserves raw chapter and artwork fields and projected stream values", %{
+    tmp_dir: root
+  } do
+    chapter = %{"id" => 7, "start_time" => "0.0", "end_time" => "1.0", "extra" => ["retained"]}
+
+    artwork = %{
+      "index" => 1,
+      "codec_type" => "video",
+      "codec_name" => "png",
+      "disposition" => %{"attached_pic" => 1, "extra" => "retained"},
+      "extra" => true
+    }
+
+    data =
+      probe_data() |> Map.put("chapters", [chapter]) |> Map.update!("streams", &(&1 ++ [artwork]))
+
+    assert {:ok, media} = probe_json(root, data)
+    assert media.chapters == [chapter]
+    assert media.artwork == [artwork]
+    assert [%{sample_rate: "44100", channels: 1}, %{codec: "png", tags: %{}}] = media.streams
+    refute Map.has_key?(List.last(media.streams), :extra)
+
+    assert {:error, :invalid_media} =
+             probe_json(root, Map.put(data, "chapters", [%{chapter | "end_time" => "-1"}]))
+
+    assert {:error, :invalid_media} =
+             probe_json(root, Map.put(data, "streams", data["streams"] ++ [hd(data["streams"])]))
+  end
+
+  defp probe_data do
+    %{
+      "format" => %{"format_name" => "mp3", "duration" => "1.0"},
+      "streams" => [
+        %{
+          "index" => 0,
+          "codec_type" => "audio",
+          "codec_name" => "mp3",
+          "sample_rate" => "44100",
+          "channels" => 1
+        }
+      ]
+    }
+  end
+
+  defp probe_json(root, data) do
+    executable = Path.join(root, "json-probe")
+    File.write!(executable <> ".json", Jason.encode!(data))
+    File.write!(executable, "#!/bin/sh\nexec /bin/cat \"${0}.json\"\n")
+    File.chmod!(executable, 0o700)
+    Probe.probe(Path.join(root, "input.mp3"), executable: executable)
+  end
+
   defp assert_eventually_dead(os_pid, deadline) do
     {_, status} =
       System.cmd("/bin/kill", ["-0", Integer.to_string(os_pid)], stderr_to_stdout: true)
