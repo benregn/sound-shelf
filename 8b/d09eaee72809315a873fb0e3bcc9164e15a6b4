@@ -1,0 +1,19 @@
+tasks/todo.md
+  s_a1320aa5e3db62::t_db3ba0bf3f9d07 67-71
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "8bd09eaee72809315a873fb0e3bcc9164e15a6b4",
+  "prompts": {},
+  "sessions": {
+    "s_a1320aa5e3db62": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a17f77-06c8-7125-a348-6a7a41ee6d7f",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
