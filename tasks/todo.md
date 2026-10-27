@@ -64,9 +64,11 @@ Status: **Plan approved. T1 complete; T2 is next. Single-task execution stopped 
 - [ ] Root escapes, traversal, symlinks, unowned paths, unsafe filenames, and collisions cannot overwrite/read/delete another book. Source references are relative and reusable after the originating caller exits.
 
 **Verification:**
-- [ ] `mix test test/sound_shelf/storage_test.exs test/sound_shelf/media/probe_test.exs`
-- [ ] `mix compile --warnings-as-errors`
-- [ ] Stage a generated file, remove the original temporary input, and confirm staged bytes remain probeable. Exercise isolated-root collisions and symlink replacements, including failed-cleanup logging.
+- [x] `mix test test/sound_shelf/storage_test.exs test/sound_shelf/media/probe_test.exs` — 34 passed with seeds 812347 and 764542.
+- [x] `mix compile --warnings-as-errors`; `mix assets.build`; `mix ci` — 90 tests passed, Credo, duplication, and architecture checks clean.
+- [x] Generated MP3/M4A staging, original deletion and caller exit, owned-source re-probe, collisions, symlink refusal/replacement, and failed-cleanup warning exercised.
+
+**Remaining evidence:** The full adversarial/fault-injection matrix in the implementation guide (including controlled check/use races and deterministic read/write/sync/close failures) is not yet covered; keep the acceptance criteria open until those cases are added.
 
 **Dependencies:** T1.
 
