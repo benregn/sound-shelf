@@ -1,0 +1,32 @@
+.pi/agents/test-engineer.md
+  s_0827d7e79ae044::t_cd6f7d360abbb9 5
+scripts/toml2pi/toml2pi.mjs
+  s_0827d7e79ae044::t_a30d45392c3e81 22,67,140
+  s_0827d7e79ae044::t_6e8a014677e642 56-66,68-71,145,147,150
+scripts/toml2pi/test/agents.test.mjs
+  s_0827d7e79ae044::t_8498e6b7b7060d 1-52
+.pi/agents/security-auditor.md
+  s_0827d7e79ae044::t_837f81c5f10f89 5
+scripts/toml2pi/README.md
+  s_0827d7e79ae044::t_66254c43d31679 16,32
+.pi/agents/web-performance-auditor.md
+  s_0827d7e79ae044::t_64eae7b22cfb41 5
+.pi/agents/code-reviewer.md
+  s_0827d7e79ae044::t_1ebeb20e775d42 5
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b03d9fdbfe807166068606d52f4e9c857ea4d89c",
+  "prompts": {},
+  "sessions": {
+    "s_0827d7e79ae044": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a17e5f-fb9b-7125-a348-6a7053be4742",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
