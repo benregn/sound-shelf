@@ -262,6 +262,148 @@ defmodule SoundShelf.StorageTest do
     assert {:ok, _} = Storage.resolve_upload(second, root: storage_root)
   end
 
+  test "rejects unrelated input ancestry before copying or creating storage", %{tmp_dir: root} do
+    input_parent = Path.join(root, "input-parent")
+    File.mkdir!(input_parent)
+    File.chmod!(input_parent, 0o755)
+    input = MediaFixtures.audio(input_parent, "mp3", "libmp3lame")
+    storage_root = Path.join(root, "storage")
+    current_uid = File.stat!(input_parent).uid
+    unrelated_uid = if current_uid == 0, do: 12_345, else: current_uid + 1
+    stat_fun = stat_overrides(%{input_parent => %{uid: unrelated_uid, mode: 0o755}})
+
+    assert {:error, :invalid_upload} =
+             Storage.stage_upload(
+               %{path: input, filename: "book.mp3"},
+               %{author: "Author", title: "Book"},
+               root: storage_root,
+               max_upload_bytes: 1_000_000,
+               stat_fun: stat_fun
+             )
+
+    refute File.exists?(storage_root)
+  end
+
+  test "rejects unrelated writable ancestry before copying or creating storage", %{
+    tmp_dir: root
+  } do
+    input_root = Path.join(root, "input")
+    File.mkdir!(input_root)
+    input = MediaFixtures.audio(input_root, "mp3", "libmp3lame")
+    storage_parent = Path.join(root, "storage-parent")
+    File.mkdir!(storage_parent)
+    File.chmod!(storage_parent, 0o755)
+    storage_root = Path.join(storage_parent, "storage")
+    current_uid = File.stat!(storage_parent).uid
+    unrelated_uid = if current_uid == 0, do: 12_345, else: current_uid + 1
+
+    for mode <- [0o755, 0o1755] do
+      stat_fun = stat_overrides(%{storage_parent => %{uid: unrelated_uid, mode: mode}})
+
+      assert {:error, :staging_failed} =
+               Storage.stage_upload(
+                 %{path: input, filename: "book.mp3"},
+                 %{author: "Author", title: "Book"},
+                 root: storage_root,
+                 max_upload_bytes: 1_000_000,
+                 stat_fun: stat_fun
+               )
+
+      refute File.exists?(storage_root)
+    end
+  end
+
+  test "rejects unrelated ancestry during resolution and cleanup without deleting the source", %{
+    tmp_dir: root
+  } do
+    input = MediaFixtures.audio(root, "mp3", "libmp3lame")
+    storage_parent = Path.join(root, "storage-parent")
+    File.mkdir!(storage_parent)
+    File.chmod!(storage_parent, 0o755)
+    storage_root = Path.join(storage_parent, "storage")
+    current_uid = File.stat!(storage_parent).uid
+    unrelated_uid = if current_uid == 0, do: 12_345, else: current_uid + 1
+
+    assert {:ok, reference} =
+             Storage.stage_upload(
+               %{path: input, filename: "book.mp3"},
+               %{author: "Author", title: "Book"},
+               root: storage_root,
+               max_upload_bytes: 1_000_000
+             )
+
+    source = Path.join(storage_root, reference.upload_path)
+    stat_fun = stat_overrides(%{storage_parent => %{uid: unrelated_uid, mode: 0o755}})
+    options = [root: storage_root, stat_fun: stat_fun]
+
+    assert {:error, :invalid_reference} = Storage.resolve_upload(reference, options)
+    assert {:error, :not_owned} = Storage.discard_upload(reference, options)
+    assert File.regular?(source)
+  end
+
+  test "allows application-owned, root-owned, and root-owned sticky ancestry", %{tmp_dir: root} do
+    current_uid = File.stat!(root).uid
+    current_ancestor = Path.join(root, "current-ancestor")
+    root_ancestor = Path.join(root, "root-ancestor")
+    sticky_ancestor = Path.join(root, "sticky-ancestor")
+
+    for ancestor <- [current_ancestor, root_ancestor, sticky_ancestor] do
+      File.mkdir!(ancestor)
+      File.chmod!(ancestor, if(ancestor == sticky_ancestor, do: 0o1777, else: 0o755))
+    end
+
+    for {ancestor, uid, mode} <- [
+          {current_ancestor, current_uid, 0o755},
+          {root_ancestor, 0, 0o755},
+          {sticky_ancestor, 0, 0o1777}
+        ] do
+      input = MediaFixtures.audio(ancestor, "mp3", "libmp3lame")
+      storage_root = Path.join(ancestor, "storage")
+      stat_fun = stat_overrides(%{ancestor => %{uid: uid, mode: mode}})
+
+      assert {:ok, reference} =
+               Storage.stage_upload(
+                 %{path: input, filename: "book.mp3"},
+                 %{author: "Author", title: "Book"},
+                 root: storage_root,
+                 max_upload_bytes: 1_000_000,
+                 stat_fun: stat_fun
+               )
+
+      assert {:ok, _} = Storage.resolve_upload(reference, root: storage_root, stat_fun: stat_fun)
+      assert :ok = Storage.discard_upload(reference, root: storage_root, stat_fun: stat_fun)
+    end
+  end
+
+  test "root ownership is never accepted for private storage leaves", %{tmp_dir: root} do
+    input = MediaFixtures.audio(root, "mp3", "libmp3lame")
+    storage_root = Path.join(root, "storage")
+
+    assert {:ok, reference} =
+             Storage.stage_upload(
+               %{path: input, filename: "book.mp3"},
+               %{author: "Author", title: "Book"},
+               root: storage_root,
+               max_upload_bytes: 1_000_000
+             )
+
+    book_path = Path.join(storage_root, reference.storage_directory)
+    marker = Path.join(book_path, ".sound-shelf-owner")
+    source = Path.join(storage_root, reference.upload_path)
+    current_uid = File.stat!(root).uid
+    unrelated_uid = if current_uid == 0, do: 12_345, else: 0
+
+    for leaf <- [storage_root, book_path, marker, source] do
+      mode = File.lstat!(leaf).mode
+      stat_fun = stat_overrides(%{leaf => %{uid: unrelated_uid, mode: mode}})
+
+      assert {:error, :invalid_reference} =
+               Storage.resolve_upload(reference, root: storage_root, stat_fun: stat_fun)
+    end
+
+    assert File.regular?(source)
+  end
+
   test "rejects a symlink storage root without touching its target", %{tmp_dir: root} do
     input = MediaFixtures.audio(root, "mp3", "libmp3lame")
     target = Path.join(root, "outside")
@@ -342,6 +484,23 @@ defmodule SoundShelf.StorageTest do
     File.rm!(marker)
     File.write!(marker, "not the owner")
     assert {:error, _} = Storage.resolve_upload(reference, root: storage_root)
+  end
+
+  defp stat_overrides(overrides) do
+    overrides = Map.new(overrides, fn {path, attributes} -> {Path.expand(path), attributes} end)
+
+    fn path ->
+      case File.lstat(path) do
+        {:ok, stat} ->
+          case Map.fetch(overrides, Path.expand(path)) do
+            {:ok, %{uid: uid, mode: mode}} -> {:ok, %{stat | uid: uid, mode: mode}}
+            :error -> {:ok, stat}
+          end
+
+        error ->
+          error
+      end
+    end
   end
 
   test "discard removes only its owned reservation and leaves sibling books intact", %{
