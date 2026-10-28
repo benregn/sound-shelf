@@ -19,7 +19,7 @@ defmodule SoundShelf.Media.Probe do
                 index: Zoi.integer() |> Zoi.non_negative(),
                 codec: Zoi.nullable(Zoi.string()),
                 type: Zoi.string(),
-                sample_rate: Zoi.nullable(Zoi.string()),
+                sample_rate: Zoi.nullable(Zoi.integer()),
                 channels: Zoi.nullable(Zoi.integer()),
                 tags: Zoi.map(Zoi.string(), Zoi.string())
               },
@@ -256,7 +256,7 @@ defmodule SoundShelf.Media.Probe do
       index: stream["index"],
       codec: stream["codec_name"],
       type: stream["codec_type"],
-      sample_rate: if(is_integer(stream["sample_rate"]), do: Integer.to_string(stream["sample_rate"])),
+      sample_rate: stream["sample_rate"],
       channels: stream["channels"],
       tags: Map.get(stream, "tags", %{})
     }
