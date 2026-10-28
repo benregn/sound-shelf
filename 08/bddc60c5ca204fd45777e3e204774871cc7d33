@@ -1,0 +1,23 @@
+backend/README.md
+  s_36b1082a4d38f6::t_87c4a9b314ab74 60
+  s_36b1082a4d38f6::t_1c63bbe3c56081 37-44,52-59,61-97
+tasks/todo.md
+  s_36b1082a4d38f6::t_45cfb8a543e281 3-12,81
+  s_36b1082a4d38f6::t_edf3dd819f8d94 13
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "08bddc60c5ca204fd45777e3e204774871cc7d33",
+  "prompts": {},
+  "sessions": {
+    "s_36b1082a4d38f6": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a18445-38ae-7125-a348-6a844bd29973",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
