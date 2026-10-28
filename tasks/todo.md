@@ -1,6 +1,16 @@
 # Tasks: Local upload to verified audiobook master
 
-Status: **Plan approved. T1 complete; T2 is next. Single-task execution stopped after T1.**
+Status: **Plan approved. T1 complete under the accepted direct-child execution boundary. Review fixes verified; T2 remains incomplete and T3 has not started.**
+
+## Branch-review fix evidence
+
+- The operator narrowed R1 to managed direct-child termination and accepted that TERM-resistant descendants may survive. The native containment prototype was cancelled without integration, dependency changes, permissions, or deployment restrictions. Runner/README now state this boundary; the output-limit regression checks OS termination of a TERM-resistant direct child and fails when its cleanup call is removed.
+- R2 adds bounded, single-demuxer-whitelisted container autodetection before the existing forced probe. A real WAV-wrapped MP3 is rejected by probing and staging; removing the independent check makes both regressions fail. Ordinary/decorated MP3, M4A, metadata containing container-like bytes, and real HLS/concat/MOV sentinel controls still pass. Each of the two invocations retains its own timeout/output limits; this is not a single 30-second total deadline.
+- R3 requires application/root-owned safe ancestors, retaining the root-owned sticky exception while keeping application-only ownership for private leaves. Removing only the ancestor-owner condition fails injected-ownership traversal regressions; real-filesystem staging/resolution/cleanup remains covered.
+- R4 preserves exact `:upload_too_large` and `:empty_upload` errors, closes source/target handles on ordinary failures, and gives the primary validation/copy error precedence over close/cleanup errors. Read/write/target-sync/source-close/target-close injection and sibling/unowned preservation pass; restoring the result collapse fails the exact-error regressions.
+- R5 removes the unused reservation flag and duplicated identity/relative paths without changing ownership, durability, cleanup or logging. R6 exposes normalized positive integer audio sample rates and `nil` artwork rates, preserving strict raw numeric-string validation. R7 covers reversed nonnegative, ordered and equal chapter intervals; weakening only the ordering comparison fails the new regression and was restored.
+- Parent-run final verification at code commit `436aa16`: focused storage/probe suite passed **46 tests** with each seed **812347** and **764542**; `mix compile --warnings-as-errors`, `mix assets.build`, and `mix ci` passed. Full CI passed **102 tests**, seed **962079**, strict Credo, zero-clone and architecture checks. Earlier strict-Credo findings were corrected in source/tests, not suppressed. No tests were skipped, no thresholds weakened, and no test-owned media child remained in the final process scan.
+- Fixes were committed independently. The parent personally reviewed the tests, implementation, ownership/error/close paths, accepted execution limitation, and final gate output. A fresh Luna xhigh review of `bc8ebb4..436aa16` and README found no introduced P1/P2 issues after recheck; the pre-existing caller-test failure-cleanup gap was also corrected. Completion of these review fixes does not complete the broader T2 fault/race matrix or authorize T3.
 
 ## T1 baseline and stop-gate evidence
 
@@ -68,7 +78,7 @@ Status: **Plan approved. T1 complete; T2 is next. Single-task execution stopped 
 - [x] `mix compile --warnings-as-errors`; `mix assets.build`; `mix ci` — 90 tests passed, Credo, duplication, and architecture checks clean.
 - [x] Generated MP3/M4A staging, original deletion and caller exit, owned-source re-probe, collisions, symlink refusal/replacement, and failed-cleanup warning exercised.
 
-**Remaining evidence:** The full adversarial/fault-injection matrix in the implementation guide (including controlled check/use races and deterministic read/write/sync/close failures) is not yet covered; keep the acceptance criteria open until those cases are added.
+**Remaining evidence:** The full adversarial/fault-injection matrix in the implementation guide remains incomplete, including controlled check/use replacements, source growth/collision edge cases, and deterministic open/later file-sync/directory-sync failures. Review fixes now cover copy read/write/target-sync and source/target-close failures, but do not complete T2; keep its acceptance criteria open.
 
 **Dependencies:** T1.
 
