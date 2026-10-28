@@ -51,6 +51,41 @@ defmodule SoundShelf.StorageTest do
     end
   end
 
+  test "rejects a WAV-wrapped MP3 upload and cleans only its owned attempt", %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+    wrapped = MediaFixtures.wav_wrapped_mp3(root)
+    sibling_input = MediaFixtures.audio(root, "mp3", "libmp3lame")
+
+    assert {:ok, sibling} =
+             Storage.stage_upload(
+               %{path: sibling_input, filename: "book.mp3"},
+               %{author: "Author", title: "Book"},
+               root: storage_root,
+               max_upload_bytes: 1_000_000
+             )
+
+    sibling_source = Path.join(storage_root, sibling.upload_path)
+    sibling_bytes = File.read!(sibling_source)
+    sibling_sentinel = Path.join(Path.dirname(sibling_source), "sibling-sentinel")
+    outside_sentinel = Path.join(root, "outside-sentinel")
+    File.write!(sibling_sentinel, "preserve sibling")
+    File.write!(outside_sentinel, "preserve outside")
+
+    assert {:error, :staging_failed} =
+             Storage.stage_upload(
+               %{path: wrapped, filename: "wrapped.mp3"},
+               %{author: "Author", title: "Book"},
+               root: storage_root,
+               max_upload_bytes: 1_000_000
+             )
+
+    assert File.ls!(Path.join(storage_root, "Author")) == ["Book"]
+    assert File.read!(sibling_source) == sibling_bytes
+    assert File.read!(sibling_sentinel) == "preserve sibling"
+    assert File.read!(outside_sentinel) == "preserve outside"
+    assert {:ok, ^sibling_source} = Storage.resolve_upload(sibling, root: storage_root)
+  end
+
   test "a completed staging call has exited before the owned source is reused", %{tmp_dir: root} do
     input = MediaFixtures.audio(root, "mp3", "libmp3lame")
     storage_root = Path.join(root, "storage")
