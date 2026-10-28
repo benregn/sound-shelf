@@ -609,15 +609,10 @@ defmodule SoundShelf.StorageTest do
     overrides = Map.new(overrides, fn {path, attributes} -> {Path.expand(path), attributes} end)
 
     fn path ->
-      case File.lstat(path) do
-        {:ok, stat} ->
-          case Map.fetch(overrides, Path.expand(path)) do
-            {:ok, %{uid: uid, mode: mode}} -> {:ok, %{stat | uid: uid, mode: mode}}
-            :error -> {:ok, stat}
-          end
-
-        error ->
-          error
+      case {File.lstat(path), Map.fetch(overrides, Path.expand(path))} do
+        {{:ok, stat}, {:ok, %{uid: uid, mode: mode}}} -> {:ok, %{stat | uid: uid, mode: mode}}
+        {{:ok, stat}, :error} -> {:ok, stat}
+        {error, _override} -> error
       end
     end
   end

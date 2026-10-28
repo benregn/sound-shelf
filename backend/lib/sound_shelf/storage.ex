@@ -403,9 +403,8 @@ defmodule SoundShelf.Storage do
 
     copy_result =
       with :ok <- File.chmod(destination, 0o600),
-           :ok <- stream_copy(source, target, limit, 0, read_fun, write_fun),
-           :ok <- copy_sync(sync_fun, target) do
-        :ok
+           :ok <- stream_copy(source, target, limit, 0, read_fun, write_fun) do
+        copy_sync(sync_fun, target)
       end
 
     target_close_result = target_close_fun.(target)
