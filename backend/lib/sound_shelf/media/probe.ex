@@ -1,53 +1,3 @@
-defmodule SoundShelf.Media.Probe.Stream do
-  @moduledoc "One normalized stream reported by a media probe."
-
-  @schema Zoi.struct(
-            __MODULE__,
-            %{
-              index: Zoi.integer() |> Zoi.non_negative(),
-              codec: Zoi.nullable(Zoi.string()),
-              type: Zoi.string(),
-              sample_rate: Zoi.nullable(Zoi.string()),
-              channels: Zoi.nullable(Zoi.integer()),
-              tags: Zoi.map(Zoi.string(), Zoi.string())
-            },
-            coerce: true
-          )
-
-  @type t :: unquote(Zoi.type_spec(@schema))
-  @enforce_keys Zoi.Struct.enforce_keys(@schema)
-  defstruct Zoi.Struct.struct_fields(@schema)
-
-  def schema, do: @schema
-end
-
-defmodule SoundShelf.Media.Probe.Result do
-  @moduledoc "Validated, normalized results returned by `SoundShelf.Media.Probe`."
-
-  alias SoundShelf.Media.Probe.Stream
-
-  @json_object Zoi.map(Zoi.string(), Zoi.any())
-  @schema Zoi.struct(
-            __MODULE__,
-            %{
-              codec: Zoi.string(),
-              container: Zoi.string(),
-              duration: Zoi.float() |> Zoi.positive(),
-              streams: Zoi.array(Stream.schema()),
-              tags: Zoi.map(Zoi.string(), Zoi.string()),
-              chapters: Zoi.array(@json_object),
-              artwork: Zoi.array(@json_object)
-            },
-            coerce: true
-          )
-
-  @type t :: unquote(Zoi.type_spec(@schema))
-  @enforce_keys Zoi.Struct.enforce_keys(@schema)
-  defstruct Zoi.Struct.struct_fields(@schema)
-
-  def schema, do: @schema
-end
-
 defmodule SoundShelf.Media.Probe do
   @moduledoc """
   Probe a trusted staged local path using a forced, narrow demuxer.
@@ -57,6 +7,56 @@ defmodule SoundShelf.Media.Probe do
   claim that a file-protocol allowlist alone prevents nested local reads.
   Paths must already belong to the caller's storage boundary (T2).
   """
+
+  defmodule Stream do
+    @moduledoc "One normalized stream reported by a media probe."
+
+    @schema Zoi.struct(
+              __MODULE__,
+              %{
+                index: Zoi.integer() |> Zoi.non_negative(),
+                codec: Zoi.nullable(Zoi.string()),
+                type: Zoi.string(),
+                sample_rate: Zoi.nullable(Zoi.string()),
+                channels: Zoi.nullable(Zoi.integer()),
+                tags: Zoi.map(Zoi.string(), Zoi.string())
+              },
+              coerce: true
+            )
+
+    @type t :: unquote(Zoi.type_spec(@schema))
+    @enforce_keys Zoi.Struct.enforce_keys(@schema)
+    defstruct Zoi.Struct.struct_fields(@schema)
+
+    def schema, do: @schema
+  end
+
+  defmodule Result do
+    @moduledoc "Validated, normalized results returned by `SoundShelf.Media.Probe`."
+
+    alias SoundShelf.Media.Probe.Stream
+
+    @json_object Zoi.map(Zoi.string(), Zoi.any())
+    @schema Zoi.struct(
+              __MODULE__,
+              %{
+                codec: Zoi.string(),
+                container: Zoi.string(),
+                duration: Zoi.float() |> Zoi.positive(),
+                streams: Zoi.array(Stream.schema()),
+                tags: Zoi.map(Zoi.string(), Zoi.string()),
+                chapters: Zoi.array(@json_object),
+                artwork: Zoi.array(@json_object)
+              },
+              coerce: true
+            )
+
+    @type t :: unquote(Zoi.type_spec(@schema))
+    @enforce_keys Zoi.Struct.enforce_keys(@schema)
+    defstruct Zoi.Struct.struct_fields(@schema)
+
+    def schema, do: @schema
+  end
 
   alias SoundShelf.Media.Probe.{Result, Stream}
   alias SoundShelf.Media.Runner
