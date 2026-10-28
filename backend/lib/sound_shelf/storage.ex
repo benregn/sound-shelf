@@ -331,7 +331,7 @@ defmodule SoundShelf.Storage do
 
   defp stage_reserved(input, reservation, limit, opts, stat_fun) do
     result =
-      with :ok <- copy_upload(input, reservation.source, limit, stat_fun),
+      with :ok <- copy_upload(input, reservation.source, limit, stat_fun, opts),
            {:ok, _media} <- Probe.probe(reservation.source, Keyword.get(opts, :probe, [])),
            :ok <- sync_directory(reservation.book_path),
            :ok <- sync_directory(reservation.author_path),
@@ -364,55 +364,89 @@ defmodule SoundShelf.Storage do
     end
   end
 
-  defp copy_upload(input, destination, limit, stat_fun) do
+  defp copy_upload(input, destination, limit, stat_fun, opts) do
     with :ok <- trusted_regular_file(input, stat_fun),
          {:ok, source} <- File.open(input, [:read, :binary]) do
       result =
         case File.open(destination, [:write, :binary, :exclusive]) do
           {:ok, target} ->
-            copy_to_open_file(source, target, destination, limit, stat_fun)
+            copy_to_open_file(source, target, destination, limit, stat_fun, opts)
 
           _ ->
             {:error, :copy_failed}
         end
 
-      source_close = File.close(source)
-      if result == :ok and source_close == :ok, do: :ok, else: {:error, :copy_failed}
+      source_close_fun = Keyword.get(opts, :copy_source_close_fun, &File.close/1)
+      source_close_result = source_close_fun.(source)
+
+      case {result, source_close_result} do
+        {{:error, reason}, _} -> {:error, reason}
+        {:ok, :ok} -> :ok
+        {:ok, _} -> {:error, :copy_failed}
+      end
     else
       _ -> {:error, :copy_failed}
     end
   end
 
-  defp copy_to_open_file(source, target, destination, limit, stat_fun) do
-    result =
+  defp copy_to_open_file(source, target, destination, limit, stat_fun, opts) do
+    read_fun = Keyword.get(opts, :copy_read_fun, &IO.binread/2)
+    write_fun = Keyword.get(opts, :copy_write_fun, &IO.binwrite/2)
+    sync_fun = Keyword.get(opts, :copy_sync_fun, &:file.sync/1)
+    target_close_fun = Keyword.get(opts, :copy_target_close_fun, &File.close/1)
+
+    copy_result =
       with :ok <- File.chmod(destination, 0o600),
-           :ok <- stream_copy(source, target, limit, 0),
-           :ok <- :file.sync(target) do
+           :ok <- stream_copy(source, target, limit, 0, read_fun, write_fun),
+           :ok <- copy_sync(sync_fun, target) do
         :ok
-      else
-        {:error, reason} -> {:error, reason}
-        _ -> {:error, :copy_failed}
       end
 
-    close_result = File.close(target)
+    target_close_result = target_close_fun.(target)
 
-    with :ok <- result,
-         :ok <- close_result,
-         :ok <- sync_file(destination),
-         :ok <- regular_private_file(destination, stat_fun) do
-      :ok
-    else
-      {:error, reason} -> {:error, reason}
-      _ -> {:error, :copy_failed}
+    case {copy_result, target_close_result} do
+      {{:error, :upload_too_large}, _} ->
+        {:error, :upload_too_large}
+
+      {{:error, :empty_upload}, _} ->
+        {:error, :empty_upload}
+
+      {{:error, :sync_failed}, _} ->
+        {:error, :sync_failed}
+
+      {{:error, _}, _} ->
+        {:error, :copy_failed}
+
+      {:ok, :ok} ->
+        with :ok <- sync_file(destination),
+             :ok <- regular_private_file(destination, stat_fun) do
+          :ok
+        else
+          {:error, :sync_failed} -> {:error, :sync_failed}
+          _ -> {:error, :copy_failed}
+        end
+
+      {:ok, _} ->
+        {:error, :copy_failed}
     end
   end
 
-  defp stream_copy(source, target, limit, copied) do
-    case IO.binread(source, min(@copy_chunk_bytes, limit - copied + 1)) do
+  defp copy_sync(sync_fun, target) do
+    case sync_fun.(target) do
+      :ok -> :ok
+      _ -> {:error, :sync_failed}
+    end
+  end
+
+  defp stream_copy(source, target, limit, copied, read_fun, write_fun) do
+    case read_fun.(source, min(@copy_chunk_bytes, limit - copied + 1)) do
       bytes when is_binary(bytes) and copied + byte_size(bytes) <= limit ->
-        case IO.binwrite(target, bytes) do
-          :ok -> stream_copy(source, target, limit, copied + byte_size(bytes))
-          _ -> {:error, :copy_failed}
+        case write_fun.(target, bytes) do
+          :ok ->
+            stream_copy(source, target, limit, copied + byte_size(bytes), read_fun, write_fun)
+
+          _ ->
+            {:error, :copy_failed}
         end
 
       bytes when is_binary(bytes) ->
@@ -452,7 +486,11 @@ defmodule SoundShelf.Storage do
       {:ok, file} ->
         sync_result = :file.sync(file)
         close_result = File.close(file)
-        if sync_result == :ok and close_result == :ok, do: :ok, else: {:error, :sync_failed}
+
+        case {sync_result, close_result} do
+          {:ok, :ok} -> :ok
+          _ -> {:error, :sync_failed}
+        end
 
       _ ->
         {:error, :sync_failed}
@@ -589,7 +627,11 @@ defmodule SoundShelf.Storage do
       {:ok, descriptor} ->
         sync_result = :file.sync(descriptor)
         close_result = :file.close(descriptor)
-        if sync_result == :ok and close_result == :ok, do: :ok, else: {:error, :sync_failed}
+
+        case {sync_result, close_result} do
+          {:ok, :ok} -> :ok
+          _ -> {:error, :sync_failed}
+        end
 
       _ ->
         {:error, :sync_failed}

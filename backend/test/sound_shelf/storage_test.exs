@@ -5,6 +5,8 @@ defmodule SoundShelf.StorageTest do
   alias SoundShelf.MediaFixtures
   alias SoundShelf.Storage
 
+  import ExUnit.CaptureLog
+
   @moduletag :tmp_dir
 
   test "stages MP3 and M4A under generated identities and resolves after input removal", %{
@@ -122,11 +124,13 @@ defmodule SoundShelf.StorageTest do
     upload = %{path: input, filename: "input.mp3"}
     metadata = %{author: "Author", title: "Book"}
 
-    assert {:error, _} =
+    assert {:error, :upload_too_large} =
              Storage.stage_upload(upload, metadata,
                root: storage_root,
                max_upload_bytes: size - 1
              )
+
+    refute File.exists?(Path.join(storage_root, "Author/Book/.upload.mp3"))
 
     assert {:ok, exact_reference} =
              Storage.stage_upload(upload, metadata,
@@ -146,6 +150,113 @@ defmodule SoundShelf.StorageTest do
 
     assert {:error, :invalid_limit} =
              Storage.stage_upload(upload, metadata, root: storage_root, max_upload_bytes: 0)
+  end
+
+  test "rejects an empty upload with its exact validation error", %{tmp_dir: root} do
+    input = Path.join(root, "empty.mp3")
+    File.write!(input, <<>>)
+    storage_root = Path.join(root, "storage")
+
+    assert {:error, :empty_upload} =
+             Storage.stage_upload(
+               %{path: input, filename: "empty.mp3"},
+               %{author: "Author", title: "Empty"},
+               root: storage_root,
+               max_upload_bytes: 1_000_000
+             )
+
+    refute File.exists?(Path.join(storage_root, "Author/Empty/.upload.mp3"))
+    assert File.ls!(Path.join(storage_root, "Author")) == []
+  end
+
+  test "copy I/O and close failures return safe errors after closing both handles", %{
+    tmp_dir: root
+  } do
+    input = MediaFixtures.audio(root, "mp3", "libmp3lame")
+    parent = self()
+
+    failures = [
+      {:read, [copy_read_fun: fn _source, _bytes -> {:error, :eio} end], :copy_failed},
+      {:write, [copy_write_fun: fn _target, _bytes -> {:error, :eio} end], :copy_failed},
+      {:sync, [copy_sync_fun: fn _target -> {:error, :eio} end], :sync_failed},
+      {:source_close, [], :copy_failed},
+      {:target_close, [], :copy_failed}
+    ]
+
+    for {failure, injected_io, expected_error} <- failures do
+      storage_root = Path.join(root, "storage-#{failure}")
+
+      options =
+        [
+          root: storage_root,
+          max_upload_bytes: 1_000_000,
+          copy_source_close_fun: recording_close(parent, :source, failure == :source_close),
+          copy_target_close_fun: recording_close(parent, :target, failure == :target_close)
+        ] ++ injected_io
+
+      assert {:error, ^expected_error} =
+               Storage.stage_upload(
+                 %{path: input, filename: "book.mp3"},
+                 %{author: "Author", title: "Book"},
+                 options
+               )
+
+      assert_receive {:storage_handle_closed, :target, :ok}
+      assert_receive {:storage_handle_closed, :source, :ok}
+      refute File.exists?(Path.join(storage_root, "Author/Book/.upload.mp3"))
+      assert File.ls!(Path.join(storage_root, "Author")) == []
+    end
+  end
+
+  test "validation failure wins over close and cleanup failures without deleting siblings", %{
+    tmp_dir: root
+  } do
+    input = MediaFixtures.audio(root, "mp3", "libmp3lame")
+    storage_root = Path.join(root, "storage")
+    options = [root: storage_root, max_upload_bytes: 1_000_000]
+    upload = %{path: input, filename: "book.mp3"}
+    metadata = %{author: "Author", title: "Book"}
+
+    assert {:ok, sibling} = Storage.stage_upload(upload, metadata, options)
+    sibling_source = Path.join(storage_root, sibling.upload_path)
+    sibling_bytes = File.read!(sibling_source)
+    sibling_sentinel = Path.join(Path.dirname(sibling_source), "sibling-sentinel")
+    outside_sentinel = Path.join(root, "outside-sentinel")
+    File.write!(sibling_sentinel, "preserve sibling")
+    File.write!(outside_sentinel, "preserve outside")
+
+    failed_book = Path.join(storage_root, "Author/Book (1)")
+    unexpected = Path.join(failed_book, "unexpected")
+    parent = self()
+    size = File.stat!(input).size
+
+    log =
+      capture_log(fn ->
+        assert {:error, :upload_too_large} =
+                 Storage.stage_upload(upload, metadata,
+                   root: storage_root,
+                   max_upload_bytes: size - 1,
+                   copy_read_fun: fn source, bytes ->
+                     File.write!(unexpected, "preserve unowned file")
+                     IO.binread(source, bytes)
+                   end,
+                   copy_source_close_fun: recording_close(parent, :source, true),
+                   copy_target_close_fun: recording_close(parent, :target, false)
+                 )
+      end)
+
+    assert_receive {:storage_handle_closed, :target, :ok}
+    assert_receive {:storage_handle_closed, :source, :ok}
+    assert log =~ "upload_staging_cleanup_failed"
+    assert log =~ "reason=upload_too_large"
+    refute log =~ "eio"
+    assert File.read!(unexpected) == "preserve unowned file"
+    assert File.regular?(Path.join(failed_book, ".sound-shelf-owner"))
+    refute File.exists?(Path.join(failed_book, ".upload.mp3"))
+    assert File.read!(sibling_source) == sibling_bytes
+    assert File.read!(sibling_sentinel) == "preserve sibling"
+    assert File.read!(outside_sentinel) == "preserve outside"
+    assert {:ok, ^sibling_source} = Storage.resolve_upload(sibling, root: storage_root)
   end
 
   test "rejects unsupported and malformed submitted filenames without creating reservations", %{
@@ -484,6 +595,14 @@ defmodule SoundShelf.StorageTest do
     File.rm!(marker)
     File.write!(marker, "not the owner")
     assert {:error, _} = Storage.resolve_upload(reference, root: storage_root)
+  end
+
+  defp recording_close(parent, handle, fail?) do
+    fn file ->
+      result = File.close(file)
+      send(parent, {:storage_handle_closed, handle, result})
+      if fail? and result == :ok, do: {:error, :eio}, else: result
+    end
   end
 
   defp stat_overrides(overrides) do
