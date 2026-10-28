@@ -24,8 +24,29 @@ defmodule SoundShelf.Media.ProbeTest do
     end
   end
 
-  test "runner bounds captured output and wall time" do
-    assert {:error, :output_limit} = Runner.run("/usr/bin/yes", [], output_limit: 128)
+  test "runner bounds captured output, terminates its OS child, and bounds wall time", %{
+    tmp_dir: root
+  } do
+    executable = Path.join(root, "ignore-term-output")
+
+    File.write!(
+      executable,
+      "#!/bin/sh\ntrap '' TERM\nwhile :; do printf '0123456789abcdef0123456789abcdef'; done\n"
+    )
+
+    File.chmod!(executable, 0o700)
+    observer = self()
+
+    task =
+      Task.async(fn ->
+        Runner.run(executable, [], output_limit: 128, observer: observer)
+      end)
+
+    assert_receive {:media_process_started, _runner, child, os_pid}, 3_000
+    on_exit(fn -> cleanup_owned_child(child) end)
+
+    assert {:error, :output_limit} = Task.await(task, 7_000)
+    assert_dead(os_pid)
     assert {:error, :timeout} = Runner.run("/bin/sleep", ["60"], timeout: 20)
   end
 
@@ -417,6 +438,17 @@ defmodule SoundShelf.Media.ProbeTest do
       after
         10 -> assert_eventually_dead(os_pid, deadline)
       end
+    end
+  end
+
+  defp cleanup_owned_child(child) do
+    ref = Process.monitor(child)
+    :exec.kill(child, :sigkill)
+
+    receive do
+      {:DOWN, ^ref, :process, ^child, _reason} -> :ok
+    after
+      3_000 -> Process.demonitor(ref, [:flush])
     end
   end
 

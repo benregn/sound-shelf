@@ -3,8 +3,13 @@ defmodule SoundShelf.Media.Runner do
   Bounded, shell-free execution of trusted executable paths and argument arrays.
 
   A disposable owner monitors the caller and links to erlexec's child handle.
-  erlexec owns OS process identity, reaping and TERM/KILL escalation. Output and
-  deadlines are local to each invocation; raw failure diagnostics never escape.
+  On timeout, output-limit failure, or caller exit, the runner sends TERM and
+  waits up to one second for the direct child, then sends KILL and waits up to
+  three seconds. An unacknowledged termination fails the invocation. erlexec
+  owns OS process identity and reaping; its group cleanup does not guarantee
+  descendant termination, and TERM-resistant descendants may survive. Output
+  and deadlines are local to each invocation; raw failure diagnostics never
+  escape.
   """
 
   @spec run(String.t(), [String.t()], keyword()) :: {:ok, map()} | {:error, atom()}
