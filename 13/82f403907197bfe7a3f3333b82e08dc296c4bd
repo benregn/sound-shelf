@@ -1,0 +1,32 @@
+backend/lib/sound_shelf/media/runner.ex
+  s_4372990ea5581c::t_8eec1aee01ad02 6-12
+backend/test/sound_shelf/media/probe_test.exs
+  s_4372990ea5581c::t_643a1d75608e88 46,444
+  s_4372990ea5581c::t_6d1bcd08080682 27-37,42
+  s_4372990ea5581c::t_f7fe8d38d73b2f 38-41,43-45,47-49,445-451
+  s_b92a3db1a31cb5::t_baf16bb1f0ab69 452-454
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "1382f403907197bfe7a3f3333b82e08dc296c4bd",
+  "prompts": {},
+  "sessions": {
+    "s_4372990ea5581c": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a18493-8448-707e-bb19-c3ccfe167d63",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_b92a3db1a31cb5": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a18499-2dae-71c0-ae8c-04ec07c47184",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
