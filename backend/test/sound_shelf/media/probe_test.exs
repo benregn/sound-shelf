@@ -134,7 +134,8 @@ defmodule SoundShelf.Media.ProbeTest do
       assert media.codec == codec
       assert media.duration > 0
       assert media.tags["title"] == "Test tone"
-      assert [%{codec: ^codec, type: "audio"} | _] = media.streams
+      assert [%{codec: ^codec, type: "audio", sample_rate: sample_rate} | _] = media.streams
+      assert is_integer(sample_rate) and sample_rate > 0
       assert is_struct(hd(media.streams), Probe.Stream)
       assert media.chapters == []
       assert media.artwork == []
@@ -150,6 +151,9 @@ defmodule SoundShelf.Media.ProbeTest do
       assert media.tags["comment"] == "RIFFdataWAVE"
       assert [%{"tags" => %{"title" => "Opening"}}] = media.chapters
       assert [%{"codec_type" => "video", "disposition" => %{"attached_pic" => 1}}] = media.artwork
+      assert [%{type: "audio", sample_rate: sample_rate} | _] = media.streams
+      assert is_integer(sample_rate) and sample_rate > 0
+      assert Enum.any?(media.streams, &match?(%{type: "video", sample_rate: nil}, &1))
     end
   end
 
@@ -386,6 +390,9 @@ defmodule SoundShelf.Media.ProbeTest do
           put_in(data, ["streams", Access.at(0), "index"], "0"),
           put_in(data, ["streams", Access.at(0), "channels"], "1"),
           put_in(data, ["streams", Access.at(0), "sample_rate"], 44_100),
+          put_in(data, ["streams", Access.at(0), "sample_rate"], "not-a-rate"),
+          put_in(data, ["streams", Access.at(0), "sample_rate"], "0"),
+          put_in(data, ["streams", Access.at(0), "sample_rate"], "-44100"),
           Map.put(data, "chapters", [%{"id" => 1, "start_time" => 0.0, "end_time" => 1.0}]),
           put_in(data, ["format", "duration"], 1.0)
         ] do
@@ -413,7 +420,10 @@ defmodule SoundShelf.Media.ProbeTest do
     assert {:ok, media} = probe_json(root, data, input)
     assert media.chapters == [chapter]
     assert media.artwork == [artwork]
-    assert [%{sample_rate: "44100", channels: 1}, %{codec: "png", tags: %{}}] = media.streams
+
+    assert [%{sample_rate: 44_100, channels: 1}, %{codec: "png", sample_rate: nil, tags: %{}}] =
+             media.streams
+
     refute Map.has_key?(List.last(media.streams), :extra)
 
     assert {:error, :invalid_media} =
