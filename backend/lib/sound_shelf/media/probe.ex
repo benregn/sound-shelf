@@ -1,28 +1,3 @@
-defmodule SoundShelf.Media.Probe.SchemaValidation do
-  @moduledoc false
-
-  def positive_float_text(value, _opts) do
-    case Float.parse(value) do
-      {number, ""} when number > 0 -> :ok
-      _ -> {:error, "must be positive numeric text"}
-    end
-  end
-
-  def positive_integer_text(value, _opts) do
-    case Integer.parse(value) do
-      {number, ""} when number > 0 -> :ok
-      _ -> {:error, "must be positive integer text"}
-    end
-  end
-
-  def non_negative_float_text(value, _opts) do
-    case Float.parse(value) do
-      {number, ""} when number >= 0 -> :ok
-      _ -> {:error, "must be non-negative numeric text"}
-    end
-  end
-end
-
 defmodule SoundShelf.Media.Probe.Stream do
   @moduledoc "One normalized stream reported by a media probe."
 
@@ -83,23 +58,24 @@ defmodule SoundShelf.Media.Probe do
   Paths must already belong to the caller's storage boundary (T2).
   """
 
-  alias SoundShelf.Media.Probe.{Result, SchemaValidation, Stream}
+  alias SoundShelf.Media.Probe.{Result, Stream}
   alias SoundShelf.Media.Runner
   alias SoundShelf.Media.UploadFormats
 
   @tags Zoi.map(Zoi.string(), Zoi.string())
-  @positive_float_text Zoi.string()
-                       |> Zoi.refine({SchemaValidation, :positive_float_text, []})
-  @positive_integer_text Zoi.string()
-                         |> Zoi.refine({SchemaValidation, :positive_integer_text, []})
-  @non_negative_float_text Zoi.string()
-                           |> Zoi.refine({SchemaValidation, :non_negative_float_text, []})
+  @positive_float Zoi.intersection([Zoi.string(), Zoi.float(coerce: true) |> Zoi.positive()])
+  @positive_integer Zoi.intersection([Zoi.string(), Zoi.integer(coerce: true) |> Zoi.positive()])
+  @non_negative_float Zoi.intersection([
+                        Zoi.string(),
+                        Zoi.float(coerce: true) |> Zoi.non_negative()
+                      ])
+
   @stream Zoi.map(
             %{
               "index" => Zoi.integer() |> Zoi.non_negative(),
               "codec_type" => Zoi.string(),
               "codec_name" => Zoi.optional(Zoi.nullable(Zoi.string())),
-              "sample_rate" => Zoi.optional(Zoi.nullable(@positive_integer_text)),
+              "sample_rate" => Zoi.optional(Zoi.nullable(@positive_integer)),
               "channels" => Zoi.optional(Zoi.nullable(Zoi.integer())),
               "tags" => Zoi.optional(@tags),
               "disposition" => Zoi.optional(Zoi.map())
@@ -109,8 +85,8 @@ defmodule SoundShelf.Media.Probe do
   @chapter Zoi.map(
              %{
                "id" => Zoi.integer(),
-               "start_time" => @non_negative_float_text,
-               "end_time" => @non_negative_float_text,
+               "start_time" => @non_negative_float,
+               "end_time" => @non_negative_float,
                "tags" => Zoi.optional(@tags)
              },
              unrecognized_keys: :preserve
@@ -119,7 +95,7 @@ defmodule SoundShelf.Media.Probe do
                   "format" =>
                     Zoi.map(%{
                       "format_name" => Zoi.string(),
-                      "duration" => @positive_float_text,
+                      "duration" => @positive_float,
                       "tags" => Zoi.optional(@tags)
                     }),
                   "streams" => Zoi.array(@stream),
@@ -177,7 +153,7 @@ defmodule SoundShelf.Media.Probe do
       end)
 
     with {:ok, raw} <- Zoi.parse(raw_schema, data),
-         {:ok, result} <- Zoi.parse(Result.schema(), normalized_result(raw, format)) do
+         {:ok, result} <- Zoi.parse(Result.schema(), normalized_result(raw, data, format)) do
       {:ok, result}
     else
       _ -> {:error, :invalid_media}
@@ -198,26 +174,25 @@ defmodule SoundShelf.Media.Probe do
 
   defp valid_audio_streams?([stream], codec) do
     stream["codec_name"] == codec and
-      is_binary(stream["sample_rate"]) and
+      is_integer(stream["sample_rate"]) and stream["sample_rate"] > 0 and
       is_integer(stream["channels"]) and stream["channels"] > 0
   end
 
   defp valid_audio_streams?(_, _), do: false
 
-  defp normalized_result(data, format) do
+  defp normalized_result(data, original, format) do
     info = data["format"]
     streams = data["streams"]
-    chapters = Map.get(data, "chapters", [])
-    {duration, ""} = Float.parse(info["duration"])
+    original_streams = original["streams"]
 
     %{
       codec: format.codec,
       container: format.demuxer,
-      duration: duration,
+      duration: info["duration"],
       streams: Enum.map(streams, &stream_info/1),
       tags: Map.get(info, "tags", %{}),
-      chapters: chapters,
-      artwork: Enum.filter(streams, &(get_in(&1, ["disposition", "attached_pic"]) == 1))
+      chapters: Map.get(original, "chapters", []),
+      artwork: Enum.filter(original_streams, &(get_in(&1, ["disposition", "attached_pic"]) == 1))
     }
   end
 
@@ -232,21 +207,16 @@ defmodule SoundShelf.Media.Probe do
     stream["codec_type"] != "video" or get_in(stream, ["disposition", "attached_pic"]) == 1
   end
 
-  defp ordered_chapter?(%{"start_time" => start, "end_time" => stop}) do
-    with {first, ""} <- Float.parse(start),
-         {last, ""} when last >= first <- Float.parse(stop) do
-      true
-    else
-      _ -> false
-    end
-  end
+  defp ordered_chapter?(%{"start_time" => start, "end_time" => stop})
+       when is_number(start) and is_number(stop),
+       do: stop >= start
 
   defp stream_info(stream) do
     %{
       index: stream["index"],
       codec: stream["codec_name"],
       type: stream["codec_type"],
-      sample_rate: stream["sample_rate"],
+      sample_rate: if(is_integer(stream["sample_rate"]), do: Integer.to_string(stream["sample_rate"])),
       channels: stream["channels"],
       tags: Map.get(stream, "tags", %{})
     }

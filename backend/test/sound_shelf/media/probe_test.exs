@@ -346,6 +346,8 @@ defmodule SoundShelf.Media.ProbeTest do
           put_in(data, ["streams", Access.at(0), "disposition"], nil),
           put_in(data, ["streams", Access.at(0), "index"], "0"),
           put_in(data, ["streams", Access.at(0), "channels"], "1"),
+          put_in(data, ["streams", Access.at(0), "sample_rate"], 44_100),
+          Map.put(data, "chapters", [%{"id" => 1, "start_time" => 0.0, "end_time" => 1.0}]),
           put_in(data, ["format", "duration"], 1.0)
         ] do
       assert {:error, :invalid_media} = probe_json(root, invalid)
