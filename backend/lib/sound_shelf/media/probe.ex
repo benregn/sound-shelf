@@ -1,6 +1,8 @@
 defmodule SoundShelf.Media.Probe do
   @moduledoc """
-  Probe a trusted staged local path using a forced, narrow demuxer.
+  Probe a trusted staged local path after autodetection restricted to its one
+  approved demuxer (1 MiB format probe, 5 MB/5 second analysis), then probe it
+  again with that demuxer forced.
 
   MOV external data references and absolute aliases are explicitly disabled;
   protocols are restricted to local files. These controls are paired, not a
@@ -111,6 +113,7 @@ defmodule SoundShelf.Media.Probe do
     with {:ok, format} <- UploadFormats.for_path(path),
          executable when is_binary(executable) <-
            Keyword.get(opts, :executable, System.find_executable("ffprobe")),
+         :ok <- detect_container(executable, path, format, runner_options(opts)),
          {:ok, output} <- Runner.run(executable, arguments(path, format), runner_options(opts)),
          false <- String.contains?(output.stderr, "Skipped opening external track"),
          {:ok, data} <- Jason.decode(output.stdout),
@@ -128,6 +131,43 @@ defmodule SoundShelf.Media.Probe do
       output_limit: Keyword.get(opts, :output_limit, 1_048_576),
       diagnostic_limit: Keyword.get(opts, :diagnostic_limit, 262_144)
     ]
+  end
+
+  defp detect_container(executable, path, format, runner_opts) do
+    with {:ok, output} <-
+           Runner.run(executable, detection_arguments(path, format), runner_opts),
+         false <- String.contains?(output.stderr, "Skipped opening external track"),
+         {:ok, %{"format" => %{"format_name" => name}}} <- Jason.decode(output.stdout),
+         true <- is_binary(name),
+         true <- format.demuxer in String.split(name, ",") do
+      :ok
+    else
+      {:error, reason} when is_atom(reason) -> {:error, reason}
+      _ -> {:error, :invalid_media}
+    end
+  end
+
+  defp detection_arguments(path, format) do
+    isolation =
+      if format.demuxer == "mov", do: ["-enable_drefs", "0", "-use_absolute_path", "0"], else: []
+
+    [
+      "-hide_banner",
+      "-v",
+      "warning",
+      "-protocol_whitelist",
+      "file",
+      "-format_whitelist",
+      format.demuxer,
+      "-formatprobesize",
+      "1048576",
+      "-probesize",
+      "5000000",
+      "-analyzeduration",
+      "5000000"
+    ] ++
+      isolation ++
+      ["-show_entries", "format=format_name", "-of", "json", "-i", Path.expand(path)]
   end
 
   defp arguments(path, format) do

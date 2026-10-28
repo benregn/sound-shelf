@@ -147,9 +147,16 @@ defmodule SoundShelf.Media.ProbeTest do
       path = MediaFixtures.decorated(root, extension, codec)
       assert {:ok, media} = Probe.probe(path)
       assert media.tags["title"] == "Tagged tone"
+      assert media.tags["comment"] == "RIFFdataWAVE"
       assert [%{"tags" => %{"title" => "Opening"}}] = media.chapters
       assert [%{"codec_type" => "video", "disposition" => %{"attached_pic" => 1}}] = media.artwork
     end
+  end
+
+  test "rejects MP3 audio wrapped in a WAV container", %{tmp_dir: root} do
+    path = MediaFixtures.wav_wrapped_mp3(root)
+
+    assert {:error, _reason} = Probe.probe(path)
   end
 
   test "extensions and MIME are not proof of codec or container", %{tmp_dir: root} do
@@ -331,7 +338,18 @@ defmodule SoundShelf.Media.ProbeTest do
     assert :connected = Task.await(responder)
   end
 
+  test "rejects autodetected format names that are not strings", %{tmp_dir: root} do
+    input = MediaFixtures.audio(root, "mp3", "libmp3lame")
+
+    for format_name <- [42, ["mp3"], nil] do
+      assert {:error, :invalid_media} =
+               probe_json(root, %{"format" => %{"format_name" => format_name}}, input)
+    end
+  end
+
   test "malformed and wrongly shaped JSON are rejected safely", %{tmp_dir: root} do
+    input = MediaFixtures.audio(root, "mp3", "libmp3lame")
+
     for {body, index} <-
           Enum.with_index([
             "not json",
@@ -347,16 +365,16 @@ defmodule SoundShelf.Media.ProbeTest do
       File.write!(executable, "#!/bin/sh\nprintf '%s' '#{body}'\n")
       File.chmod!(executable, 0o700)
 
-      assert {:error, :invalid_media} =
-               Probe.probe(Path.join(root, "input.mp3"), executable: executable)
+      assert {:error, :invalid_media} = Probe.probe(input, executable: executable)
     end
   end
 
   test "schema defaults apply only to absent fields, not explicit null", %{tmp_dir: root} do
+    input = MediaFixtures.audio(root, "mp3", "libmp3lame")
     data = probe_data()
 
     assert {:ok, %{tags: %{}, chapters: [], artwork: [], streams: [%{tags: %{}}]}} =
-             probe_json(root, data)
+             probe_json(root, data, input)
 
     for invalid <- [
           put_in(data, ["format", "tags"], nil),
@@ -371,13 +389,14 @@ defmodule SoundShelf.Media.ProbeTest do
           Map.put(data, "chapters", [%{"id" => 1, "start_time" => 0.0, "end_time" => 1.0}]),
           put_in(data, ["format", "duration"], 1.0)
         ] do
-      assert {:error, :invalid_media} = probe_json(root, invalid)
+      assert {:error, :invalid_media} = probe_json(root, invalid, input)
     end
   end
 
   test "schema preserves raw chapter and artwork fields and projected stream values", %{
     tmp_dir: root
   } do
+    input = MediaFixtures.audio(root, "mp3", "libmp3lame")
     chapter = %{"id" => 7, "start_time" => "0.0", "end_time" => "1.0", "extra" => ["retained"]}
 
     artwork = %{
@@ -391,17 +410,21 @@ defmodule SoundShelf.Media.ProbeTest do
     data =
       probe_data() |> Map.put("chapters", [chapter]) |> Map.update!("streams", &(&1 ++ [artwork]))
 
-    assert {:ok, media} = probe_json(root, data)
+    assert {:ok, media} = probe_json(root, data, input)
     assert media.chapters == [chapter]
     assert media.artwork == [artwork]
     assert [%{sample_rate: "44100", channels: 1}, %{codec: "png", tags: %{}}] = media.streams
     refute Map.has_key?(List.last(media.streams), :extra)
 
     assert {:error, :invalid_media} =
-             probe_json(root, Map.put(data, "chapters", [%{chapter | "end_time" => "-1"}]))
+             probe_json(root, Map.put(data, "chapters", [%{chapter | "end_time" => "-1"}]), input)
 
     assert {:error, :invalid_media} =
-             probe_json(root, Map.put(data, "streams", data["streams"] ++ [hd(data["streams"])]))
+             probe_json(
+               root,
+               Map.put(data, "streams", data["streams"] ++ [hd(data["streams"])]),
+               input
+             )
   end
 
   defp probe_data do
@@ -419,12 +442,12 @@ defmodule SoundShelf.Media.ProbeTest do
     }
   end
 
-  defp probe_json(root, data) do
+  defp probe_json(root, data, input) do
     executable = Path.join(root, "json-probe")
     File.write!(executable <> ".json", Jason.encode!(data))
     File.write!(executable, "#!/bin/sh\nexec /bin/cat \"${0}.json\"\n")
     File.chmod!(executable, 0o700)
-    Probe.probe(Path.join(root, "input.mp3"), executable: executable)
+    Probe.probe(input, executable: executable)
   end
 
   defp assert_eventually_dead(os_pid, deadline) do

@@ -27,12 +27,38 @@ defmodule SoundShelf.MediaFixtures do
     path
   end
 
+  def wav_wrapped_mp3(root) do
+    path = Path.join(root, "wrapped.mp3")
+
+    {_, 0} =
+      System.cmd(
+        "ffmpeg",
+        [
+          "-nostdin",
+          "-v",
+          "error",
+          "-f",
+          "lavfi",
+          "-i",
+          "sine=duration=1",
+          "-c:a",
+          "libmp3lame",
+          "-f",
+          "wav",
+          path
+        ],
+        stderr_to_stdout: true
+      )
+
+    path
+  end
+
   def decorated(root, extension, codec) do
     metadata = Path.join(root, "chapters-#{extension}.txt")
 
     File.write!(
       metadata,
-      ";FFMETADATA1\ntitle=Tagged tone\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=1000\ntitle=Opening\n"
+      ";FFMETADATA1\ntitle=Tagged tone\ncomment=RIFFdataWAVE\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=1000\ntitle=Opening\n"
     )
 
     path = Path.join(root, "decorated.#{extension}")
