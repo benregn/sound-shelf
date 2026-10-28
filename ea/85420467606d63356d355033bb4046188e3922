@@ -1,0 +1,26 @@
+backend/lib/sound_shelf/media/probe.ex
+  s_a1320aa5e3db62::t_b72bebf96b6c87 26,28-49,51-75,130-131
+  s_a1320aa5e3db62::t_6bb7766a23c19c 1-25,86,92,94,96
+  s_a1320aa5e3db62::t_498ae3f2b24ce2 174-181,187-193,195-200,202-223
+  s_a1320aa5e3db62::t_e0a5c3f745e975 27,50
+  s_a1320aa5e3db62::t_e013b2d86b03af 91,93,95,101-103,112-113,122
+  s_a1320aa5e3db62::t_62e1d26f102c64 194,201,236
+backend/test/sound_shelf/media/probe_test.exs
+  s_a1320aa5e3db62::t_7ba3a03bb24754 112,117
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ea85420467606d63356d355033bb4046188e3922",
+  "prompts": {},
+  "sessions": {
+    "s_a1320aa5e3db62": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a17f77-06c8-7125-a348-6a7a41ee6d7f",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
