@@ -309,11 +309,7 @@ defmodule SoundShelf.Storage do
              author_path: author_path,
              book_path: book_path,
              source: source,
-             reference: reference,
-             id: id,
-             directory: directory,
-             upload_path: upload_path,
-             marker_created?: true
+             reference: reference
            }}
         else
           error ->
@@ -329,14 +325,30 @@ defmodule SoundShelf.Storage do
     end
   end
 
-  defp stage_reserved(input, reservation, limit, opts, stat_fun) do
+  defp stage_reserved(
+         input,
+         %{
+           author_path: author_path,
+           book_path: book_path,
+           source: source,
+           reference:
+             %{
+               audiobook_id: identity,
+               storage_directory: directory,
+               upload_path: upload_path
+             } = reference
+         },
+         limit,
+         opts,
+         stat_fun
+       ) do
     result =
-      with :ok <- copy_upload(input, reservation.source, limit, stat_fun, opts),
-           {:ok, _media} <- Probe.probe(reservation.source, Keyword.get(opts, :probe, [])),
-           :ok <- sync_directory(reservation.book_path),
-           :ok <- sync_directory(reservation.author_path),
-           :ok <- sync_directory(Path.dirname(reservation.author_path)) do
-        {:ok, reservation.reference}
+      with :ok <- copy_upload(input, source, limit, stat_fun, opts),
+           {:ok, _media} <- Probe.probe(source, Keyword.get(opts, :probe, [])),
+           :ok <- sync_directory(book_path),
+           :ok <- sync_directory(author_path),
+           :ok <- sync_directory(Path.dirname(author_path)) do
+        {:ok, reference}
       end
 
     case result do
@@ -344,19 +356,13 @@ defmodule SoundShelf.Storage do
         success
 
       {:error, reason} ->
-        case cleanup_created_book(
-               reservation.book_path,
-               reservation.id,
-               reservation.directory,
-               reservation.upload_path,
-               stat_fun
-             ) do
+        case cleanup_created_book(book_path, identity, directory, upload_path, stat_fun) do
           :ok ->
             :ok
 
           {:error, _} ->
             Logger.warning(
-              "upload_staging_cleanup_failed event=upload_staging_cleanup_failed id=#{reservation.id} operation=discard reason=#{safe_reason(reason)}"
+              "upload_staging_cleanup_failed event=upload_staging_cleanup_failed id=#{identity} operation=discard reason=#{safe_reason(reason)}"
             )
         end
 
