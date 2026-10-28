@@ -82,6 +82,7 @@ defmodule SoundShelf.Media.ProbeTest do
   test "caller exit terminates and reaps its child" do
     observer = self()
     caller = spawn(fn -> Runner.run("/bin/sleep", ["60"], observer: observer) end)
+    on_exit(fn -> Process.exit(caller, :kill) end)
     assert_receive {:media_process_started, runner, child, os_pid}
     ref = Process.monitor(runner)
     child_ref = Process.monitor(child)
