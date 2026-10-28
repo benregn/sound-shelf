@@ -437,6 +437,33 @@ defmodule SoundShelf.Media.ProbeTest do
              )
   end
 
+  test "rejects reversed nonnegative chapter intervals but accepts ordered and equal intervals",
+       %{
+         tmp_dir: root
+       } do
+    input = MediaFixtures.audio(root, "mp3", "libmp3lame")
+
+    reversed = %{
+      "id" => 8,
+      "start_time" => "2.0",
+      "end_time" => "1.0",
+      "extra" => ["retained"]
+    }
+
+    assert {:error, :invalid_media} =
+             probe_json(root, Map.put(probe_data(), "chapters", [reversed]), input)
+
+    ordered = %{reversed | "start_time" => "1.0", "end_time" => "2.0"}
+
+    assert {:ok, %{chapters: [^ordered]}} =
+             probe_json(root, Map.put(probe_data(), "chapters", [ordered]), input)
+
+    equal = %{reversed | "start_time" => "2.0", "end_time" => "2.0"}
+
+    assert {:ok, %{chapters: [^equal]}} =
+             probe_json(root, Map.put(probe_data(), "chapters", [equal]), input)
+  end
+
   defp probe_data do
     %{
       "format" => %{"format_name" => "mp3", "duration" => "1.0"},
