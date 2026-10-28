@@ -109,10 +109,12 @@ defmodule SoundShelf.Media.ProbeTest do
       path = Path.join(root, "tone.#{extension}")
       generate(path, encoder)
       assert {:ok, media} = Probe.probe(path)
+      assert is_struct(media, Probe.Result)
       assert media.codec == codec
       assert media.duration > 0
       assert media.tags["title"] == "Test tone"
       assert [%{codec: ^codec, type: "audio"} | _] = media.streams
+      assert is_struct(hd(media.streams), Probe.Stream)
       assert media.chapters == []
       assert media.artwork == []
       refute Map.has_key?(media, :filename)
