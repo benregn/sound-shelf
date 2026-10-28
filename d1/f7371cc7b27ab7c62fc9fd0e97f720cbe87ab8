@@ -1,0 +1,21 @@
+backend/lib/sound_shelf/storage.ex
+  s_2bd74809ee62bc::t_0de94125ca23ee 328-333,340-344,346-351,359,365
+  s_2bd74809ee62bc::t_2a931259d8a0e3 312
+  s_2bd74809ee62bc::t_7d03c6b765cda4 334-339
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d1f7371cc7b27ab7c62fc9fd0e97f720cbe87ab8",
+  "prompts": {},
+  "sessions": {
+    "s_2bd74809ee62bc": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a184b5-f2e1-7356-8a6e-e5390b70ed06",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
