@@ -28,13 +28,15 @@ defmodule SoundShelfWeb.AudiobookLive.Index do
         pagination={[mode: :offset, count: false]}
         initial_load={:sync}
         theme="daisy_ui"
-        query_opts={[select: [:title, :author, :state]]}
+        query_opts={[select: [:id, :title, :author, :state]]}
         url_state={@url_state}
         id="audiobooks"
       >
         <:item :let={audiobook}>
           <div class="min-w-0">
-            <h2 class="text-base font-semibold break-words">{audiobook.title}</h2>
+            <h2 class="text-base font-semibold break-words">
+              <a href={~p"/audiobooks/#{audiobook.id}"} class="link">{audiobook.title}</a>
+            </h2>
             <p class="text-sm break-words text-base-content/70">{audiobook.author}</p>
             <AudiobookComponents.saved_state state={audiobook.state} />
           </div>

@@ -19,6 +19,7 @@ defmodule SoundShelfWeb.Router do
 
     get "/", PageController, :home
     live "/audiobooks", AudiobookLive.Index
+    live "/audiobooks/:id", AudiobookLive.Show
   end
 
   # Other scopes may use custom stacks.
