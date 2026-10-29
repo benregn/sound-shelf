@@ -1,6 +1,6 @@
 # Tasks: Staged upload to verified MP3 candidate
 
-Status: T1 and Checkpoint A complete, including independent Codex review (no findings). T2 implementation is next; T3–T4 remain pending. Each task uses a stacked branch, MiniMax implementation, and Codex review before advancing.
+Status: T1 and Checkpoint A complete, including independent Codex review (no findings). T2 is in progress: the Storage candidate-attempt portion is committed on `feat/mp3-t2-candidate`; the Media portion, T3 and T4 remain pending. Each task uses a stacked branch, MiniMax implementation, and Codex review before advancing.
 
 See [plan.md](plan.md) for scope, proposed defaults, boundaries and verification rules. Keep this personal-project increment simple: no exhaustive fault matrix, generic infrastructure or speculative modules.
 
@@ -13,6 +13,7 @@ All commands below run from `backend/`. Proposed test paths become runnable when
 - [x] Confirm Postgres, `ffmpeg -version` and `ffprobe -version`. Observed on `feat/mp3-t1-staging` at `7557e13`: Postgres accepting connections on `/tmp:5432`, FFmpeg/FFprobe `8.1.1` (Homebrew build with `libmp3lame`), Erlang/OTP 29 (`erts-17.0.6`), Elixir `1.20.4`.
 - [x] Establish baseline: `mix compile --warnings-as-errors`, `mix assets.build`, `mix ci`. Observed before any edit: compile clean, assets built, `mix ci` passed with `102` tests.
 - [x] Record environmental blockers separately; do not change checks/dependencies to get green. No environmental blocker observed; no check, dependency or gate was changed.
+- [x] T2 storage baseline on `feat/mp3-t2-candidate` at `8d27e92`: `mix compile --warnings-as-errors` clean, focused storage/probe suite green (50 tests), FFmpeg/FFprobe `8.1.1` with `libmp3lame` and Postgres available as recorded above.
 
 ## T1 — Finish practical staging regressions
 
@@ -49,6 +50,14 @@ All commands below run from `backend/`. Proposed test paths become runnable when
 ## T2 — Prepare a normalized owned MP3 candidate
 
 **Description:** Implement the shortest real source-to-candidate path using existing storage/probe/runner code. Candidate production remains explicitly internal/unverified until T3; no public preparation success or ready transition yet.
+
+**Storage portion (partial, `feat/mp3-t2-candidate`):** the owned candidate-attempt allocation/cleanup interface is implemented and committed; the Media portion is not started, so T2 stays unfinished and unreviewed.
+
+- Observed: `Storage.allocate_candidate_attempt/2` reuses the canonical owner-marker check, creates an exclusively created `0700` attempt directory named `.attempt-<uuid v7>` beneath the owned book directory, and returns the fixed absent candidate path `candidate.mp3` inside it with the relative attempt/candidate references. No caller-supplied output path or flag is accepted.
+- Observed: `Storage.discard_candidate_attempt/2` rechecks ownership, removes only that attempt's known candidate and its empty attempt directory, retains the staged source and sibling books, leaves unexpected files and nested directories alone (returning `{:error, :unexpected_files}` and keeping the attempt directory), and refuses a candidate that is not an owned regular file (`{:error, :cleanup_failed}`). Results are safe reasons, so a caller can keep its primary error.
+- Verification: `mix test test/sound_shelf/storage_test.exs test/sound_shelf/media/probe_test.exs` — observed `58` tests passed (33 storage, 25 probe). `mix compile --warnings-as-errors` — observed clean compile. `mix format --check-formatted`, `mix credo --strict` and `mix ex_dna --max-clones 0` — observed no findings.
+- Guard mutation evidence: removing the regular-file refusal in candidate cleanup made the symlink regression fail; replacing the empty-directory removal with a recursive removal failed three cleanup regressions; dropping the ownership recheck in cleanup made the forged-attempt regression fail. All mutations were reverted.
+- Still open for the Media increment: preparation, loudness measurement, the single `libmp3lame` encode, verification, fixtures and `backend/docs/local-media.md`. No T2 acceptance criterion is claimed as met and review is pending.
 
 **Acceptance criteria:**
 
