@@ -1,0 +1,24 @@
+backend/test/sound_shelf/library/audiobook_test.exs
+  s_4a4816f2f687f2::t_80c8f95bafa7aa 422,429-507
+  s_4a4816f2f687f2::t_c304da9c27399b 508
+backend/test/sound_shelf/library/generator_test.exs
+  s_4a4816f2f687f2::t_edc9e8b20bebc5 38
+backend/lib/sound_shelf/library/audiobook.ex
+  s_4a4816f2f687f2::t_caa8708ec83093 104-112
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "f3cf198e6d8f3ae13a66c26cd9bfe0e39a08da3f",
+  "prompts": {},
+  "sessions": {
+    "s_4a4816f2f687f2": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "alive-flea",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
