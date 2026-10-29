@@ -342,12 +342,16 @@ defmodule SoundShelf.Storage do
          opts,
          stat_fun
        ) do
+    # The per-call directory sync function is an internal test seam; production
+    # always syncs the real directories.
+    sync_fun = Keyword.get(opts, :sync_directory_fun, &sync_directory/1)
+
     result =
       with :ok <- copy_upload(input, source, limit, stat_fun, opts),
            {:ok, _media} <- Probe.probe(source, Keyword.get(opts, :probe, [])),
-           :ok <- sync_directory(book_path),
-           :ok <- sync_directory(author_path),
-           :ok <- sync_directory(Path.dirname(author_path)) do
+           :ok <- sync_directory_check(sync_fun, book_path),
+           :ok <- sync_directory_check(sync_fun, author_path),
+           :ok <- sync_directory_check(sync_fun, Path.dirname(author_path)) do
         {:ok, reference}
       end
 
@@ -438,6 +442,13 @@ defmodule SoundShelf.Storage do
 
   defp copy_sync(sync_fun, target) do
     case sync_fun.(target) do
+      :ok -> :ok
+      _ -> {:error, :sync_failed}
+    end
+  end
+
+  defp sync_directory_check(sync_fun, path) do
+    case sync_fun.(path) do
       :ok -> :ok
       _ -> {:error, :sync_failed}
     end

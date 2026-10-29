@@ -21,13 +21,13 @@ The reference contains a generated UUIDv7 `audiobook_id`, relative `storage_dire
 
 Submitted filenames supply only a validated `.mp3` or `.m4a` extension, case-insensitively. Author/title labels become sanitized components capped at 180 UTF-8 bytes, allowing space for collision suffixes. Existing reservations are not adopted or overwritten; retries are bounded to 100 names.
 
-Only trusted application code may supply local paths, executable overrides or test callbacks. Do not pass client-selected technical options to these calls. Storage settings are listed in the [backend README](../README.md#storage-configuration); trusted callers and tests can override `root:` and `max_upload_bytes:` per call.
+Only trusted application code may supply local paths, executable overrides or test callbacks. Do not pass client-selected technical options to these calls. Storage settings are listed in the [backend README](../README.md#storage-configuration); trusted callers and tests can override `root:` and `max_upload_bytes:` per call. Trusted tests may also inject a directory-sync callback (`sync_directory_fun:`) to exercise a late durability failure.
 
 ## Filesystem ownership and failures
 
 Directories are created as `0700`, files as `0600`. Non-sticky ancestors must be application/root-owned and not group/other-writable. Sticky ancestors are accepted only when root-owned. The storage root, book directory, owner marker and source require application ownership and private permissions. Symlinks are refused.
 
-Success requires copy, sync, close and directory-sync checks to pass. Oversized and empty inputs return `:upload_too_large` and `:empty_upload`. A primary copy/validation error survives later close or cleanup failures. A close failure after successful copying cannot return success. Sync checks depend on the local filesystem; they do not provide a universal power-loss guarantee.
+Success requires copy, sync, close and directory-sync checks to pass. Oversized and empty inputs return `:upload_too_large` and `:empty_upload`. A primary copy/validation error survives later close or cleanup failures. A close failure after successful copying cannot return success. A directory-sync failure after a successful copy and probe returns `:sync_failed` and never a staged reference; the primary error survives a refused cleanup. Sync checks depend on the local filesystem; they do not provide a universal power-loss guarantee.
 
 `Storage.discard_upload/2` is only for a reservation known not to have been accepted. Cleanup rechecks ownership and removes only the owned source/marker and an empty book directory. It leaves siblings and unexpected files alone. Failed cleanup retains ownership evidence where needed and logs a generated identity and allowlisted reason without raw paths or diagnostics.
 

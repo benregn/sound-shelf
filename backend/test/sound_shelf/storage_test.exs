@@ -636,4 +636,73 @@ defmodule SoundShelf.StorageTest do
     assert {:ok, ^sibling_path} = Storage.resolve_upload(second, root: storage_root)
     assert File.read!(sibling_path) == sibling_bytes
   end
+
+  test "a late directory sync failure cannot return success and keeps unrelated files", %{
+    tmp_dir: root
+  } do
+    storage_root = Path.join(root, "storage")
+    input = MediaFixtures.audio(root, "mp3", "libmp3lame")
+    options = [root: storage_root, max_upload_bytes: 1_000_000]
+    upload = %{path: input, filename: "book.mp3"}
+    book_path = Path.join(storage_root, "Author/Book")
+
+    assert {:ok, sibling} =
+             Storage.stage_upload(upload, %{author: "Author", title: "Other"}, options)
+
+    sibling_source = Path.join(storage_root, sibling.upload_path)
+    sibling_bytes = File.read!(sibling_source)
+    outside_sentinel = Path.join(root, "outside-sentinel")
+    File.write!(outside_sentinel, "preserve outside")
+
+    sync_fun = fn path ->
+      if path == book_path, do: {:error, :sync_failed}, else: :ok
+    end
+
+    assert {:error, :sync_failed} =
+             Storage.stage_upload(
+               upload,
+               %{author: "Author", title: "Book"},
+               Keyword.put(options, :sync_directory_fun, sync_fun)
+             )
+
+    assert File.ls!(Path.join(storage_root, "Author")) == ["Other"]
+    assert File.read!(sibling_source) == sibling_bytes
+    assert File.read!(outside_sentinel) == "preserve outside"
+    assert {:ok, ^sibling_source} = Storage.resolve_upload(sibling, root: storage_root)
+  end
+
+  test "a late directory sync failure keeps its primary error when cleanup is refused", %{
+    tmp_dir: root
+  } do
+    storage_root = Path.join(root, "storage")
+    input = MediaFixtures.audio(root, "mp3", "libmp3lame")
+    options = [root: storage_root, max_upload_bytes: 1_000_000]
+    upload = %{path: input, filename: "book.mp3"}
+    book_path = Path.join(storage_root, "Author/Book")
+
+    sync_fun = fn path ->
+      if path == book_path do
+        File.write!(Path.join(path, "unexpected"), "preserve unowned file")
+        {:error, :sync_failed}
+      else
+        :ok
+      end
+    end
+
+    log =
+      capture_log(fn ->
+        assert {:error, :sync_failed} =
+                 Storage.stage_upload(
+                   upload,
+                   %{author: "Author", title: "Book"},
+                   Keyword.put(options, :sync_directory_fun, sync_fun)
+                 )
+      end)
+
+    assert log =~ "upload_staging_cleanup_failed"
+    assert log =~ "reason=sync_failed"
+    assert File.read!(Path.join(book_path, "unexpected")) == "preserve unowned file"
+    assert File.regular?(Path.join(book_path, ".sound-shelf-owner"))
+    refute File.exists?(Path.join(book_path, ".upload.mp3"))
+  end
 end
