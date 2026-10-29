@@ -256,7 +256,7 @@ defmodule SoundShelfWeb.AudiobookLive.IndexTest do
       |> assert_path("/audiobooks/#{book.id}")
       |> assert_has("h1", text: "Journey Book")
       |> assert_has("main", text: "B. Author")
-      |> click_link("Library")
+      |> click_link("Back to library")
       |> assert_path("/audiobooks")
       |> assert_has(".cinder-list h2", text: "Journey Book")
     end
@@ -278,6 +278,32 @@ defmodule SoundShelfWeb.AudiobookLive.IndexTest do
 
       assert_received {_ref, {404, _headers, body}}
       assert body =~ "Not Found"
+    end
+  end
+
+  describe "shared chrome" do
+    test "provides landmarks, a skip link, a page title and named theme buttons", %{conn: conn} do
+      generate(audiobook(title: "Chrome Book"))
+
+      conn
+      |> visit("/audiobooks")
+      |> assert_has("a[href='#main']", text: "Skip to main content")
+      |> assert_has("main#main")
+      |> assert_has("nav[aria-label='Primary'] a[href='/']", text: "SoundShelf")
+      |> assert_has("nav[aria-label='Primary'] a[href='/audiobooks']", text: "Library")
+      |> assert_has("button[aria-label='System theme']")
+      |> assert_has("button[aria-label='Light theme']")
+      |> assert_has("button[aria-label='Dark theme']")
+      |> assert_has("title", text: "Audiobooks · SoundShelf")
+    end
+
+    test "puts the pagination controls inside a labelled navigation landmark", %{conn: conn} do
+      for n <- 1..21, do: generate(audiobook(title: "Navigated Book #{n}"))
+
+      conn
+      |> visit("/audiobooks")
+      |> assert_has("nav[aria-label='Audiobooks'] [data-key='pagination_nav_class']")
+      |> assert_has("nav[aria-label='Audiobooks'] button[title='Next page']")
     end
   end
 

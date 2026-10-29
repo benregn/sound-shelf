@@ -87,7 +87,7 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
 
       conn
       |> visit("/audiobooks/#{book.id}")
-      |> click_link("Library")
+      |> click_link("Back to library")
       |> assert_path("/audiobooks")
       |> assert_has(".cinder-list h2", text: "Waypoint Book")
     end
@@ -223,6 +223,23 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
       |> assert_has("main p.font-medium", text: "Ready", exact: true)
       |> assert_has("main", text: "Audio preparation failed.")
       |> refute_has("main", text: "Failed")
+    end
+  end
+
+  describe "shared chrome" do
+    test "provides landmarks, a skip link, a page title and named theme buttons", %{conn: conn} do
+      book = generate(audiobook(title: "Chrome Book"))
+
+      conn
+      |> visit("/audiobooks/#{book.id}")
+      |> assert_has("a[href='#main']", text: "Skip to main content")
+      |> assert_has("main#main")
+      |> assert_has("nav[aria-label='Primary'] a[href='/']", text: "SoundShelf")
+      |> assert_has("nav[aria-label='Primary'] a[href='/audiobooks']", text: "Library")
+      |> assert_has("button[aria-label='System theme']")
+      |> assert_has("button[aria-label='Light theme']")
+      |> assert_has("button[aria-label='Dark theme']")
+      |> assert_has("title", text: "Chrome Book · SoundShelf")
     end
   end
 
