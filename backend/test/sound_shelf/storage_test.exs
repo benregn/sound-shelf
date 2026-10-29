@@ -637,6 +637,42 @@ defmodule SoundShelf.StorageTest do
     assert File.read!(sibling_path) == sibling_bytes
   end
 
+  test "returns :reservation_exhausted and preserves every occupied reservation name", %{
+    tmp_dir: root
+  } do
+    storage_root = Path.join(root, "storage")
+    author_path = Path.join(storage_root, "Author")
+    File.mkdir_p!(storage_root)
+    File.chmod!(storage_root, 0o700)
+    File.mkdir_p!(author_path)
+    File.chmod!(author_path, 0o700)
+
+    occupied =
+      for attempt <- 0..99 do
+        name = if attempt == 0, do: "Book", else: "Book (#{attempt})"
+        File.mkdir!(Path.join(author_path, name))
+        File.write!(Path.join([author_path, name, "occupied"]), name)
+        name
+      end
+
+    input = MediaFixtures.audio(root, "mp3", "libmp3lame")
+
+    assert {:error, :reservation_exhausted} =
+             Storage.stage_upload(
+               %{path: input, filename: "book.mp3"},
+               %{author: "Author", title: "Book"},
+               root: storage_root,
+               max_upload_bytes: 1_000_000
+             )
+
+    assert Enum.sort(File.ls!(author_path)) == Enum.sort(occupied)
+    refute File.exists?(Path.join(author_path, "Book (100)"))
+
+    for name <- occupied do
+      assert File.read!(Path.join([author_path, name, "occupied"])) == name
+    end
+  end
+
   test "a late directory sync failure cannot return success and keeps unrelated files", %{
     tmp_dir: root
   } do
