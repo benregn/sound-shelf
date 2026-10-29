@@ -1,0 +1,20 @@
+tasks/todo.md
+  s_e5787d5c9094f3::t_4984781105fd96 3,16,54-60
+  s_e5787d5c9094f3::t_731406542034fb 61
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "71b5aa21ad4bc9a17357d70a32243ccb3ca99393",
+  "prompts": {},
+  "sessions": {
+    "s_e5787d5c9094f3": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a18844-45a2-7416-9101-14f02e7ab36e",
+        "model": "MiniMax-M3.1-Flash"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
