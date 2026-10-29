@@ -1,0 +1,22 @@
+tasks/todo.md
+  s_6614dc1511130d::t_a5f53e83ad9bc6 3,152,206,242,244
+  s_6614dc1511130d::t_b046e71d7a57fa 240
+tasks/plan.md
+  s_6614dc1511130d::t_925a46b0a510bd 3
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "5eea72d3df0ea3df258d2ee62d399489f142f39b",
+  "prompts": {},
+  "sessions": {
+    "s_6614dc1511130d": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a1880c-ed7e-736a-8616-144e0a10eee2",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
