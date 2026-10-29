@@ -1,6 +1,6 @@
 # Tasks: Staged upload to verified MP3 candidate
 
-Status: T1 and Checkpoint A complete, including independent Codex review (no findings). T2 is implemented on `feat/mp3-t2-candidate`: the Storage candidate-attempt portion and the Media preparation portion are both committed with observed evidence. The independent T2 review returned one accepted P2 finding about metadata keys; fixed in `e63152b` and independently re-reviewed by Codex with verdict OK, no remaining findings. T2 is accepted (stacked draft PR #9). T3 is implemented on `feat/mp3-t3-verification` with observed evidence. The independent T3 review returned two accepted P1 findings about the test evidence (the candidate controls ran before the real encode, and the isolation evidence covered only the verification argument array); both are fixed in `b690ded` with new guard-mutation evidence, and independently re-reviewed at `735dd95` with verdict OK and no findings. T3 and Checkpoint B are accepted; T4 is next. Each task uses a stacked branch, MiniMax implementation, and Codex review before advancing.
+Status: T1 and Checkpoint A complete, including independent Codex review (no findings). T2 is implemented on `feat/mp3-t2-candidate`: the Storage candidate-attempt portion and the Media preparation portion are both committed with observed evidence. The independent T2 review returned one accepted P2 finding about metadata keys; fixed in `e63152b` and independently re-reviewed by Codex with verdict OK, no remaining findings. T2 is accepted (stacked draft PR #9). T3 is implemented on `feat/mp3-t3-verification` with observed evidence. The independent T3 review returned two accepted P1 findings about the test evidence (the candidate controls ran before the real encode, and the isolation evidence covered only the verification argument array); both are fixed in `b690ded` with new guard-mutation evidence, and independently re-reviewed at `735dd95` with verdict OK and no findings. T3 and Checkpoint B are accepted. T4 is implemented on `feat/mp3-t4-demo`: the demonstration and the documentation are committed with observed evidence, and the independent T4 review is still pending. Checkpoint C awaits human acceptance. Each task uses a stacked branch, MiniMax implementation, and Codex review before advancing.
 
 See [plan.md](plan.md) for scope, proposed defaults, boundaries and verification rules. Keep this personal-project increment simple: no exhaustive fault matrix, generic infrastructure or speculative modules.
 
@@ -180,18 +180,41 @@ All commands below run from `backend/`. Proposed test paths become runnable when
 
 **Description:** Exercise staging through verified preparation and record a short, reproducible handoff. This is a technical demo, not an import UI or durable-job milestone.
 
+**Implementation (committed on `feat/mp3-t4-demo`):**
+
+- No production code changed in this task. `SoundShelf.Media` and `SoundShelf.Storage` are untouched; the deliverable is the demonstration and its documentation.
+- Documentation: `backend/docs/local-media.md` gained a `Verified MP3 preparation` section with the internal usage example, the settings and the verification thresholds, the result and the safe failure reasons, the observed results, and the budgets and boundaries. The staging section no longer claims that staging performs no normalization at all; it now points at the separate preparation step. `backend/README.md` points at the preparation API as well. No new configuration key was added: the preparation deadline is a trusted per-call option with a six-hour default, so there is nothing to configure in the runtime configuration.
+- Demonstration: an ignored scratch script (`scratch/t4-demo/demo.exs`, not committed) generated real 20-second mono and stereo MP3s with FFmpeg, staged both through `Storage.stage_upload/3`, prepared both through `Media.prepare_mp3/3`, and then inspected each candidate with independent tools: `ffprobe` for the container, codec, rate, layout and tags, a full `ffmpeg -xerror` decode to the `null` muxer, and independent `loudnorm` and `ebur128` measurements.
+- Observed environment: FFmpeg/FFprobe 8.1.1 (Homebrew full build with `--enable-libmp3lame`), Elixir 1.20.4, Erlang/OTP 29 (erts-17.0.6), Postgres accepting connections on `/tmp:5432`.
+
+**Observed demo results:**
+
+- Mono source (44,100 Hz, 1 channel): decoded source duration 20.0 s, candidate duration 20.0 s, source loudness -24.36 LUFS, candidate loudness -15.99 LUFS, candidate true peak -8.52 dBTP, linear normalization.
+- Stereo source (44,100 Hz, 2 channels): decoded source duration 20.0 s, candidate duration 20.0 s, source loudness -22.33 LUFS, candidate loudness -16.00 LUFS, candidate true peak -10.05 dBTP, linear normalization.
+- Independent `ffprobe` of each candidate reported the `mp3` container, the `mp3` codec, 44,100 Hz, the source channel layout and the entered title and artist. An independent full decode exited successfully with no diagnostics. An independent `ebur128` measurement reported -15.7 LUFS and -15.8 LUFS with -8.5 dBFS and -10.1 dBFS true peaks.
+- Each preparation ran exactly three FFmpeg invocations in order: one measurement, one `libmp3lame` encode and one verification pass. Exactly one invocation encoded, the encode used `-n`, and the measurement wrote no file.
+- The staged sources were still present and byte-identical after preparation.
+- The generated sources carried their own title and artist tags; the candidates carried the entered title and author, so the entered values win.
+- Observed failures in the same run: an AAC source returned `:unsupported_format`, a silent source returned `:unmeasurable_audio`, a blank title returned `:invalid_metadata`, and a one-millisecond deadline returned `:timeout`. The backend suite covers the remaining gates with real FFmpeg runs (`:decode_failed`, `:duration_mismatch`, `:metadata_mismatch`, `:loudness_out_of_range`, `:true_peak_too_high`).
+
+**Boundaries recorded, not widened:**
+
+- The installed FFmpeg 8.1.1 prints its `-n` refusal and still exits with status `0`, leaving the existing file untouched. The attempt directory is exclusively created and the candidate path starts absent, so no stale file can reach that path in scope, and no hardening was added for it. The same-UID ownership limits and the direct-child-only runner boundary are unchanged and still documented.
+- No authorized representative local MP3 was supplied for this milestone. No personal media was searched for. The demonstration used generated signals only, no candidate was played by hand, and there is therefore no manual playback evidence. This gap is recorded in `backend/docs/local-media.md`.
+- The verification describes the supplied recording only. It is no claim that a source contains an entire book, and nothing in this slice marks an audiobook ready, publishes a master or adds a job, download, HLS or browser path.
+
 **Acceptance criteria:**
 
-- [ ] Generated mono/stereo MP3s run through staging → preparation → verified result with sources still present and private candidates independently probeable/decodable. Add a single integration regression only if the preceding tests do not already cover this complete path; avoid duplicate suites.
-- [ ] Record versions, settings, source/output durations, measured loudness/peak, title/author precedence, relevant failures and the internal usage example. If an authorized representative local MP3 is available, inspect/play its candidate; otherwise explicitly report the real-recording/playback gap without blocking automated generated-media evidence or claiming it happened.
-- [ ] Final self-review confirms simple code, unchanged safeguards/gates, no secrets and honest scope. AAC/preservation, publication/jobs/downloads/HLS/browser checks remain deferred; this slice is not marked as completing whole backend acceptance cases.
+- [x] Generated mono/stereo MP3s run through staging → preparation → verified result with sources still present and private candidates independently probeable/decodable. Add a single integration regression only if the preceding tests do not already cover this complete path; avoid duplicate suites. Observed: both generated sources went through staging and preparation in the demo, and the candidates were probed, fully decoded and measured independently. No new test was added, because `backend/test/sound_shelf/media/master_test.exs` already covers the complete path: it stages a real MP3, prepares it, asserts the verified result, probes the candidate with `ffprobe`, measures it and asserts the staged source is still present.
+- [x] Record versions, settings, source/output durations, measured loudness/peak, title/author precedence, relevant failures and the internal usage example. If an authorized representative local MP3 is available, inspect/play its candidate; otherwise explicitly report the real-recording/playback gap without blocking automated generated-media evidence or claiming it happened. Observed: see the demo results above and the `Verified MP3 preparation` section of `backend/docs/local-media.md`, which carries the usage example, the settings, the durations, the loudness and peak values, the title/author precedence, the safe failure reasons, the cumulative six-hour-per-invocation budgets and the explicit real-recording and manual-playback gap.
+- [x] Final self-review confirms simple code, unchanged safeguards/gates, no secrets and honest scope. AAC/preservation, publication/jobs/downloads/HLS/browser checks remain deferred; this slice is not marked as completing whole backend acceptance cases. Observed: this task changed only documentation, the diff adds no code, no dependency, no configuration and no test; the storage, probe and preparation safeguards, the gates and the test tolerances are untouched; the committed text contains no media, no absolute private path, no diagnostic text and no secret. AAC/M4A preparation, metadata/chapter/artwork preservation, publication, jobs, downloads, HLS and browser checks stay deferred.
 
 **Verification:**
 
-- [ ] `mix test test/sound_shelf/storage_test.exs test/sound_shelf/media/probe_test.exs test/sound_shelf/media/master_test.exs --seed 812347`
-- [ ] Repeat the same mixed suite with `--seed 764542` to check async isolation.
-- [ ] `mix compile --warnings-as-errors && mix assets.build && mix ci`
-- [ ] Inspect the demo output directly. Record only secret-free summaries, not media, absolute private paths or authenticated data.
+- [x] `mix test test/sound_shelf/storage_test.exs test/sound_shelf/media/probe_test.exs test/sound_shelf/media/master_test.exs --seed 812347` — observed `84` tests passed.
+- [x] Repeat the same mixed suite with `--seed 764542` to check async isolation. Observed `84` tests passed.
+- [x] `mix compile --warnings-as-errors && mix assets.build && mix ci` — observed a clean compile with no warnings, built assets, and `mix ci` passing with `140` tests.
+- [x] Inspect the demo output directly. Record only secret-free summaries, not media, absolute private paths or authenticated data. Observed: the demo output was inspected invocation by invocation; the committed documentation carries only durations, measured loudness and peak values, channel counts, versions and safe error atoms.
 
 **Dependencies:** T3 and checkpoint B.
 
@@ -206,6 +229,8 @@ All commands below run from `backend/`. Proposed test paths become runnable when
 
 ## Checkpoint C — Human acceptance and stop
 
-- [ ] Relevant automated checks pass with observed evidence and explicit manual gaps.
+- [x] Relevant automated checks pass with observed evidence and explicit manual gaps. Observed for T4: the mixed storage/probe/preparation suite passed with `84` tests on seeds `812347` and `764542`; `mix compile --warnings-as-errors`, `mix assets.build` and `mix ci` passed with `140` tests. The explicit manual gap is recorded in `backend/docs/local-media.md`: no authorized representative local recording was supplied, nothing was played by hand, and there is no manual playback evidence.
 - [ ] Human reviews this technical milestone.
 - [ ] Stop here. Next planning scope is AAC/M4A and supported metadata/chapters/existing artwork, not publication/jobs/UI by implication.
+
+The independent T4 review has not run yet, and the human acceptance above is still open. Nothing in this slice publishes a master, marks an audiobook ready or starts the next scope.
