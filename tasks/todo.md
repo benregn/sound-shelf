@@ -1,0 +1,144 @@
+# Tasks: Staged upload to verified MP3 candidate
+
+Status: Approved by the implementation request. Preflight and T1 are next; T2–T4 remain pending. Each task uses a stacked branch, MiniMax implementation, and Codex review before advancing.
+
+See [plan.md](plan.md) for scope, proposed defaults, boundaries and verification rules. Keep this personal-project increment simple: no exhaustive fault matrix, generic infrastructure or speculative modules.
+
+All commands below run from `backend/`. Proposed test paths become runnable when created. All tasks require relevant docs to describe observed behavior, not promised behavior.
+
+## Before implementation
+
+- [x] User approves scope and proposed media defaults in `plan.md` (implementation request; no defaults changed).
+- [x] Inspect worktree and applicable backend instructions; preserve unrelated work. Starting branch: `main` at `2397618`; only supplied `tasks/plan.md` and `tasks/todo.md` were untracked.
+- [ ] Confirm Postgres, `ffmpeg -version` and `ffprobe -version`.
+- [ ] Establish baseline: `mix compile --warnings-as-errors`, `mix assets.build`, `mix ci`.
+- [ ] Record environmental blockers separately; do not change checks/dependencies to get green.
+
+## T1 — Finish practical staging regressions
+
+**Description:** Add three missing, useful regressions to the existing staging implementation. Fix only failures they actually expose; do not recreate the former exhaustive staging matrix.
+
+**Acceptance criteria:**
+
+- [ ] A source that grows during copying is still stopped by the streamed byte limit, returns `:upload_too_large`, and does not damage an existing reservation. Use an existing read callback/test-owned source rather than timing-dependent writes.
+- [ ] When all 100 supported reservation names are occupied, staging returns `:reservation_exhausted` and preserves those entries. No extra recovery/name-allocation infrastructure.
+- [ ] A representative late durability-sync failure cannot return successful staging; safe best-effort cleanup preserves the primary error and unrelated files. Add a minimal per-call sync seam only where required, not an injectable filesystem abstraction.
+
+**Verification:**
+
+- [ ] `mix test test/sound_shelf/storage_test.exs test/sound_shelf/media/probe_test.exs`
+- [ ] `mix compile --warnings-as-errors`
+- [ ] Review assertions for unchanged existing entries/source, exact errors and absence of false success. Existing correct guards may need only tests; demonstrate the relevant test fails without its guard where useful.
+
+**Dependencies:** Baseline and approval.
+
+**Likely files:**
+
+- `backend/lib/sound_shelf/storage.ex`
+- `backend/test/sound_shelf/storage_test.exs`
+- `backend/docs/local-media.md` if documented behavior changes
+
+**Scope:** Small/medium; at most three primary files. Stop after the three cases, not every possible open/sync/race permutation.
+
+## Checkpoint A — Staging is sufficient for this milestone
+
+- [ ] T1 and unchanged storage/probe regressions pass.
+- [ ] `mix compile --warnings-as-errors`, `mix assets.build`, `mix ci` pass.
+- [ ] Review confirms remaining theoretical fault/race gaps are not being represented as solved or used to justify extra infrastructure.
+
+## T2 — Prepare a normalized owned MP3 candidate
+
+**Description:** Implement the shortest real source-to-candidate path using existing storage/probe/runner code. Candidate production remains explicitly internal/unverified until T3; no public preparation success or ready transition yet.
+
+**Acceptance criteria:**
+
+- [ ] Allocate a private generated attempt beneath the owned reservation and encode without overwriting any existing file. Reuse existing ownership checks; ordinary failure removes only this attempt's known files where safe and retains the source. Supplied output paths and arbitrary media flags are not inputs.
+- [ ] Real mono/stereo MP3 fixtures go through measurement and one `libmp3lame` output encode using the reviewed defaults. Preserve supported source rate/layout and apply entered title/author. AAC preparation is clearly unsupported, while existing AAC staging/probing stays intact.
+- [ ] Every FFmpeg input uses shell-free arguments and the required local-input restrictions and finite limits. Confirm actual installed FFmpeg/options and record command behavior; introduce no separate verification module or generic command pipeline unless concrete code complexity warrants it.
+
+**Verification:**
+
+- [ ] `mix test test/sound_shelf/media/master_test.exs test/sound_shelf/storage_test.exs test/sound_shelf/media/probe_test.exs`
+- [ ] `mix compile --warnings-as-errors`
+- [ ] Independently inspect real candidate codec, sample rate/channels and title/artist tags. Inspect captured invocation arguments to establish no lossy measurement/intermediate encode and no unintended resampling.
+
+**Dependencies:** T1 and checkpoint A.
+
+**Likely files:**
+
+- `backend/lib/sound_shelf/storage.ex`
+- `backend/lib/sound_shelf/media.ex` (new)
+- `backend/test/sound_shelf/storage_test.exs`
+- `backend/test/sound_shelf/media/master_test.exs` (new)
+- `backend/test/support/media_fixtures.ex`
+
+**Scope:** Medium; five primary files. Keep source-to-candidate behavior together; split before coding if it exceeds a focused session. Do not expose an unverified result as verified merely to finish T2.
+
+## T3 — Return success only for a verified candidate
+
+**Description:** Complete `Media.prepare_mp3/3` by requiring real candidate verification. Keep helpers in the same ordinary media module initially.
+
+**Acceptance criteria:**
+
+- [ ] Success requires expected codec/container, nonzero source-relative duration, strict full decoding, requested title/author, integrated loudness within the approved tolerance and acceptable encoded true peak. Generated mono/stereo fixtures pass; known-corrupt and deliberately shortened-but-decodable fixtures fail the appropriate checks. Verification describes the supplied recording, not book completeness.
+- [ ] Nonzero exit, timeout, malformed/non-finite measurement and silent/unmeasurable audio return bounded safe errors, never success/raw diagnostics. Failure retains the source; refused/failed candidate cleanup cannot replace the primary error, affect another book or launch another encode. A small representative test set is enough; reuse runner regressions instead of duplicating all of them.
+- [ ] The new processing commands demonstrably respect local-input restrictions using existing hostile-fixture/sentinel patterns, including a disguised playlist/concat control. Trusted test invocations may exercise controls directly; no public arbitrary-path or skip-validation option is added. Return only the owned relative candidate reference and bounded observations; no database state or published path changes.
+
+**Verification:**
+
+- [ ] `mix test test/sound_shelf/media/master_test.exs test/sound_shelf/media/probe_test.exs test/sound_shelf/storage_test.exs`
+- [ ] `mix compile --warnings-as-errors`
+- [ ] Independently measure/decode output. Confirm duration catches a decodable truncation and a real isolation positive control can reach its test-owned sentinel when restrictions are deliberately absent.
+- [ ] Inspect error/log output for raw diagnostics/private paths and ensure tests register cleanup for any spawned child before failure-prone assertions.
+
+**Dependencies:** T2.
+
+**Likely files:**
+
+- `backend/lib/sound_shelf/media.ex`
+- `backend/test/sound_shelf/media/master_test.exs`
+- `backend/test/support/media_fixtures.ex`
+- `backend/lib/sound_shelf/storage.ex` only for a demonstrated candidate-cleanup issue
+
+**Scope:** Medium; up to four primary files. Split integrity and normalization/failure verification into separate reviewable increments if needed; do not invent a verification framework.
+
+## Checkpoint B — Verified MP3 preparation
+
+- [ ] T2/T3 pass with real FFmpeg/FFprobe; candidate success is not mocked.
+- [ ] Real corruption/truncation and focused isolation/failure regressions pass.
+- [ ] `mix compile --warnings-as-errors`, `mix assets.build`, `mix ci` pass.
+- [ ] No source deletion, publication, ready transition, remote fetching, extra dependency or generic infrastructure has appeared.
+
+## T4 — Demonstrate and document the technical slice
+
+**Description:** Exercise staging through verified preparation and record a short, reproducible handoff. This is a technical demo, not an import UI or durable-job milestone.
+
+**Acceptance criteria:**
+
+- [ ] Generated mono/stereo MP3s run through staging → preparation → verified result with sources still present and private candidates independently probeable/decodable. Add a single integration regression only if the preceding tests do not already cover this complete path; avoid duplicate suites.
+- [ ] Record versions, settings, source/output durations, measured loudness/peak, title/author precedence, relevant failures and the internal usage example. If an authorized representative local MP3 is available, inspect/play its candidate; otherwise explicitly report the real-recording/playback gap without blocking automated generated-media evidence or claiming it happened.
+- [ ] Final self-review confirms simple code, unchanged safeguards/gates, no secrets and honest scope. AAC/preservation, publication/jobs/downloads/HLS/browser checks remain deferred; this slice is not marked as completing whole backend acceptance cases.
+
+**Verification:**
+
+- [ ] `mix test test/sound_shelf/storage_test.exs test/sound_shelf/media/probe_test.exs test/sound_shelf/media/master_test.exs --seed 812347`
+- [ ] Repeat the same mixed suite with `--seed 764542` to check async isolation.
+- [ ] `mix compile --warnings-as-errors && mix assets.build && mix ci`
+- [ ] Inspect the demo output directly. Record only secret-free summaries, not media, absolute private paths or authenticated data.
+
+**Dependencies:** T3 and checkpoint B.
+
+**Likely files:**
+
+- `backend/docs/local-media.md`
+- `backend/test/sound_shelf/media/master_test.exs` only for a missing integration regression
+- `backend/README.md` only for a necessary configuration key/default
+- `backend/config/runtime.exs` only for minimal timeout configuration if not already wired during preparation
+
+**Scope:** Small/medium; up to four primary files. No architecture document or new evidence subsystem is needed for ordinary media defaults.
+
+## Checkpoint C — Human acceptance and stop
+
+- [ ] Relevant automated checks pass with observed evidence and explicit manual gaps.
+- [ ] Human reviews this technical milestone.
+- [ ] Stop here. Next planning scope is AAC/M4A and supported metadata/chapters/existing artwork, not publication/jobs/UI by implication.
