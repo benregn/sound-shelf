@@ -637,6 +637,49 @@ defmodule SoundShelf.StorageTest do
     assert File.read!(sibling_path) == sibling_bytes
   end
 
+  test "a source that grows during copying is stopped by the byte limit and keeps an existing reservation",
+       %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+    input = Path.join(root, "input.mp3")
+    fixture = MediaFixtures.audio(root, "mp3", "libmp3lame")
+    File.cp!(fixture, input)
+    size = File.stat!(input).size
+    upload = %{path: input, filename: "input.mp3"}
+    metadata = %{author: "Author", title: "Book"}
+
+    assert {:ok, existing} =
+             Storage.stage_upload(upload, metadata,
+               root: storage_root,
+               max_upload_bytes: 1_000_000
+             )
+
+    existing_source = Path.join(storage_root, existing.upload_path)
+    existing_bytes = File.read!(existing_source)
+    growth_counter = :counters.new(1, [])
+
+    # The source grows once, while the copy is already reading it.
+    read_fun = fn source, bytes ->
+      if :counters.get(growth_counter, 1) == 0 do
+        :counters.add(growth_counter, 1, 1)
+        File.write!(input, File.read!(fixture), [:append])
+      end
+
+      IO.binread(source, bytes)
+    end
+
+    assert {:error, :upload_too_large} =
+             Storage.stage_upload(upload, metadata,
+               root: storage_root,
+               max_upload_bytes: size,
+               copy_read_fun: read_fun
+             )
+
+    assert File.read!(existing_source) == existing_bytes
+    assert {:ok, ^existing_source} = Storage.resolve_upload(existing, root: storage_root)
+    assert File.ls!(Path.join(storage_root, "Author")) == ["Book"]
+    refute File.exists?(Path.join(storage_root, "Author/Book (1)/.upload.mp3"))
+  end
+
   test "returns :reservation_exhausted and preserves every occupied reservation name", %{
     tmp_dir: root
   } do
