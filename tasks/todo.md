@@ -1,20 +1,21 @@
 # Tasks: verified private AAC/M4A candidate
 
-Status: **A1 blocked in preflight: this worktree has no installed backend dependencies. No implementation changes or test results yet.** Design/defaults/security/overlaps: [plan.md](plan.md). All paths below are relative to this worktree.
+Status: **A1 complete and independently approved; A2 next. A3–A4 not started.** Design/defaults/security/overlaps: [plan.md](plan.md). All paths below are relative to this worktree.
 
 ## Before implementation
 
-- [x] Operator approves `prepare_upload/3`, native AAC-LC 64k mono / 128k stereo and the proposed AAC framing allowance; authorizes implementation through fresh Devin SWE smart agents and Pi gpt-6.1-sol:medium reviewers in Herdr, frequent commits/pushes and one stacked branch per task. Required review findings must be fixed before advancing. No merge is authorized.
-- [ ] Refresh worktree status, applicable instructions and current callers. Confirm FFmpeg/FFprobe capabilities, available existing dependencies and an unused `MIX_TEST_PARTITION`; report blockers without installing dependencies, changing gates or borrowing another worktree's build/storage/database state.
-- [ ] Record the implementation baseline with the commands below. No baseline tests or demo were run for planning. Write failing focused tests before each behavior change; keep MP3 verification gates intact.
+- [x] Operator approves `prepare_upload/3`, native AAC-LC 64k mono / 128k stereo and the proposed AAC framing allowance; authorizes implementation through fresh Devin SWE agents and Pi gpt-6.1-sol:medium reviewers in Herdr (operator subsequently specified `--permission-mode dangerous` for future implementation tasks; the existing A1 agent was launched smart), frequent commits/pushes and one stacked branch per task. Required review findings must be fixed before advancing. No merge is authorized.
+- [x] Refresh worktree status, applicable instructions and current callers. Confirm FFmpeg/FFprobe capabilities, available existing dependencies and an unused `MIX_TEST_PARTITION`; report blockers without installing dependencies, changing gates or borrowing another worktree's build/storage/database state.
+- [x] Record the implementation baseline with the commands below. No baseline tests or demo were run for planning. Write failing focused tests before each behavior change; keep MP3 verification gates intact.
 
 ## Current orchestration state
 
 - Plan committed/pushed as `4b1bf6d`; draft plan PR [#19](https://github.com/benregn/sound-shelf/pull/19). A1 stacked branch: `feat/aac-a1-owned-candidate`.
 - Fresh implementation agent: `aac_a1_impl`, Herdr pane `wG:p1C`, session `rogue-desk`, launched as `devin --model swe --permission-mode smart`. No reviewer started yet because implementation/preflight has not completed.
-- Supervisor confirmed `MIX_TEST_PARTITION=aacm4acandidate mix compile --warnings-as-errors` fails because backend dependencies are unavailable. No dependency installation, database mutation or implementation edit occurred. Await operator approval to fetch the existing locked dependencies into this worktree (no added packages/upgrades/lockfile changes).
-- Devin is also awaiting approval for a read-only `psql -lqt` partition-name check; this permission dialog was not answered by the supervisor.
-- Watch `4b56a33c` handled through agent state-change cursor **236**. Herdr reported idle while the permission dialog was visible; that state is not task completion. Do not process the same notification again or advance A1 on that signal.
+- Initial baseline compile failed because this worktree had no backend dependencies. Operator subsequently approved fetching existing locked dependencies and the read-only `psql -lqt` check. `mix deps.get` completed with no lockfile changes; the ignored Quokka dependency repository needed local Git reftable storage for case-colliding upstream refs. No package upgrades or shared-worktree changes. Fetch reported the pre-existing Bandit 1.14.0 advisory EEF-CVE-2026-116078 (HTTP/2 one-byte DATA-frame memory amplification); no server is exposed by these media tests and remediation is outside this no-upgrade milestone.
+- Devin's approved read-only check confirmed `aacm4acandidate` was unused. All subsequent test/CI commands use that partition. FFmpeg/FFprobe 8.1.1 and Elixir 1.20.4 are present.
+- Watch `4b56a33c` handled through agent state-change cursor **236** (permission dialog, not completion). Watch `cdbb0b70` handled through cursor **248**: A1 implementation complete, awaiting review.
+- Baseline: storage 33/33 and full `mix ci` 140/140 passed. A1 red run produced two expected filename mismatches; green storage 34/34, compile/format/strict Credo/zero-clone checks passed. Source changes are limited to `storage.ex` and `storage_test.exs`. Fresh Pi reviewer `aac_a1_review` approved with no findings: independent storage 34/34, compile, format and diff checks passed; a temporary MP3-only cleanup mutation failed the M4A regression as intended and exact bytes were restored. Review watch `c55adcbf` handled through cursor **253**.
 
 ## A1 — Own the M4A candidate filename through allocation and cleanup
 
@@ -22,9 +23,9 @@ Status: **A1 blocked in preflight: this worktree has no installed backend depend
 
 **Acceptance criteria:**
 
-- [ ] Owned `.upload.m4a` allocates an absent `candidate.m4a` beneath a newly generated 0700 attempt; MP3 still allocates `candidate.mp3`. Separate allocations never adopt/overwrite an existing candidate. Returned candidate reference stays relative.
-- [ ] Cleanup derives only that reservation's fixed candidate name, rechecks existing root/marker/attempt ownership, and removes only the owned regular candidate and empty attempt directory. Forged/traversing references or a symlink cannot delete an outside sentinel; unexpected files/other attempts remain untouched. Do not duplicate the whole existing ownership failure matrix for AAC.
-- [ ] Focused AAC allocation/cleanup tests prove staged source and sibling bytes remain unchanged; existing MP3 storage tests still pass. No upload allowlist, schema, marker version or staging semantics change.
+- [x] Owned `.upload.m4a` allocates an absent `candidate.m4a` beneath a newly generated 0700 attempt; MP3 still allocates `candidate.mp3`. Separate allocations never adopt/overwrite an existing candidate. Returned candidate reference stays relative.
+- [x] Cleanup derives only that reservation's fixed candidate name, rechecks existing root/marker/attempt ownership, and removes only the owned regular candidate and empty attempt directory. Forged/traversing references or a symlink cannot delete an outside sentinel; unexpected files/other attempts remain untouched. Do not duplicate the whole existing ownership failure matrix for AAC.
+- [x] Focused AAC allocation/cleanup tests prove staged source and sibling bytes remain unchanged; existing MP3 storage tests still pass. No upload allowlist, schema, marker version or staging semantics change.
 
 **Primary files (2):**
 - `backend/lib/sound_shelf/storage.ex`

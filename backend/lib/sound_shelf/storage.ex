@@ -8,9 +8,10 @@ defmodule SoundShelf.Storage do
 
   Candidate preparation happens in a private, exclusively created attempt
   directory beneath the same owned reservation. The attempt holds one fixed
-  candidate MP3 path that starts absent, so an encoder can refuse to
-  overwrite. Ordinary cleanup removes only that candidate and its empty
-  attempt directory; the staged source is never removed here.
+  candidate path — candidate.mp3 for an MP3 source, candidate.m4a for M4A —
+  that starts absent, so an encoder can refuse to overwrite. Ordinary cleanup
+  removes only that candidate and its empty attempt directory; the staged
+  source is never removed here.
   """
 
   require Logger
@@ -22,7 +23,6 @@ defmodule SoundShelf.Storage do
   @max_relative_bytes 1024
   @default_limit 1_073_741_824
   @copy_chunk_bytes 65_536
-  @candidate_basename "candidate.mp3"
   @attempt_prefix ".attempt-"
   @attempt_attempts 5
   @attempt_name ~r/^\.attempt-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
@@ -87,30 +87,33 @@ defmodule SoundShelf.Storage do
 
   @doc """
   Allocates a private, exclusively created attempt directory beneath the owned
-  reservation and returns its fixed, absent candidate MP3 path.
+  reservation and returns its fixed, absent candidate path.
 
   The returned map carries the owned identity of the reservation, the relative
   attempt directory and candidate reference, and the absolute candidate path
-  for the encoder. No caller-supplied output path or flag is accepted.
+  for the encoder. The fixed candidate name keeps the staged source's format:
+  candidate.mp3 or candidate.m4a. No caller-supplied output path or flag is
+  accepted.
   """
   @spec allocate_candidate_attempt(map(), keyword()) :: {:ok, map()} | {:error, atom()}
   def allocate_candidate_attempt(reference, opts \\ []) do
     stat_fun = stat_fun(opts)
 
     with {:ok, root} <- storage_root(opts),
-         {:ok, identity, directory, upload_path, _extension} <- reference_parts(reference),
+         {:ok, identity, directory, upload_path, extension} <- reference_parts(reference),
          :ok <- validate_root(root, stat_fun),
          book_path = Path.join(root, directory),
          :ok <- validate_owned_book(book_path, identity, directory, upload_path, stat_fun),
-         {:ok, name, attempt_path} <- open_attempt(book_path, stat_fun) do
+         basename = candidate_basename(extension),
+         {:ok, name, attempt_path} <- open_attempt(book_path, basename, stat_fun) do
       {:ok,
        %{
          audiobook_id: identity,
          storage_directory: directory,
          upload_path: upload_path,
          attempt_directory: directory <> "/" <> name,
-         candidate_path: Path.join(attempt_path, @candidate_basename),
-         candidate_reference: directory <> "/" <> name <> "/" <> @candidate_basename
+         candidate_path: Path.join(attempt_path, basename),
+         candidate_reference: directory <> "/" <> name <> "/" <> basename
        }}
     end
   end
@@ -127,14 +130,15 @@ defmodule SoundShelf.Storage do
     stat_fun = stat_fun(opts)
 
     with {:ok, root} <- storage_root(opts),
-         {:ok, identity, directory, upload_path, _extension} <- reference_parts(attempt),
+         {:ok, identity, directory, upload_path, extension} <- reference_parts(attempt),
          {:ok, name} <- attempt_name(directory, attempt),
          :ok <- validate_root(root, stat_fun),
          book_path = Path.join(root, directory),
          :ok <- validate_owned_book(book_path, identity, directory, upload_path, stat_fun),
          attempt_path = Path.join(root, directory <> "/" <> name),
          :ok <- verify_attempt_directory(attempt_path, stat_fun),
-         :ok <- remove_candidate(Path.join(attempt_path, @candidate_basename), stat_fun) do
+         :ok <-
+           remove_candidate(Path.join(attempt_path, candidate_basename(extension)), stat_fun) do
       remove_attempt_directory(attempt_path, book_path)
     end
   end
@@ -713,16 +717,19 @@ defmodule SoundShelf.Storage do
     end
   end
 
-  defp open_attempt(book_path, stat_fun) do
+  defp open_attempt(book_path, basename, stat_fun) do
     case create_attempt_directory(book_path, 0) do
-      {:ok, name, attempt_path} -> ready_attempt(name, attempt_path, book_path, stat_fun)
-      error -> error
+      {:ok, name, attempt_path} ->
+        ready_attempt(name, attempt_path, book_path, basename, stat_fun)
+
+      error ->
+        error
     end
   end
 
-  defp ready_attempt(name, attempt_path, book_path, stat_fun) do
+  defp ready_attempt(name, attempt_path, book_path, basename, stat_fun) do
     with :ok <- sync_directory(book_path),
-         true <- absent_candidate?(attempt_path, stat_fun) do
+         true <- absent_candidate?(attempt_path, basename, stat_fun) do
       {:ok, name, attempt_path}
     else
       _ ->
@@ -730,6 +737,9 @@ defmodule SoundShelf.Storage do
         {:error, :candidate_allocation_failed}
     end
   end
+
+  # The fixed candidate name always follows the validated staged extension.
+  defp candidate_basename(extension), do: "candidate" <> extension
 
   defp create_attempt_directory(_book_path, attempt) when attempt >= @attempt_attempts,
     do: {:error, :candidate_allocation_failed}
@@ -753,8 +763,8 @@ defmodule SoundShelf.Storage do
     end
   end
 
-  defp absent_candidate?(attempt_path, stat_fun) do
-    case stat_fun.(Path.join(attempt_path, @candidate_basename)) do
+  defp absent_candidate?(attempt_path, basename, stat_fun) do
+    case stat_fun.(Path.join(attempt_path, basename)) do
       {:error, :enoent} -> true
       _ -> false
     end
