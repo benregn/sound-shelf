@@ -1,6 +1,6 @@
 # Plan: staged AAC/M4A → verified private M4A candidate
 
-Status: **Plan approved; implementation, fresh implementation/review agents, frequent commits/pushes and per-task stacked branches authorized.** Task breakdown: [todo.md](todo.md). No merge is authorized.
+Status: **A1–A4 implemented and independently approved, with required findings fixed.** Task results: [todo.md](todo.md). Final stacked document cleanup follows; operator handoff review remains pending. No merge is authorized.
 
 ## Goal and limits
 
