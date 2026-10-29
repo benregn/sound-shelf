@@ -17,7 +17,7 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
   def mount(%{"id" => id}, _session, socket) do
     case Library.get_audiobook(id) do
       {:ok, audiobook} ->
-        {:ok, assign(socket, :audiobook, audiobook)}
+        {:ok, assign(socket, audiobook: audiobook, page_title: audiobook.title)}
 
       {:error, error} ->
         # Only a missing record or an unparseable id is normalized to 404.
@@ -38,7 +38,7 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
   def render(assigns) do
     ~H"""
     <Layouts.app flash={@flash}>
-      <p><a href={~p"/audiobooks"} class="link">Library</a></p>
+      <p><a href={~p"/audiobooks"} class="link">Back to library</a></p>
 
       <h1 class="text-xl font-semibold break-words">{@audiobook.title}</h1>
       <p class="text-sm text-base-content/70">

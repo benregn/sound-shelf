@@ -20,41 +20,43 @@ defmodule SoundShelfWeb.AudiobookLive.Index do
         This page shows the state saved on the server. Reopen or reload it to see newer changes.
       </p>
 
-      <Cinder.collection
-        resource={SoundShelf.Library.Audiobook}
-        action={:list}
-        layout={:list}
-        page_size={20}
-        pagination={[mode: :offset, count: false]}
-        initial_load={:sync}
-        theme="daisy_ui"
-        query_opts={[select: [:id, :title, :author, :state]]}
-        url_state={@url_state}
-        id="audiobooks"
-      >
-        <:item :let={audiobook}>
-          <div class="min-w-0">
-            <h2 class="text-base font-semibold break-words">
-              <a href={~p"/audiobooks/#{audiobook.id}"} class="link">{audiobook.title}</a>
-            </h2>
-            <p class="text-sm break-words text-base-content/70">{audiobook.author}</p>
-            <AudiobookComponents.saved_state state={audiobook.state} />
-          </div>
-        </:item>
+      <nav aria-label="Audiobooks">
+        <Cinder.collection
+          resource={SoundShelf.Library.Audiobook}
+          action={:list}
+          layout={:list}
+          page_size={20}
+          pagination={[mode: :offset, count: false]}
+          initial_load={:sync}
+          theme="daisy_ui"
+          query_opts={[select: [:id, :title, :author, :state]]}
+          url_state={@url_state}
+          id="audiobooks"
+        >
+          <:item :let={audiobook}>
+            <div class="min-w-0">
+              <h2 class="text-base font-semibold break-words">
+                <a href={~p"/audiobooks/#{audiobook.id}"} class="link">{audiobook.title}</a>
+              </h2>
+              <p class="text-sm break-words text-base-content/70">{audiobook.author}</p>
+              <AudiobookComponents.saved_state state={audiobook.state} />
+            </div>
+          </:item>
 
-        <:empty>
-          <p :if={@url_state.current_page == 1}>No audiobooks yet.</p>
-          <div :if={@url_state.current_page > 1}>
-            <p>No audiobooks are on this page.</p>
-            <a href={~p"/audiobooks"} class="link">First page</a>
-          </div>
-        </:empty>
+          <:empty>
+            <p :if={@url_state.current_page == 1}>No audiobooks yet.</p>
+            <div :if={@url_state.current_page > 1}>
+              <p>No audiobooks are on this page.</p>
+              <a href={~p"/audiobooks"} class="link">First page</a>
+            </div>
+          </:empty>
 
-        <:error>
-          <p>The saved library could not be read.</p>
-          <p>Reload to try again.</p>
-        </:error>
-      </Cinder.collection>
+          <:error>
+            <p>The saved library could not be read.</p>
+            <p>Reload to try again.</p>
+          </:error>
+        </Cinder.collection>
+      </nav>
     </Layouts.app>
     """
   end
@@ -66,7 +68,8 @@ defmodule SoundShelfWeb.AudiobookLive.Index do
   # parameters handed to the collection through `safe_url_params/1`.
   @impl Phoenix.LiveView
   def handle_params(params, uri, socket) do
-    {:noreply, Cinder.UrlSync.handle_params(safe_url_params(params), uri, socket)}
+    socket = Cinder.UrlSync.handle_params(safe_url_params(params), uri, socket)
+    {:noreply, assign(socket, :page_title, "Audiobooks")}
   end
 
   @impl Phoenix.LiveView
