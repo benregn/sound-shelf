@@ -1,12 +1,20 @@
 # Tasks: verified private AAC/M4A candidate
 
-Status: **Approved for implementation; preflight pending. Nothing below is implemented or verified.** Design/defaults/security/overlaps: [plan.md](plan.md). All paths below are relative to this worktree.
+Status: **A1 blocked in preflight: this worktree has no installed backend dependencies. No implementation changes or test results yet.** Design/defaults/security/overlaps: [plan.md](plan.md). All paths below are relative to this worktree.
 
 ## Before implementation
 
 - [x] Operator approves `prepare_upload/3`, native AAC-LC 64k mono / 128k stereo and the proposed AAC framing allowance; authorizes implementation through fresh Devin SWE smart agents and Pi gpt-6.1-sol:medium reviewers in Herdr, frequent commits/pushes and one stacked branch per task. Required review findings must be fixed before advancing. No merge is authorized.
 - [ ] Refresh worktree status, applicable instructions and current callers. Confirm FFmpeg/FFprobe capabilities, available existing dependencies and an unused `MIX_TEST_PARTITION`; report blockers without installing dependencies, changing gates or borrowing another worktree's build/storage/database state.
 - [ ] Record the implementation baseline with the commands below. No baseline tests or demo were run for planning. Write failing focused tests before each behavior change; keep MP3 verification gates intact.
+
+## Current orchestration state
+
+- Plan committed/pushed as `4b1bf6d`; draft plan PR [#19](https://github.com/benregn/sound-shelf/pull/19). A1 stacked branch: `feat/aac-a1-owned-candidate`.
+- Fresh implementation agent: `aac_a1_impl`, Herdr pane `wG:p1C`, session `rogue-desk`, launched as `devin --model swe --permission-mode smart`. No reviewer started yet because implementation/preflight has not completed.
+- Supervisor confirmed `MIX_TEST_PARTITION=aacm4acandidate mix compile --warnings-as-errors` fails because backend dependencies are unavailable. No dependency installation, database mutation or implementation edit occurred. Await operator approval to fetch the existing locked dependencies into this worktree (no added packages/upgrades/lockfile changes).
+- Devin is also awaiting approval for a read-only `psql -lqt` partition-name check; this permission dialog was not answered by the supervisor.
+- Watch `4b56a33c` handled through agent state-change cursor **236**. Herdr reported idle while the permission dialog was visible; that state is not task completion. Do not process the same notification again or advance A1 on that signal.
 
 ## A1 — Own the M4A candidate filename through allocation and cleanup
 
