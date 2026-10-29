@@ -1,6 +1,6 @@
 # Tasks: Read-only audiobook library
 
-Status: L1–L2 complete and independently approved; L3 is in progress. Scope/decisions/overlaps: [plan.md](plan.md).
+Status: L1–L3 and Checkpoint A complete and independently approved; L4 is in progress. Scope/decisions/overlaps: [plan.md](plan.md).
 
 ## Before implementation
 
@@ -70,9 +70,9 @@ Status: L1–L2 complete and independently approved; L3 is in progress. Scope/de
 
 **Acceptance criteria:**
 
-- [ ] `/audiobooks` uses Cinder with `resource={SoundShelf.Library.Audiobook}`, explicitly `action={:list}`, list layout, fixed 20-item pages, offset/count-false pagination and synchronous initial loading. It shows title, author and saved-state labels in the action's stable order. Cinder owns collection state/async pagination; there is no second domain read, stream, pager or custom-fetch adapter.
-- [ ] `Cinder.UrlSync` preserves page/back/reload behavior. PhoenixTest covers 21+ books, equal-timestamp order, asynchronous page changes, invalid/oversized page input and forged page-size/sort/filter inputs; no sortable/filter/search columns or bulk/selection actions are declared. Truly empty data says “No audiobooks yet”; an out-of-range page says no books are on that page with a first-page link. Use small custom empty/error slots, distinguish a read failure from empty data, and never render raw read errors. Use existing validation plus only a small parent URL guard if necessary, not a second pager.
-- [ ] Processing explicitly says execution status is unavailable, even with persisted acquiring/preparing/verifying activity; Ready and Failed reflect saved state only. No queued/running/retry-wait/stranded claim, percentage, timer, mutation, import/download/retry control or media call appears. Item markup is semantic, escaped and wrapping; only index-needed fields are selected for display.
+- [x] `/audiobooks` uses Cinder with `resource={SoundShelf.Library.Audiobook}`, explicitly `action={:list}`, list layout, fixed 20-item pages, offset/count-false pagination and synchronous initial loading. It shows title, author and saved-state labels in the action's stable order. Cinder owns collection state/async pagination; there is no second domain read, stream, pager or custom-fetch adapter.
+- [x] `Cinder.UrlSync` preserves page/back/reload behavior. PhoenixTest covers 21+ books, equal-timestamp order, asynchronous page changes, invalid/oversized page input and forged page-size/sort/filter inputs; no sortable/filter/search columns or bulk/selection actions are declared. Truly empty data says “No audiobooks yet”; an out-of-range page says no books are on that page with a first-page link. Use small custom empty/error slots, distinguish a read failure from empty data, and never render raw read errors. Use existing validation plus only a small parent URL guard if necessary, not a second pager. Review-driven regression coverage also discards structured sort maps/lists before Cinder decoding.
+- [x] Processing explicitly says execution status is unavailable, even with persisted acquiring/preparing/verifying activity; Ready and Failed reflect saved state only. No queued/running/retry-wait/stranded claim, percentage, timer, mutation, import/download/retry control or media call appears. Item markup is semantic, escaped and wrapping; only index-needed fields are selected for display.
 
 **Likely files (4):**
 
@@ -87,14 +87,14 @@ Status: L1–L2 complete and independently approved; L3 is in progress. Scope/de
 
 **Verification:**
 
-- [ ] Write failing PhoenixTest cases, then `mix test test/sound_shelf_web/live/audiobook_live/index_test.exs`. Verify actual async completion rather than relying on initial synchronous loading to cover pagination.
-- [ ] Use existing generators and real lifecycle actions for persisted-state fixtures; these do not establish verified files or runnable jobs. Confirm Cinder still uses bounded `:list`, not primary `:read`.
-- [ ] `mix compile --warnings-as-errors && mix assets.build`; inspect collection markup/controls, first-response rows, safe empty/error states and absence of privileged features.
+- [x] Write failing PhoenixTest cases, then `mix test test/sound_shelf_web/live/audiobook_live/index_test.exs`. Verify actual async completion rather than relying on initial synchronous loading to cover pagination. Final focused result: 15 passed.
+- [x] Use existing generators and real lifecycle actions for persisted-state fixtures; these do not establish verified files or runnable jobs. Confirm Cinder still uses bounded `:list`, not primary `:read`.
+- [x] `mix compile --warnings-as-errors && mix assets.build`; inspect collection markup/controls, first-response rows, safe empty/error states and absence of privileged features.
 
 ## Checkpoint A — Useful browse slice
 
-- [ ] L1–L3 focused suites pass; `mix compile --warnings-as-errors`, `mix assets.build`, `mix ci` pass in the library test partition.
-- [ ] Self-review confirms bounded domain/Cinder reads, only the approved dependency/read exception, accurate saved-state language and unchanged media/lifecycle behavior. Check that removing the page bound/tie-breaker would fail the relevant test rather than relying only on a green suite.
+- [x] L1–L3 focused suites pass; `mix compile --warnings-as-errors`, `mix assets.build`, `mix ci` pass in the library test partition. Checkpoint A full CI: 148 passed, with format, strict Credo, zero-clone and architecture checks green.
+- [x] Self-review confirms bounded domain/Cinder reads, only the approved dependency/read exception, accurate saved-state language and unchanged media/lifecycle behavior. Check that removing the page bound/tie-breaker would fail the relevant test rather than relying only on a green suite. Independent L1 mutations and L3 structured-input probes confirmed regression coverage.
 - [ ] Record results and any baseline failures here; review the small slice before proceeding. Do not interpret this checkpoint as full web-library acceptance.
 
 ## L4 — Inspect metadata, safe errors and missing items
