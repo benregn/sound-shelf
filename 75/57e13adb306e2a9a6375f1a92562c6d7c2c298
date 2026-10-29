@@ -1,0 +1,32 @@
+tasks/todo.md
+  s_d450deaaf2e96a::t_0b82128bd0cdd6 1-2,4-10,13-144
+  s_6614dc1511130d::t_1e8f8f931ece3d 3,11-12
+tasks/plan.md
+  s_6614dc1511130d::t_aa65b6f28fc2f3 3,90,108
+  s_d450deaaf2e96a::t_03ddb510aee001 1,5,7,9,11,13,15,17-20,22,24,26,28-32,34,36-39,41,43,45-49,51,53,55,57,59-64,66,68,70,72-75,77,79,81-84,86-88,92,94-100,102,104,106
+  s_d450deaaf2e96a::t_f6d92d123dc507 2,4,6,8,10,12,14,16,21,23,25,27,33,35,40,42,44,50,52,54,56,58,65,67,69,71,76,78,80,85,89,91,93,101,103,105,107
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "7557e13adb306e2a9a6375f1a92562c6d7c2c298",
+  "prompts": {},
+  "sessions": {
+    "s_6614dc1511130d": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a1880c-ed7e-736a-8616-144e0a10eee2",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_d450deaaf2e96a": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a187ec-208b-736a-8616-144a50e89817",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
