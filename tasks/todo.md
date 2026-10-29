@@ -1,6 +1,6 @@
 # Tasks: Read-only audiobook library
 
-Status: L1–L4 and Checkpoint A complete and independently approved; L5 is in progress. Scope/decisions/overlaps: [plan.md](plan.md).
+Status: L1–L5 complete and independently approved; final planning-document cleanup is in progress. Operator handoff review remains pending. Scope/decisions/overlaps: [plan.md](plan.md).
 
 ## Before implementation
 
@@ -131,9 +131,9 @@ Status: L1–L4 and Checkpoint A complete and independently approved; L5 is in p
 
 **Acceptance criteria:**
 
-- [ ] Compact SoundShelf/Library navigation, skip-to-main link, sensible page titles, logo alternative text and named theme buttons work by keyboard. List/detail content has clear headings and textual states; pagination has an accessible navigation label. Retain the existing readable plain 404 response without requiring shared chrome on error pages. Preserve existing light/dark/system theme behavior and browser protections; no accounts or home-page redesign.
-- [ ] At 320/768/1024/1440 px and 200% zoom, long approved titles/authors/source text wrap without horizontal page overflow. Check focus visibility/order, readable contrast, actual pagination and list/detail links, reload/reconnect and no console/network failures. No fake worker activity appears on reconnect. PhoenixTest markup assertions supplement, not replace, the browser check.
-- [ ] README explains the two read routes, pagination and snapshot/diagnostic limitations. Record secret-free check/browser outcomes and remaining gaps here. All repository gates pass with no dependencies beyond approved Cinder integration, migrations, skipped tests or media/storage changes; media T4's possible README edit is coordinated before touching that shared file.
+- [x] Compact SoundShelf/Library navigation, skip-to-main link, sensible page titles, logo alternative text and named theme buttons work by keyboard. List/detail content has clear headings and textual states; pagination has an accessible navigation label. Retain the existing readable plain 404 response without requiring shared chrome on error pages. Preserve existing light/dark/system theme behavior and browser protections; no accounts or home-page redesign. No logo remains in the compact text-brand header.
+- [x] At 320/768/1024/1440 px and 200% zoom, long approved titles/authors/source text wrap without horizontal page overflow. Check focus visibility/order, readable contrast, actual pagination and list/detail links, reload/reconnect and no console/network failures. No fake worker activity appears on reconnect. PhoenixTest markup assertions supplement, not replace, the browser check. Chrome evidence: LiveSocket page/back/forward/reload worked; skip-link keyboard focus and all theme modes worked; long list/detail had no overflow at all widths or the 720-CSS-pixel/DPR2 200%-zoom equivalent; light/dark screenshots were readable; a real server-stop/start reconnect retained truthful saved state.
+- [x] README explains the two read routes, pagination and snapshot/diagnostic limitations. Record secret-free check/browser outcomes and remaining gaps here. All repository gates pass with no dependencies beyond approved Cinder integration, migrations, skipped tests or media/storage changes; media T4's possible README edit is coordinated before touching that shared file. Empty/out-of-range/plain-404/safe-diagnostic views were also checked in Chrome; final current-page console had no errors/warnings and all seven requests were successful local/data URLs. Both test servers were stopped. Live execution, file verification, covers/HLS, downloads and imports remain intentionally deferred; operator handoff review is the remaining non-implementation gap.
 
 **Likely files (up to 5):**
 
@@ -147,9 +147,9 @@ Status: L1–L4 and Checkpoint A complete and independently approved; L5 is in p
 
 **Verification:**
 
-- [ ] `mix test test/sound_shelf/library test/sound_shelf_web`
-- [ ] `mix compile --warnings-as-errors && mix assets.build && mix ci`
-- [ ] Run the browser procedure below; document actual outcomes, not planned screenshots or assumed success. Inspect the final diff for scope, secrets and simplicity.
+- [x] `mix test test/sound_shelf/library test/sound_shelf_web` (102 passed).
+- [x] `mix compile --warnings-as-errors && mix assets.build && mix ci` (171 passed; format, strict Credo, zero-clone and architecture checks green).
+- [x] Run the browser procedure below; document actual outcomes, not planned screenshots or assumed success. Inspect the final diff for scope, secrets and simplicity. Independent final review approved commit `14f3960` and the overall read-only slice with no required findings.
 
 ## Repository commands and parallel-safe runtime
 
@@ -186,10 +186,10 @@ Confirm port 4003 is unused before starting (choose another if needed). Use the 
 
 ## Final checkpoint and stop
 
-- [ ] L1–L5 acceptance criteria and relevant gates pass, with concrete browser evidence or an explicitly reported blocker.
-- [ ] Review confirms no staging/media implementation, lifecycle fixes, migrations, dependencies beyond approved Cinder integration, raw diagnostic leakage or speculative job UI. The only present media overlap was the coordinated README hunk; future resource/router overlap is documented in the plan.
+- [x] L1–L5 acceptance criteria and relevant gates pass, with concrete browser evidence or an explicitly reported blocker.
+- [x] Review confirms no staging/media implementation, lifecycle fixes, migrations, dependencies beyond approved Cinder integration, raw diagnostic leakage or speculative job UI. The only present media overlap was the coordinated README hunk; future resource/router overlap is documented in the plan.
 - [ ] Operator reviews the read-only slice. Full queued/running/retry/cover/HLS/download/import acceptance cases remain deferred. Do not mark complete web-spec W3/W4/W6 or initiative completion.
-- [ ] Stop before imports, live job progress, retry/download actions or any next feature. Implementation authorization and any later commit/merge permission must come separately.
+- [x] Stop before imports, live job progress, retry/download actions or any next feature. Implementation authorization and any later commit/merge permission must come separately.
 
 ## Planning self-check
 
