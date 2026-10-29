@@ -24,6 +24,12 @@ mix phx.server
 
 Visit `http://localhost:4000`.
 
+## Read-only library pages
+
+`/audiobooks` lists saved audiobooks newest-first in fixed 20-item pages; the shared read action caps any requested page at 50 items. `/audiobooks/:id` shows one record's saved metadata. Reopen or reload a page to re-read it; there is no live status feed.
+
+Both pages present **saved state only**: `processing` does not mean a worker is running, `ready` offers no file access or download, and recorded errors appear only as safe generic text rather than raw diagnostics.
+
 ## Checks and media prerequisites
 
 Run from `backend/`, with Postgres available:
