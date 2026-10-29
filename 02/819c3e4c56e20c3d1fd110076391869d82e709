@@ -1,0 +1,56 @@
+tasks/todo.md
+  s_01f67228704ee8::t_377f81df7031af 3,18,70-72
+  s_01f67228704ee8::t_5dab10ee408d58 14
+backend/test/sound_shelf/media/probe_test.exs
+  s_5514a3360b0494::t_8be7078ea62d1c 178-184
+backend/test/sound_shelf/media/master_test.exs
+  s_5514a3360b0494::t_626c60fd7e37bb 1507-1509,1518,1523,1526,1531-1533
+  s_5514a3360b0494::t_f1968b11ff119d 1600,1606-1608
+  s_5514a3360b0494::t_c5dae5871884f6 337,339,346-347,376-469
+  s_5514a3360b0494::t_9e6559b6eaa38c 472-677,712-769,771,773-811,813-895
+  s_5514a3360b0494::t_41a8068ab96a8b 1467,1470,1483
+  s_5514a3360b0494::t_412080760ec630 678-711
+  s_5514a3360b0494::t_e77a8128bf944b 1609,1611
+  s_5514a3360b0494::t_cc98320a93640c 1371-1376,1384
+  s_5514a3360b0494::t_09bb2ba2728333 470,1695-1724
+  s_5514a3360b0494::t_b92c9795f16cda 1652-1675
+  s_5514a3360b0494::t_9efdf3e0f9c563 1393,1402
+  s_5514a3360b0494::t_d3cb9fc8e68efa 812
+  s_5514a3360b0494::t_a2a885274c14fc 770,772
+  s_5514a3360b0494::t_b2de3b402a2e67 1427-1448
+  s_5514a3360b0494::t_74fa32fde42cef 471
+backend/test/support/media_fixtures.ex
+  s_5514a3360b0494::t_f160a89949dc10 202-219,221-224
+  s_5514a3360b0494::t_3240c8f6ec8f7b 53-54
+  s_5514a3360b0494::t_c155e68afd18c7 127-153
+  s_5514a3360b0494::t_c3b247ebcaed10 246-248,255-256,258-262,266,270
+  s_5514a3360b0494::t_bf8214913f9d01 52,55-64,201,245
+  s_5514a3360b0494::t_16ccd949639d93 470,490
+  s_5514a3360b0494::t_b99c03b30d5ee3 471-489,491-506
+  s_5514a3360b0494::t_3e3808beb0a117 220
+  s_5514a3360b0494::t_2c08e6ee0de07d 249-254,257,263-265,267-269,271-274
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "02819c3e4c56e20c3d1fd110076391869d82e709",
+  "prompts": {},
+  "sessions": {
+    "s_01f67228704ee8": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a189a3-b434-757d-b025-e0f980f22a6a",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_5514a3360b0494": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "foregoing-year",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
