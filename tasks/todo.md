@@ -1,14 +1,14 @@
 # Tasks: Read-only audiobook library
 
-Status: Cinder and its index-only resource-action read exception are approved; all implementation tasks remain pending separate authorization. Planning does not authorize implementation, commits, merges or delegation. Scope/decisions/overlaps: [plan.md](plan.md).
+Status: Implementation authorized for L1–L5; L1 is in progress. Scope/decisions/overlaps: [plan.md](plan.md).
 
 ## Before implementation
 
-- [ ] Operator approves the small read-only slice and proposed defaults: 20-item pages, domain maximum 50, offset navigation, saved-state-only presentation and safe diagnostic fallback.
+- [x] Operator approves the small read-only slice and proposed defaults: 20-item pages, domain maximum 50, offset navigation, saved-state-only presentation and safe diagnostic fallback.
 - [x] Operator approves Cinder `~> 0.18.0`, necessary dependency/assets/theme integration, and Cinder executing the existing `Audiobook.:list` action internally instead of `Library.list_audiobooks`. [Decision and sources](plan.md#follow-up-investigation-cinder-0180) recorded; L2/L3 revised. No installation or implementation has occurred.
-- [ ] Inspect the implementation worktree and refresh the committed baseline. Keep active media changes, `tasks/plan.md` and `tasks/todo.md` untouched; do not copy uncommitted media work.
-- [ ] Read applicable AGENTS/skills, particularly backend Ash/Phoenix/PhoenixTest guidance. Inspect installed Ash `3.37.2` and PhoenixTest `0.13.1` APIs rather than assuming signatures from older examples. When implementation is authorized, add only the approved Cinder dependency in L2; retain other locked dependencies without unrelated upgrades.
-- [ ] Establish a backend baseline using the commands below and record failures as baseline/environment issues, not reasons to skip checks. Confirm Postgres and FFmpeg/FFprobe for full CI.
+- [x] Inspect the implementation worktree and refresh the committed baseline. Keep active media changes, `tasks/plan.md` and `tasks/todo.md` untouched; do not copy uncommitted media work.
+- [x] Read applicable AGENTS/skills, particularly backend Ash/Phoenix/PhoenixTest guidance. Inspect installed Ash `3.37.2` and PhoenixTest `0.13.1` APIs rather than assuming signatures from older examples. When implementation is authorized, add only the approved Cinder dependency in L2; retain other locked dependencies without unrelated upgrades.
+- [x] Establish a backend baseline using the commands below and record failures as baseline/environment issues, not reasons to skip checks. Confirm Postgres and FFmpeg/FFprobe for full CI. Baseline passed: compile, asset build and `mix ci` (125 tests) with `MIX_TEST_PARTITION=library12clvd`; initial dependency fetch required migrating the local Quokka dependency repository to Git reftable because of case-colliding remote refs. `mix deps.get` retained locked versions and reported the pre-existing Bandit advisory.
 
 ## L1 — Bound and stably order the existing list action
 
