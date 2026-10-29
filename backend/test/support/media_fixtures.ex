@@ -83,6 +83,53 @@ defmodule SoundShelf.MediaFixtures do
     path
   end
 
+  @doc """
+  A real, decodable MP3 that is shorter than the staged source.
+
+  It carries the same title and artist and is normalized to the same target,
+  so only its duration tells it apart from a complete candidate.
+  """
+  def shortened_mp3(
+        root,
+        name \\ "shortened.mp3",
+        title \\ "The Long Book",
+        author \\ "A. Writer"
+      ) do
+    path = Path.join(root, name)
+
+    {_, 0} =
+      System.cmd(
+        "ffmpeg",
+        [
+          "-nostdin",
+          "-v",
+          "error",
+          "-f",
+          "lavfi",
+          "-i",
+          "aevalsrc=exprs=0.15*sin(440*2*PI*t)*(0.6+0.4*sin(2*PI*t/4)):d=7:s=44100",
+          "-af",
+          "loudnorm=I=-16.0:TP=-2.0",
+          "-ar",
+          "44100",
+          "-ac",
+          "1",
+          "-c:a",
+          "libmp3lame",
+          "-q:a",
+          "2",
+          "-metadata",
+          "title=#{title}",
+          "-metadata",
+          "artist=#{author}",
+          path
+        ],
+        stderr_to_stdout: true
+      )
+
+    path
+  end
+
   def audio(root, extension, codec) do
     path = Path.join(root, "tone.#{extension}")
 

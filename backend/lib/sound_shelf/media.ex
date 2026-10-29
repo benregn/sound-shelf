@@ -1,6 +1,7 @@
 defmodule SoundShelf.Media do
   @moduledoc """
-  Prepares a private, normalized MP3 candidate from an owned staged source.
+  Prepares a private, normalized and verified MP3 candidate from an owned
+  staged source.
 
   The staged source is resolved through `SoundShelf.Storage`, probed with the
   approved demuxer, measured with the FFmpeg `loudnorm` filter and encoded
@@ -15,17 +16,30 @@ defmodule SoundShelf.Media do
   dynamic mode works at 192 kHz, so the encode sets the output sample rate
   explicitly to the source rate and keeps the source channel layout.
 
+  The encoded candidate is verified before it is reported as prepared. One
+  strict decode pass over the whole candidate also measures the encoded
+  loudness and true peak. The candidate must keep the MP3 codec and
+  container, decode completely, measure within one LU of -16 LUFS, keep its
+  encoded true peak at or below -1 dBTP, decode to a duration within 0.25
+  seconds or 0.5 percent of the decoded source duration, and carry the
+  entered title and author.
+
+  Durations are compared as decoded audio, not as container durations. An MP3
+  container can report the duration its encoder recorded, so a truncated file
+  can claim the length of the recording it came from.
+
   Every invocation uses a shell-free argument array, only the local `file`
   protocol, the forced `mp3` demuxer and a finite deadline of six hours per
-  invocation. The measurement and the encode each get their own deadline, so
-  the preparation budget is the sum of both, not a six-hour total. The source
-  sample rate and channel layout are kept explicitly; a source the encoder
-  cannot represent is rejected instead of being resampled. AAC sources are
-  not prepared here; staging and probing of AAC are unchanged.
+  invocation. The measurement, the encode and the verification each get their
+  own deadline, so the preparation budget is the sum of the three, not a
+  six-hour total. The source sample rate and channel layout are kept
+  explicitly; a source the encoder cannot represent is rejected instead of
+  being resampled. AAC sources are not prepared here; staging and probing of
+  AAC are unchanged.
 
-  The returned candidate is explicitly unverified. This module does not check
-  the encoded file yet, so no caller may treat a candidate as a published
-  master or as proof of a complete recording.
+  A prepared candidate is still private. It is not a published master, and
+  verification describes the supplied recording only: it is no proof that the
+  source contains an entire book.
   """
 
   require Logger
@@ -35,50 +49,124 @@ defmodule SoundShelf.Media do
 
   @target_loudness -16.0
   @target_true_peak -2.0
+  @verified_loudness_tolerance 1.0
+  @verified_true_peak_limit -1.0
+  @duration_absolute_tolerance 0.25
+  @duration_relative_tolerance 0.005
   @default_timeout 6 * 60 * 60 * 1_000
   @default_output_limit 262_144
   @default_diagnostic_limit 262_144
   @max_label_length 512
   # The sample rates libmp3lame accepts for MPEG audio.
   @supported_sample_rates [8_000, 11_025, 12_000, 16_000, 22_050, 24_000, 32_000, 44_100, 48_000]
+  # FFmpeg writes a progress block at least this often. One block per hour
+  # keeps the diagnostic output of a long recording bounded.
+  @progress_period_seconds 3600
 
-  defmodule Candidate do
+  defmodule Prepared do
     @moduledoc """
-    An owned, normalized candidate that has not been verified yet.
+    A private MP3 candidate that passed every preparation check.
 
-    This result is internal until a later increment checks the encoded file.
-    `status` stays `:unverified`, so a candidate is never a published master.
+    The observations are bounded numbers measured from the supplied recording.
+    The candidate is not published, not a master, and not proof that the
+    source contains an entire book.
     """
 
     @type t :: %__MODULE__{
-            status: atom(),
             candidate_reference: String.t(),
             sample_rate: pos_integer(),
             channels: pos_integer(),
             source_duration: float(),
-            measurement: map()
+            duration: float(),
+            loudness: float(),
+            true_peak: float(),
+            source_loudness: float(),
+            normalization_type: atom() | nil
           }
 
-    defstruct status: :unverified,
-              candidate_reference: nil,
+    defstruct candidate_reference: nil,
               sample_rate: nil,
               channels: nil,
               source_duration: nil,
-              measurement: %{}
+              duration: nil,
+              loudness: nil,
+              true_peak: nil,
+              source_loudness: nil,
+              normalization_type: nil
   end
 
-  # Prepares an owned MP3 candidate from a staged upload reference. This helper
-  # is internal and its result is unverified. `metadata` carries the entered
-  # `title` and `author`, which become the candidate's title and artist tags.
-  # The remaining options are trusted application settings: the storage
-  # `root`, the FFmpeg `executable` and the per-invocation `timeout`,
+  # The attempt context stays private. It carries the absolute candidate path
+  # and the storage attempt map, and never leaves this module.
+  defmodule Attempt do
+    @moduledoc false
+
+    @type t :: %__MODULE__{
+            attempt: map(),
+            title: String.t(),
+            author: String.t(),
+            sample_rate: pos_integer(),
+            channels: pos_integer(),
+            source_duration: float(),
+            source_loudness: float(),
+            normalization_type: atom() | nil
+          }
+
+    defstruct attempt: nil,
+              title: nil,
+              author: nil,
+              sample_rate: nil,
+              channels: nil,
+              source_duration: nil,
+              source_loudness: nil,
+              normalization_type: nil
+  end
+
+  # Prepares and verifies an owned MP3 candidate from a staged upload
+  # reference. `metadata` carries the entered `title` and `author`, which
+  # become the candidate's title and artist tags. The remaining options are
+  # trusted application settings: the storage `root`, the FFmpeg
+  # `executable`, the `probe` options and the per-invocation `timeout`,
   # `output_limit` and `diagnostic_limit`.
-  @doc false
-  @spec prepare_candidate(map(), map(), keyword()) :: {:ok, Candidate.t()} | {:error, atom()}
-  def prepare_candidate(reference, metadata, opts \\ []) do
+  #
+  # Success is returned only after the encoded candidate passed every
+  # verification check. The result is a private candidate, not a published
+  # master.
+  @doc """
+  Prepares and verifies an owned MP3 candidate from a staged upload reference.
+
+  The candidate is encoded once and then verified: it must keep the MP3 codec
+  and container, decode completely, measure within one LU of -16 LUFS, keep
+  its encoded true peak at or below -1 dBTP, decode to a duration within 0.25
+  seconds or 0.5 percent of the decoded source duration, and carry the
+  entered title and author.
+
+  The returned reference is the owned relative candidate reference. The
+  absolute attempt path, raw diagnostics and any attempt detail stay private.
+  """
+  @spec prepare_mp3(map(), map(), keyword()) :: {:ok, Prepared.t()} | {:error, atom()}
+  def prepare_mp3(reference, metadata, opts \\ []) do
+    case prepare(reference, metadata, opts) do
+      {:ok, attempt} ->
+        case verify(attempt, opts) do
+          {:ok, observation} ->
+            {:ok, prepared(attempt, observation)}
+
+          {:error, reason} ->
+            discard(attempt.attempt, opts)
+            {:error, reason}
+        end
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  # The shared orchestration. It resolves, probes, measures and encodes once,
+  # and keeps the attempt context private for the verification step.
+  defp prepare(reference, metadata, opts) do
     with {:ok, title, author} <- labels(metadata),
          {:ok, source} <- resolve(reference, opts),
-         {:ok, media} <- Probe.probe(source, Keyword.get(opts, :probe, [])),
+         {:ok, media} <- Probe.probe(source, probe_options(opts)),
          {:ok, format} <- supported_format(media),
          {:ok, measurement} <- measure(source, opts) do
       encode_candidate(reference, source, format, measurement, title, author, opts)
@@ -146,12 +234,16 @@ defmodule SoundShelf.Media do
   defp check_sample_rate(rate) when rate in @supported_sample_rates, do: :ok
   defp check_sample_rate(_rate), do: {:error, :unsupported_sample_rate}
 
+  # The measurement pass measures the source loudness and reports how much
+  # audio the source really decodes to.
   defp measure(source, opts) do
     with {:ok, executable} <- executable(opts),
          {:ok, output} <-
            Runner.run(executable, measurement_arguments(source), runner_options(opts)),
-         {:ok, stats} <- parse_stats(output.stdout) do
-      measured_values(stats)
+         {:ok, stats} <- parse_stats(output.stdout),
+         {:ok, values} <- measured_values(stats),
+         {:ok, duration} <- decoded_duration(output.stderr) do
+      {:ok, %{values: values, duration: duration}}
     end
   end
 
@@ -172,6 +264,8 @@ defmodule SoundShelf.Media do
     end
   end
 
+  # Float.parse rejects malformed and non-finite values, so a measurement that
+  # is not a finite number never reaches the encoder or the result.
   defp measured_number(stats, key) do
     case Map.fetch(stats, key) do
       {:ok, value} when is_binary(value) ->
@@ -191,12 +285,15 @@ defmodule SoundShelf.Media do
         case encode(source, format, measurement, attempt, title, author, opts) do
           {:ok, stats} ->
             {:ok,
-             %Candidate{
-               candidate_reference: attempt.candidate_reference,
+             %Attempt{
+               attempt: attempt,
+               title: title,
+               author: author,
                sample_rate: format.sample_rate,
                channels: format.channels,
-               source_duration: format.duration,
-               measurement: Map.put(measurement, :normalization_type, normalization_type(stats))
+               source_duration: measurement.duration,
+               source_loudness: measurement.values.input_i,
+               normalization_type: normalization_type(stats)
              }}
 
           {:error, reason} ->
@@ -211,7 +308,7 @@ defmodule SoundShelf.Media do
 
   defp encode(source, format, measurement, attempt, title, author, opts) do
     arguments =
-      encode_arguments(source, format, measurement, attempt.candidate_path, title, author)
+      encode_arguments(source, format, measurement.values, attempt.candidate_path, title, author)
 
     with {:ok, executable} <- executable(opts),
          {:ok, output} <- Runner.run(executable, arguments, runner_options(opts)),
@@ -237,6 +334,107 @@ defmodule SoundShelf.Media do
     match?({:ok, %File.Stat{type: :regular}}, File.lstat(path))
   end
 
+  # Verification reads the encoded candidate once. The same pass has to decode
+  # the whole file and measure the encoded loudness and true peak, so a
+  # candidate that only decodes partially never reaches the later checks.
+  defp verify(attempt, opts) do
+    with {:ok, observation} <- decode_candidate(attempt.attempt.candidate_path, opts),
+         {:ok, media} <- probe_candidate(attempt.attempt.candidate_path, opts),
+         :ok <- check_candidate_codec(media),
+         :ok <- check_duration(observation.duration, attempt.source_duration),
+         :ok <- check_tags(media.tags, attempt.title, attempt.author),
+         :ok <- check_loudness(observation.loudness),
+         :ok <- check_true_peak(observation.true_peak) do
+      {:ok, observation}
+    end
+  end
+
+  defp decode_candidate(path, opts) do
+    with {:ok, executable} <- executable(opts),
+         {:ok, output} <-
+           Runner.run(executable, verification_arguments(path), runner_options(opts)),
+         true <- clean_diagnostics?(output.stderr),
+         {:ok, stats} <- parse_stats(output.stdout),
+         {:ok, loudness} <- measured_number(stats, "input_i"),
+         {:ok, true_peak} <- measured_number(stats, "input_tp"),
+         {:ok, duration} <- decoded_duration(output.stderr) do
+      {:ok, %{duration: duration, loudness: loudness, true_peak: true_peak}}
+    else
+      false -> {:error, :decode_failed}
+      {:error, :command_failed} -> {:error, :decode_failed}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  defp probe_candidate(path, opts) do
+    case Probe.probe(path, probe_options(opts)) do
+      {:ok, media} -> {:ok, media}
+      {:error, :timeout} -> {:error, :timeout}
+      {:error, :output_limit} -> {:error, :output_limit}
+      {:error, _reason} -> {:error, :invalid_candidate_media}
+    end
+  end
+
+  # The probe rejects a candidate that is not MP3 audio in an MP3 container.
+  # This states the requirement for the verification result explicitly.
+  defp check_candidate_codec(media) do
+    audio = Enum.find(media.streams, &(&1.type == "audio"))
+
+    if media.container == "mp3" and match?(%{codec: "mp3"}, audio) do
+      :ok
+    else
+      {:error, :invalid_candidate_media}
+    end
+  end
+
+  defp check_loudness(loudness) do
+    if abs(loudness - @target_loudness) <= @verified_loudness_tolerance do
+      :ok
+    else
+      {:error, :loudness_out_of_range}
+    end
+  end
+
+  defp check_true_peak(true_peak) do
+    if true_peak <= @verified_true_peak_limit do
+      :ok
+    else
+      {:error, :true_peak_too_high}
+    end
+  end
+
+  defp check_duration(candidate, source) do
+    tolerance = max(@duration_absolute_tolerance, @duration_relative_tolerance * source)
+
+    if candidate > 0 and abs(candidate - source) <= tolerance do
+      :ok
+    else
+      {:error, :duration_mismatch}
+    end
+  end
+
+  defp check_tags(tags, title, author) do
+    if tags["title"] == title and tags["artist"] == author do
+      :ok
+    else
+      {:error, :metadata_mismatch}
+    end
+  end
+
+  defp prepared(attempt, observation) do
+    %Prepared{
+      candidate_reference: attempt.attempt.candidate_reference,
+      sample_rate: attempt.sample_rate,
+      channels: attempt.channels,
+      source_duration: attempt.source_duration,
+      duration: observation.duration,
+      loudness: observation.loudness,
+      true_peak: observation.true_peak,
+      source_loudness: attempt.source_loudness,
+      normalization_type: attempt.normalization_type
+    }
+  end
+
   defp discard(attempt, opts) do
     case Storage.discard_candidate_attempt(attempt, storage_options(opts)) do
       :ok ->
@@ -257,12 +455,43 @@ defmodule SoundShelf.Media do
       "-nostdin",
       "-v",
       "error",
+      "-nostats",
+      "-stats_period",
+      Integer.to_string(@progress_period_seconds),
+      "-progress",
+      "pipe:2",
       "-protocol_whitelist",
       "file",
       "-f",
       "mp3",
       "-i",
       source,
+      "-af",
+      loudnorm_filter("print_format=json:stats_file=-"),
+      "-f",
+      "null",
+      "-"
+    ]
+  end
+
+  defp verification_arguments(path) do
+    [
+      "-hide_banner",
+      "-nostdin",
+      "-v",
+      "error",
+      "-xerror",
+      "-nostats",
+      "-stats_period",
+      Integer.to_string(@progress_period_seconds),
+      "-progress",
+      "pipe:2",
+      "-protocol_whitelist",
+      "file",
+      "-f",
+      "mp3",
+      "-i",
+      path,
       "-af",
       loudnorm_filter("print_format=json:stats_file=-"),
       "-f",
@@ -304,6 +533,53 @@ defmodule SoundShelf.Media do
       "mp3",
       path
     ]
+  end
+
+  # A clean run writes only progress blocks to the diagnostic stream. Any
+  # other line is an FFmpeg error, so the decode did not complete.
+  defp clean_diagnostics?(stderr) do
+    stderr
+    |> String.split("\n", trim: true)
+    |> Enum.all?(&progress_line?/1)
+  end
+
+  defp progress_line?(line) do
+    Regex.match?(~r/^[a-z_]+=/, line)
+  end
+
+  # The decoded duration is the last output timestamp FFmpeg reported. It
+  # describes the audio that was really decoded, not the duration the
+  # container advertises.
+  defp decoded_duration(stderr) do
+    case progress_value(stderr, "out_time_us") do
+      {:ok, microseconds} when microseconds > 0 ->
+        {:ok, microseconds / 1_000_000}
+
+      _other ->
+        {:error, :decode_failed}
+    end
+  end
+
+  defp progress_value(stderr, key) do
+    stderr
+    |> String.split("\n")
+    |> Enum.reverse()
+    |> Enum.find_value(fn line ->
+      case String.split(line, "=", parts: 2) do
+        [^key, value] -> value
+        _other -> nil
+      end
+    end)
+    |> case do
+      nil ->
+        :error
+
+      value ->
+        case Integer.parse(value) do
+          {number, ""} -> {:ok, number}
+          _other -> :error
+        end
+    end
   end
 
   defp loudnorm_filter(options) do
@@ -364,6 +640,8 @@ defmodule SoundShelf.Media do
       diagnostic_limit: Keyword.get(opts, :diagnostic_limit, @default_diagnostic_limit)
     ]
   end
+
+  defp probe_options(opts), do: Keyword.get(opts, :probe, [])
 
   defp storage_options(opts) do
     case Keyword.fetch(opts, :root) do

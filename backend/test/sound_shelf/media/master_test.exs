@@ -10,33 +10,36 @@ defmodule SoundShelf.Media.MasterTest do
 
   @moduletag :tmp_dir
 
-  test "prepares a normalized mono candidate with the entered title and author", %{
+  test "prepares and verifies a normalized mono candidate with the entered title and author", %{
     tmp_dir: root
   } do
     storage_root = Path.join(root, "storage")
     reference = stage!(storage_root, MediaFixtures.mono_mp3(root), "book.mp3")
 
-    assert {:ok, candidate} =
-             Media.prepare_candidate(
+    assert {:ok, prepared} =
+             Media.prepare_mp3(
                reference,
                %{title: "The Long Book", author: "A. Writer"},
                root: storage_root
              )
 
-    assert candidate.status == :unverified
-    assert candidate.sample_rate == 44_100
-    assert candidate.channels == 1
-    assert candidate.source_duration == 12.0
-    assert candidate.measurement.input_i < -16.0
-    assert candidate.measurement.normalization_type == :linear
+    assert prepared.sample_rate == 44_100
+    assert prepared.channels == 1
+    assert prepared.source_duration == 12.0
+    assert prepared.duration == 12.0
+    assert prepared.source_loudness < -16.0
+    assert prepared.normalization_type == :linear
 
-    assert candidate.candidate_reference =~
+    assert_in_delta prepared.loudness, -16.0, 1.0
+    assert prepared.true_peak <= -1.0
+
+    assert prepared.candidate_reference =~
              ~r{^#{Regex.escape(reference.storage_directory)}/\.attempt-}
 
-    assert String.ends_with?(candidate.candidate_reference, "/candidate.mp3")
-    refute Path.type(candidate.candidate_reference) == :absolute
+    assert String.ends_with?(prepared.candidate_reference, "/candidate.mp3")
+    refute Path.type(prepared.candidate_reference) == :absolute
 
-    path = Path.join(storage_root, candidate.candidate_reference)
+    path = Path.join(storage_root, prepared.candidate_reference)
     facts = probe_facts(path)
 
     assert [%{"codec_name" => "mp3", "sample_rate" => "44100", "channels" => 1}] =
@@ -53,21 +56,25 @@ defmodule SoundShelf.Media.MasterTest do
     assert File.exists?(source)
   end
 
-  test "prepares a normalized stereo candidate and keeps the source layout", %{tmp_dir: root} do
+  test "prepares and verifies a normalized stereo candidate and keeps the source layout", %{
+    tmp_dir: root
+  } do
     storage_root = Path.join(root, "storage")
     reference = stage!(storage_root, MediaFixtures.stereo_mp3(root), "book.mp3")
 
-    assert {:ok, candidate} =
-             Media.prepare_candidate(
+    assert {:ok, prepared} =
+             Media.prepare_mp3(
                reference,
                %{title: "Stereo Book", author: "B. Writer"},
                root: storage_root
              )
 
-    assert candidate.channels == 2
-    assert candidate.sample_rate == 44_100
+    assert prepared.channels == 2
+    assert prepared.sample_rate == 44_100
+    assert_in_delta prepared.loudness, -16.0, 1.0
+    assert prepared.true_peak <= -1.0
 
-    path = Path.join(storage_root, candidate.candidate_reference)
+    path = Path.join(storage_root, prepared.candidate_reference)
     facts = probe_facts(path)
 
     assert [%{"codec_name" => "mp3", "sample_rate" => "44100", "channels" => 2}] =
@@ -81,22 +88,52 @@ defmodule SoundShelf.Media.MasterTest do
     assert true_peak <= -1.0
   end
 
-  test "measures without a lossy intermediate and encodes once with the source rate", %{
+  test "returns only the owned relative reference and bounded observations", %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+    reference = stage!(storage_root, MediaFixtures.mono_mp3(root), "book.mp3")
+
+    assert {:ok, prepared} =
+             Media.prepare_mp3(
+               reference,
+               %{title: "The Long Book", author: "A. Writer"},
+               root: storage_root
+             )
+
+    refute prepared.candidate_reference =~ storage_root
+    refute prepared.candidate_reference =~ root
+
+    for {_field, value} <- Map.from_struct(prepared) do
+      refute is_binary(value) and String.contains?(value, storage_root)
+    end
+
+    for observation <- [
+          prepared.duration,
+          prepared.loudness,
+          prepared.true_peak,
+          prepared.source_duration,
+          prepared.source_loudness
+        ] do
+      assert is_float(observation)
+      assert observation > -1000.0 and observation < 1000.0
+    end
+  end
+
+  test "measures without a lossy intermediate, encodes once and verifies with one real pass", %{
     tmp_dir: root
   } do
     storage_root = Path.join(root, "storage")
     log = Path.join(root, "invocations.log")
     reference = stage!(storage_root, MediaFixtures.stereo_mp3(root), "book.mp3")
 
-    assert {:ok, candidate} =
-             Media.prepare_candidate(
+    assert {:ok, prepared} =
+             Media.prepare_mp3(
                reference,
                %{title: "The Long Book", author: "A. Writer"},
                root: storage_root,
                executable: capture_executable(root, log)
              )
 
-    assert [measurement, encode] = invocations(log)
+    assert [measurement, encode, verification] = invocations(log)
 
     assert option(measurement, "-protocol_whitelist") == "file"
     assert options(measurement, "-f") == ["mp3", "null"]
@@ -112,7 +149,13 @@ defmodule SoundShelf.Media.MasterTest do
     assert option(encode, "-ar") == "44100"
     assert option(encode, "-ac") == "2"
     assert "-n" in encode
-    assert List.last(encode) == Path.join(storage_root, candidate.candidate_reference)
+    assert List.last(encode) == Path.join(storage_root, prepared.candidate_reference)
+
+    assert option(verification, "-protocol_whitelist") == "file"
+    assert options(verification, "-f") == ["mp3", "null"]
+    assert "-xerror" in verification
+    assert option(verification, "-i") == Path.join(storage_root, prepared.candidate_reference)
+    assert List.last(verification) == "-"
 
     assert Enum.count(invocations(log), &Enum.any?(&1, fn arg -> arg == "libmp3lame" end)) == 1
   end
@@ -122,7 +165,7 @@ defmodule SoundShelf.Media.MasterTest do
     reference = stage!(storage_root, MediaFixtures.mono_mp3(root), "book.mp3")
 
     assert {:error, :timeout} =
-             Media.prepare_candidate(
+             Media.prepare_mp3(
                reference,
                %{title: "The Long Book", author: "A. Writer"},
                root: storage_root,
@@ -142,7 +185,7 @@ defmodule SoundShelf.Media.MasterTest do
     reference = stage!(storage_root, MediaFixtures.mono_mp3(root), "book.mp3")
 
     assert {:error, :command_failed} =
-             Media.prepare_candidate(
+             Media.prepare_mp3(
                reference,
                %{title: "The Long Book", author: "A. Writer"},
                root: storage_root,
@@ -164,7 +207,7 @@ defmodule SoundShelf.Media.MasterTest do
     output =
       capture_log(fn ->
         assert {:error, :command_failed} =
-                 Media.prepare_candidate(
+                 Media.prepare_mp3(
                    reference,
                    %{title: "The Long Book", author: "A. Writer"},
                    root: storage_root,
@@ -197,7 +240,7 @@ defmodule SoundShelf.Media.MasterTest do
     assert media.codec == "aac"
 
     assert {:error, :unsupported_format} =
-             Media.prepare_candidate(
+             Media.prepare_mp3(
                reference,
                %{title: "The Long Book", author: "A. Writer"},
                root: storage_root
@@ -211,7 +254,7 @@ defmodule SoundShelf.Media.MasterTest do
     reference = stage!(storage_root, MediaFixtures.silent_mp3(root), "book.mp3")
 
     assert {:error, :unmeasurable_audio} =
-             Media.prepare_candidate(
+             Media.prepare_mp3(
                reference,
                %{title: "The Long Book", author: "A. Writer"},
                root: storage_root
@@ -226,7 +269,7 @@ defmodule SoundShelf.Media.MasterTest do
     reference = stage!(storage_root, MediaFixtures.mono_mp3(root), "book.mp3")
 
     assert {:error, :invalid_measurement} =
-             Media.prepare_candidate(
+             Media.prepare_mp3(
                reference,
                %{title: "The Long Book", author: "A. Writer"},
                root: storage_root,
@@ -252,7 +295,7 @@ defmodule SoundShelf.Media.MasterTest do
           %{title: "The Long Book"}
         ] do
       assert {:error, :invalid_metadata} =
-               Media.prepare_candidate(reference, metadata, root: storage_root)
+               Media.prepare_mp3(reference, metadata, root: storage_root)
     end
   end
 
@@ -267,7 +310,7 @@ defmodule SoundShelf.Media.MasterTest do
           %{title: "The Long Book", author: "A. Writer", artwork: "cover.jpg"}
         ] do
       assert {:error, :invalid_metadata} =
-               Media.prepare_candidate(reference, metadata, root: storage_root)
+               Media.prepare_mp3(reference, metadata, root: storage_root)
     end
 
     book_path = Path.join(storage_root, reference.storage_directory)
@@ -278,17 +321,18 @@ defmodule SoundShelf.Media.MasterTest do
     storage_root = Path.join(root, "storage")
     reference = stage!(storage_root, MediaFixtures.varied_mp3(root), "book.mp3")
 
-    assert {:ok, candidate} =
-             Media.prepare_candidate(
+    assert {:ok, prepared} =
+             Media.prepare_mp3(
                reference,
                %{title: "The Long Book", author: "A. Writer"},
                root: storage_root
              )
 
-    assert candidate.measurement.input_lra > 7.0
-    assert candidate.measurement.normalization_type == :dynamic
+    assert prepared.normalization_type == :dynamic
+    assert_in_delta prepared.loudness, -16.0, 1.0
+    assert prepared.true_peak <= -1.0
 
-    path = Path.join(storage_root, candidate.candidate_reference)
+    path = Path.join(storage_root, prepared.candidate_reference)
     facts = probe_facts(path)
 
     assert [%{"codec_name" => "mp3", "sample_rate" => "44100", "channels" => 1}] =
@@ -298,11 +342,11 @@ defmodule SoundShelf.Media.MasterTest do
     assert_in_delta loudness, -16.0, 1.0
   end
 
-  defp stage!(storage_root, source, filename) do
+  defp stage!(storage_root, source, filename, title \\ "The Long Book") do
     assert {:ok, reference} =
              Storage.stage_upload(
                %{path: source, filename: filename},
-               %{author: "A. Writer", title: "The Long Book"},
+               %{author: "A. Writer", title: title},
                root: storage_root,
                max_upload_bytes: 10_000_000
              )
