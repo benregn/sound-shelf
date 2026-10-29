@@ -1,0 +1,63 @@
+backend/test/support/media_fixtures.ex
+  s_e7a99da2e65362::t_6ca02876d666d5 376-405
+  s_e7a99da2e65362::t_fd391f484cddaa 24-51
+backend/lib/sound_shelf/media.ex
+  s_e7a99da2e65362::t_d18a8243428e62 387
+  s_e7a99da2e65362::t_8599f6a155c988 131-132,143-144,152-157,163-173
+  s_e7a99da2e65362::t_900010abe07fda 477-479,487,489
+  s_e7a99da2e65362::t_aac8e9182aad56 528,537-549,559-568,577-607,610-622
+  s_e7a99da2e65362::t_701d06922fb4b3 469-470,480-486,488,490
+  s_e7a99da2e65362::t_b178cce2662354 66-85
+  s_e7a99da2e65362::t_81c441d323ac85 241,243,246-247,261-263,268-270,274,277-281
+  s_e7a99da2e65362::t_f0ec9ca4aa9e04 425-441,443-444,446
+  s_e7a99da2e65362::t_dd14a30caa04b6 3-4,8-14,24-27,31-34,37-43
+  s_e7a99da2e65362::t_af065b82da89bc 92
+  s_e7a99da2e65362::t_493f705eeb8558 178-179
+  s_e7a99da2e65362::t_65e8c95e53163c 203
+  s_e7a99da2e65362::t_22cdefe365787b 331-332
+  s_e7a99da2e65362::t_b64d2e73afaa46 382-383,385-386,395,398-402
+  s_01f67228704ee8::t_70084ed3a5b393 491,623
+backend/test/sound_shelf/media/master_test.exs
+  s_e7a99da2e65362::t_e8f2ad13a82b57 9
+  s_e7a99da2e65362::t_378dde33c6f367 233-332,336-337,339,343-344,347-372
+  s_e7a99da2e65362::t_89c69561611bd3 1157,1161-1169,1176,1180-1182
+  s_e7a99da2e65362::t_890fde6e13d371 21,67,97,130,169,189,211,340,380,395,421,436,448,475,506,531,556,579,604,626,653,677,706,734,772,808
+  s_e7a99da2e65362::t_b3a62daec7d5f7 5
+  s_e7a99da2e65362::t_e4739cd85cccdb 1096-1142
+backend/docs/local-media.md
+  s_e7a99da2e65362::t_a057ac83f7a8f7 98,102-105,107,113
+  s_e7a99da2e65362::t_d80fa069ed5d14 77,82-83,86-88
+  s_e7a99da2e65362::t_62cf7d151f934f 109
+  s_e7a99da2e65362::t_fcd1d69d76d540 52,54,56,70
+  s_e7a99da2e65362::t_02124cf5d5a69a 5
+  s_e7a99da2e65362::t_05d7eb4e354b88 62,92
+  s_e7a99da2e65362::t_34c6dfdb2a581f 94
+  s_01f67228704ee8::t_d0107872817c52 108
+tasks/todo.md
+  s_01f67228704ee8::t_f565e0e56d5c0f 3,14,44-46,60-61
+  s_01f67228704ee8::t_333408c9a315bd 13
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "8c9dc3a49ec9e5711c11832ea6885caedb247bcd",
+  "prompts": {},
+  "sessions": {
+    "s_01f67228704ee8": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a189a3-b434-757d-b025-e0f980f22a6a",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_e7a99da2e65362": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "adhesive-celestite",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
