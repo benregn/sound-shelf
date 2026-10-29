@@ -1,6 +1,6 @@
 # Tasks: Staged upload to verified MP3 candidate
 
-Status: T1 and Checkpoint A complete, including independent Codex review (no findings). T2 is implemented on `feat/mp3-t2-candidate`: the Storage candidate-attempt portion and the Media preparation portion are both committed with observed evidence. The independent T2 review returned one accepted P2 finding about metadata keys; fixed in `e63152b` and independently re-reviewed by Codex with verdict OK, no remaining findings. T2 is accepted (stacked draft PR #9). T3 implementation is next; T4 remains pending. Each task uses a stacked branch, MiniMax implementation, and Codex review before advancing.
+Status: T1 and Checkpoint A complete, including independent Codex review (no findings). T2 is implemented on `feat/mp3-t2-candidate`: the Storage candidate-attempt portion and the Media preparation portion are both committed with observed evidence. The independent T2 review returned one accepted P2 finding about metadata keys; fixed in `e63152b` and independently re-reviewed by Codex with verdict OK, no remaining findings. T2 is accepted (stacked draft PR #9). T3 is implemented on `feat/mp3-t3-verification` with observed evidence and awaits independent review. T4 remains pending. Each task uses a stacked branch, MiniMax implementation, and Codex review before advancing.
 
 See [plan.md](plan.md) for scope, proposed defaults, boundaries and verification rules. Keep this personal-project increment simple: no exhaustive fault matrix, generic infrastructure or speculative modules.
 
@@ -104,18 +104,50 @@ All commands below run from `backend/`. Proposed test paths become runnable when
 
 **Description:** Complete `Media.prepare_mp3/3` by requiring real candidate verification. Keep helpers in the same ordinary media module initially.
 
-**Acceptance criteria:**
+**Implementation (committed on `feat/mp3-t3-verification`):**
 
-- [ ] Success requires expected codec/container, nonzero source-relative duration, strict full decoding, requested title/author, integrated loudness within the approved tolerance and acceptable encoded true peak. Generated mono/stereo fixtures pass; known-corrupt and deliberately shortened-but-decodable fixtures fail the appropriate checks. Verification describes the supplied recording, not book completeness.
-- [ ] Nonzero exit, timeout, malformed/non-finite measurement and silent/unmeasurable audio return bounded safe errors, never success/raw diagnostics. Failure retains the source; refused/failed candidate cleanup cannot replace the primary error, affect another book or launch another encode. A small representative test set is enough; reuse runner regressions instead of duplicating all of them.
-- [ ] The new processing commands demonstrably respect local-input restrictions using existing hostile-fixture/sentinel patterns, including a disguised playlist/concat control. Trusted test invocations may exercise controls directly; no public arbitrary-path or skip-validation option is added. Return only the owned relative candidate reference and bounded observations; no database state or published path changes.
+- Interface: `SoundShelf.Media.prepare_mp3/3` is public and returns `{:ok, %SoundShelf.Media.Prepared{}}` with the owned relative `candidate_reference`, the preserved `sample_rate`/`channels`, the decoded `source_duration` and candidate `duration`, the measured `loudness` (integrated LUFS) and `true_peak` (dBTP) of the encoded candidate, the measured `source_loudness` and the `normalization_type` of the encode. The result carries no absolute attempt path, no raw diagnostics and no attempt detail. It is a private candidate, not a published master and not a ready transition.
+- The internal `Media.prepare_candidate/3` and its explicitly unverified `Candidate` struct are removed. There is one orchestration and one public success path, so there is no internal skip-validation entry point and no duplicated candidate/public path. The attempt context (`SoundShelf.Media.Attempt`, `@moduledoc false`) stays private inside the module and never leaves it.
+- Verification order (first failure wins): strict full decode with the encoded loudness and true peak measured in the same pass, probed codec/container, decoded duration against the decoded source duration, entered title and author, integrated loudness tolerance, encoded true peak.
+- One real pass verifies the candidate: `ffmpeg -v error -xerror -stats_period 3600 -progress pipe:2 -protocol_whitelist file -f mp3 -i <candidate> -af loudnorm=I=-16.0:TP=-2.0:print_format=json:stats_file=- -f null -`. The strict decode has to complete (a nonzero exit or any diagnostic line that is not a progress block is a decode failure), and the same pass reports the encoded loudness and true peak and the decoded duration. The measurement pass reports the decoded source duration the same way, so both durations are compared as decoded audio. `-stats_period 3600` bounds the progress output of a long recording.
+- Durations are compared as decoded audio, not as container durations: an MP3 container can report the duration its encoder recorded, so a truncated file can claim the length of the recording it came from. Observed: truncating a complete candidate to half its bytes still reports 12.000 s through `ffprobe`, while its decoded duration is 5.800 s.
+- Approved thresholds: integrated loudness within one LU of -16 LUFS, encoded true peak at or below -1 dBTP, duration difference at most `max(0.25 s, 0.5 % of the decoded source duration)`, MP3 codec and container, exact entered title and artist.
+- Encoding is unchanged: one `libmp3lame -q:a 2` encode at the source rate and layout, `-2 dBTP` loudnorm target, the standard two-pass measurement, `-n` no-overwrite, and the source is always retained. The measurement, encode and verification passes each get their own six-hour deadline, so the budget is the sum of three, not a six-hour total. No database, publication or lifecycle behaviour changed, and no dependency, module or generic command pipeline was added.
+
+**Observed real results (FFmpeg/FFprobe 8.1.1, generated 12-second fixtures):**
+
+- Mono: 44,100 Hz, 1 channel, decoded source duration 12.0 s, decoded candidate duration 12.0 s, source loudness -24.01 LUFS, encoded loudness -16.0 LUFS, encoded true peak -8.38 dBTP, linear normalization.
+- Stereo: 44,100 Hz, 2 channels, decoded source duration 12.0 s, decoded candidate duration 12.0 s, source loudness -22.04 LUFS, encoded loudness -16.0 LUFS, encoded true peak -10.33 dBTP, linear normalization.
+- The independent `ffprobe` of the candidate reports `mp3`, the source rate and channel count, and the entered title and artist.
+
+**Observed failures and isolation:**
+
+- A corrupt candidate (20,000 bytes overwritten inside the encoded file) fails the strict decode with `:decode_failed`; the source survives and the attempt is removed.
+- A shortened but decodable candidate (a real 7-second recording with the same tags and the same normalized loudness) fails with `:duration_mismatch`. The strict decode alone accepts it, so the duration check is what rejects it.
+- A silent candidate returns `:unmeasurable_audio`, a malformed verification report returns `:invalid_measurement`, and a non-finite observation (`"-inf"`) returns `:unmeasurable_audio`; none of them report a verified result.
+- A candidate with other tags returns `:metadata_mismatch`, a candidate at the source level returns `:loudness_out_of_range`, and a candidate whose true peak reaches +2.28 dBTP returns `:true_peak_too_high`.
+- A nonzero encode exit returns `:command_failed`, a hanging verification pass returns `:timeout`, an unreadable measurement report returns `:invalid_measurement`, and an AAC source returns `:unsupported_format`.
+- A failed verification keeps the staged source, removes this attempt, leaves another book in the same storage root untouched and never encodes a second time (the captured invocation log shows exactly one `libmp3lame` invocation).
+- A refused cleanup keeps the primary error and logs `candidate_cleanup_failed` with the generated identity and the safe reason `unexpected_files`.
+- Isolation: a candidate disguised as an `ffconcat` playlist that points at a sibling FIFO sentinel cannot read it. The forced `mp3` demuxer rejects the playlist and the run fails fast with `:decode_failed` instead of blocking. The positive control, the same playlist without the demuxer and protocol restrictions, reaches the sentinel and blocks until the deadline (`:timeout`). Removing the forced `-f mp3` demuxer from the verification pass was caught by this test: it then reached the sentinel and returned `:timeout`.
 
 **Verification:**
 
-- [ ] `mix test test/sound_shelf/media/master_test.exs test/sound_shelf/media/probe_test.exs test/sound_shelf/storage_test.exs`
-- [ ] `mix compile --warnings-as-errors`
-- [ ] Independently measure/decode output. Confirm duration catches a decodable truncation and a real isolation positive control can reach its test-owned sentinel when restrictions are deliberately absent.
-- [ ] Inspect error/log output for raw diagnostics/private paths and ensure tests register cleanup for any spawned child before failure-prone assertions.
+- [x] `mix test test/sound_shelf/media/master_test.exs test/sound_shelf/media/probe_test.exs test/sound_shelf/storage_test.exs` — observed `82` tests passed (24 master, 25 probe, 33 storage), with seed `259931`, and `82` passed with seeds `812347` and `764542`.
+- [x] `mix compile --warnings-as-errors` — observed clean compile, no warnings. `mix format --check-formatted`, `mix credo --strict` and `mix ex_dna --max-clones 0` — observed no findings.
+- [x] `mix assets.build` — observed built. Full `mix ci` — observed `138` tests passed.
+- [x] Independently measure/decode the output. The real candidates were probed with `ffprobe` and measured with `loudnorm`; the duration check was confirmed to use the decoded duration by truncating a complete candidate (container duration 12.000 s, decoded duration 5.800 s) and by the shortened control, which decodes cleanly and is still rejected.
+- [x] Inspect the error and log output for raw diagnostics and private paths — the errors are safe atoms and the only log line carries the generated identity and the safe reason. The captured invocation log shows the three argument arrays; no absolute path or diagnostic text is returned.
+
+**Guard mutation evidence (all reverted):** disabling the duration check made the shortened control succeed; disabling the loudness check made the unnormalized control succeed; disabling the true peak check made the peaky control succeed; disabling the tag check made the wrong-tag control succeed; removing the forced `mp3` demuxer from the verification pass made the disguised playlist reach the sentinel and time out.
+
+**Still open:** the independent T3 review is pending. The preparation path is not documented in `backend/docs/local-media.md` yet; that is T4's documented deliverable. The verification describes the supplied recording only and is no claim that a source contains an entire book. The verification reports the codec and container that `SoundShelf.Media.Probe` enforces, so that check cannot fail on its own.
+
+**Acceptance criteria:**
+
+- [x] Success requires expected codec/container, nonzero source-relative duration, strict full decoding, requested title/author, integrated loudness within the approved tolerance and acceptable encoded true peak. Generated mono/stereo fixtures pass; known-corrupt and deliberately shortened-but-decodable fixtures fail the appropriate checks. Verification describes the supplied recording, not book completeness. Observed: see the real results above; the corrupt candidate fails the decode, the shortened one fails the duration, the silent, malformed, non-finite, wrong-tag, too-loud and too-peaky controls each fail their own check.
+- [x] Nonzero exit, timeout, malformed/non-finite measurement and silent/unmeasurable audio return bounded safe errors, never success/raw diagnostics. Failure retains the source; refused/failed candidate cleanup cannot replace the primary error, affect another book or launch another encode. A small representative test set is enough; reuse runner regressions instead of duplicating all of them. Observed: the safe atoms above, the retained source, the untouched sibling book, the single `libmp3lame` invocation and the primary error surviving a refused cleanup.
+- [x] The new processing commands demonstrably respect local-input restrictions using existing hostile-fixture/sentinel patterns, including a disguised playlist/concat control. Trusted test invocations may exercise controls directly; no public arbitrary-path or skip-validation option is added. Return only the owned relative candidate reference and bounded observations; no database state or published path changes. Observed: the disguised playlist cannot read the sentinel, the positive control without restrictions reaches it, the controls use the trusted executable seam only, and the result carries no absolute path.
 
 **Dependencies:** T2.
 
@@ -130,10 +162,11 @@ All commands below run from `backend/`. Proposed test paths become runnable when
 
 ## Checkpoint B — Verified MP3 preparation
 
-- [ ] T2/T3 pass with real FFmpeg/FFprobe; candidate success is not mocked.
-- [ ] Real corruption/truncation and focused isolation/failure regressions pass.
-- [ ] `mix compile --warnings-as-errors`, `mix assets.build`, `mix ci` pass.
-- [ ] No source deletion, publication, ready transition, remote fetching, extra dependency or generic infrastructure has appeared.
+- [x] T2/T3 pass with real FFmpeg/FFprobe; candidate success is not mocked. Observed: the candidate is produced and verified by real FFmpeg 8.1.1 runs on generated mono and stereo fixtures; only narrow measurement faults use a test-owned executable.
+- [x] Real corruption/truncation and focused isolation/failure regressions pass. Observed: the corrupt candidate, the decodable shortened candidate, the silent, malformed, non-finite, wrong-tag, too-loud and too-peaky controls and the disguised playlist sentinel control all fail as intended, with the source retained.
+- [x] `mix compile --warnings-as-errors`, `mix assets.build`, `mix ci` pass. Observed after T3: compile clean, assets built, `mix ci` passed with `138` tests.
+- [x] No source deletion, publication, ready transition, remote fetching, extra dependency or generic infrastructure has appeared. Observed: the diff touches `backend/lib/sound_shelf/media.ex`, `backend/test/sound_shelf/media/master_test.exs`, `backend/test/support/media_fixtures.ex` and `tasks/todo.md`; `Storage` was not changed, no dependency was added and no lifecycle or database behaviour changed.
+- [ ] The independent T3 review is still pending. The checkpoint is not accepted before it returns no findings.
 
 ## T4 — Demonstrate and document the technical slice
 
