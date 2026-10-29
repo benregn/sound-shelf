@@ -48,4 +48,4 @@ ffprobe -version
 - `SOUND_SHELF_STORAGE_ROOT`: absolute directory outside `priv/static`, required in production. Without it, development/tests can start but upload staging is unavailable.
 - `SOUND_SHELF_MAX_UPLOAD_BYTES`: positive integer; defaults to 1,073,741,824 bytes (1 GiB).
 
-See [local media](docs/local-media.md) for the staging API, supported formats, filesystem ownership rules, and execution limits.
+See [local media](docs/local-media.md) for the staging API, the verified MP3 preparation API, supported formats, filesystem ownership rules, and execution limits.
