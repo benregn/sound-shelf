@@ -1,0 +1,28 @@
+backend/assets/js/app.js
+  s_746ead07fe48f8::t_2dc6438de90be3 33
+  s_746ead07fe48f8::t_58df344aedc732 26
+backend/config/config.exs
+  s_746ead07fe48f8::t_8605aafaf2ac17 80-82
+backend/assets/css/app.css
+  s_746ead07fe48f8::t_ab15a86b7419fe 5-6
+backend/mix.exs
+  s_746ead07fe48f8::t_d10dc771b81be6 112-113
+backend/mix.lock
+  s_746ead07fe48f8::t_37b05971534ebc 11
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c6d41dbd583ee33ff884c77ade6ca653bf0085b8",
+  "prompts": {},
+  "sessions": {
+    "s_746ead07fe48f8": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "gilded-sternum",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
