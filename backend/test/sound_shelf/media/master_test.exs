@@ -818,11 +818,14 @@ defmodule SoundShelf.Media.MasterTest do
     if [ "$stage" = "verification" ]; then
       cp "$input" '#{encoded}'
       #{snippet}
+      '#{ffmpeg}' "$@"
+      status=$?
+      # The disguise control leaves a sibling symlink behind. It is test
+      # owned, so the wrapper removes it again.
+      rm -f "$(dirname "$input")/sentinel"
+      exit $status
     fi
-    '#{ffmpeg}' "$@"
-    status=$?
-    rm -f "$(dirname "$input")/sentinel"
-    exit $status
+    exec '#{ffmpeg}' "$@"
     """)
 
     File.chmod!(path, 0o700)
