@@ -77,6 +77,9 @@ config :phoenix_live_view,
   # the attribute set on all root tags. Used for Phoenix.LiveView.ColocatedCSS.
   root_tag_attribute: "phx-r"
 
+# Configure Cinder
+config :cinder, default_theme: "daisy_ui"
+
 # Configure the mailer
 #
 # By default it uses the "Local" adapter which stores the emails
