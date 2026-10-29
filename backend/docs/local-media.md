@@ -66,8 +66,10 @@ alias SoundShelf.Media
   )
 
 prepared.candidate_reference
-#=> "A. Writer/The Long Book/.attempt-<uuid v7>/candidate.mp3"
+#=> "A. Writer/Book/.attempt-<uuid v7>/candidate.mp3"
 ```
+
+The candidate stays inside the staged reservation's directory: the entered title and author only become the candidate's tags, and never move it.
 
 `metadata` carries exactly the entered `title` and `author`. Both must be non-blank and at most 512 characters, and they become the candidate's title and artist tags. Any other metadata shape is rejected with `:invalid_metadata` instead of being silently ignored, because optional metadata, chapters and artwork are not implemented yet.
 
@@ -87,7 +89,7 @@ The candidate is encoded into an exclusively created attempt directory beneath t
 
 `prepare_mp3/3` returns `{:ok, %SoundShelf.Media.Prepared{}}` with the owned relative candidate reference, the sample rate, the channel count, the decoded source and candidate durations, the measured candidate loudness and true peak, the measured source loudness, and the normalization mode (`:linear` or `:dynamic`). It carries no absolute path and no raw diagnostics.
 
-A failure returns a safe reason: `:invalid_metadata`, `:invalid_reference`, `:unsupported_format` (an AAC or other unsupported codec), `:unsupported_channels`, `:unsupported_sample_rate`, `:unmeasurable_audio` (silent or otherwise unmeasurable audio), `:invalid_measurement`, `:command_failed`, `:timeout`, `:candidate_missing`, `:decode_failed`, `:duration_mismatch`, `:metadata_mismatch`, `:loudness_out_of_range`, `:true_peak_too_high` or `:invalid_candidate_media`. A failure keeps the staged source and removes only this attempt's files. A refused cleanup keeps the primary error and logs the generated identity with the safe reason.
+A failure returns a safe reason. Safe reasons include `:invalid_metadata`, `:invalid_reference`, `:unsupported_format` (an AAC or other unsupported codec), `:unsupported_channels`, `:unsupported_sample_rate`, `:unmeasurable_audio` (silent or otherwise unmeasurable audio), `:invalid_measurement`, `:command_failed`, `:timeout`, `:candidate_missing`, `:decode_failed`, `:duration_mismatch`, `:metadata_mismatch`, `:loudness_out_of_range`, `:true_peak_too_high` or `:invalid_candidate_media`. This is not an exhaustive catalogue: safe executable, runner, probe and storage errors also propagate, for example `:executable_not_found`, `:candidate_allocation_failed`, `:output_limit`, `:runner_failed` and `:invalid_media`. A failure keeps the staged source and removes only this attempt's files. A refused cleanup keeps the primary error and logs the generated identity with the safe reason.
 
 ### Observed results
 
