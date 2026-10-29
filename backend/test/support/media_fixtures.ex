@@ -21,6 +21,34 @@ defmodule SoundShelf.MediaFixtures do
     )
   end
 
+  @doc """
+  A real mono AAC/M4A with a varying level, long enough to measure loudness.
+
+  The source carries its own title and artist so a preparation has to prove
+  that the entered values win.
+  """
+  def mono_m4a(root, name \\ "mono.m4a") do
+    generate_m4a(
+      root,
+      name,
+      "aevalsrc=exprs=0.15*sin(440*2*PI*t)*(0.6+0.4*sin(2*PI*t/4)):d=12:s=44100"
+    )
+  end
+
+  @doc """
+  A real stereo AAC/M4A with a varying level, long enough to measure loudness.
+
+  The source carries its own title and artist so a preparation has to prove
+  that the entered values win.
+  """
+  def stereo_m4a(root, name \\ "stereo.m4a") do
+    generate_m4a(
+      root,
+      name,
+      "aevalsrc=exprs=0.15*sin(440*2*PI*t)*(0.6+0.4*sin(2*PI*t/4))|0.1*sin(660*2*PI*t)*(0.6+0.4*sin(2*PI*t/5)):c=stereo:d=12:s=48000"
+    )
+  end
+
   @doc "A real MP3 whose loudness range is wider than the linear normalization target."
   def varied_mp3(root, name \\ "varied.mp3") do
     path = Path.join(root, name)
@@ -339,6 +367,36 @@ defmodule SoundShelf.MediaFixtures do
             "artist=#{author}",
             path
           ],
+        stderr_to_stdout: true
+      )
+
+    path
+  end
+
+  defp generate_m4a(root, name, source) do
+    path = Path.join(root, name)
+
+    {_, 0} =
+      System.cmd(
+        "ffmpeg",
+        [
+          "-nostdin",
+          "-v",
+          "error",
+          "-f",
+          "lavfi",
+          "-i",
+          source,
+          "-c:a",
+          "aac",
+          "-b:a",
+          "128k",
+          "-metadata",
+          "title=Source Title",
+          "-metadata",
+          "artist=Source Artist",
+          path
+        ],
         stderr_to_stdout: true
       )
 
