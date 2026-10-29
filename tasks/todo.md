@@ -1,164 +1,200 @@
-# Tasks: Staged upload to verified MP3 candidate
+# Tasks: Read-only audiobook library
 
-Status: T1 and Checkpoint A complete, including independent Codex review (no findings). T2 is implemented on `feat/mp3-t2-candidate`: the Storage candidate-attempt portion and the Media preparation portion are both committed with observed evidence, and the independent T2 review is still pending, so T2 is not accepted yet. T3 and T4 remain pending. Each task uses a stacked branch, MiniMax implementation, and Codex review before advancing.
-
-See [plan.md](plan.md) for scope, proposed defaults, boundaries and verification rules. Keep this personal-project increment simple: no exhaustive fault matrix, generic infrastructure or speculative modules.
-
-All commands below run from `backend/`. Proposed test paths become runnable when created. All tasks require relevant docs to describe observed behavior, not promised behavior.
+Status: Cinder and its index-only resource-action read exception are approved; all implementation tasks remain pending separate authorization. Planning does not authorize implementation, commits, merges or delegation. Scope/decisions/overlaps: [plan.md](plan.md).
 
 ## Before implementation
 
-- [x] User approves scope and proposed media defaults in `plan.md` (implementation request; no defaults changed).
-- [x] Inspect worktree and applicable backend instructions; preserve unrelated work. Starting branch: `main` at `2397618`; only supplied `tasks/plan.md` and `tasks/todo.md` were untracked.
-- [x] Confirm Postgres, `ffmpeg -version` and `ffprobe -version`. Observed on `feat/mp3-t1-staging` at `7557e13`: Postgres accepting connections on `/tmp:5432`, FFmpeg/FFprobe `8.1.1` (Homebrew build with `libmp3lame`), Erlang/OTP 29 (`erts-17.0.6`), Elixir `1.20.4`.
-- [x] Establish baseline: `mix compile --warnings-as-errors`, `mix assets.build`, `mix ci`. Observed before any edit: compile clean, assets built, `mix ci` passed with `102` tests.
-- [x] Record environmental blockers separately; do not change checks/dependencies to get green. No environmental blocker observed; no check, dependency or gate was changed.
-- [x] T2 storage baseline on `feat/mp3-t2-candidate` at `8d27e92`: `mix compile --warnings-as-errors` clean, focused storage/probe suite green (50 tests), FFmpeg/FFprobe `8.1.1` with `libmp3lame` and Postgres available as recorded above.
+- [ ] Operator approves the small read-only slice and proposed defaults: 20-item pages, domain maximum 50, offset navigation, saved-state-only presentation and safe diagnostic fallback.
+- [x] Operator approves Cinder `~> 0.18.0`, necessary dependency/assets/theme integration, and Cinder executing the existing `Audiobook.:list` action internally instead of `Library.list_audiobooks`. [Decision and sources](plan.md#follow-up-investigation-cinder-0180) recorded; L2/L3 revised. No installation or implementation has occurred.
+- [ ] Inspect the implementation worktree and refresh the committed baseline. Keep active media changes, `tasks/plan.md` and `tasks/todo.md` untouched; do not copy uncommitted media work.
+- [ ] Read applicable AGENTS/skills, particularly backend Ash/Phoenix/PhoenixTest guidance. Inspect installed Ash `3.37.2` and PhoenixTest `0.13.1` APIs rather than assuming signatures from older examples. When implementation is authorized, add only the approved Cinder dependency in L2; retain other locked dependencies without unrelated upgrades.
+- [ ] Establish a backend baseline using the commands below and record failures as baseline/environment issues, not reasons to skip checks. Confirm Postgres and FFmpeg/FFprobe for full CI.
 
-## T1 — Finish practical staging regressions
+## L1 — Bound and stably order the existing list action
 
-**Description:** Add three missing, useful regressions to the existing staging implementation. Fix only failures they actually expose; do not recreate the former exhaustive staging matrix.
-
-**Acceptance criteria:**
-
-- [x] A source that grows during copying is still stopped by the streamed byte limit, returns `:upload_too_large`, and does not damage an existing reservation. Use an existing read callback/test-owned source rather than timing-dependent writes. Observed: the injected `copy_read_fun` appends to the test-owned source during the copy; staging returns `{:error, :upload_too_large}`, the pre-existing reservation keeps its bytes and stays resolvable, and the failed attempt leaves no `.upload.mp3`. Existing behavior was already correct; only a regression was added (guard mutation proof below).
-- [x] When all 100 supported reservation names are occupied, staging returns `:reservation_exhausted` and preserves those entries. No extra recovery/name-allocation infrastructure. Observed: `{:error, :reservation_exhausted}`, all 100 occupied names and their contents preserved, no `Book (100)` directory created. Existing behavior was already correct; only a regression was added.
-- [x] A representative late durability-sync failure cannot return successful staging; safe best-effort cleanup preserves the primary error and unrelated files. Add a minimal per-call sync seam only where required, not an injectable filesystem abstraction. Observed: a per-call `sync_directory_fun:` seam was added to `Storage`; a failing book-directory sync returns `{:error, :sync_failed}`, never a reference; with cleanup refused by an unexpected file the primary error stays `:sync_failed`, the log keeps `reason=sync_failed`, and the unexpected file, owner marker, sibling reservation and outside sentinel survive.
-
-**Verification:**
-
-- [x] `mix test test/sound_shelf/storage_test.exs test/sound_shelf/media/probe_test.exs` — observed `50` tests passed (25 storage, 25 probe).
-- [x] `mix compile --warnings-as-errors` — observed clean compile, no warnings.
-- [x] Review assertions for unchanged existing entries/source, exact errors and absence of false success. Existing correct guards may need only tests; demonstrate the relevant test fails without its guard where useful. Observed guard mutations: removing the streamed byte cap made the growth regression fail with a false success (`{:ok, "Author/Book (1)"}`); raising the reservation attempt limit to 101 made the exhaustion regression fail with a false success (`{:ok, "Author/Book (100)"}`). Both mutations were reverted. The two late-sync regressions failed before the seam existed and pass after it.
-
-**Dependencies:** Baseline and approval.
-
-**Likely files:**
-
-- `backend/lib/sound_shelf/storage.ex`
-- `backend/test/sound_shelf/storage_test.exs`
-- `backend/docs/local-media.md` if documented behavior changes
-
-**Scope:** Small/medium; at most three primary files. Stop after the three cases, not every possible open/sync/race permutation.
-
-## Checkpoint A — Staging is sufficient for this milestone
-
-- [x] T1 and unchanged storage/probe regressions pass. Observed: focused suite `50` passed; full `mix ci` `106` passed (baseline was `102`).
-- [x] `mix compile --warnings-as-errors`, `mix assets.build`, `mix ci` pass. Observed after T1: compile clean, assets built, `mix ci` passed.
-- [x] Review confirms remaining theoretical fault/race gaps are not being represented as solved or used to justify extra infrastructure. Independent `openai-codex/gpt-6.1-sol:medium` review of T1 through `56681b8`: no findings, verdict OK. Reviewer inspected committed diff and source; parent independently reran focused tests (50 passed, seed 49470) and warnings-as-errors compilation. Full CI/assets/mutation evidence remains worker-reported. Earlier `codex/` launch failed before execution; user supplied the corrected `openai-codex/` provider. T1 draft PR: https://github.com/benregn/sound-shelf/pull/8.
-
-## T2 — Prepare a normalized owned MP3 candidate
-
-**Description:** Implement the shortest real source-to-candidate path using existing storage/probe/runner code. Candidate production remains explicitly internal/unverified until T3; no public preparation success or ready transition yet.
-
-**Storage portion (committed):** the owned candidate-attempt allocation/cleanup interface is implemented and committed.
-
-- Observed: `Storage.allocate_candidate_attempt/2` reuses the canonical owner-marker check, creates an exclusively created `0700` attempt directory named `.attempt-<uuid v7>` beneath the owned book directory, and returns the fixed absent candidate path `candidate.mp3` inside it with the relative attempt/candidate references. No caller-supplied output path or flag is accepted.
-- Observed: `Storage.discard_candidate_attempt/2` rechecks ownership, removes only that attempt's known candidate and its empty attempt directory, retains the staged source and sibling books, leaves unexpected files and nested directories alone (returning `{:error, :unexpected_files}` and keeping the attempt directory), and refuses a candidate that is not an owned regular file (`{:error, :cleanup_failed}`). Results are safe reasons, so a caller can keep its primary error.
-- Verification: `mix test test/sound_shelf/storage_test.exs test/sound_shelf/media/probe_test.exs` — observed `58` tests passed (33 storage, 25 probe). `mix compile --warnings-as-errors` — observed clean compile. `mix format --check-formatted`, `mix credo --strict` and `mix ex_dna --max-clones 0` — observed no findings.
-- Guard mutation evidence: removing the regular-file refusal in candidate cleanup made the symlink regression fail; replacing the empty-directory removal with a recursive removal failed three cleanup regressions; dropping the ownership recheck in cleanup made the forged-attempt regression fail. All mutations were reverted.
-
-**Media portion (committed):** `SoundShelf.Media` prepares an owned candidate with real FFmpeg; the result stays explicitly unverified.
-
-- Interface: `SoundShelf.Media.prepare_candidate/3` is `@doc false` and returns `{:ok, %SoundShelf.Media.Candidate{}}` with `status: :unverified`, the owned relative `candidate_reference`, the preserved `sample_rate`/`channels`, the `source_duration` and the measured values. It is not a public preparation success and not a published master. `metadata` is `%{title: title, author: author}` and both must be nonblank and at most 512 characters; they become the candidate's `title` and `artist` tags.
-- Observed path: resolve the owned staged source through `Storage.resolve_upload/2`, probe it with `Media.Probe`, measure with one FFmpeg `loudnorm` pass that writes to the `null` muxer, then encode once with `libmp3lame -q:a 2` into the generated attempt directory with `-n` (no overwrite), an explicit `-ar` source rate and `-ac` source layout. There is no lossy intermediate and no second encode.
-- Observed settings: `loudnorm=I=-16.0:TP=-2.0` with `measured_I`, `measured_TP`, `measured_LRA`, `measured_thresh` and `offset` from the measurement pass, `linear=true`, `print_format=json`, `stats_file=-`. Both invocations use `-protocol_whitelist file`, the forced `mp3` demuxer, `-nostdin` and a six-hour per-invocation deadline (21,600,000 ms) with a 262,144-byte stdout and stderr limit. FFmpeg/FFprobe `8.1.1` (Homebrew full build, `libmp3lame` enabled).
-- Observed real output on generated 12-second fixtures: mono source at -24.44 LUFS produced a 44,100 Hz mono MP3 measuring -15.6 LUFS and -8.4 dBFS true peak; stereo source at -22.04 LUFS produced a 44,100 Hz stereo MP3 at -15.9 LUFS and -10.3 dBFS; both kept the entered title and artist and the 12.000-second source duration. A source with a 20 LU loudness range fell back to FFmpeg's dynamic mode and still measured -15.7 LUFS at 44,100 Hz mono.
-- Observed failures: an AAC source returns `{:error, :unsupported_format}` while AAC staging and probing keep working; silent audio returns `{:error, :unmeasurable_audio}`; an unreadable measurement report returns `{:error, :invalid_measurement}`; a failed encode returns `{:error, :command_failed}`, keeps the staged source and removes only this attempt's files. A cleanup refused by an unexpected file keeps the primary error and logs `candidate_cleanup_failed` with the generated identity and the safe reason.
-- Verification: `mix test test/sound_shelf/media/master_test.exs test/sound_shelf/storage_test.exs test/sound_shelf/media/probe_test.exs` — observed `69` tests passed with seed `812347` and `69` with seed `764542`. `mix compile --warnings-as-errors`, `mix format --check-formatted`, `mix credo --strict`, `mix ex_dna --max-clones 0` and `mix reach.check --arch --smells` — observed clean. `mix assets.build` — observed built. Full `mix ci` — observed `125` tests passed.
-- Guard mutation evidence: removing the explicit `-ar` failed the invocation capture test; changing the target to -20 LUFS failed three loudness assertions; removing the failure cleanup left the attempt directory behind and silenced the cleanup warning; removing the measured values dropped the mono fixture from linear to dynamic mode. All mutations were reverted.
-- Still open for T3: candidate verification (codec, duration, full decode, title/author, measured loudness and encoded true peak), the public preparation success and the isolation regressions.
-- The independent T2 review is still pending, so the checked criteria below rest on the implementer's own evidence only.
+**Description:** Make the shared read contract safe for a small web page before adding UI. Keep rules on the existing resource action, exercised through `SoundShelf.Library` in domain tests; Cinder's approved direct use of that same action is the sole index-read exception. No alternate Repo query or service wrapper.
 
 **Acceptance criteria:**
 
-- [x] Allocate a private generated attempt beneath the owned reservation and encode without overwriting any existing file. Reuse existing ownership checks; ordinary failure removes only this attempt's known files where safe and retains the source. Supplied output paths and arbitrary media flags are not inputs. Observed: the attempt directory comes from `Storage.allocate_candidate_attempt/2`, the encode uses `-n` and the generated candidate path only, a failed encode removes the attempt's candidate and empty directory, keeps the staged source and logs the cleanup failure with the primary error intact.
-- [x] Real mono/stereo MP3 fixtures go through measurement and one `libmp3lame` output encode using the reviewed defaults. Preserve supported source rate/layout and apply entered title/author. AAC preparation is clearly unsupported, while existing AAC staging/probing stays intact. Observed: mono and stereo fixtures measured and encoded once each, kept 44,100 Hz and their channel layout, and carry the entered title and artist; the AAC source is rejected with `:unsupported_format` and still stages and probes.
-- [x] Every FFmpeg input uses shell-free arguments and the required local-input restrictions and finite limits. Confirm actual installed FFmpeg/options and record command behavior; introduce no separate verification module or generic command pipeline unless concrete code complexity warrants it. Observed: both invocations are argument arrays with `-protocol_whitelist file`, the forced `mp3` demuxer and `-nostdin`, and the captured invocation log shows exactly one encoder invocation; the installed FFmpeg 8.1.1 `loudnorm` behaviour was read from the filter help and the upstream source.
+- [ ] `:list` uses required Ash offset pagination with default 20/max 50, no count query, and `inserted_at DESC, id DESC`. Default reads are bounded; requested oversize pages never exceed the maximum and pagination cannot be disabled. The existing single-record read still works.
+- [ ] Domain tests demonstrate newest-first results, deterministic equal-timestamp ordering, nonoverlapping adjacent pages over unchanged fixtures, first/last/empty pages and page-size enforcement. Create fixtures through real actions; a narrow sandbox-only timestamp adjustment may establish exact ties without sleeps or a new production action.
+- [ ] Existing bare-list assertions in `audiobook_test.exs` and `generator_test.exs` consume page results correctly. No lifecycle actions, state constraints, resource fields, migrations or media code change.
+
+**Likely files (3):**
+
+- `backend/lib/sound_shelf/library/audiobook.ex` — only `read :list`
+- `backend/test/sound_shelf/library/audiobook_test.exs` — read-contract cases
+- `backend/test/sound_shelf/library/generator_test.exs` — page return shape
+
+**Dependencies:** Approval/baseline only; independent of media T2/T3.
+
+**Scope:** Small. This is a deliberate internal return-shape change; update the known callers together.
 
 **Verification:**
 
-- [x] `mix test test/sound_shelf/media/master_test.exs test/sound_shelf/storage_test.exs test/sound_shelf/media/probe_test.exs` — observed `69` tests passed with seed `812347` and `69` with seed `764542`.
-- [x] `mix compile --warnings-as-errors` — observed clean compile, no warnings.
-- [x] Independently inspect real candidate codec, sample rate/channels and title/artist tags. Inspect captured invocation arguments to establish no lossy measurement/intermediate encode and no unintended resampling. Observed: `ffprobe` on the real candidates reports `mp3`, 44,100 Hz, 1 or 2 channels and the entered title/artist; the captured invocations show a `null` measurement output, one `libmp3lame -q:a 2` encode, an explicit `-ar`/`-ac` and no intermediate file.
+- [ ] New ordering/bounds regression tests fail against the old action, then pass after the minimal change.
+- [ ] `mix test test/sound_shelf/library/audiobook_test.exs test/sound_shelf/library/generator_test.exs test/sound_shelf/library/audiobook_database_test.exs`
+- [ ] `mix compile --warnings-as-errors` and inspect the diff for changes outside the list action/read tests.
 
-**Dependencies:** T1 and checkpoint A.
+## L2 — Integrate Cinder minimally
 
-**Likely files:**
-
-- `backend/lib/sound_shelf/storage.ex`
-- `backend/lib/sound_shelf/media.ex` (new)
-- `backend/test/sound_shelf/storage_test.exs`
-- `backend/test/sound_shelf/media/master_test.exs` (new)
-- `backend/test/support/media_fixtures.ex`
-
-**Scope:** Medium; five primary files. Keep source-to-candidate behavior together; split before coding if it exceeds a focused session. Do not expose an unverified result as verified merely to finish T2.
-
-## T3 — Return success only for a verified candidate
-
-**Description:** Complete `Media.prepare_mp3/3` by requiring real candidate verification. Keep helpers in the same ordinary media module initially.
+**Description:** Add the approved package and its documented asset/theme integration before using the collection. No sample routes, wrapper framework or changes to media processing.
 
 **Acceptance criteria:**
 
-- [ ] Success requires expected codec/container, nonzero source-relative duration, strict full decoding, requested title/author, integrated loudness within the approved tolerance and acceptable encoded true peak. Generated mono/stereo fixtures pass; known-corrupt and deliberately shortened-but-decodable fixtures fail the appropriate checks. Verification describes the supplied recording, not book completeness.
-- [ ] Nonzero exit, timeout, malformed/non-finite measurement and silent/unmeasurable audio return bounded safe errors, never success/raw diagnostics. Failure retains the source; refused/failed candidate cleanup cannot replace the primary error, affect another book or launch another encode. A small representative test set is enough; reuse runner regressions instead of duplicating all of them.
-- [ ] The new processing commands demonstrably respect local-input restrictions using existing hostile-fixture/sentinel patterns, including a disguised playlist/concat control. Trusted test invocations may exercise controls directly; no public arbitrary-path or skip-validation option is added. Return only the owned relative candidate reference and bounded observations; no database state or published path changes.
+- [ ] Add Cinder `~> 0.18.0` and resolve the lockfile without unrelated upgrades. Compare the resolved package with the reviewed 0.18.0 requirements/source; report unexpected resolution changes instead of broad dependency churn.
+- [ ] Add documented Cinder/daisyUI CSS imports, merge Cinder's colocated hooks with existing hooks, and configure the `daisy_ui` theme. Preserve the project's Tailwind source declarations, theme toggle, CSRF-backed LiveSocket and existing assets; add no npm packages or custom JS behavior.
+- [ ] Existing backend tests and asset builds work with the package present. Do not run broad Igniter installation, generate example UI, add migrations or enable filter/search/action features.
+
+**Likely files (5):**
+
+- `backend/mix.exs`
+- `backend/mix.lock`
+- `backend/assets/css/app.css`
+- `backend/assets/js/app.js`
+- `backend/config/config.exs`
+
+**Dependencies:** Cinder design approval and baseline; implementation authorization still required. Independent of L1's files; L3 requires both L1 and L2.
+
+**Scope:** Small integration only. Dependency build evidence belongs here; actual collection/async/browser behavior is verified in L3/L5, not claimed from installation alone.
 
 **Verification:**
 
-- [ ] `mix test test/sound_shelf/media/master_test.exs test/sound_shelf/media/probe_test.exs test/sound_shelf/storage_test.exs`
-- [ ] `mix compile --warnings-as-errors`
-- [ ] Independently measure/decode output. Confirm duration catches a decodable truncation and a real isolation positive control can reach its test-owned sentinel when restrictions are deliberately absent.
-- [ ] Inspect error/log output for raw diagnostics/private paths and ensure tests register cleanup for any spawned child before failure-prone assertions.
+- [ ] During authorized implementation: `mix deps.get`, then inspect the dependency/lockfile diff for only Cinder and necessary resolution changes.
+- [ ] `mix compile --warnings-as-errors && mix assets.build && mix ci`.
+- [ ] Inspect CSS/hook integration against the [installation guide](https://cinder.hexdocs.pm/getting-started.md); no package/gate/configuration changes outside the five files.
 
-**Dependencies:** T2.
+## L3 — Browse the saved-state library with Cinder
 
-**Likely files:**
-
-- `backend/lib/sound_shelf/media.ex`
-- `backend/test/sound_shelf/media/master_test.exs`
-- `backend/test/support/media_fixtures.ex`
-- `backend/lib/sound_shelf/storage.ex` only for a demonstrated candidate-cleanup issue
-
-**Scope:** Medium; up to four primary files. Split integrity and normalization/failure verification into separate reviewable increments if needed; do not invent a verification framework.
-
-## Checkpoint B — Verified MP3 preparation
-
-- [ ] T2/T3 pass with real FFmpeg/FFprobe; candidate success is not mocked.
-- [ ] Real corruption/truncation and focused isolation/failure regressions pass.
-- [ ] `mix compile --warnings-as-errors`, `mix assets.build`, `mix ci` pass.
-- [ ] No source deletion, publication, ready transition, remote fetching, extra dependency or generic infrastructure has appeared.
-
-## T4 — Demonstrate and document the technical slice
-
-**Description:** Exercise staging through verified preparation and record a short, reproducible handoff. This is a technical demo, not an import UI or durable-job milestone.
+**Description:** First visible slice: Cinder displays real persisted records without needing a worker, staged audio or import form.
 
 **Acceptance criteria:**
 
-- [ ] Generated mono/stereo MP3s run through staging → preparation → verified result with sources still present and private candidates independently probeable/decodable. Add a single integration regression only if the preceding tests do not already cover this complete path; avoid duplicate suites.
-- [ ] Record versions, settings, source/output durations, measured loudness/peak, title/author precedence, relevant failures and the internal usage example. If an authorized representative local MP3 is available, inspect/play its candidate; otherwise explicitly report the real-recording/playback gap without blocking automated generated-media evidence or claiming it happened.
-- [ ] Final self-review confirms simple code, unchanged safeguards/gates, no secrets and honest scope. AAC/preservation, publication/jobs/downloads/HLS/browser checks remain deferred; this slice is not marked as completing whole backend acceptance cases.
+- [ ] `/audiobooks` uses Cinder with `resource={SoundShelf.Library.Audiobook}`, explicitly `action={:list}`, list layout, fixed 20-item pages, offset/count-false pagination and synchronous initial loading. It shows title, author and saved-state labels in the action's stable order. Cinder owns collection state/async pagination; there is no second domain read, stream, pager or custom-fetch adapter.
+- [ ] `Cinder.UrlSync` preserves page/back/reload behavior. PhoenixTest covers 21+ books, equal-timestamp order, asynchronous page changes, invalid/oversized page input and forged page-size/sort/filter inputs; no sortable/filter/search columns or bulk/selection actions are declared. Truly empty data says “No audiobooks yet”; an out-of-range page says no books are on that page with a first-page link. Use small custom empty/error slots, distinguish a read failure from empty data, and never render raw read errors. Use existing validation plus only a small parent URL guard if necessary, not a second pager.
+- [ ] Processing explicitly says execution status is unavailable, even with persisted acquiring/preparing/verifying activity; Ready and Failed reflect saved state only. No queued/running/retry-wait/stranded claim, percentage, timer, mutation, import/download/retry control or media call appears. Item markup is semantic, escaped and wrapping; only index-needed fields are selected for display.
+
+**Likely files (4):**
+
+- `backend/lib/sound_shelf_web/live/audiobook_live/index.ex` — ordinary LiveView, Cinder collection/item slots and URL sync
+- `backend/lib/sound_shelf_web/components/audiobook_components.ex` — shared saved-state function component only
+- `backend/lib/sound_shelf_web/router.ex` — add the library route in `:browser`
+- `backend/test/sound_shelf_web/live/audiobook_live/index_test.exs` — PhoenixTest journeys with appropriate async assertions
+
+**Dependencies:** L1 and L2. Titles remain readable text until L4 adds real detail links; no broken links or placeholder screens are needed.
+
+**Scope:** Medium. Use Cinder's own LiveComponent, not an application-specific collection abstraction. Keep `PhoenixTest.put_endpoint`/imports local to the new tests and preserve ConnCase sandbox behavior. Do not add FeatureCase, sleeps or a global test configuration layer.
 
 **Verification:**
 
-- [ ] `mix test test/sound_shelf/storage_test.exs test/sound_shelf/media/probe_test.exs test/sound_shelf/media/master_test.exs --seed 812347`
-- [ ] Repeat the same mixed suite with `--seed 764542` to check async isolation.
+- [ ] Write failing PhoenixTest cases, then `mix test test/sound_shelf_web/live/audiobook_live/index_test.exs`. Verify actual async completion rather than relying on initial synchronous loading to cover pagination.
+- [ ] Use existing generators and real lifecycle actions for persisted-state fixtures; these do not establish verified files or runnable jobs. Confirm Cinder still uses bounded `:list`, not primary `:read`.
+- [ ] `mix compile --warnings-as-errors && mix assets.build`; inspect collection markup/controls, first-response rows, safe empty/error states and absence of privileged features.
+
+## Checkpoint A — Useful browse slice
+
+- [ ] L1–L3 focused suites pass; `mix compile --warnings-as-errors`, `mix assets.build`, `mix ci` pass in the library test partition.
+- [ ] Self-review confirms bounded domain/Cinder reads, only the approved dependency/read exception, accurate saved-state language and unchanged media/lifecycle behavior. Check that removing the page bound/tie-breaker would fail the relevant test rather than relying only on a green suite.
+- [ ] Record results and any baseline failures here; review the small slice before proceeding. Do not interpret this checkpoint as full web-library acceptance.
+
+## L4 — Inspect metadata, safe errors and missing items
+
+**Description:** Add the detail page and ordinary list/detail navigation; reuse the existing HTTP 404 response. Keep safe diagnostic formatting private to the detail view.
+
+**Acceptance criteria:**
+
+- [ ] `/audiobooks/:id` uses `Library.get_audiobook` for title/author, optional series/source-details URL and saved state. Omit absent optional values, wrap long text, render the source URL as escaped plain text, and never expose upload/storage/master references. A Library link returns to the list. Reload/reopen reflects state changed through a real action; no live progress is promised.
+- [ ] A recognized safe error maps to fixed user-facing text; an arbitrary nonblank error uses the documented generic fallback without leaking its value, and failed-without-error explains that no diagnostic exists. PhoenixTest covers HTML-like metadata, raw errors containing a credential-bearing URL/private path, stale activity and errors independent of saved state. Missing cover fields are not fabricated; there are no mutation/file actions.
+- [ ] Malformed IDs and unknown valid UUIDs produce HTTP 404 with the existing clear “Not Found” response, both on direct and ordinary-link requests. Normalize only these expected lookup failures; unrelated read failures retain normal error handling. Keep 500 rendering unchanged and retain the existing home-page regression.
+
+**Likely files (5):**
+
+- `backend/lib/sound_shelf_web/live/audiobook_live/show.ex` — new LiveView; tiny local 404 exception only if required by installed Ash behavior
+- `backend/lib/sound_shelf_web/router.ex` — add detail route in `:browser`
+- `backend/lib/sound_shelf_web/live/audiobook_live/index.ex` — turn titles into ordinary detail links
+- `backend/test/sound_shelf_web/live/audiobook_live/show_test.exs` — new PhoenixTest journeys plus ConnTest HTTP-status checks
+- `backend/test/sound_shelf_web/live/audiobook_live/index_test.exs` — exercise list/detail navigation; existing ErrorHTML tests stay unchanged
+
+**Dependencies:** L3's state component/list navigation, L1's read contract and Checkpoint A. Safe generic diagnostics require no new backend error schema. No dependency on publication, jobs or files.
+
+**Scope:** Medium. No blanket rescue, unknown-error-to-404 conversion, regex-redaction framework or new error-handling subsystem.
+
+**Verification:**
+
+- [ ] Failing metadata/state/error/not-found cases first, then `mix test test/sound_shelf_web/live/audiobook_live/show_test.exs test/sound_shelf_web/live/audiobook_live/index_test.exs test/sound_shelf_web/controllers/error_html_test.exs test/sound_shelf_web/controllers/page_controller_test.exs`.
+- [ ] Use PhoenixTest for journeys and parsed DOM assertions; use ConnTest's error/status assertions as the small supplement for real HTTP 404 behavior.
+- [ ] `mix compile --warnings-as-errors && mix assets.build`; inspect output for exposed private fields/raw diagnostics and assert no unsafe external link or remote cover/media request is introduced.
+
+## L5 — Finish accessible shared chrome and verify the slice
+
+**Description:** Replace only the shared starter chrome needed by these pages, then record real browser evidence and remaining limitations.
+
+**Acceptance criteria:**
+
+- [ ] Compact SoundShelf/Library navigation, skip-to-main link, sensible page titles, logo alternative text and named theme buttons work by keyboard. List/detail content has clear headings and textual states; pagination has an accessible navigation label. Retain the existing readable plain 404 response without requiring shared chrome on error pages. Preserve existing light/dark/system theme behavior and browser protections; no accounts or home-page redesign.
+- [ ] At 320/768/1024/1440 px and 200% zoom, long approved titles/authors/source text wrap without horizontal page overflow. Check focus visibility/order, readable contrast, actual pagination and list/detail links, reload/reconnect and no console/network failures. No fake worker activity appears on reconnect. PhoenixTest markup assertions supplement, not replace, the browser check.
+- [ ] README explains the two read routes, pagination and snapshot/diagnostic limitations. Record secret-free check/browser outcomes and remaining gaps here. All repository gates pass with no dependencies beyond approved Cinder integration, migrations, skipped tests or media/storage changes; media T4's possible README edit is coordinated before touching that shared file.
+
+**Likely files (up to 5):**
+
+- `backend/lib/sound_shelf_web/components/layouts.ex`
+- `backend/lib/sound_shelf_web/components/layouts/root.html.heex`
+- `backend/test/sound_shelf_web/live/audiobook_live/index_test.exs`
+- `backend/test/sound_shelf_web/live/audiobook_live/show_test.exs`
+- `backend/README.md` — one narrow usage/limitations section only
+
+**Dependencies:** L4 and Checkpoint A; coordinate README with media T4. Use utility classes in existing templates; if real browser evidence requires another file, split that small fix rather than expanding the task into a redesign.
+
+**Verification:**
+
+- [ ] `mix test test/sound_shelf/library test/sound_shelf_web`
 - [ ] `mix compile --warnings-as-errors && mix assets.build && mix ci`
-- [ ] Inspect the demo output directly. Record only secret-free summaries, not media, absolute private paths or authenticated data.
+- [ ] Run the browser procedure below; document actual outcomes, not planned screenshots or assumed success. Inspect the final diff for scope, secrets and simplicity.
 
-**Dependencies:** T3 and checkpoint B.
+## Repository commands and parallel-safe runtime
 
-**Likely files:**
+All commands below are for later implementation, from this worktree's `backend/`. They have **not** been run during planning.
 
-- `backend/docs/local-media.md`
-- `backend/test/sound_shelf/media/master_test.exs` only for a missing integration regression
-- `backend/README.md` only for a necessary configuration key/default
-- `backend/config/runtime.exs` only for minimal timeout configuration if not already wired during preparation
+```sh
+# Avoid the other worktree's default test database.
+export MIX_TEST_PARTITION=library12clvd
+ffmpeg -version
+ffprobe -version
+mix compile --warnings-as-errors
+mix assets.build
+mix ci
 
-**Scope:** Small/medium; up to four primary files. No architecture document or new evidence subsystem is needed for ordinary media defaults.
+# Focused checks as tasks become available:
+mix test test/sound_shelf/library
+mix test test/sound_shelf_web/live/audiobook_live
+mix test test/sound_shelf_web/controllers
+mix phx.routes
+```
 
-## Checkpoint C — Human acceptance and stop
+`mix ci` includes warnings-as-errors, format checking, tests, strict Credo, zero-clone ex_dna and reach architecture/smell checks. `mix test` runs existing `ash.setup`; use only the partitioned test database. Do not run database reset/drop, change gates or use `mix precommit` as a read-only verification command. Missing tools/dependencies or pre-existing failures should be reported, not hidden.
 
-- [ ] Relevant automated checks pass with observed evidence and explicit manual gaps.
-- [ ] Human reviews this technical milestone.
-- [ ] Stop here. Next planning scope is AAC/M4A and supported metadata/chapters/existing artwork, not publication/jobs/UI by implication.
+For a later browser demo, prefer a **separate test-only browser partition** so demo fixtures do not contaminate tests or the shared development collection:
+
+```sh
+MIX_ENV=test MIX_TEST_PARTITION=librarybrowser12clvd mix ash.setup
+# Seed only synthetic records through Library actions in this browser partition.
+# No shared dev DB, real media paths, storage root or import jobs are required.
+MIX_ENV=test MIX_TEST_PARTITION=librarybrowser12clvd PORT=4003 PHX_SERVER=true mix run --no-halt
+```
+
+Confirm port 4003 is unused before starting (choose another if needed). Use the existing asset build. Verify HTTP and LiveSocket connections without relaxing origin/CSRF checks. Inspect empty/list/detail/404 views, page two, all saved states and a processing record with stale activity. Change a synthetic record through a domain action and verify reload/reconnect reads it; do not describe that as a running import or live progress. Stop the demo server when finished; do not alter another session's server, database, files or environment.
+
+## Final checkpoint and stop
+
+- [ ] L1–L5 acceptance criteria and relevant gates pass, with concrete browser evidence or an explicitly reported blocker.
+- [ ] Review confirms no staging/media implementation, lifecycle fixes, migrations, dependencies beyond approved Cinder integration, raw diagnostic leakage or speculative job UI. The only present media overlap was the coordinated README hunk; future resource/router overlap is documented in the plan.
+- [ ] Operator reviews the read-only slice. Full queued/running/retry/cover/HLS/download/import acceptance cases remain deferred. Do not mark complete web-spec W3/W4/W6 or initiative completion.
+- [ ] Stop before imports, live job progress, retry/download actions or any next feature. Implementation authorization and any later commit/merge permission must come separately.
+
+## Planning self-check
+
+- [x] Dedicated worktree/branch created from committed HEAD; scope-specific targets were unused before drafting.
+- [x] Existing media plan/tasks and original uncommitted media changes left intact; no implementation, dependency installation, runtime startup, test/database changes, commit, merge or delegation performed.
+- [x] Each ordered task has testable criteria, likely files (at most five primary files), explicit dependencies and repository verification commands.
+- [x] Saved state is distinguished from job execution and file verification; missing backend contracts and concrete parallel overlaps are named.
+- [x] Both planning documents reviewed for scope, consistency, local links and basic file hygiene. Implementation approval and all implementation verification remain pending.
