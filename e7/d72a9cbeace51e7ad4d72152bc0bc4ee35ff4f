@@ -1,0 +1,19 @@
+backend/test/sound_shelf/library/audiobook_test.exs
+  s_4a4816f2f687f2::t_fc84b5b2493603 433-439,443
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "e7d72a9cbeace51e7ad4d72152bc0bc4ee35ff4f",
+  "prompts": {},
+  "sessions": {
+    "s_4a4816f2f687f2": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "alive-flea",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
