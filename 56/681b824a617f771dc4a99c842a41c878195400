@@ -1,0 +1,19 @@
+tasks/todo.md
+  s_6614dc1511130d::t_2332dff8b66a76 47
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "56681b824a617f771dc4a99c842a41c878195400",
+  "prompts": {},
+  "sessions": {
+    "s_6614dc1511130d": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a1880c-ed7e-736a-8616-144e0a10eee2",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
