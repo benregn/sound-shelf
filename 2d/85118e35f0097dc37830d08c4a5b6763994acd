@@ -1,0 +1,33 @@
+backend/test/sound_shelf/storage_test.exs
+  s_e5787d5c9094f3::t_a2738e21a4a35b 930
+  s_e5787d5c9094f3::t_14dac13d53d7ad 900
+  s_e5787d5c9094f3::t_353ca09bb3a8b6 787-899,902-922,924-929,931-1023
+  s_e5787d5c9094f3::t_a2997ad51d3c03 901,923
+backend/lib/sound_shelf/storage.ex
+  s_e5787d5c9094f3::t_da93269b25105c 718-721,723-730
+  s_e5787d5c9094f3::t_7fc7b59f955c19 8-13,25-28,151-168
+  s_e5787d5c9094f3::t_1779591cdc805e 88-133,135-141
+  s_e5787d5c9094f3::t_94026793e8a360 788-789
+  s_e5787d5c9094f3::t_8cc72093a0c08a 807
+  s_e5787d5c9094f3::t_208ee82a595d94 783-784
+  s_e5787d5c9094f3::t_5c910859b141e9 766-767
+  s_e5787d5c9094f3::t_14dac13d53d7ad 134
+  s_e5787d5c9094f3::t_4f4b245dd1eaa2 716-717,722,731-765,768-782,785-787,790-793,795-806,808-824
+  s_e5787d5c9094f3::t_d403d74ce1df6b 794
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "2d85118e35f0097dc37830d08c4a5b6763994acd",
+  "prompts": {},
+  "sessions": {
+    "s_e5787d5c9094f3": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a18844-45a2-7416-9101-14f02e7ab36e",
+        "model": "MiniMax-M3.1-Flash"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
