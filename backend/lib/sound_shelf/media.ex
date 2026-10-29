@@ -59,7 +59,7 @@ defmodule SoundShelf.Media do
   @max_label_length 512
   # The sample rates libmp3lame accepts for MPEG audio.
   @supported_sample_rates [8_000, 11_025, 12_000, 16_000, 22_050, 24_000, 32_000, 44_100, 48_000]
-  # FFmpeg writes a progress block at least this often. One block per hour
+  # FFmpeg writes a progress block at most this often. One block per hour
   # keeps the diagnostic output of a long recording bounded.
   @progress_period_seconds 3600
 
@@ -212,8 +212,7 @@ defmodule SoundShelf.Media do
       {:ok,
        %{
          sample_rate: stream.sample_rate,
-         channels: stream.channels,
-         duration: media.duration
+         channels: stream.channels
        }}
     end
   end
