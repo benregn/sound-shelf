@@ -1,6 +1,193 @@
 defmodule SoundShelf.MediaFixtures do
   @moduledoc false
 
+  @doc "A real mono MP3 with a varying level, long enough to measure loudness."
+  def mono_mp3(root, name \\ "mono.mp3") do
+    generate_mp3(
+      root,
+      name,
+      "aevalsrc=exprs=0.15*sin(440*2*PI*t)*(0.6+0.4*sin(2*PI*t/4)):d=12:s=44100",
+      ["-b:a", "128k"]
+    )
+  end
+
+  @doc "A real stereo MP3 with a varying level, long enough to measure loudness."
+  def stereo_mp3(root, name \\ "stereo.mp3") do
+    generate_mp3(
+      root,
+      name,
+      "aevalsrc=exprs=0.15*sin(440*2*PI*t)*(0.6+0.4*sin(2*PI*t/4))|0.1*sin(660*2*PI*t)*(0.6+0.4*sin(2*PI*t/5)):c=stereo:d=12:s=44100",
+      ["-q:a", "2"]
+    )
+  end
+
+  @doc "A real MP3 whose loudness range is wider than the linear normalization target."
+  def varied_mp3(root, name \\ "varied.mp3") do
+    path = Path.join(root, name)
+
+    {_, 0} =
+      System.cmd(
+        "ffmpeg",
+        [
+          "-nostdin",
+          "-v",
+          "error",
+          "-f",
+          "lavfi",
+          "-i",
+          "aevalsrc=exprs=0.05*sin(440*2*PI*t):d=12:s=44100",
+          "-f",
+          "lavfi",
+          "-i",
+          "aevalsrc=exprs=0.5*sin(440*2*PI*t):d=12:s=44100",
+          "-filter_complex",
+          "[0:a][1:a]concat=n=2:v=0:a=1",
+          "-c:a",
+          "libmp3lame",
+          "-q:a",
+          "2",
+          path
+        ],
+        stderr_to_stdout: true
+      )
+
+    path
+  end
+
+  @doc "A real MP3 without any audible signal."
+  def silent_mp3(root, name \\ "silent.mp3") do
+    path = Path.join(root, name)
+
+    {_, 0} =
+      System.cmd(
+        "ffmpeg",
+        [
+          "-nostdin",
+          "-v",
+          "error",
+          "-f",
+          "lavfi",
+          "-i",
+          "anullsrc=r=44100:cl=mono",
+          "-t",
+          "6",
+          "-c:a",
+          "libmp3lame",
+          "-q:a",
+          "2",
+          path
+        ],
+        stderr_to_stdout: true
+      )
+
+    path
+  end
+
+  @doc """
+  A real, decodable MP3 that is shorter than the staged source.
+
+  It carries the same title and artist and is normalized to the same target,
+  so only its duration tells it apart from a complete candidate.
+  """
+  def shortened_mp3(
+        root,
+        name \\ "shortened.mp3",
+        title \\ "The Long Book",
+        author \\ "A. Writer"
+      ) do
+    path = Path.join(root, name)
+
+    {_, 0} =
+      System.cmd(
+        "ffmpeg",
+        [
+          "-nostdin",
+          "-v",
+          "error",
+          "-f",
+          "lavfi",
+          "-i",
+          "aevalsrc=exprs=0.15*sin(440*2*PI*t)*(0.6+0.4*sin(2*PI*t/4)):d=7:s=44100",
+          "-af",
+          "loudnorm=I=-16.0:TP=-2.0",
+          "-ar",
+          "44100",
+          "-ac",
+          "1",
+          "-c:a",
+          "libmp3lame",
+          "-q:a",
+          "2",
+          "-metadata",
+          "title=#{title}",
+          "-metadata",
+          "artist=#{author}",
+          path
+        ],
+        stderr_to_stdout: true
+      )
+
+    path
+  end
+
+  @doc """
+  A real, decodable and normalized MP3 that carries the given title and
+  author and matches the source duration.
+  """
+  def normalized_mp3(
+        root,
+        name \\ "normalized.mp3",
+        title \\ "The Long Book",
+        author \\ "A. Writer"
+      ) do
+    generate_tagged_mp3(
+      root,
+      name,
+      "aevalsrc=exprs=0.15*sin(440*2*PI*t):d=12:s=44100",
+      title,
+      author,
+      ["-af", "loudnorm=I=-16.0:TP=-2.0"]
+    )
+  end
+
+  @doc """
+  A real, decodable MP3 that carries the entered title and author but keeps
+  the source level instead of the normalized one.
+  """
+  def unnormalized_mp3(
+        root,
+        name \\ "unnormalized.mp3",
+        title \\ "The Long Book",
+        author \\ "A. Writer"
+      ) do
+    generate_tagged_mp3(
+      root,
+      name,
+      "aevalsrc=exprs=0.15*sin(440*2*PI*t)*(0.6+0.4*sin(2*PI*t/4)):d=12:s=44100",
+      title,
+      author
+    )
+  end
+
+  @doc """
+  A real, decodable MP3 that carries the entered title and artist and reaches
+  the normalized loudness, but whose true peak is above the approved limit.
+  """
+  def peaky_mp3(
+        root,
+        name \\ "peaky.mp3",
+        title \\ "The Long Book",
+        author \\ "A. Writer"
+      ) do
+    generate_tagged_mp3(
+      root,
+      name,
+      "aevalsrc=exprs=0.25*sin(440*2*PI*t)+if(lt(mod(t\\,1)\\,0.002)\\,0.9\\,0):d=12:s=44100",
+      title,
+      author
+    )
+  end
+
   def audio(root, extension, codec) do
     path = Path.join(root, "tone.#{extension}")
 
@@ -119,6 +306,57 @@ defmodule SoundShelf.MediaFixtures do
     dref = atom_box("dref", <<0::32, 1::32>> <> atom_box("alis", alias_data))
     File.write!(destination, rewrite(File.read!(source), dref))
     destination
+  end
+
+  defp generate_tagged_mp3(root, name, source, title, author, extra \\ []) do
+    path = Path.join(root, name)
+
+    {_, 0} =
+      System.cmd(
+        "ffmpeg",
+        [
+          "-nostdin",
+          "-v",
+          "error",
+          "-f",
+          "lavfi",
+          "-i",
+          source
+        ] ++
+          extra ++
+          [
+            "-ar",
+            "44100",
+            "-ac",
+            "1",
+            "-c:a",
+            "libmp3lame",
+            "-q:a",
+            "2",
+            "-metadata",
+            "title=#{title}",
+            "-metadata",
+            "artist=#{author}",
+            path
+          ],
+        stderr_to_stdout: true
+      )
+
+    path
+  end
+
+  defp generate_mp3(root, name, source, encoder_options) do
+    path = Path.join(root, name)
+
+    {_, 0} =
+      System.cmd(
+        "ffmpeg",
+        ["-nostdin", "-v", "error", "-f", "lavfi", "-i", source, "-c:a", "libmp3lame"] ++
+          encoder_options ++ [path],
+        stderr_to_stdout: true
+      )
+
+    path
   end
 
   defp rewrite(<<>>, _dref), do: <<>>

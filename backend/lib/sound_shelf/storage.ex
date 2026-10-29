@@ -5,6 +5,12 @@ defmodule SoundShelf.Storage do
   References contain only server-generated identity and relative paths. Resolve
   them against the current root and revalidate the private owner marker before
   accessing the staged source.
+
+  Candidate preparation happens in a private, exclusively created attempt
+  directory beneath the same owned reservation. The attempt holds one fixed
+  candidate MP3 path that starts absent, so an encoder can refuse to
+  overwrite. Ordinary cleanup removes only that candidate and its empty
+  attempt directory; the staged source is never removed here.
   """
 
   require Logger
@@ -16,6 +22,10 @@ defmodule SoundShelf.Storage do
   @max_relative_bytes 1024
   @default_limit 1_073_741_824
   @copy_chunk_bytes 65_536
+  @candidate_basename "candidate.mp3"
+  @attempt_prefix ".attempt-"
+  @attempt_attempts 5
+  @attempt_name ~r/^\.attempt-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
   def stage_upload(upload, metadata, opts \\ [])
 
@@ -75,20 +85,87 @@ defmodule SoundShelf.Storage do
     end
   end
 
+  @doc """
+  Allocates a private, exclusively created attempt directory beneath the owned
+  reservation and returns its fixed, absent candidate MP3 path.
+
+  The returned map carries the owned identity of the reservation, the relative
+  attempt directory and candidate reference, and the absolute candidate path
+  for the encoder. No caller-supplied output path or flag is accepted.
+  """
+  @spec allocate_candidate_attempt(map(), keyword()) :: {:ok, map()} | {:error, atom()}
+  def allocate_candidate_attempt(reference, opts \\ []) do
+    stat_fun = stat_fun(opts)
+
+    with {:ok, root} <- storage_root(opts),
+         {:ok, identity, directory, upload_path, _extension} <- reference_parts(reference),
+         :ok <- validate_root(root, stat_fun),
+         book_path = Path.join(root, directory),
+         :ok <- validate_owned_book(book_path, identity, directory, upload_path, stat_fun),
+         {:ok, name, attempt_path} <- open_attempt(book_path, stat_fun) do
+      {:ok,
+       %{
+         audiobook_id: identity,
+         storage_directory: directory,
+         upload_path: upload_path,
+         attempt_directory: directory <> "/" <> name,
+         candidate_path: Path.join(attempt_path, @candidate_basename),
+         candidate_reference: directory <> "/" <> name <> "/" <> @candidate_basename
+       }}
+    end
+  end
+
+  @doc """
+  Removes only this attempt's known candidate and its empty attempt directory.
+
+  Unexpected files are left alone and keep the attempt directory in place.
+  The staged source and every other reservation are never touched. The result
+  is a safe reason, so a caller can keep its primary error when cleanup fails.
+  """
+  @spec discard_candidate_attempt(map(), keyword()) :: :ok | {:error, atom()}
+  def discard_candidate_attempt(attempt, opts \\ []) do
+    stat_fun = stat_fun(opts)
+
+    with {:ok, root} <- storage_root(opts),
+         {:ok, identity, directory, upload_path, _extension} <- reference_parts(attempt),
+         {:ok, name} <- attempt_name(directory, attempt),
+         :ok <- validate_root(root, stat_fun),
+         book_path = Path.join(root, directory),
+         :ok <- validate_owned_book(book_path, identity, directory, upload_path, stat_fun),
+         attempt_path = Path.join(root, directory <> "/" <> name),
+         :ok <- verify_attempt_directory(attempt_path, stat_fun),
+         :ok <- remove_candidate(Path.join(attempt_path, @candidate_basename), stat_fun) do
+      remove_attempt_directory(attempt_path, book_path)
+    end
+  end
+
   # The per-call stat function is an internal test seam; production always uses lstat.
   defp stat_fun(opts), do: Keyword.get(opts, :stat_fun, &File.lstat/1)
 
   defp options(opts) do
     config = Application.get_env(:sound_shelf, __MODULE__, [])
-    root = Keyword.get(opts, :root, Keyword.get(config, :root))
 
     limit =
       Keyword.get(opts, :max_upload_bytes, Keyword.get(config, :max_upload_bytes, @default_limit))
 
-    cond do
-      not is_integer(limit) or limit <= 0 -> {:error, :invalid_limit}
-      not is_binary(root) or Path.type(root) != :absolute -> {:error, :storage_not_configured}
-      true -> {:ok, Path.expand(root), limit}
+    if not is_integer(limit) or limit <= 0 do
+      {:error, :invalid_limit}
+    else
+      case storage_root(opts) do
+        {:ok, root} -> {:ok, root, limit}
+        error -> error
+      end
+    end
+  end
+
+  defp storage_root(opts) do
+    config = Application.get_env(:sound_shelf, __MODULE__, [])
+    root = Keyword.get(opts, :root, Keyword.get(config, :root))
+
+    if is_binary(root) and Path.type(root) == :absolute do
+      {:ok, Path.expand(root)}
+    else
+      {:error, :storage_not_configured}
     end
   end
 
@@ -342,12 +419,16 @@ defmodule SoundShelf.Storage do
          opts,
          stat_fun
        ) do
+    # The per-call directory sync function is an internal test seam; production
+    # always syncs the real directories.
+    sync_fun = Keyword.get(opts, :sync_directory_fun, &sync_directory/1)
+
     result =
       with :ok <- copy_upload(input, source, limit, stat_fun, opts),
            {:ok, _media} <- Probe.probe(source, Keyword.get(opts, :probe, [])),
-           :ok <- sync_directory(book_path),
-           :ok <- sync_directory(author_path),
-           :ok <- sync_directory(Path.dirname(author_path)) do
+           :ok <- sync_directory_check(sync_fun, book_path),
+           :ok <- sync_directory_check(sync_fun, author_path),
+           :ok <- sync_directory_check(sync_fun, Path.dirname(author_path)) do
         {:ok, reference}
       end
 
@@ -438,6 +519,13 @@ defmodule SoundShelf.Storage do
 
   defp copy_sync(sync_fun, target) do
     case sync_fun.(target) do
+      :ok -> :ok
+      _ -> {:error, :sync_failed}
+    end
+  end
+
+  defp sync_directory_check(sync_fun, path) do
+    case sync_fun.(path) do
       :ok -> :ok
       _ -> {:error, :sync_failed}
     end
@@ -622,6 +710,115 @@ defmodule SoundShelf.Storage do
       :ok
     else
       _ -> {:error, :cleanup_failed}
+    end
+  end
+
+  defp open_attempt(book_path, stat_fun) do
+    case create_attempt_directory(book_path, 0) do
+      {:ok, name, attempt_path} -> ready_attempt(name, attempt_path, book_path, stat_fun)
+      error -> error
+    end
+  end
+
+  defp ready_attempt(name, attempt_path, book_path, stat_fun) do
+    with :ok <- sync_directory(book_path),
+         true <- absent_candidate?(attempt_path, stat_fun) do
+      {:ok, name, attempt_path}
+    else
+      _ ->
+        _ = File.rmdir(attempt_path)
+        {:error, :candidate_allocation_failed}
+    end
+  end
+
+  defp create_attempt_directory(_book_path, attempt) when attempt >= @attempt_attempts,
+    do: {:error, :candidate_allocation_failed}
+
+  defp create_attempt_directory(book_path, attempt) do
+    name = @attempt_prefix <> Ash.UUIDv7.generate()
+    path = Path.join(book_path, name)
+
+    case File.mkdir(path) do
+      :ok ->
+        case File.chmod(path, 0o700) do
+          :ok -> {:ok, name, path}
+          _ -> {:error, :candidate_allocation_failed}
+        end
+
+      {:error, :eexist} ->
+        create_attempt_directory(book_path, attempt + 1)
+
+      _ ->
+        {:error, :candidate_allocation_failed}
+    end
+  end
+
+  defp absent_candidate?(attempt_path, stat_fun) do
+    case stat_fun.(Path.join(attempt_path, @candidate_basename)) do
+      {:error, :enoent} -> true
+      _ -> false
+    end
+  end
+
+  defp attempt_name(directory, attempt) do
+    with true <- is_map(attempt),
+         relative when is_binary(relative) <- Map.get(attempt, :attempt_directory),
+         name when is_binary(name) <- String.replace_prefix(relative, directory <> "/", ""),
+         true <- name != relative,
+         true <- Regex.match?(@attempt_name, name) do
+      {:ok, name}
+    else
+      _ -> {:error, :invalid_reference}
+    end
+  end
+
+  defp verify_attempt_directory(attempt_path, stat_fun) do
+    case stat_fun.(attempt_path) do
+      {:error, :enoent} -> :ok
+      {:ok, %File.Stat{type: :directory}} -> verify_private_directory(attempt_path, stat_fun)
+      _ -> {:error, :unsafe_directory}
+    end
+  end
+
+  # The private attempt directory protects the candidate, so removal needs an
+  # owned regular file rather than a private mode of its own.
+  defp remove_candidate(path, stat_fun) do
+    case stat_fun.(path) do
+      {:error, :enoent} -> :ok
+      {:ok, %File.Stat{type: :regular}} -> remove_owned_candidate(path, stat_fun)
+      _ -> {:error, :cleanup_failed}
+    end
+  end
+
+  defp remove_owned_candidate(path, stat_fun) do
+    case trusted_regular_file(path, stat_fun) do
+      :ok ->
+        case File.rm(path) do
+          :ok -> :ok
+          _ -> {:error, :cleanup_failed}
+        end
+
+      _ ->
+        {:error, :cleanup_failed}
+    end
+  end
+
+  defp remove_attempt_directory(attempt_path, book_path) do
+    case File.rmdir(attempt_path) do
+      :ok ->
+        case sync_directory(book_path) do
+          :ok -> :ok
+          _ -> {:error, :cleanup_failed}
+        end
+
+      {:error, :enoent} ->
+        :ok
+
+      {:error, reason} when reason in [:eexist, :enotempty] ->
+        {:error, :unexpected_files}
+
+      _ ->
+        {:error, :cleanup_failed}
     end
   end
 

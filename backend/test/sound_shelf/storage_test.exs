@@ -636,4 +636,389 @@ defmodule SoundShelf.StorageTest do
     assert {:ok, ^sibling_path} = Storage.resolve_upload(second, root: storage_root)
     assert File.read!(sibling_path) == sibling_bytes
   end
+
+  test "a source that grows during copying is stopped by the byte limit and keeps an existing reservation",
+       %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+    input = Path.join(root, "input.mp3")
+    fixture = MediaFixtures.audio(root, "mp3", "libmp3lame")
+    File.cp!(fixture, input)
+    size = File.stat!(input).size
+    upload = %{path: input, filename: "input.mp3"}
+    metadata = %{author: "Author", title: "Book"}
+
+    assert {:ok, existing} =
+             Storage.stage_upload(upload, metadata,
+               root: storage_root,
+               max_upload_bytes: 1_000_000
+             )
+
+    existing_source = Path.join(storage_root, existing.upload_path)
+    existing_bytes = File.read!(existing_source)
+    growth_counter = :counters.new(1, [])
+
+    # The source grows once, while the copy is already reading it.
+    read_fun = fn source, bytes ->
+      if :counters.get(growth_counter, 1) == 0 do
+        :counters.add(growth_counter, 1, 1)
+        File.write!(input, File.read!(fixture), [:append])
+      end
+
+      IO.binread(source, bytes)
+    end
+
+    assert {:error, :upload_too_large} =
+             Storage.stage_upload(upload, metadata,
+               root: storage_root,
+               max_upload_bytes: size,
+               copy_read_fun: read_fun
+             )
+
+    assert File.read!(existing_source) == existing_bytes
+    assert {:ok, ^existing_source} = Storage.resolve_upload(existing, root: storage_root)
+    assert File.ls!(Path.join(storage_root, "Author")) == ["Book"]
+    refute File.exists?(Path.join(storage_root, "Author/Book (1)/.upload.mp3"))
+  end
+
+  test "returns :reservation_exhausted and preserves every occupied reservation name", %{
+    tmp_dir: root
+  } do
+    storage_root = Path.join(root, "storage")
+    author_path = Path.join(storage_root, "Author")
+    File.mkdir_p!(storage_root)
+    File.chmod!(storage_root, 0o700)
+    File.mkdir_p!(author_path)
+    File.chmod!(author_path, 0o700)
+
+    occupied =
+      for attempt <- 0..99 do
+        name = if attempt == 0, do: "Book", else: "Book (#{attempt})"
+        File.mkdir!(Path.join(author_path, name))
+        File.write!(Path.join([author_path, name, "occupied"]), name)
+        name
+      end
+
+    input = MediaFixtures.audio(root, "mp3", "libmp3lame")
+
+    assert {:error, :reservation_exhausted} =
+             Storage.stage_upload(
+               %{path: input, filename: "book.mp3"},
+               %{author: "Author", title: "Book"},
+               root: storage_root,
+               max_upload_bytes: 1_000_000
+             )
+
+    assert Enum.sort(File.ls!(author_path)) == Enum.sort(occupied)
+    refute File.exists?(Path.join(author_path, "Book (100)"))
+
+    for name <- occupied do
+      assert File.read!(Path.join([author_path, name, "occupied"])) == name
+    end
+  end
+
+  test "a late directory sync failure cannot return success and keeps unrelated files", %{
+    tmp_dir: root
+  } do
+    storage_root = Path.join(root, "storage")
+    input = MediaFixtures.audio(root, "mp3", "libmp3lame")
+    options = [root: storage_root, max_upload_bytes: 1_000_000]
+    upload = %{path: input, filename: "book.mp3"}
+    book_path = Path.join(storage_root, "Author/Book")
+
+    assert {:ok, sibling} =
+             Storage.stage_upload(upload, %{author: "Author", title: "Other"}, options)
+
+    sibling_source = Path.join(storage_root, sibling.upload_path)
+    sibling_bytes = File.read!(sibling_source)
+    outside_sentinel = Path.join(root, "outside-sentinel")
+    File.write!(outside_sentinel, "preserve outside")
+
+    sync_fun = fn path ->
+      if path == book_path, do: {:error, :sync_failed}, else: :ok
+    end
+
+    assert {:error, :sync_failed} =
+             Storage.stage_upload(
+               upload,
+               %{author: "Author", title: "Book"},
+               Keyword.put(options, :sync_directory_fun, sync_fun)
+             )
+
+    assert File.ls!(Path.join(storage_root, "Author")) == ["Other"]
+    assert File.read!(sibling_source) == sibling_bytes
+    assert File.read!(outside_sentinel) == "preserve outside"
+    assert {:ok, ^sibling_source} = Storage.resolve_upload(sibling, root: storage_root)
+  end
+
+  test "a late directory sync failure keeps its primary error when cleanup is refused", %{
+    tmp_dir: root
+  } do
+    storage_root = Path.join(root, "storage")
+    input = MediaFixtures.audio(root, "mp3", "libmp3lame")
+    options = [root: storage_root, max_upload_bytes: 1_000_000]
+    upload = %{path: input, filename: "book.mp3"}
+    book_path = Path.join(storage_root, "Author/Book")
+
+    sync_fun = fn path ->
+      if path == book_path do
+        File.write!(Path.join(path, "unexpected"), "preserve unowned file")
+        {:error, :sync_failed}
+      else
+        :ok
+      end
+    end
+
+    log =
+      capture_log(fn ->
+        assert {:error, :sync_failed} =
+                 Storage.stage_upload(
+                   upload,
+                   %{author: "Author", title: "Book"},
+                   Keyword.put(options, :sync_directory_fun, sync_fun)
+                 )
+      end)
+
+    assert log =~ "upload_staging_cleanup_failed"
+    assert log =~ "reason=sync_failed"
+    assert File.read!(Path.join(book_path, "unexpected")) == "preserve unowned file"
+    assert File.regular?(Path.join(book_path, ".sound-shelf-owner"))
+    refute File.exists?(Path.join(book_path, ".upload.mp3"))
+  end
+
+  test "allocates a private generated attempt directory with an absent candidate path", %{
+    tmp_dir: root
+  } do
+    storage_root = Path.join(root, "storage")
+    input = MediaFixtures.audio(root, "mp3", "libmp3lame")
+
+    assert {:ok, reference} =
+             Storage.stage_upload(
+               %{path: input, filename: "book.mp3"},
+               %{author: "Author", title: "Book"},
+               root: storage_root,
+               max_upload_bytes: 1_000_000
+             )
+
+    assert {:ok, attempt} = Storage.allocate_candidate_attempt(reference, root: storage_root)
+
+    book_path = Path.join(storage_root, reference.storage_directory)
+    attempt_path = Path.join(storage_root, attempt.attempt_directory)
+
+    assert Path.dirname(attempt_path) == book_path
+    assert File.dir?(attempt_path)
+    assert File.stat!(attempt_path).mode |> Bitwise.band(0o077) == 0
+    assert attempt.audiobook_id == reference.audiobook_id
+    assert attempt.storage_directory == reference.storage_directory
+    assert attempt.upload_path == reference.upload_path
+
+    refute File.exists?(attempt.candidate_path)
+    assert Path.basename(attempt.candidate_path) == "candidate.mp3"
+    assert attempt.candidate_reference == attempt.attempt_directory <> "/candidate.mp3"
+    refute Path.type(attempt.candidate_reference) == :absolute
+    assert Path.dirname(attempt.candidate_path) == attempt_path
+  end
+
+  test "each allocation uses a new generated attempt directory and overwrites nothing", %{
+    tmp_dir: root
+  } do
+    storage_root = Path.join(root, "storage")
+    input = MediaFixtures.audio(root, "mp3", "libmp3lame")
+
+    assert {:ok, reference} =
+             Storage.stage_upload(
+               %{path: input, filename: "book.mp3"},
+               %{author: "Author", title: "Book"},
+               root: storage_root,
+               max_upload_bytes: 1_000_000
+             )
+
+    assert {:ok, first} = Storage.allocate_candidate_attempt(reference, root: storage_root)
+    File.write!(first.candidate_path, "first candidate bytes")
+
+    assert {:ok, second} = Storage.allocate_candidate_attempt(reference, root: storage_root)
+
+    refute first.attempt_directory == second.attempt_directory
+    refute first.candidate_path == second.candidate_path
+    refute File.exists?(second.candidate_path)
+    assert File.read!(first.candidate_path) == "first candidate bytes"
+  end
+
+  test "refuses to allocate an attempt for a reservation it does not own", %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+    input = MediaFixtures.audio(root, "mp3", "libmp3lame")
+
+    assert {:ok, reference} =
+             Storage.stage_upload(
+               %{path: input, filename: "book.mp3"},
+               %{author: "Author", title: "Book"},
+               root: storage_root,
+               max_upload_bytes: 1_000_000
+             )
+
+    book_path = Path.join(storage_root, reference.storage_directory)
+
+    assert {:error, :not_owned} =
+             Storage.allocate_candidate_attempt(
+               %{reference | audiobook_id: "00000000-0000-7000-8000-000000000000"},
+               root: storage_root
+             )
+
+    assert {:error, :invalid_reference} =
+             Storage.allocate_candidate_attempt(%{reference | upload_path: "../outside"},
+               root: storage_root
+             )
+
+    assert Enum.sort(File.ls!(book_path)) == [".sound-shelf-owner", ".upload.mp3"]
+  end
+
+  test "discards only this attempt's candidate and empty directory and retains the source", %{
+    tmp_dir: root
+  } do
+    storage_root = Path.join(root, "storage")
+    input = MediaFixtures.audio(root, "mp3", "libmp3lame")
+
+    assert {:ok, reference} =
+             Storage.stage_upload(
+               %{path: input, filename: "book.mp3"},
+               %{author: "Author", title: "Book"},
+               root: storage_root,
+               max_upload_bytes: 1_000_000
+             )
+
+    source = Path.join(storage_root, reference.upload_path)
+    source_bytes = File.read!(source)
+
+    assert {:ok, attempt} = Storage.allocate_candidate_attempt(reference, root: storage_root)
+    File.write!(attempt.candidate_path, "candidate bytes")
+
+    assert :ok = Storage.discard_candidate_attempt(attempt, root: storage_root)
+
+    refute File.exists?(attempt.candidate_path)
+    refute File.exists?(Path.join(storage_root, attempt.attempt_directory))
+    assert File.read!(source) == source_bytes
+    assert {:ok, ^source} = Storage.resolve_upload(reference, root: storage_root)
+
+    assert File.regular?(Path.join([storage_root, reference.storage_directory, ".sound-shelf-owner"]))
+  end
+
+  test "cleanup leaves unexpected files and nested directories alone", %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+    input = MediaFixtures.audio(root, "mp3", "libmp3lame")
+
+    assert {:ok, reference} =
+             Storage.stage_upload(
+               %{path: input, filename: "book.mp3"},
+               %{author: "Author", title: "Book"},
+               root: storage_root,
+               max_upload_bytes: 1_000_000
+             )
+
+    source = Path.join(storage_root, reference.upload_path)
+
+    assert {:ok, attempt} = Storage.allocate_candidate_attempt(reference, root: storage_root)
+    attempt_path = Path.dirname(attempt.candidate_path)
+    File.write!(attempt.candidate_path, "candidate bytes")
+    File.write!(Path.join(attempt_path, "unexpected"), "preserve unowned file")
+    File.mkdir!(Path.join(attempt_path, "nested"))
+    File.write!(Path.join([attempt_path, "nested", "keep"]), "preserve nested file")
+
+    assert {:error, :unexpected_files} =
+             Storage.discard_candidate_attempt(attempt, root: storage_root)
+
+    refute File.exists?(attempt.candidate_path)
+    assert File.read!(Path.join(attempt_path, "unexpected")) == "preserve unowned file"
+    assert File.read!(Path.join([attempt_path, "nested", "keep"])) == "preserve nested file"
+    assert File.dir?(attempt_path)
+    assert File.regular?(source)
+  end
+
+  test "cleanup refuses a candidate that is not an owned regular file", %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+    input = MediaFixtures.audio(root, "mp3", "libmp3lame")
+
+    assert {:ok, reference} =
+             Storage.stage_upload(
+               %{path: input, filename: "book.mp3"},
+               %{author: "Author", title: "Book"},
+               root: storage_root,
+               max_upload_bytes: 1_000_000
+             )
+
+    assert {:ok, attempt} = Storage.allocate_candidate_attempt(reference, root: storage_root)
+
+    outside = Path.join(root, "outside-sentinel")
+    File.write!(outside, "preserve outside")
+    :ok = File.ln_s(outside, attempt.candidate_path)
+
+    assert {:error, :cleanup_failed} =
+             Storage.discard_candidate_attempt(attempt, root: storage_root)
+
+    assert File.read!(outside) == "preserve outside"
+    assert File.lstat!(attempt.candidate_path).type == :symlink
+    assert File.dir?(Path.dirname(attempt.candidate_path))
+  end
+
+  test "cleanup of a forged attempt removes nothing", %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+    input = MediaFixtures.audio(root, "mp3", "libmp3lame")
+
+    assert {:ok, reference} =
+             Storage.stage_upload(
+               %{path: input, filename: "book.mp3"},
+               %{author: "Author", title: "Book"},
+               root: storage_root,
+               max_upload_bytes: 1_000_000
+             )
+
+    assert {:ok, attempt} = Storage.allocate_candidate_attempt(reference, root: storage_root)
+    File.write!(attempt.candidate_path, "candidate bytes")
+    attempt_path = Path.dirname(attempt.candidate_path)
+
+    forged_owner = %{attempt | audiobook_id: "00000000-0000-7000-8000-000000000000"}
+
+    assert {:error, :not_owned} =
+             Storage.discard_candidate_attempt(forged_owner, root: storage_root)
+
+    assert {:error, :invalid_reference} =
+             Storage.discard_candidate_attempt(
+               %{attempt | attempt_directory: "../outside"},
+               root: storage_root
+             )
+
+    assert File.read!(attempt.candidate_path) == "candidate bytes"
+    assert File.dir?(attempt_path)
+  end
+
+  test "cleanup of one attempt leaves unrelated books untouched", %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+    input = MediaFixtures.audio(root, "mp3", "libmp3lame")
+
+    assert {:ok, reference} =
+             Storage.stage_upload(
+               %{path: input, filename: "book.mp3"},
+               %{author: "Author", title: "Book"},
+               root: storage_root,
+               max_upload_bytes: 1_000_000
+             )
+
+    assert {:ok, sibling} =
+             Storage.stage_upload(
+               %{path: input, filename: "other.mp3"},
+               %{author: "Author", title: "Other"},
+               root: storage_root,
+               max_upload_bytes: 1_000_000
+             )
+
+    sibling_source = Path.join(storage_root, sibling.upload_path)
+    sibling_bytes = File.read!(sibling_source)
+
+    assert {:ok, attempt} = Storage.allocate_candidate_attempt(reference, root: storage_root)
+    File.write!(attempt.candidate_path, "candidate bytes")
+
+    assert :ok = Storage.discard_candidate_attempt(attempt, root: storage_root)
+
+    assert File.read!(sibling_source) == sibling_bytes
+    assert {:ok, ^sibling_source} = Storage.resolve_upload(sibling, root: storage_root)
+    assert File.regular?(Path.join(storage_root, reference.upload_path))
+  end
 end
