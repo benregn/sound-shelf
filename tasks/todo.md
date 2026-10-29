@@ -1,6 +1,6 @@
 # Tasks: Read-only audiobook library
 
-Status: Implementation authorized for L1–L5; L1 is in progress. Scope/decisions/overlaps: [plan.md](plan.md).
+Status: L1 complete and independently approved; L2 is in progress. Scope/decisions/overlaps: [plan.md](plan.md).
 
 ## Before implementation
 
@@ -16,9 +16,9 @@ Status: Implementation authorized for L1–L5; L1 is in progress. Scope/decision
 
 **Acceptance criteria:**
 
-- [ ] `:list` uses required Ash offset pagination with default 20/max 50, no count query, and `inserted_at DESC, id DESC`. Default reads are bounded; requested oversize pages never exceed the maximum and pagination cannot be disabled. The existing single-record read still works.
-- [ ] Domain tests demonstrate newest-first results, deterministic equal-timestamp ordering, nonoverlapping adjacent pages over unchanged fixtures, first/last/empty pages and page-size enforcement. Create fixtures through real actions; a narrow sandbox-only timestamp adjustment may establish exact ties without sleeps or a new production action.
-- [ ] Existing bare-list assertions in `audiobook_test.exs` and `generator_test.exs` consume page results correctly. No lifecycle actions, state constraints, resource fields, migrations or media code change.
+- [x] `:list` uses required Ash offset pagination with default 20/max 50, no count query, and `inserted_at DESC, id DESC`. Default reads are bounded; requested oversize pages never exceed the maximum and pagination cannot be disabled. The existing single-record read still works.
+- [x] Domain tests demonstrate newest-first results, deterministic equal-timestamp ordering, nonoverlapping adjacent pages over unchanged fixtures, first/last/empty pages and page-size enforcement. Create fixtures through real actions; a narrow sandbox-only timestamp adjustment may establish exact ties without sleeps or a new production action.
+- [x] Existing bare-list assertions in `audiobook_test.exs` and `generator_test.exs` consume page results correctly. No lifecycle actions, state constraints, resource fields, migrations or media code change.
 
 **Likely files (3):**
 
@@ -32,9 +32,9 @@ Status: Implementation authorized for L1–L5; L1 is in progress. Scope/decision
 
 **Verification:**
 
-- [ ] New ordering/bounds regression tests fail against the old action, then pass after the minimal change.
-- [ ] `mix test test/sound_shelf/library/audiobook_test.exs test/sound_shelf/library/generator_test.exs test/sound_shelf/library/audiobook_database_test.exs`
-- [ ] `mix compile --warnings-as-errors` and inspect the diff for changes outside the list action/read tests.
+- [x] New ordering/bounds regression tests fail against the old action, then pass after the minimal change. Independent review also mutation-checked timestamp order, ID tie-breaking and the maximum page size.
+- [x] `mix test test/sound_shelf/library/audiobook_test.exs test/sound_shelf/library/generator_test.exs test/sound_shelf/library/audiobook_database_test.exs` (59 passed).
+- [x] `mix compile --warnings-as-errors` and inspect the diff for changes outside the list action/read tests.
 
 ## L2 — Integrate Cinder minimally
 
