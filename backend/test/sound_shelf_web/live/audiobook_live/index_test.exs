@@ -226,6 +226,20 @@ defmodule SoundShelfWeb.AudiobookLive.IndexTest do
       end
     end
 
+    test "discards structured sort input", %{conn: conn} do
+      _oldest = generate(audiobook(title: "Gamma"))
+      _middle = generate(audiobook(title: "Alpha"))
+      _newest = generate(audiobook(title: "Beta"))
+
+      for path <- ["/audiobooks?sort[]=title", "/audiobooks?sort[title]=asc"] do
+        conn
+        |> visit(path)
+        |> assert_has(".cinder-list h2", text: "Beta", at: 1)
+        |> assert_has(".cinder-list h2", text: "Alpha", at: 2)
+        |> assert_has(".cinder-list h2", text: "Gamma", at: 3)
+      end
+    end
+
     test "ignores forged filter and search input", %{conn: conn} do
       generate(audiobook(title: "Kept One"))
       generate(audiobook(title: "Kept Two"))
