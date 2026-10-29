@@ -44,7 +44,7 @@ All commands below run from `backend/`. Proposed test paths become runnable when
 
 - [x] T1 and unchanged storage/probe regressions pass. Observed: focused suite `50` passed; full `mix ci` `106` passed (baseline was `102`).
 - [x] `mix compile --warnings-as-errors`, `mix assets.build`, `mix ci` pass. Observed after T1: compile clean, assets built, `mix ci` passed.
-- [ ] Review confirms remaining theoretical fault/race gaps are not being represented as solved or used to justify extra infrastructure. Pending independent Codex review of T1; not claimed as done here.
+- [ ] Review confirms remaining theoretical fault/race gaps are not being represented as solved or used to justify extra infrastructure. Blocked pending independent review: requested `codex/gpt-6.1-sol:medium` is not in the active model registry; launch failed before any reviewer ran. Registry suggests `openrouter/openai/gpt-6.1-sol:medium`; awaiting user approval for that provider change. T1 pushed at `179cf26`, draft PR #8. No review claimed and T2 remains pending.
 
 ## T2 — Prepare a normalized owned MP3 candidate
 
