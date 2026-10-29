@@ -2,7 +2,7 @@ defmodule SoundShelf.Media.MasterTest do
   use ExUnit.Case, async: true
 
   alias SoundShelf.Media
-  alias SoundShelf.Media.Probe
+  alias SoundShelf.Media.{Probe, Runner}
   alias SoundShelf.MediaFixtures
   alias SoundShelf.Storage
 
@@ -342,6 +342,253 @@ defmodule SoundShelf.Media.MasterTest do
     assert_in_delta loudness, -16.0, 1.0
   end
 
+  test "rejects a corrupt candidate that does not decode completely", %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+    log = Path.join(root, "invocations.log")
+    reference = stage!(storage_root, MediaFixtures.mono_mp3(root), "book.mp3")
+
+    assert {:error, :decode_failed} =
+             Media.prepare_mp3(
+               reference,
+               %{title: "The Long Book", author: "A. Writer"},
+               root: storage_root,
+               executable: wrapper_executable(root, log, corrupt_candidate())
+             )
+
+    book_path = Path.join(storage_root, reference.storage_directory)
+    assert Enum.sort(File.ls!(book_path)) == [".sound-shelf-owner", ".upload.mp3"]
+  end
+
+  test "rejects a shortened candidate that still decodes", %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+    log = Path.join(root, "invocations.log")
+    reference = stage!(storage_root, MediaFixtures.mono_mp3(root), "book.mp3")
+
+    shortened = MediaFixtures.shortened_mp3(root, "shortened.mp3")
+    {loudness, _true_peak} = loudness_facts(shortened)
+
+    # The control decodes and is normalized like a complete candidate, so only
+    # its duration can tell it apart from one.
+    assert_in_delta loudness, -16.0, 1.0
+
+    assert {:error, :duration_mismatch} =
+             Media.prepare_mp3(
+               reference,
+               %{title: "The Long Book", author: "A. Writer"},
+               root: storage_root,
+               executable: wrapper_executable(root, log, replace_candidate(shortened))
+             )
+
+    book_path = Path.join(storage_root, reference.storage_directory)
+    assert Enum.sort(File.ls!(book_path)) == [".sound-shelf-owner", ".upload.mp3"]
+  end
+
+  test "rejects a silent candidate instead of reporting a verified loudness", %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+    log = Path.join(root, "invocations.log")
+    reference = stage!(storage_root, MediaFixtures.mono_mp3(root), "book.mp3")
+
+    silent = MediaFixtures.silent_mp3(root, "silent-candidate.mp3")
+
+    assert {:error, :unmeasurable_audio} =
+             Media.prepare_mp3(
+               reference,
+               %{title: "The Long Book", author: "A. Writer"},
+               root: storage_root,
+               executable: wrapper_executable(root, log, replace_candidate(silent))
+             )
+
+    book_path = Path.join(storage_root, reference.storage_directory)
+    assert Enum.sort(File.ls!(book_path)) == [".sound-shelf-owner", ".upload.mp3"]
+  end
+
+  test "rejects a candidate that does not carry the entered title and author", %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+    log = Path.join(root, "invocations.log")
+    reference = stage!(storage_root, MediaFixtures.mono_mp3(root), "book.mp3")
+
+    other =
+      MediaFixtures.normalized_mp3(root, "other-tags.mp3", "Another Title", "Another Author")
+
+    assert {:error, :metadata_mismatch} =
+             Media.prepare_mp3(
+               reference,
+               %{title: "The Long Book", author: "A. Writer"},
+               root: storage_root,
+               executable: wrapper_executable(root, log, replace_candidate(other))
+             )
+
+    book_path = Path.join(storage_root, reference.storage_directory)
+    assert Enum.sort(File.ls!(book_path)) == [".sound-shelf-owner", ".upload.mp3"]
+  end
+
+  test "rejects a candidate whose loudness is outside the approved tolerance", %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+    log = Path.join(root, "invocations.log")
+    reference = stage!(storage_root, MediaFixtures.mono_mp3(root), "book.mp3")
+
+    unnormalized = MediaFixtures.unnormalized_mp3(root, "unnormalized.mp3")
+
+    assert {:error, :loudness_out_of_range} =
+             Media.prepare_mp3(
+               reference,
+               %{title: "The Long Book", author: "A. Writer"},
+               root: storage_root,
+               executable: wrapper_executable(root, log, replace_candidate(unnormalized))
+             )
+
+    book_path = Path.join(storage_root, reference.storage_directory)
+    assert Enum.sort(File.ls!(book_path)) == [".sound-shelf-owner", ".upload.mp3"]
+  end
+
+  test "rejects a candidate whose encoded true peak is above the approved limit", %{
+    tmp_dir: root
+  } do
+    storage_root = Path.join(root, "storage")
+    log = Path.join(root, "invocations.log")
+    reference = stage!(storage_root, MediaFixtures.mono_mp3(root), "book.mp3")
+
+    peaky = MediaFixtures.peaky_mp3(root, "peaky.mp3")
+
+    assert {:error, :true_peak_too_high} =
+             Media.prepare_mp3(
+               reference,
+               %{title: "The Long Book", author: "A. Writer"},
+               root: storage_root,
+               executable: wrapper_executable(root, log, replace_candidate(peaky))
+             )
+
+    book_path = Path.join(storage_root, reference.storage_directory)
+    assert Enum.sort(File.ls!(book_path)) == [".sound-shelf-owner", ".upload.mp3"]
+  end
+
+  test "rejects a malformed verification report", %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+    log = Path.join(root, "invocations.log")
+    reference = stage!(storage_root, MediaFixtures.mono_mp3(root), "book.mp3")
+
+    assert {:error, :invalid_measurement} =
+             Media.prepare_mp3(
+               reference,
+               %{title: "The Long Book", author: "A. Writer"},
+               root: storage_root,
+               executable: wrapper_executable(root, log, fake_verification("not a measurement"))
+             )
+
+    book_path = Path.join(storage_root, reference.storage_directory)
+    assert Enum.sort(File.ls!(book_path)) == [".sound-shelf-owner", ".upload.mp3"]
+  end
+
+  test "rejects a non-finite verification observation", %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+    log = Path.join(root, "invocations.log")
+    reference = stage!(storage_root, MediaFixtures.mono_mp3(root), "book.mp3")
+
+    assert {:error, :unmeasurable_audio} =
+             Media.prepare_mp3(
+               reference,
+               %{title: "The Long Book", author: "A. Writer"},
+               root: storage_root,
+               executable:
+                 wrapper_executable(
+                   root,
+                   log,
+                   fake_verification(~s({"input_i":"-inf","input_tp":"-inf"}))
+                 )
+             )
+
+    book_path = Path.join(storage_root, reference.storage_directory)
+    assert Enum.sort(File.ls!(book_path)) == [".sound-shelf-owner", ".upload.mp3"]
+  end
+
+  test "keeps the source, another book and a single encode when verification fails", %{
+    tmp_dir: root
+  } do
+    storage_root = Path.join(root, "storage")
+    log = Path.join(root, "invocations.log")
+    reference = stage!(storage_root, MediaFixtures.mono_mp3(root), "book.mp3")
+    other = stage!(storage_root, MediaFixtures.stereo_mp3(root), "other.mp3", "Another Book")
+
+    assert {:error, :decode_failed} =
+             Media.prepare_mp3(
+               reference,
+               %{title: "The Long Book", author: "A. Writer"},
+               root: storage_root,
+               executable: wrapper_executable(root, log, corrupt_candidate())
+             )
+
+    assert {:ok, source} = Storage.resolve_upload(reference, root: storage_root)
+    assert File.exists?(source)
+
+    book_path = Path.join(storage_root, reference.storage_directory)
+    assert Enum.sort(File.ls!(book_path)) == [".sound-shelf-owner", ".upload.mp3"]
+
+    other_path = Path.join(storage_root, other.storage_directory)
+    assert Enum.sort(File.ls!(other_path)) == [".sound-shelf-owner", ".upload.mp3"]
+
+    assert Enum.count(invocations(log), &Enum.any?(&1, fn arg -> arg == "libmp3lame" end)) == 1
+  end
+
+  test "a verification timeout keeps the source and removes the attempt", %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+    log = Path.join(root, "invocations.log")
+    reference = stage!(storage_root, MediaFixtures.mono_mp3(root), "book.mp3")
+
+    assert {:error, :timeout} =
+             Media.prepare_mp3(
+               reference,
+               %{title: "The Long Book", author: "A. Writer"},
+               root: storage_root,
+               timeout: 2_000,
+               executable: wrapper_executable(root, log, hang_verification())
+             )
+
+    assert {:ok, source} = Storage.resolve_upload(reference, root: storage_root)
+    assert File.exists?(source)
+
+    book_path = Path.join(storage_root, reference.storage_directory)
+    assert Enum.sort(File.ls!(book_path)) == [".sound-shelf-owner", ".upload.mp3"]
+  end
+
+  test "a disguised playlist candidate cannot read a sibling sentinel", %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+    outside = Path.join(root, "outside")
+    File.mkdir_p!(outside)
+    sentinel = Path.join(outside, "sentinel")
+    {_, 0} = System.cmd("mkfifo", [sentinel])
+    on_exit(fn -> File.rm(sentinel) end)
+
+    log = Path.join(root, "invocations.log")
+    reference = stage!(storage_root, MediaFixtures.mono_mp3(root), "book.mp3")
+
+    assert {:error, :decode_failed} =
+             Media.prepare_mp3(
+               reference,
+               %{title: "The Long Book", author: "A. Writer"},
+               root: storage_root,
+               timeout: 5_000,
+               executable: wrapper_executable(root, log, disguise_candidate(sentinel))
+             )
+
+    # The run failed fast instead of blocking on the sentinel, so the
+    # candidate never reached the FIFO.
+    assert {:ok, source} = Storage.resolve_upload(reference, root: storage_root)
+    assert File.exists?(source)
+
+    # Positive control: the same playlist really does reach the sentinel when
+    # the demuxer and the protocol restrictions are absent.
+    hostile = Path.join(root, "hostile.mp3")
+    File.write!(hostile, "ffconcat version 1.0\nfile 'sentinel'\n")
+    File.ln_s!(sentinel, Path.join(root, "sentinel"))
+
+    assert {:error, :timeout} =
+             Runner.run(
+               System.find_executable("ffmpeg"),
+               ["-v", "error", "-f", "concat", "-i", hostile, "-f", "null", "-"],
+               timeout: 500
+             )
+  end
+
   defp stage!(storage_root, source, filename, title \\ "The Long Book") do
     assert {:ok, reference} =
              Storage.stage_upload(
@@ -420,6 +667,86 @@ defmodule SoundShelf.Media.MasterTest do
 
     File.chmod!(path, 0o700)
     path
+  end
+
+  # A test-owned wrapper that records every invocation and runs a snippet
+  # before FFmpeg runs, so a control can alter the encoded candidate or the
+  # verification report.
+  defp wrapper_executable(root, log, snippet) do
+    path = Path.join(root, "wrapper-ffmpeg")
+    ffmpeg = System.find_executable("ffmpeg")
+
+    File.write!(path, """
+    #!/bin/sh
+    {
+      printf 'invocation\\n'
+      for arg in "$@"; do printf '%s\\n' "$arg"; done
+    } >> '#{log}'
+    encode=0
+    last=""
+    for arg in "$@"; do
+      if [ "$arg" = "libmp3lame" ]; then encode=1; fi
+      last="$arg"
+    done
+    #{snippet}
+    exec '#{ffmpeg}' "$@"
+    """)
+
+    File.chmod!(path, 0o700)
+    path
+  end
+
+  # Overwrite part of the encoded candidate so it no longer decodes.
+  defp corrupt_candidate do
+    """
+    if [ "$encode" = "1" ]; then
+      dd if=/dev/zero of="$last" bs=1 count=20000 seek=100000 conv=notrunc 2>/dev/null
+    fi
+    """
+  end
+
+  # Replace the encoded candidate with another real recording.
+  defp replace_candidate(path) do
+    """
+    if [ "$encode" = "1" ]; then
+      cp '#{path}' "$last"
+    fi
+    """
+  end
+
+  # Disguise the encoded candidate as a playlist that points at a sibling
+  # sentinel through a symlink.
+  defp disguise_candidate(sentinel) do
+    """
+    if [ "$encode" = "1" ]; then
+      printf 'ffconcat version 1.0\\nfile '"'"'sentinel'"'"'\\n' > "$last"
+      ln -sf '#{sentinel}' "$(dirname "$last")/sentinel"
+    fi
+    """
+  end
+
+  # Replace the verification report with a narrow measurement fault.
+  defp fake_verification(report) do
+    """
+    for arg in "$@"; do
+      if [ "$arg" = "-xerror" ]; then
+        printf 'out_time_us=12000000\\nprogress=end\\n' >&2
+        printf '%s' '#{report}'
+        exit 0
+      fi
+    done
+    """
+  end
+
+  # Make the verification pass hang so its deadline has to end it.
+  defp hang_verification do
+    """
+    for arg in "$@"; do
+      if [ "$arg" = "-xerror" ]; then
+        exec sleep 30
+      fi
+    done
+    """
   end
 
   defp invocations(log) do
