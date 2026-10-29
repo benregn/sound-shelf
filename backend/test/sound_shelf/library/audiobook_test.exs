@@ -419,11 +419,91 @@ defmodule SoundShelf.Library.AudiobookTest do
     test "lists and reads audiobooks" do
       audiobook = generate(audiobook())
 
-      assert [listed] = Library.list_audiobooks!()
+      assert %Ash.Page.Offset{results: [listed]} = Library.list_audiobooks!()
       assert listed.id == audiobook.id
 
       assert fetched = Library.get_audiobook!(audiobook.id)
       assert fetched.id == audiobook.id
+    end
+
+    test "returns a bounded offset page, newest first" do
+      first = generate(audiobook())
+      second = generate(audiobook())
+
+      assert %Ash.Page.Offset{limit: 20, offset: 0, count: nil, more?: false} =
+               page = Library.list_audiobooks!()
+
+      assert Enum.map(page.results, & &1.id) == [second.id, first.id]
+    end
+
+    test "orders equal timestamps deterministically" do
+      books = for _ <- 1..3, do: generate(audiobook())
+
+      # Test-only adjustment: give every fixture the same timestamp so the
+      # id tie-breaker has to order them.
+      Repo.query!("UPDATE audiobooks SET inserted_at = $1", [~N[2026-01-01 00:00:00]])
+
+      expected = books |> Enum.map(& &1.id) |> Enum.sort(:desc)
+
+      page = Library.list_audiobooks!()
+      assert Enum.map(page.results, & &1.id) == expected
+      assert Enum.map(Library.list_audiobooks!().results, & &1.id) == expected
+    end
+
+    test "walks adjacent pages without overlap" do
+      for _ <- 1..5, do: generate(audiobook())
+
+      all_ids = Enum.map(Library.list_audiobooks!().results, & &1.id)
+      assert length(all_ids) == 5
+
+      first = Library.list_audiobooks!(page: [limit: 2])
+      second = Library.list_audiobooks!(page: [limit: 2, offset: 2])
+      third = Library.list_audiobooks!(page: [limit: 2, offset: 4])
+
+      walked = Enum.map(first.results ++ second.results ++ third.results, & &1.id)
+      assert walked == all_ids
+      assert first.more?
+      assert second.more?
+      refute third.more?
+    end
+
+    test "reaching past the last page returns an empty page" do
+      generate(audiobook())
+
+      page = Library.list_audiobooks!(page: [limit: 20, offset: 20])
+
+      assert page.results == []
+      refute page.more?
+    end
+
+    test "an empty library returns an empty page" do
+      assert %Ash.Page.Offset{results: []} = Library.list_audiobooks!()
+    end
+
+    test "a default read stops at twenty audiobooks" do
+      for _ <- 1..21, do: generate(audiobook())
+
+      page = Library.list_audiobooks!()
+
+      assert page.limit == 20
+      assert length(page.results) == 20
+      assert page.more?
+    end
+
+    test "an oversize page request is clamped to fifty" do
+      for _ <- 1..55, do: generate(audiobook())
+
+      page = Library.list_audiobooks!(page: [limit: 100])
+
+      assert page.limit == 50
+      assert length(page.results) == 50
+      assert page.more?
+    end
+
+    test "pagination cannot be disabled" do
+      generate(audiobook())
+
+      assert {:error, %Ash.Error.Invalid{}} = Library.list_audiobooks(page: false)
     end
 
     test "does not offer a generic update" do

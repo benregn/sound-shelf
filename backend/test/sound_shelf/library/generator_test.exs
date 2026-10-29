@@ -35,7 +35,7 @@ defmodule SoundShelf.Library.GeneratorTest do
     assert first.storage_directory != second.storage_directory
     assert first.upload_path != second.upload_path
 
-    ids = Library.list_audiobooks!() |> Enum.map(& &1.id)
+    ids = Library.list_audiobooks!().results |> Enum.map(& &1.id)
     assert first.id in ids
     assert second.id in ids
   end

@@ -101,7 +101,15 @@ defmodule SoundShelf.Library.Audiobook do
     read :list do
       description "Lists audiobooks, newest first."
 
-      prepare build(sort: [inserted_at: :desc])
+      pagination do
+        offset? true
+        required? true
+        default_limit 20
+        max_page_size 50
+        countable false
+      end
+
+      prepare build(sort: [inserted_at: :desc, id: :desc])
     end
 
     update :record_activity do
