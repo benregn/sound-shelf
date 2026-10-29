@@ -1,0 +1,20 @@
+backend/test/sound_shelf/media/master_test.exs
+  s_dbff7baeb03278::t_dd8c8109d0b104 542,546-549,573,577-581
+  s_dbff7baeb03278::t_49e91b4ff1ef10 582
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ada15b6cb686a1f01fa2d1a09bb9d9894fce506c",
+  "prompts": {},
+  "sessions": {
+    "s_dbff7baeb03278": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a1886b-938c-7191-84de-aea7aafa1ff5",
+        "model": "MiniMax-M3.1-Flash"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
