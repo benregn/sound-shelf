@@ -109,7 +109,8 @@ defmodule SoundShelf.MixProject do
       {:oban, "~> 2.24"},
       {:erlexec, "~> 2.0"},
       {:zoi, "~> 0.19.0"},
-      {:phoenix_test, "~> 0.12", only: :test, runtime: false}
+      {:phoenix_test, "~> 0.12", only: :test, runtime: false},
+      {:cinder, "~> 0.18.0"}
     ]
   end
 
