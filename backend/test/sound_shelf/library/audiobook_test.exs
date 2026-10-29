@@ -461,7 +461,7 @@ defmodule SoundShelf.Library.AudiobookTest do
       for _ <- 1..5, do: generate(audiobook())
 
       all_ids = Enum.map(Library.list_audiobooks!().results, & &1.id)
-      assert length(all_ids) == 5
+      assert Enum.count(all_ids) == 5
 
       first = Library.list_audiobooks!(page: [limit: 2])
       second = Library.list_audiobooks!(page: [limit: 2, offset: 2])
@@ -493,7 +493,7 @@ defmodule SoundShelf.Library.AudiobookTest do
       page = Library.list_audiobooks!()
 
       assert page.limit == 20
-      assert length(page.results) == 20
+      assert Enum.count(page.results) == 20
       assert page.more?
     end
 
@@ -503,7 +503,7 @@ defmodule SoundShelf.Library.AudiobookTest do
       page = Library.list_audiobooks!(page: [limit: 100])
 
       assert page.limit == 50
-      assert length(page.results) == 50
+      assert Enum.count(page.results) == 50
       assert page.more?
     end
 
