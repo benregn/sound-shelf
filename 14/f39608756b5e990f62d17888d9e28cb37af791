@@ -1,0 +1,37 @@
+backend/lib/sound_shelf_web/live/audiobook_live/index.ex
+  s_504d58e4fa8462::t_a9a29a4c0868b1 71-72
+  s_504d58e4fa8462::t_5c1879b7f72242 36-44,46-52,54-59
+  s_504d58e4fa8462::t_2335d068cf3fa3 23-35
+backend/test/sound_shelf_web/live/audiobook_live/index_test.exs
+  s_504d58e4fa8462::t_a3996a6796708f 274
+  s_504d58e4fa8462::t_4cb57a57f9f52a 299-324
+backend/README.md
+  s_504d58e4fa8462::t_631e6d27107f1f 27-32
+backend/test/sound_shelf_web/live/audiobook_live/show_test.exs
+  s_504d58e4fa8462::t_a8d45f20b0fad7 90
+  s_504d58e4fa8462::t_d631038f13c35c 229-245
+backend/lib/sound_shelf_web/live/audiobook_live/show.ex
+  s_504d58e4fa8462::t_d8b8cf478ff48a 29
+  s_504d58e4fa8462::t_39cd61fbc929ab 43
+backend/lib/sound_shelf_web/components/layouts/root.html.heex
+  s_504d58e4fa8462::t_aa102ccbe0cec7 9
+backend/lib/sound_shelf_web/components/layouts.ex
+  s_504d58e4fa8462::t_1a43dc7065a9c9 130-134,138-140,148-150,158-160
+  s_504d58e4fa8462::t_7a42b5721c5c04 37-50,52-58,60,64
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "14f39608756b5e990f62d17888d9e28cb37af791",
+  "prompts": {},
+  "sessions": {
+    "s_504d58e4fa8462": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "succinct-ruby",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
