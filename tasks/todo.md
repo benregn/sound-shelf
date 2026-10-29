@@ -1,6 +1,6 @@
 # Tasks: Read-only audiobook library
 
-Status: L1–L3 and Checkpoint A complete and independently approved; L4 is in progress. Scope/decisions/overlaps: [plan.md](plan.md).
+Status: L1–L4 and Checkpoint A complete and independently approved; L5 is in progress. Scope/decisions/overlaps: [plan.md](plan.md).
 
 ## Before implementation
 
@@ -103,9 +103,9 @@ Status: L1–L3 and Checkpoint A complete and independently approved; L4 is in p
 
 **Acceptance criteria:**
 
-- [ ] `/audiobooks/:id` uses `Library.get_audiobook` for title/author, optional series/source-details URL and saved state. Omit absent optional values, wrap long text, render the source URL as escaped plain text, and never expose upload/storage/master references. A Library link returns to the list. Reload/reopen reflects state changed through a real action; no live progress is promised.
-- [ ] A recognized safe error maps to fixed user-facing text; an arbitrary nonblank error uses the documented generic fallback without leaking its value, and failed-without-error explains that no diagnostic exists. PhoenixTest covers HTML-like metadata, raw errors containing a credential-bearing URL/private path, stale activity and errors independent of saved state. Missing cover fields are not fabricated; there are no mutation/file actions.
-- [ ] Malformed IDs and unknown valid UUIDs produce HTTP 404 with the existing clear “Not Found” response, both on direct and ordinary-link requests. Normalize only these expected lookup failures; unrelated read failures retain normal error handling. Keep 500 rendering unchanged and retain the existing home-page regression.
+- [x] `/audiobooks/:id` uses `Library.get_audiobook` for title/author, optional series/source-details URL and saved state. Omit absent optional values, wrap long text, render the source URL as escaped plain text, and never expose upload/storage/master references. A Library link returns to the list. Reload/reopen reflects state changed through a real action; no live progress is promised.
+- [x] A recognized safe error maps to fixed user-facing text; an arbitrary nonblank error uses the documented generic fallback without leaking its value, and failed-without-error explains that no diagnostic exists. PhoenixTest covers HTML-like metadata, raw errors containing a credential-bearing URL/private path, stale activity and errors independent of saved state. Missing cover fields are not fabricated; there are no mutation/file actions.
+- [x] Malformed IDs and unknown valid UUIDs produce HTTP 404 with the existing clear “Not Found” response, both on direct and ordinary-link requests. Normalize only these expected lookup failures; unrelated read failures retain normal error handling. Keep 500 rendering unchanged and retain the existing home-page regression.
 
 **Likely files (5):**
 
@@ -121,9 +121,9 @@ Status: L1–L3 and Checkpoint A complete and independently approved; L4 is in p
 
 **Verification:**
 
-- [ ] Failing metadata/state/error/not-found cases first, then `mix test test/sound_shelf_web/live/audiobook_live/show_test.exs test/sound_shelf_web/live/audiobook_live/index_test.exs test/sound_shelf_web/controllers/error_html_test.exs test/sound_shelf_web/controllers/page_controller_test.exs`.
-- [ ] Use PhoenixTest for journeys and parsed DOM assertions; use ConnTest's error/status assertions as the small supplement for real HTTP 404 behavior.
-- [ ] `mix compile --warnings-as-errors && mix assets.build`; inspect output for exposed private fields/raw diagnostics and assert no unsafe external link or remote cover/media request is introduced.
+- [x] Failing metadata/state/error/not-found cases first, then `mix test test/sound_shelf_web/live/audiobook_live/show_test.exs test/sound_shelf_web/live/audiobook_live/index_test.exs test/sound_shelf_web/controllers/error_html_test.exs test/sound_shelf_web/controllers/page_controller_test.exs` (38 passed).
+- [x] Use PhoenixTest for journeys and parsed DOM assertions; use ConnTest's error/status assertions as the small supplement for real HTTP 404 behavior.
+- [x] `mix compile --warnings-as-errors && mix assets.build`; inspect output for exposed private fields/raw diagnostics and assert no unsafe external link or remote cover/media request is introduced. Independent review approved the five-file change with no required findings.
 
 ## L5 — Finish accessible shared chrome and verify the slice
 
