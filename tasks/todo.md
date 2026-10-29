@@ -1,6 +1,6 @@
 # Tasks: Staged upload to verified MP3 candidate
 
-Status: Approved by the implementation request. Preflight and T1 implementation/verification are complete; the independent Codex review of T1 and the Checkpoint A review remain pending. T2–T4 remain pending. Each task uses a stacked branch, MiniMax implementation, and Codex review before advancing.
+Status: T1 and Checkpoint A complete, including independent Codex review (no findings). T2 implementation is next; T3–T4 remain pending. Each task uses a stacked branch, MiniMax implementation, and Codex review before advancing.
 
 See [plan.md](plan.md) for scope, proposed defaults, boundaries and verification rules. Keep this personal-project increment simple: no exhaustive fault matrix, generic infrastructure or speculative modules.
 
@@ -44,7 +44,7 @@ All commands below run from `backend/`. Proposed test paths become runnable when
 
 - [x] T1 and unchanged storage/probe regressions pass. Observed: focused suite `50` passed; full `mix ci` `106` passed (baseline was `102`).
 - [x] `mix compile --warnings-as-errors`, `mix assets.build`, `mix ci` pass. Observed after T1: compile clean, assets built, `mix ci` passed.
-- [ ] Review confirms remaining theoretical fault/race gaps are not being represented as solved or used to justify extra infrastructure. Blocked pending independent review: requested `codex/gpt-6.1-sol:medium` is not in the active model registry; launch failed before any reviewer ran. Registry suggests `openrouter/openai/gpt-6.1-sol:medium`; awaiting user approval for that provider change. T1 pushed at `179cf26`, draft PR #8. No review claimed and T2 remains pending.
+- [x] Review confirms remaining theoretical fault/race gaps are not being represented as solved or used to justify extra infrastructure. Independent `openai-codex/gpt-6.1-sol:medium` review of T1 through `56681b8`: no findings, verdict OK. Reviewer inspected committed diff and source; parent independently reran focused tests (50 passed, seed 49470) and warnings-as-errors compilation. Full CI/assets/mutation evidence remains worker-reported. Earlier `codex/` launch failed before execution; user supplied the corrected `openai-codex/` provider. T1 draft PR: https://github.com/benregn/sound-shelf/pull/8.
 
 ## T2 — Prepare a normalized owned MP3 candidate
 
