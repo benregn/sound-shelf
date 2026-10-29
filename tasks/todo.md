@@ -1,6 +1,6 @@
 # Tasks: Read-only audiobook library
 
-Status: L1 complete and independently approved; L2 is in progress. Scope/decisions/overlaps: [plan.md](plan.md).
+Status: L1–L2 complete and independently approved; L3 is in progress. Scope/decisions/overlaps: [plan.md](plan.md).
 
 ## Before implementation
 
@@ -42,9 +42,9 @@ Status: L1 complete and independently approved; L2 is in progress. Scope/decisio
 
 **Acceptance criteria:**
 
-- [ ] Add Cinder `~> 0.18.0` and resolve the lockfile without unrelated upgrades. Compare the resolved package with the reviewed 0.18.0 requirements/source; report unexpected resolution changes instead of broad dependency churn.
-- [ ] Add documented Cinder/daisyUI CSS imports, merge Cinder's colocated hooks with existing hooks, and configure the `daisy_ui` theme. Preserve the project's Tailwind source declarations, theme toggle, CSRF-backed LiveSocket and existing assets; add no npm packages or custom JS behavior.
-- [ ] Existing backend tests and asset builds work with the package present. Do not run broad Igniter installation, generate example UI, add migrations or enable filter/search/action features.
+- [x] Add Cinder `~> 0.18.0` and resolve the lockfile without unrelated upgrades. Compare the resolved package with the reviewed 0.18.0 requirements/source; report unexpected resolution changes instead of broad dependency churn. Resolved exactly Cinder 0.18.0; all other locked versions unchanged.
+- [x] Add documented Cinder/daisyUI CSS imports, merge Cinder's colocated hooks with existing hooks, and configure the `daisy_ui` theme. Preserve the project's Tailwind source declarations, theme toggle, CSRF-backed LiveSocket and existing assets; add no npm packages or custom JS behavior.
+- [x] Existing backend tests and asset builds work with the package present. Do not run broad Igniter installation, generate example UI, add migrations or enable filter/search/action features.
 
 **Likely files (5):**
 
@@ -60,9 +60,9 @@ Status: L1 complete and independently approved; L2 is in progress. Scope/decisio
 
 **Verification:**
 
-- [ ] During authorized implementation: `mix deps.get`, then inspect the dependency/lockfile diff for only Cinder and necessary resolution changes.
-- [ ] `mix compile --warnings-as-errors && mix assets.build && mix ci`.
-- [ ] Inspect CSS/hook integration against the [installation guide](https://cinder.hexdocs.pm/getting-started.md); no package/gate/configuration changes outside the five files.
+- [x] During authorized implementation: `mix deps.get`, then inspect the dependency/lockfile diff for only Cinder and necessary resolution changes.
+- [x] `mix compile --warnings-as-errors && mix assets.build && mix ci` (133 tests; strict Credo, zero-clone and architecture checks passed).
+- [x] Inspect CSS/hook integration against the [installation guide](https://cinder.hexdocs.pm/getting-started.md); no package/gate/configuration changes outside the five files. Independent review approved the integration and dependency evidence.
 
 ## L3 — Browse the saved-state library with Cinder
 
