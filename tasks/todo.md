@@ -1,6 +1,6 @@
 # Tasks: verified private AAC/M4A candidate
 
-Status: **A1 complete and independently approved; A2 next. A3–A4 not started.** Design/defaults/security/overlaps: [plan.md](plan.md). All paths below are relative to this worktree.
+Status: **A1–A2 complete and independently approved; ordinary-path checkpoint passed. A3 next.** Design/defaults/security/overlaps: [plan.md](plan.md). All paths below are relative to this worktree.
 
 ## Before implementation
 
@@ -10,8 +10,8 @@ Status: **A1 complete and independently approved; A2 next. A3–A4 not started.*
 
 ## Current orchestration state
 
-- Plan committed/pushed as `4b1bf6d`; draft plan PR [#19](https://github.com/benregn/sound-shelf/pull/19). A1 stacked branch: `feat/aac-a1-owned-candidate`.
-- Fresh implementation agent: `aac_a1_impl`, Herdr pane `wG:p1C`, session `rogue-desk`, launched as `devin --model swe --permission-mode smart`. No reviewer started yet because implementation/preflight has not completed.
+- Plan committed/pushed as `4b1bf6d`, PR [#19](https://github.com/benregn/sound-shelf/pull/19). A1 reviewed/committed/pushed as `572ce06`, PR [#20](https://github.com/benregn/sound-shelf/pull/20), in GitHub stack #21.
+- Current branch `feat/aac-a2-shared-preparation`; fresh implementation agent `aac_a2_impl`, pane `wG:p1E`, session `adhesive-celestite`, launched with `--model swe --permission-mode dangerous`. Previous A1 implementation/review panes were closed after approval. A2 watch `a7b74b50` handled through cursor **258**; despite the requested dangerous mode, Devin surfaced an approval dialog for deleting its generated `/tmp/aacprobe/enc_err.txt`. That state was not task completion. Operator approved this cleanup and future cleanups of this task's own generated temporary files; the dialog was approved and A2 resumed. This does not authorize broader filesystem deletion. Later cursor **263** was also an interim thinking/tool state, not completion; A2's final result watch `1f9cc557` consumed marker `AAC_A2_IMPL_DONE_13f0` at cursor **289**: author reports common AAC success, source retention, all-pass arguments and full `mix ci`143 tests green (focused87). Independent review `aac_a2_review` requested a correction: 12-second inputs are not AAC-frame-aligned, and identical 12.1-second progress reports do not prove independent sample-count equality. No code blockers; focused87, compile/format and a killed MOV-drefs mutation passed independently. Watch `b9b532be` consumed final marker `AAC_A2_REVIEW_DONE_87bd` at cursor296; complete report retrieved at cursor299 in `/tmp/aac-a2-review-87bd.md`. Author corrected the wording and stale Prepared moduledoc, then compile/format/diff passed. Reviewer reapproved A2 at cursor **303**; no remaining blockers. Library supervisor confirmed the narrow A4 README pointer hunk does not conflict with completed L5.
 - Initial baseline compile failed because this worktree had no backend dependencies. Operator subsequently approved fetching existing locked dependencies and the read-only `psql -lqt` check. `mix deps.get` completed with no lockfile changes; the ignored Quokka dependency repository needed local Git reftable storage for case-colliding upstream refs. No package upgrades or shared-worktree changes. Fetch reported the pre-existing Bandit 1.14.0 advisory EEF-CVE-2026-116078 (HTTP/2 one-byte DATA-frame memory amplification); no server is exposed by these media tests and remediation is outside this no-upgrade milestone.
 - Devin's approved read-only check confirmed `aacm4acandidate` was unused. All subsequent test/CI commands use that partition. FFmpeg/FFprobe 8.1.1 and Elixir 1.20.4 are present.
 - Watch `4b56a33c` handled through agent state-change cursor **236** (permission dialog, not completion). Watch `cdbb0b70` handled through cursor **248**: A1 implementation complete, awaiting review.
@@ -41,9 +41,9 @@ Status: **A1 complete and independently approved; A2 next. A3–A4 not started.*
 
 **Acceptance criteria:**
 
-- [ ] Rename the entry point to `Media.prepare_upload/3` and update current callers, including MP3 tests/docs. Replace the obsolete AAC-unsupported test with real common AAC success. Use small codec-specific argument/rate clauses, not duplicate preparation or a registry. `%Prepared{}`, exact title/author input semantics and safe errors stay unchanged; invalid pairs/rates/channels are rejected.
-- [ ] Measurable generated mono 44.1 kHz and stereo 48 kHz AAC sources produce private owned M4A candidates using native AAC-LC at requested 64k/128k, one lossy output encode and no lossy intermediate. Verify AAC/approved MPEG-4 container, unchanged rate/channels, entered title/artist over source tags, complete strict decode, plausible decoded duration, -16 ±1 LUFS and peak ≤ -1 dBTP. Both staged sources remain byte-identical. Add the source-versus-candidate rate/channel check to shared verification without weakening MP3 assertions.
-- [ ] Captured real invocations prove measurement → encode → verification, explicit rate/channels and overwrite refusal. **Every MOV input** has file-only protocols, forced MOV demuxer and disabled drefs/absolute aliases before `-i`; both source/candidate probe passes keep their existing restrictions. Existing deadlines/output limits/cleanup behavior remain. Independent assertions use restricted probe/decode arguments too. Document the new API and its private-only boundary without claiming AAC evidence before tests run.
+- [x] Rename the entry point to `Media.prepare_upload/3` and update current callers, including MP3 tests/docs. Replace the obsolete AAC-unsupported test with real common AAC success. Use small codec-specific argument/rate clauses, not duplicate preparation or a registry. `%Prepared{}`, exact title/author input semantics and safe errors stay unchanged; invalid pairs/rates/channels are rejected.
+- [x] Measurable generated mono 44.1 kHz and stereo 48 kHz AAC sources produce private owned M4A candidates using native AAC-LC at requested 64k/128k, one lossy output encode and no lossy intermediate. Verify AAC/approved MPEG-4 container, unchanged rate/channels, entered title/artist over source tags, complete strict decode, plausible decoded duration, -16 ±1 LUFS and peak ≤ -1 dBTP. Both staged sources remain byte-identical. Add the source-versus-candidate rate/channel check to shared verification without weakening MP3 assertions.
+- [x] Captured real invocations prove measurement → encode → verification, explicit rate/channels and overwrite refusal. **Every MOV input** has file-only protocols, forced MOV demuxer and disabled drefs/absolute aliases before `-i`; both source/candidate probe passes keep their existing restrictions. Existing deadlines/output limits/cleanup behavior remain. Independent assertions use restricted probe/decode arguments too. Document the new API and its private-only boundary without claiming AAC evidence before tests run.
 
 **Primary files (4):**
 - `backend/lib/sound_shelf/media.ex`
@@ -57,8 +57,8 @@ Status: **A1 complete and independently approved; A2 next. A3–A4 not started.*
 
 ## Checkpoint — Ordinary path before more cases
 
-- [ ] A1/A2 focused checks pass; actual common AAC observations and invocation count are recorded, not inferred from MP3 evidence.
-- [ ] Review confirms one shared orchestration, private candidate/source retention, unchanged upload allowlist, all-pass isolation and no library/lifecycle/config/dependency work. If common audio cannot meet the policy, stop before growing the design.
+- [x] A1/A2 focused checks pass; actual common AAC observations and invocation count are recorded, not inferred from MP3 evidence.
+- [x] Review confirms one shared orchestration, private candidate/source retention, unchanged upload allowlist, all-pass isolation and no library/lifecycle/config/dependency work. If common audio cannot meet the policy, stop before growing the design.
 
 ## A3 — Pin down AAC framing, a few failures and input isolation
 
