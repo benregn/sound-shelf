@@ -539,9 +539,13 @@ defmodule SoundShelf.Media.MasterTest do
                reference,
                %{title: "The Long Book", author: "A. Writer"},
                root: storage_root,
-               timeout: 2_000,
+               timeout: 5_000,
                executable: wrapper_executable(root, log, hang_verification())
              )
+
+    # The verification pass really ran and was the invocation that timed out.
+    assert [_measurement, _encode, verification] = invocations(log)
+    assert "-xerror" in verification
 
     assert {:ok, source} = Storage.resolve_upload(reference, root: storage_root)
     assert File.exists?(source)
@@ -566,12 +570,16 @@ defmodule SoundShelf.Media.MasterTest do
                reference,
                %{title: "The Long Book", author: "A. Writer"},
                root: storage_root,
-               timeout: 5_000,
+               timeout: 30_000,
                executable: wrapper_executable(root, log, disguise_candidate(sentinel))
              )
 
-    # The run failed fast instead of blocking on the sentinel, so the
-    # candidate never reached the FIFO.
+    # The verification pass really read the disguised candidate and rejected
+    # it, and the run failed fast instead of blocking on the sentinel.
+    assert [_measurement, _encode, verification] = invocations(log)
+    assert "-xerror" in verification
+    assert option(verification, "-i") =~ "candidate.mp3"
+
     assert {:ok, source} = Storage.resolve_upload(reference, root: storage_root)
     assert File.exists?(source)
 
