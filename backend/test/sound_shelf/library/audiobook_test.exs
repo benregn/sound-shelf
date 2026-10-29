@@ -430,10 +430,17 @@ defmodule SoundShelf.Library.AudiobookTest do
       first = generate(audiobook())
       second = generate(audiobook())
 
+      # Test-only adjustment: give the older book the newest timestamp so
+      # the inserted_at ordering, not the id ordering, produces the result.
+      Repo.query!("UPDATE audiobooks SET inserted_at = $1 WHERE id = $2", [
+        ~N[2030-01-01 00:00:00],
+        Ecto.UUID.dump!(first.id)
+      ])
+
       assert %Ash.Page.Offset{limit: 20, offset: 0, count: nil, more?: false} =
                page = Library.list_audiobooks!()
 
-      assert Enum.map(page.results, & &1.id) == [second.id, first.id]
+      assert Enum.map(page.results, & &1.id) == [first.id, second.id]
     end
 
     test "orders equal timestamps deterministically" do
