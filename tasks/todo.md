@@ -1,6 +1,6 @@
 # Tasks: Staged upload to verified MP3 candidate
 
-Status: T1 and Checkpoint A complete, including independent Codex review (no findings). T2 is implemented on `feat/mp3-t2-candidate`: the Storage candidate-attempt portion and the Media preparation portion are both committed with observed evidence, and the independent T2 review is still pending, so T2 is not accepted yet. T3 and T4 remain pending. Each task uses a stacked branch, MiniMax implementation, and Codex review before advancing.
+Status: T1 and Checkpoint A complete, including independent Codex review (no findings). T2 is implemented on `feat/mp3-t2-candidate`: the Storage candidate-attempt portion and the Media preparation portion are both committed with observed evidence. The independent T2 review returned one accepted P2 finding about metadata keys; that finding is fixed and committed, but the re-review is still pending, so T2 is not accepted yet. T3 and T4 remain pending. Each task uses a stacked branch, MiniMax implementation, and Codex review before advancing.
 
 See [plan.md](plan.md) for scope, proposed defaults, boundaries and verification rules. Keep this personal-project increment simple: no exhaustive fault matrix, generic infrastructure or speculative modules.
 
@@ -65,10 +65,16 @@ All commands below run from `backend/`. Proposed test paths become runnable when
 - Observed settings: `loudnorm=I=-16.0:TP=-2.0` with `measured_I`, `measured_TP`, `measured_LRA`, `measured_thresh` and `offset` from the measurement pass, `linear=true`, `print_format=json`, `stats_file=-`. Both invocations use `-protocol_whitelist file`, the forced `mp3` demuxer, `-nostdin` and a six-hour per-invocation deadline (21,600,000 ms) with a 262,144-byte stdout and stderr limit. FFmpeg/FFprobe `8.1.1` (Homebrew full build, `libmp3lame` enabled).
 - Observed real output on generated 12-second fixtures: mono source at -24.44 LUFS produced a 44,100 Hz mono MP3 measuring -15.6 LUFS and -8.4 dBFS true peak; stereo source at -22.04 LUFS produced a 44,100 Hz stereo MP3 at -15.9 LUFS and -10.3 dBFS; both kept the entered title and artist and the 12.000-second source duration. A source with a 20 LU loudness range fell back to FFmpeg's dynamic mode and still measured -15.7 LUFS at 44,100 Hz mono.
 - Observed failures: an AAC source returns `{:error, :unsupported_format}` while AAC staging and probing keep working; silent audio returns `{:error, :unmeasurable_audio}`; an unreadable measurement report returns `{:error, :invalid_measurement}`; a failed encode returns `{:error, :command_failed}`, keeps the staged source and removes only this attempt's files. A cleanup refused by an unexpected file keeps the primary error and logs `candidate_cleanup_failed` with the generated identity and the safe reason.
-- Verification: `mix test test/sound_shelf/media/master_test.exs test/sound_shelf/storage_test.exs test/sound_shelf/media/probe_test.exs` — observed `69` tests passed with seed `812347` and `69` with seed `764542`. `mix compile --warnings-as-errors`, `mix format --check-formatted`, `mix credo --strict`, `mix ex_dna --max-clones 0` and `mix reach.check --arch --smells` — observed clean. `mix assets.build` — observed built. Full `mix ci` — observed `125` tests passed.
+- Verification: `mix test test/sound_shelf/media/master_test.exs test/sound_shelf/storage_test.exs test/sound_shelf/media/probe_test.exs` — observed `70` tests passed with seed `812347` and `70` with seed `764542`. `mix compile --warnings-as-errors`, `mix format --check-formatted`, `mix credo --strict`, `mix ex_dna --max-clones 0` and `mix reach.check --arch --smells` — observed clean. `mix assets.build` — observed built. Full `mix ci` — observed `126` tests passed.
 - Guard mutation evidence: removing the explicit `-ar` failed the invocation capture test; changing the target to -20 LUFS failed three loudness assertions; removing the failure cleanup left the attempt directory behind and silenced the cleanup warning; removing the measured values dropped the mono fixture from linear to dynamic mode. All mutations were reverted.
 - Still open for T3: candidate verification (codec, duration, full decode, title/author, measured loudness and encoded true peak), the public preparation success and the isolation regressions.
-- The independent T2 review is still pending, so the checked criteria below rest on the implementer's own evidence only.
+
+**Review finding (fixed, re-review pending):** the independent Codex T2 review raised one accepted P2 finding at `backend/lib/sound_shelf/media.ex` (`labels/1`): the `%{title: title, author: author}` pattern matched maps with extra keys, so unsupported optional metadata such as `chapters` or `artwork` was silently ignored, against the plan rule "do not silently accept optional metadata that is not implemented".
+
+- Fix: `labels/1` now matches only a map with exactly the implemented `title` and `author` keys (`when map_size(metadata) == 2`); any other metadata shape still returns the safe `{:error, :invalid_metadata}`.
+- Red first: the new regression `rejects metadata that carries optional keys this increment does not implement` failed before the fix with a false success (`{:ok, %SoundShelf.Media.Candidate{}}` for a metadata map carrying `chapters`), and passed after it. Removing the `map_size` guard is the equivalent guard mutation.
+- Regression: `backend/test/sound_shelf/media/master_test.exs` rejects a `chapters` key and an `artwork` key with `:invalid_metadata` and asserts that no attempt directory is left behind.
+- Scope: no other behavior changed; T3 work was not started. The re-review of this fix is still pending, so the checked criteria below rest on the implementer's own evidence plus the accepted finding's fix, not on a clean review.
 
 **Acceptance criteria:**
 
@@ -78,7 +84,7 @@ All commands below run from `backend/`. Proposed test paths become runnable when
 
 **Verification:**
 
-- [x] `mix test test/sound_shelf/media/master_test.exs test/sound_shelf/storage_test.exs test/sound_shelf/media/probe_test.exs` — observed `69` tests passed with seed `812347` and `69` with seed `764542`.
+- [x] `mix test test/sound_shelf/media/master_test.exs test/sound_shelf/storage_test.exs test/sound_shelf/media/probe_test.exs` — observed `70` tests passed with seed `812347` and `70` with seed `764542`.
 - [x] `mix compile --warnings-as-errors` — observed clean compile, no warnings.
 - [x] Independently inspect real candidate codec, sample rate/channels and title/artist tags. Inspect captured invocation arguments to establish no lossy measurement/intermediate encode and no unintended resampling. Observed: `ffprobe` on the real candidates reports `mp3`, 44,100 Hz, 1 or 2 channels and the entered title/artist; the captured invocations show a `null` measurement output, one `libmp3lame -q:a 2` encode, an explicit `-ar`/`-ac` and no intermediate file.
 

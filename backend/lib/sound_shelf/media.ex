@@ -85,7 +85,10 @@ defmodule SoundShelf.Media do
     end
   end
 
-  defp labels(%{title: title, author: author}) do
+  # Only the implemented `title` and `author` are accepted. Optional metadata
+  # that this increment does not implement is rejected instead of being
+  # silently ignored.
+  defp labels(%{title: title, author: author} = metadata) when map_size(metadata) == 2 do
     with {:ok, title} <- label(title),
          {:ok, author} <- label(author) do
       {:ok, title, author}

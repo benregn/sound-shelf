@@ -256,6 +256,24 @@ defmodule SoundShelf.Media.MasterTest do
     end
   end
 
+  test "rejects metadata that carries optional keys this increment does not implement", %{
+    tmp_dir: root
+  } do
+    storage_root = Path.join(root, "storage")
+    reference = stage!(storage_root, MediaFixtures.mono_mp3(root), "book.mp3")
+
+    for metadata <- [
+          %{title: "The Long Book", author: "A. Writer", chapters: [%{title: "One"}]},
+          %{title: "The Long Book", author: "A. Writer", artwork: "cover.jpg"}
+        ] do
+      assert {:error, :invalid_metadata} =
+               Media.prepare_candidate(reference, metadata, root: storage_root)
+    end
+
+    book_path = Path.join(storage_root, reference.storage_directory)
+    assert Enum.sort(File.ls!(book_path)) == [".sound-shelf-owner", ".upload.mp3"]
+  end
+
   test "falls back to dynamic normalization when the linear constraints fail", %{tmp_dir: root} do
     storage_root = Path.join(root, "storage")
     reference = stage!(storage_root, MediaFixtures.varied_mp3(root), "book.mp3")
