@@ -235,6 +235,52 @@ defmodule SoundShelfWeb.AudiobookLive.IndexTest do
     end
   end
 
+  describe "list and detail navigation" do
+    test "links each title to its own detail page", %{conn: conn} do
+      book = generate(audiobook(title: "Linked Book"))
+
+      conn
+      |> visit("/audiobooks")
+      |> assert_has(
+        ".cinder-list h2 a[href='/audiobooks/#{book.id}']",
+        text: "Linked Book"
+      )
+    end
+
+    test "navigates from the list to the detail and back", %{conn: conn} do
+      book = generate(audiobook(title: "Journey Book", author: "B. Author"))
+
+      conn
+      |> visit("/audiobooks")
+      |> click_link("Journey Book")
+      |> assert_path("/audiobooks/#{book.id}")
+      |> assert_has("h1", text: "Journey Book")
+      |> assert_has("main", text: "B. Author")
+      |> click_link("Library")
+      |> assert_path("/audiobooks")
+      |> assert_has(".cinder-list h2", text: "Journey Book")
+    end
+
+    test "a stale detail link gets the normal Not Found response", %{conn: conn} do
+      book = generate(audiobook(title: "Vanished Book"))
+
+      session = conn |> visit("/audiobooks")
+
+      # Test-only adjustment: delete the row after the list rendered so the
+      # ordinary link remains but the detail read finds no record.
+      Repo.query!("DELETE FROM audiobooks WHERE id = $1", [Ecto.UUID.dump!(book.id)])
+
+      # Following a plain href dispatches a real GET; the missing record
+      # raises the view's 404 exception while the response is still sent.
+      assert_raise(SoundShelfWeb.AudiobookLive.Show.NotFoundError, fn ->
+        click_link(session, "Vanished Book")
+      end)
+
+      assert_received {_ref, {404, _headers, body}}
+      assert body =~ "Not Found"
+    end
+  end
+
   describe "read failures" do
     test "shows a safe message instead of raw read errors or an empty library", %{conn: conn} do
       generate(audiobook(title: "Unreachable Book"))
