@@ -1,6 +1,6 @@
 # Tasks: Staged upload to verified MP3 candidate
 
-Status: Approved by the implementation request. Preflight and T1 are next; T2–T4 remain pending. Each task uses a stacked branch, MiniMax implementation, and Codex review before advancing.
+Status: Approved by the implementation request. Preflight and T1 implementation/verification are complete; the independent Codex review of T1 and the Checkpoint A review remain pending. T2–T4 remain pending. Each task uses a stacked branch, MiniMax implementation, and Codex review before advancing.
 
 See [plan.md](plan.md) for scope, proposed defaults, boundaries and verification rules. Keep this personal-project increment simple: no exhaustive fault matrix, generic infrastructure or speculative modules.
 
@@ -10,9 +10,9 @@ All commands below run from `backend/`. Proposed test paths become runnable when
 
 - [x] User approves scope and proposed media defaults in `plan.md` (implementation request; no defaults changed).
 - [x] Inspect worktree and applicable backend instructions; preserve unrelated work. Starting branch: `main` at `2397618`; only supplied `tasks/plan.md` and `tasks/todo.md` were untracked.
-- [ ] Confirm Postgres, `ffmpeg -version` and `ffprobe -version`.
-- [ ] Establish baseline: `mix compile --warnings-as-errors`, `mix assets.build`, `mix ci`.
-- [ ] Record environmental blockers separately; do not change checks/dependencies to get green.
+- [x] Confirm Postgres, `ffmpeg -version` and `ffprobe -version`. Observed on `feat/mp3-t1-staging` at `7557e13`: Postgres accepting connections on `/tmp:5432`, FFmpeg/FFprobe `8.1.1` (Homebrew build with `libmp3lame`), Erlang/OTP 29 (`erts-17.0.6`), Elixir `1.20.4`.
+- [x] Establish baseline: `mix compile --warnings-as-errors`, `mix assets.build`, `mix ci`. Observed before any edit: compile clean, assets built, `mix ci` passed with `102` tests.
+- [x] Record environmental blockers separately; do not change checks/dependencies to get green. No environmental blocker observed; no check, dependency or gate was changed.
 
 ## T1 — Finish practical staging regressions
 
@@ -20,15 +20,15 @@ All commands below run from `backend/`. Proposed test paths become runnable when
 
 **Acceptance criteria:**
 
-- [ ] A source that grows during copying is still stopped by the streamed byte limit, returns `:upload_too_large`, and does not damage an existing reservation. Use an existing read callback/test-owned source rather than timing-dependent writes.
-- [ ] When all 100 supported reservation names are occupied, staging returns `:reservation_exhausted` and preserves those entries. No extra recovery/name-allocation infrastructure.
-- [ ] A representative late durability-sync failure cannot return successful staging; safe best-effort cleanup preserves the primary error and unrelated files. Add a minimal per-call sync seam only where required, not an injectable filesystem abstraction.
+- [x] A source that grows during copying is still stopped by the streamed byte limit, returns `:upload_too_large`, and does not damage an existing reservation. Use an existing read callback/test-owned source rather than timing-dependent writes. Observed: the injected `copy_read_fun` appends to the test-owned source during the copy; staging returns `{:error, :upload_too_large}`, the pre-existing reservation keeps its bytes and stays resolvable, and the failed attempt leaves no `.upload.mp3`. Existing behavior was already correct; only a regression was added (guard mutation proof below).
+- [x] When all 100 supported reservation names are occupied, staging returns `:reservation_exhausted` and preserves those entries. No extra recovery/name-allocation infrastructure. Observed: `{:error, :reservation_exhausted}`, all 100 occupied names and their contents preserved, no `Book (100)` directory created. Existing behavior was already correct; only a regression was added.
+- [x] A representative late durability-sync failure cannot return successful staging; safe best-effort cleanup preserves the primary error and unrelated files. Add a minimal per-call sync seam only where required, not an injectable filesystem abstraction. Observed: a per-call `sync_directory_fun:` seam was added to `Storage`; a failing book-directory sync returns `{:error, :sync_failed}`, never a reference; with cleanup refused by an unexpected file the primary error stays `:sync_failed`, the log keeps `reason=sync_failed`, and the unexpected file, owner marker, sibling reservation and outside sentinel survive.
 
 **Verification:**
 
-- [ ] `mix test test/sound_shelf/storage_test.exs test/sound_shelf/media/probe_test.exs`
-- [ ] `mix compile --warnings-as-errors`
-- [ ] Review assertions for unchanged existing entries/source, exact errors and absence of false success. Existing correct guards may need only tests; demonstrate the relevant test fails without its guard where useful.
+- [x] `mix test test/sound_shelf/storage_test.exs test/sound_shelf/media/probe_test.exs` — observed `50` tests passed (25 storage, 25 probe).
+- [x] `mix compile --warnings-as-errors` — observed clean compile, no warnings.
+- [x] Review assertions for unchanged existing entries/source, exact errors and absence of false success. Existing correct guards may need only tests; demonstrate the relevant test fails without its guard where useful. Observed guard mutations: removing the streamed byte cap made the growth regression fail with a false success (`{:ok, "Author/Book (1)"}`); raising the reservation attempt limit to 101 made the exhaustion regression fail with a false success (`{:ok, "Author/Book (100)"}`). Both mutations were reverted. The two late-sync regressions failed before the seam existed and pass after it.
 
 **Dependencies:** Baseline and approval.
 
@@ -42,9 +42,9 @@ All commands below run from `backend/`. Proposed test paths become runnable when
 
 ## Checkpoint A — Staging is sufficient for this milestone
 
-- [ ] T1 and unchanged storage/probe regressions pass.
-- [ ] `mix compile --warnings-as-errors`, `mix assets.build`, `mix ci` pass.
-- [ ] Review confirms remaining theoretical fault/race gaps are not being represented as solved or used to justify extra infrastructure.
+- [x] T1 and unchanged storage/probe regressions pass. Observed: focused suite `50` passed; full `mix ci` `106` passed (baseline was `102`).
+- [x] `mix compile --warnings-as-errors`, `mix assets.build`, `mix ci` pass. Observed after T1: compile clean, assets built, `mix ci` passed.
+- [ ] Review confirms remaining theoretical fault/race gaps are not being represented as solved or used to justify extra infrastructure. Pending independent Codex review of T1; not claimed as done here.
 
 ## T2 — Prepare a normalized owned MP3 candidate
 
