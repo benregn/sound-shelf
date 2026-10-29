@@ -1,0 +1,123 @@
+# Tasks: verified private AAC/M4A candidate
+
+Status: **Approved for implementation; preflight pending. Nothing below is implemented or verified.** Design/defaults/security/overlaps: [plan.md](plan.md). All paths below are relative to this worktree.
+
+## Before implementation
+
+- [x] Operator approves `prepare_upload/3`, native AAC-LC 64k mono / 128k stereo and the proposed AAC framing allowance; authorizes implementation through fresh Devin SWE smart agents and Pi gpt-6.1-sol:medium reviewers in Herdr, frequent commits/pushes and one stacked branch per task. Required review findings must be fixed before advancing. No merge is authorized.
+- [ ] Refresh worktree status, applicable instructions and current callers. Confirm FFmpeg/FFprobe capabilities, available existing dependencies and an unused `MIX_TEST_PARTITION`; report blockers without installing dependencies, changing gates or borrowing another worktree's build/storage/database state.
+- [ ] Record the implementation baseline with the commands below. No baseline tests or demo were run for planning. Write failing focused tests before each behavior change; keep MP3 verification gates intact.
+
+## A1 — Own the M4A candidate filename through allocation and cleanup
+
+**Description:** Extend existing attempt naming from fixed MP3 to the fixed same-format filename derived from the ownership-validated staged reference. No selectable output path or new storage API.
+
+**Acceptance criteria:**
+
+- [ ] Owned `.upload.m4a` allocates an absent `candidate.m4a` beneath a newly generated 0700 attempt; MP3 still allocates `candidate.mp3`. Separate allocations never adopt/overwrite an existing candidate. Returned candidate reference stays relative.
+- [ ] Cleanup derives only that reservation's fixed candidate name, rechecks existing root/marker/attempt ownership, and removes only the owned regular candidate and empty attempt directory. Forged/traversing references or a symlink cannot delete an outside sentinel; unexpected files/other attempts remain untouched. Do not duplicate the whole existing ownership failure matrix for AAC.
+- [ ] Focused AAC allocation/cleanup tests prove staged source and sibling bytes remain unchanged; existing MP3 storage tests still pass. No upload allowlist, schema, marker version or staging semantics change.
+
+**Primary files (2):**
+- `backend/lib/sound_shelf/storage.ex`
+- `backend/test/sound_shelf/storage_test.exs`
+
+**Dependencies:** Approval/baseline only. **Scope:** Small foundation.
+
+**Verification:** `mix test test/sound_shelf/storage_test.exs` and `mix compile --warnings-as-errors`; inspect allocation, absent-path check and discard together for any remaining hardcoded MP3 basename.
+
+## A2 — Prepare and verify ordinary mono/stereo AAC through the shared path
+
+**Description:** First complete audio slice: owned staged AAC/M4A → normalized private verified M4A, using the same orchestration as MP3.
+
+**Acceptance criteria:**
+
+- [ ] Rename the entry point to `Media.prepare_upload/3` and update current callers, including MP3 tests/docs. Replace the obsolete AAC-unsupported test with real common AAC success. Use small codec-specific argument/rate clauses, not duplicate preparation or a registry. `%Prepared{}`, exact title/author input semantics and safe errors stay unchanged; invalid pairs/rates/channels are rejected.
+- [ ] Measurable generated mono 44.1 kHz and stereo 48 kHz AAC sources produce private owned M4A candidates using native AAC-LC at requested 64k/128k, one lossy output encode and no lossy intermediate. Verify AAC/approved MPEG-4 container, unchanged rate/channels, entered title/artist over source tags, complete strict decode, plausible decoded duration, -16 ±1 LUFS and peak ≤ -1 dBTP. Both staged sources remain byte-identical. Add the source-versus-candidate rate/channel check to shared verification without weakening MP3 assertions.
+- [ ] Captured real invocations prove measurement → encode → verification, explicit rate/channels and overwrite refusal. **Every MOV input** has file-only protocols, forced MOV demuxer and disabled drefs/absolute aliases before `-i`; both source/candidate probe passes keep their existing restrictions. Existing deadlines/output limits/cleanup behavior remain. Independent assertions use restricted probe/decode arguments too. Document the new API and its private-only boundary without claiming AAC evidence before tests run.
+
+**Primary files (4):**
+- `backend/lib/sound_shelf/media.ex`
+- `backend/test/sound_shelf/media/master_test.exs`
+- `backend/test/support/media_fixtures.ex`
+- `backend/docs/local-media.md`
+
+**Dependencies:** A1. **Scope:** Medium; two fixed encoder choices inside the existing path.
+
+**Verification:** `mix test test/sound_shelf/media/master_test.exs test/sound_shelf/media/probe_test.exs test/sound_shelf/storage_test.exs`; `mix compile --warnings-as-errors`. Retain all unrelated MP3 success/failure/isolation cases, changing only the API name and superseded AAC-rejection expectation.
+
+## Checkpoint — Ordinary path before more cases
+
+- [ ] A1/A2 focused checks pass; actual common AAC observations and invocation count are recorded, not inferred from MP3 evidence.
+- [ ] Review confirms one shared orchestration, private candidate/source retention, unchanged upload allowlist, all-pass isolation and no library/lifecycle/config/dependency work. If common audio cannot meet the policy, stop before growing the design.
+
+## A3 — Pin down AAC framing, a few failures and input isolation
+
+**Description:** Verify the AAC-specific risks using existing real-media helpers/wrapper patterns, not a new test harness or exhaustive matrix.
+
+**Acceptance criteria:**
+
+- [ ] Non-frame-aligned and low-rate (e.g. 8 kHz) AAC fixtures exercise priming/edit-list/end padding. Compare decoded-duration observations with independent decoded-sample accounting; use the plan's bounded AAC formula, not exact equality or container duration. A substantially shortened but decodable candidate fails duration verification; wrong tags, corruption and candidate rate/channel mismatch hit their intended gates. Make a local duration correction only if demonstrated necessary; do not loosen thresholds without evidence/approval.
+- [ ] Silent AAC and a failed/timed-out encode return safe failures. Source/sibling bytes survive, failed owned candidates are removed, and an unexpected leftover preserves the primary error. Reuse existing shared MP3/runner tests for other measurement/output-limit/peak/loudness/cleanup faults rather than reproducing the entire catalogue.
+- [ ] Real external-reference M4A inputs cannot reach a test-owned FIFO at measurement, encode or candidate verification; substitute after valid staging/probing to reach each pass and include an effective positive control. A disguised playlist cannot contact a test-owned ephemeral loopback listener. Retain existing probe isolation/mismatched-pair tests; add a raw ADTS AAC renamed `.m4a` rejection if missing. Capture/assert restrictions on both FFprobe invocations as well as all three FFmpeg passes. No real remote/private endpoint is contacted.
+
+**Primary files (at most 4):**
+- `backend/test/sound_shelf/media/master_test.exs`
+- `backend/test/support/media_fixtures.ex`
+- `backend/test/sound_shelf/media/probe_test.exs`
+- `backend/lib/sound_shelf/media.ex` — only fixture-proven local verification/argument corrections
+
+**Dependencies:** A2/checkpoint. **Scope:** Medium; keep the new fixtures/cases focused, sharing the current wrappers rather than adding an abstraction.
+
+**Verification:** `mix test test/sound_shelf/media/master_test.exs test/sound_shelf/media/probe_test.exs test/sound_shelf/storage_test.exs`; `mix compile --warnings-as-errors`. Positive controls must demonstrate the hostile fixture actually reaches its sentinel/listener when deliberately unrestricted, and protected passes must fail without sentinel access (not merely time out).
+
+## A4 — Record bounded evidence and run existing full gates
+
+**Description:** Finish the narrow documentation/handoff after actual media checks. Do not add a demo endpoint or publication step.
+
+**Acceptance criteria:**
+
+- [ ] Update local-media.md with API, encoder/rate/layout defaults, AAC tolerance rationale, actual tool versions and generated-media measurements: codec/container, duration, tags, loudness/peak, one encode, privacy/source retention and selected failure/isolation results. Distinguish proposed from measured values. Preserve MP3 evidence and runner limitations; identify any missing representative-recording/playback evidence explicitly.
+- [ ] Coordinate the small `backend/README.md` media pointer hunk with library L5's planned usage section. No config/assets/dependencies, library resources/routes/components/tests or original/other-worktree files change. No HLS, metadata-preservation, readiness/download or end-to-end claim is made.
+- [ ] Focused checks plus full compile/assets/CI gates pass without suppressed/skipped tests or lowered thresholds; record outcomes and any genuine baseline/environment blockers here. Operator reviews the milestone before any separately authorized commit/merge or next feature.
+
+**Primary files (2, plus task-result notes here):**
+- `backend/docs/local-media.md`
+- `backend/README.md`
+
+**Dependencies:** A3; coordinate README integration with the library session, but no library-code dependency. **Scope:** Small documentation/verification finish.
+
+**Verification:** Run the focused suite and full commands below; self-review final diff for scope, security flags on every input pass, duplicated preparation, source loss and unsupported claims.
+
+## Existing repository commands — for later authorized implementation only
+
+Run from this worktree's `backend/`, with existing dependencies, pinned tools, FFmpeg/FFprobe and Postgres available:
+
+```sh
+# Confirm this suffix is unused by other sessions first.
+export MIX_TEST_PARTITION=aacm4acandidate
+ffmpeg -version
+ffprobe -version
+
+# Focused media/storage checks:
+mix test test/sound_shelf/storage_test.exs
+mix test test/sound_shelf/media/master_test.exs test/sound_shelf/media/probe_test.exs test/sound_shelf/storage_test.exs
+
+# Full backend gates from README/mix.exs:
+mix compile --warnings-as-errors
+mix assets.build
+mix ci
+```
+
+`mix test` invokes `ash.setup --quiet`, even for filesystem/media tests; the partition makes its database `sound_shelf_testaacm4acandidate`. `mix ci` includes warnings-as-errors, format checking, tests, strict Credo, zero-clone ex_dna and Reach architecture/smell checks. Do not use `mix setup`, database reset/drop, `mix precommit` (format/unlock side effects) or dependency installation as validation shortcuts. Missing prerequisites are blockers, not permission to install/change shared state.
+
+No application server is required: test endpoint `server: false` means no normal listening-port requirement; hostile-input tests use existing test-owned port-0 listeners. If a later separately approved manual server is needed, use an independent database/storage root and confirm a free `PORT`; do not reuse library/default dev state or invent runtime infrastructure. Extension files are untouched, so extension checks are not required for this milestone.
+
+## Planning self-check
+
+- [x] New sibling worktree/branch from committed HEAD; both targets absent before drafting; no original/library changes copied or modified.
+- [x] Required specs/instructions/code/tests/fixtures inspected; defaults distinguished from historical MP3 and unobserved AAC evidence.
+- [x] Four ordered tasks, each with explicit dependencies, testable criteria, verification and at most five primary files; checkpoint and final review included.
+- [x] Scope and concrete README/config/library overlaps documented; independent test database/port needs identified without new infrastructure.
+- [x] Both documents checked for consistency, relative links and file hygiene. Planning performed no implementation, tests/demo, install, application/database mutation, commit, merge or delegation.
+- [x] Implementation/orchestration approval received. All implementation tasks/checks remain pending.
