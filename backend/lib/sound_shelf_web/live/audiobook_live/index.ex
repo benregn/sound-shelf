@@ -8,7 +8,6 @@ defmodule SoundShelfWeb.AudiobookLive.Index do
   """
 
   use SoundShelfWeb, :live_view
-  use Cinder.UrlSync
 
   alias SoundShelfWeb.AudiobookComponents
 
@@ -56,5 +55,30 @@ defmodule SoundShelfWeb.AudiobookLive.Index do
       </Cinder.collection>
     </Layouts.app>
     """
+  end
+
+  # `use Cinder.UrlSync` decodes the raw params in a mount hook that runs
+  # before this view's own `handle_params/3`, so structured sort input would
+  # reach Cinder's decoder before this view could guard it. Calling the same
+  # public functions directly runs both the state decode and the raw
+  # parameters handed to the collection through `safe_url_params/1`.
+  @impl Phoenix.LiveView
+  def handle_params(params, uri, socket) do
+    {:noreply, Cinder.UrlSync.handle_params(safe_url_params(params), uri, socket)}
+  end
+
+  @impl Phoenix.LiveView
+  def handle_info({:table_state_change, _table_id, encoded_state}, socket) do
+    {:noreply, Cinder.UrlSync.update_url(socket, encoded_state, get_in(socket.assigns, [:url_state, :uri]))}
+  end
+
+  # Cinder decodes `sort` from the URL as a plain string; Plug parses
+  # `?sort[]=title` into a list and `?sort[title]=asc` into a map, so keep
+  # only string input and drop anything else.
+  defp safe_url_params(params) do
+    Map.update(params, "sort", nil, fn
+      sort when is_binary(sort) -> sort
+      _structured -> nil
+    end)
   end
 end
