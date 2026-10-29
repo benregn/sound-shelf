@@ -175,6 +175,13 @@ defmodule SoundShelf.Media.ProbeTest do
     assert {:error, _} = Probe.probe(disguised)
   end
 
+  test "raw ADTS AAC renamed .m4a is not accepted as an MPEG-4 upload", %{tmp_dir: root} do
+    adts = MediaFixtures.audio(root, "aac", "aac")
+    disguised = Path.join(root, "adts.m4a")
+    File.cp!(adts, disguised)
+    assert {:error, _} = Probe.probe(disguised)
+  end
+
   test "probe enforces the structured-output cap", %{tmp_dir: root} do
     path = MediaFixtures.audio(root, "mp3", "libmp3lame")
     assert {:error, :output_limit} = Probe.probe(path, output_limit: 16)

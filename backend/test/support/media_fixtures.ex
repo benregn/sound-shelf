@@ -49,6 +49,19 @@ defmodule SoundShelf.MediaFixtures do
     )
   end
 
+  @doc """
+  A real mono AAC/M4A at a low supported rate, long enough to measure
+  loudness. The native encoder reduces the requested bitrate at this rate
+  without changing the rate or layout.
+  """
+  def low_rate_m4a(root, name \\ "low-rate.m4a") do
+    generate_m4a(
+      root,
+      name,
+      "aevalsrc=exprs=0.15*sin(440*2*PI*t)*(0.6+0.4*sin(2*PI*t/4)):d=12:s=8000"
+    )
+  end
+
   @doc "A real MP3 whose loudness range is wider than the linear normalization target."
   def varied_mp3(root, name \\ "varied.mp3") do
     path = Path.join(root, name)
@@ -111,6 +124,33 @@ defmodule SoundShelf.MediaFixtures do
     path
   end
 
+  @doc "A real mono AAC/M4A without any audible signal."
+  def silent_m4a(root, name \\ "silent.m4a") do
+    path = Path.join(root, name)
+
+    {_, 0} =
+      System.cmd(
+        "ffmpeg",
+        [
+          "-nostdin",
+          "-v",
+          "error",
+          "-f",
+          "lavfi",
+          "-i",
+          "anullsrc=r=44100:cl=mono",
+          "-t",
+          "6",
+          "-c:a",
+          "aac",
+          path
+        ],
+        stderr_to_stdout: true
+      )
+
+    path
+  end
+
   @doc """
   A real, decodable MP3 that is shorter than the staged source.
 
@@ -159,6 +199,30 @@ defmodule SoundShelf.MediaFixtures do
   end
 
   @doc """
+  A real, decodable AAC/M4A that is shorter than the staged source.
+
+  It carries the same title and artist and is normalized to the same target,
+  so only its duration tells it apart from a complete candidate.
+  """
+  def shortened_m4a(
+        root,
+        name \\ "shortened.m4a",
+        title \\ "The Long Book",
+        author \\ "A. Writer"
+      ) do
+    generate_tagged_m4a(
+      root,
+      name,
+      "aevalsrc=exprs=0.15*sin(440*2*PI*t)*(0.6+0.4*sin(2*PI*t/4)):d=7:s=44100",
+      title,
+      author,
+      44_100,
+      1,
+      ["-af", "loudnorm=I=-16.0:TP=-2.0"]
+    )
+  end
+
+  @doc """
   A real, decodable and normalized MP3 that carries the given title and
   author and matches the source duration.
   """
@@ -174,6 +238,36 @@ defmodule SoundShelf.MediaFixtures do
       "aevalsrc=exprs=0.15*sin(440*2*PI*t):d=12:s=44100",
       title,
       author,
+      ["-af", "loudnorm=I=-16.0:TP=-2.0"]
+    )
+  end
+
+  @doc """
+  A real, decodable and normalized AAC/M4A that carries the given title and
+  author at the given sample rate and channel count and matches the source
+  duration.
+  """
+  def normalized_m4a(
+        root,
+        name \\ "normalized.m4a",
+        title \\ "The Long Book",
+        author \\ "A. Writer",
+        sample_rate \\ 44_100,
+        channels \\ 1
+      ) do
+    exprs =
+      if channels == 2,
+        do: "0.15*sin(440*2*PI*t)|0.1*sin(660*2*PI*t):c=stereo",
+        else: "0.15*sin(440*2*PI*t)"
+
+    generate_tagged_m4a(
+      root,
+      name,
+      "aevalsrc=exprs=#{exprs}:d=12:s=#{sample_rate}",
+      title,
+      author,
+      sample_rate,
+      channels,
       ["-af", "loudnorm=I=-16.0:TP=-2.0"]
     )
   end
@@ -361,6 +455,43 @@ defmodule SoundShelf.MediaFixtures do
             "libmp3lame",
             "-q:a",
             "2",
+            "-metadata",
+            "title=#{title}",
+            "-metadata",
+            "artist=#{author}",
+            path
+          ],
+        stderr_to_stdout: true
+      )
+
+    path
+  end
+
+  defp generate_tagged_m4a(root, name, source, title, author, sample_rate, channels, extra) do
+    path = Path.join(root, name)
+
+    {_, 0} =
+      System.cmd(
+        "ffmpeg",
+        [
+          "-nostdin",
+          "-v",
+          "error",
+          "-f",
+          "lavfi",
+          "-i",
+          source
+        ] ++
+          extra ++
+          [
+            "-ar",
+            Integer.to_string(sample_rate),
+            "-ac",
+            Integer.to_string(channels),
+            "-c:a",
+            "aac",
+            "-b:a",
+            "64k",
             "-metadata",
             "title=#{title}",
             "-metadata",

@@ -334,14 +334,17 @@ defmodule SoundShelf.Media.MasterTest do
   } do
     storage_root = Path.join(root, "storage")
     log = Path.join(root, "invocations.log")
+    probe_log = Path.join(root, "probe-invocations.log")
     reference = stage!(storage_root, MediaFixtures.stereo_m4a(root), "book.m4a")
+    {:ok, source} = Storage.resolve_upload(reference, root: storage_root)
 
     assert {:ok, prepared} =
              Media.prepare_upload(
                reference,
                %{title: "The Long Book", author: "A. Writer"},
                root: storage_root,
-               executable: capture_executable(root, log)
+               executable: capture_executable(root, log),
+               probe: [executable: capture_tool(root, probe_log, "ffprobe")]
              )
 
     assert [measurement, encode, verification] = invocations(log)
@@ -370,6 +373,526 @@ defmodule SoundShelf.Media.MasterTest do
     assert List.last(verification) == "-"
 
     assert Enum.count(invocations(log), &Enum.any?(&1, fn arg -> arg == "aac" end)) == 1
+
+    # Both FFprobe invocations on the source and both on the candidate keep
+    # their restrictions, in order: restricted detection, then forced demuxer.
+    candidate = Path.join(storage_root, prepared.candidate_reference)
+
+    assert [source_detect, source_forced, candidate_detect, candidate_forced] =
+             invocations(probe_log)
+
+    for args <- [source_detect, source_forced, candidate_detect, candidate_forced] do
+      assert_isolated_probe(args)
+    end
+
+    assert option(source_detect, "-format_whitelist") == "mov"
+    assert option(source_forced, "-f") == "mov"
+    assert option(candidate_detect, "-format_whitelist") == "mov"
+    assert option(candidate_forced, "-f") == "mov"
+    assert option(source_detect, "-i") == source
+    assert option(source_forced, "-i") == source
+    assert option(candidate_detect, "-i") == candidate
+    assert option(candidate_forced, "-i") == candidate
+  end
+
+  test "decoded AAC sample accounting stays within the frame allowance on non-frame-aligned input",
+       %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+    reference = stage!(storage_root, MediaFixtures.mono_m4a(root), "book.m4a")
+    staged = Path.join(storage_root, reference.upload_path)
+    staged_bytes = File.read!(staged)
+
+    assert {:ok, prepared} =
+             Media.prepare_upload(
+               reference,
+               %{title: "The Long Book", author: "A. Writer"},
+               root: storage_root
+             )
+
+    # 12 s at 44,100 Hz is not AAC frame-aligned: 529,200 = 516 x 1,024 + 816.
+    # Decoded-sample accounting is independent of the progress reports: the
+    # candidate may differ by at most two AAC frames of priming and padding.
+    source_samples = decoded_samples(staged, "mov", 1)
+    candidate = Path.join(storage_root, prepared.candidate_reference)
+    candidate_samples = decoded_samples(candidate, "mov", 1)
+    assert abs(candidate_samples - source_samples) <= 2_048
+
+    # The progress-reported durations describe the same decoded audio: on
+    # FFmpeg 8.1.1 the loudnorm output timestamps quantize upward to the next
+    # 0.1 s, so a report tracks the decoded length within that bound.
+    assert_in_delta prepared.source_duration, source_samples / 44_100, 0.1
+    assert_in_delta prepared.duration, candidate_samples / 44_100, 0.1
+
+    assert File.read!(staged) == staged_bytes
+  end
+
+  test "prepares a low-rate AAC source and keeps its decoded sample accounting",
+       %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+    reference = stage!(storage_root, MediaFixtures.low_rate_m4a(root), "book.m4a")
+    staged = Path.join(storage_root, reference.upload_path)
+    staged_bytes = File.read!(staged)
+
+    assert {:ok, prepared} =
+             Media.prepare_upload(
+               reference,
+               %{title: "The Long Book", author: "A. Writer"},
+               root: storage_root
+             )
+
+    assert prepared.sample_rate == 8_000
+    assert prepared.channels == 1
+    assert prepared.source_duration > 0
+    assert prepared.duration > 0
+    assert_in_delta prepared.loudness, -16.0, 1.0
+    assert prepared.true_peak <= -1.0
+
+    candidate = Path.join(storage_root, prepared.candidate_reference)
+
+    # 12 s at 8,000 Hz is not AAC frame-aligned either: 96,000 = 93 x 1,024 +
+    # 768. The two-frame allowance is 256 ms at this rate, and the decoded
+    # sample counts still stay within it.
+    source_samples = decoded_samples(staged, "mov", 1)
+    candidate_samples = decoded_samples(candidate, "mov", 1)
+    assert abs(candidate_samples - source_samples) <= 2_048
+    assert_in_delta prepared.source_duration, source_samples / 8_000, 0.1
+    assert_in_delta prepared.duration, candidate_samples / 8_000, 0.1
+
+    # The rate and layout survive even though the native encoder caps the
+    # requested bitrate at this rate.
+    facts = probe_facts(candidate, "mov")
+
+    assert [%{"codec_name" => "aac", "sample_rate" => "8000", "channels" => 1}] =
+             facts["streams"]
+
+    assert_decodes(candidate, "mov")
+    assert File.read!(staged) == staged_bytes
+  end
+
+  test "reports unmeasurable AAC audio instead of a fabricated normalization", %{
+    tmp_dir: root
+  } do
+    storage_root = Path.join(root, "storage")
+    reference = stage!(storage_root, MediaFixtures.silent_m4a(root), "book.m4a")
+
+    assert {:error, :unmeasurable_audio} =
+             Media.prepare_upload(
+               reference,
+               %{title: "The Long Book", author: "A. Writer"},
+               root: storage_root
+             )
+
+    book_path = Path.join(storage_root, reference.storage_directory)
+    assert Enum.sort(File.ls!(book_path)) == [".sound-shelf-owner", ".upload.m4a"]
+  end
+
+  test "keeps the AAC source and removes the attempt when the encode fails", %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+    log = Path.join(root, "invocations.log")
+    reference = stage!(storage_root, MediaFixtures.mono_m4a(root), "book.m4a")
+
+    assert {:error, :command_failed} =
+             Media.prepare_upload(
+               reference,
+               %{title: "The Long Book", author: "A. Writer"},
+               root: storage_root,
+               executable: failing_executable(root, log, false, "m4a")
+             )
+
+    # The measurement really ran and only the encode failed.
+    assert stages(log) == [:measurement, :encode]
+
+    assert {:ok, source} = Storage.resolve_upload(reference, root: storage_root)
+    assert File.exists?(source)
+
+    book_path = Path.join(storage_root, reference.storage_directory)
+    assert Enum.sort(File.ls!(book_path)) == [".sound-shelf-owner", ".upload.m4a"]
+  end
+
+  test "a timed-out AAC encode keeps the source and removes the attempt", %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+    log = Path.join(root, "invocations.log")
+    reference = stage!(storage_root, MediaFixtures.mono_m4a(root), "book.m4a")
+    executable = hanging_encode_wrapper(root, log)
+
+    assert {:error, :timeout} =
+             Media.prepare_upload(
+               reference,
+               %{title: "The Long Book", author: "A. Writer"},
+               root: storage_root,
+               timeout: 5_000,
+               executable: executable
+             )
+
+    # The encode pass really started and was the invocation that timed out.
+    assert stages(log) == [:measurement, :encode]
+    assert [_measurement, encode] = invocations(log)
+    assert "-n" in encode
+    assert option(encode, "-c:a") == "aac"
+
+    assert {:ok, source} = Storage.resolve_upload(reference, root: storage_root)
+    assert File.exists?(source)
+
+    book_path = Path.join(storage_root, reference.storage_directory)
+    assert Enum.sort(File.ls!(book_path)) == [".sound-shelf-owner", ".upload.m4a"]
+  end
+
+  test "keeps the primary error when the AAC candidate cleanup is refused", %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+    log = Path.join(root, "invocations.log")
+    reference = stage!(storage_root, MediaFixtures.mono_m4a(root), "book.m4a")
+
+    output =
+      capture_log(fn ->
+        assert {:error, :command_failed} =
+                 Media.prepare_upload(
+                   reference,
+                   %{title: "The Long Book", author: "A. Writer"},
+                   root: storage_root,
+                   executable: failing_executable(root, log, true, "m4a")
+                 )
+      end)
+
+    assert output =~ "candidate_cleanup_failed"
+    assert output =~ "reason=unexpected_files"
+
+    assert {:ok, source} = Storage.resolve_upload(reference, root: storage_root)
+    assert File.exists?(source)
+
+    book_path = Path.join(storage_root, reference.storage_directory)
+
+    assert [attempt] =
+             book_path |> File.ls!() |> Enum.filter(&String.starts_with?(&1, ".attempt-"))
+
+    assert File.ls!(Path.join(book_path, attempt)) == ["stray.txt"]
+  end
+
+  test "rejects a corrupt AAC candidate that does not decode completely", %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+    log = Path.join(root, "invocations.log")
+    reference = stage!(storage_root, MediaFixtures.mono_m4a(root), "book.m4a")
+    {executable, encoded} = candidate_wrapper(root, log, corrupt_candidate(), "m4a")
+
+    assert {:error, :decode_failed} =
+             Media.prepare_upload(
+               reference,
+               %{title: "The Long Book", author: "A. Writer"},
+               root: storage_root,
+               executable: executable
+             )
+
+    # The real encode produced the candidate and only the verification stage
+    # changed it, so the decode gate is what rejected it.
+    assert stages(log) == [:measurement, :encode, :verification]
+    assert_real_candidate(encoded, "The Long Book", "A. Writer", "mov", 44_100, 1)
+
+    book_path = Path.join(storage_root, reference.storage_directory)
+    assert Enum.sort(File.ls!(book_path)) == [".sound-shelf-owner", ".upload.m4a"]
+  end
+
+  test "rejects a shortened but decodable AAC candidate on duration", %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+    log = Path.join(root, "invocations.log")
+    reference = stage!(storage_root, MediaFixtures.mono_m4a(root), "book.m4a")
+
+    shortened = MediaFixtures.shortened_m4a(root, "shortened.m4a")
+    {loudness, _true_peak} = loudness_facts(shortened, "mov")
+
+    # The control decodes and is normalized like a complete candidate, so only
+    # its duration can tell it apart from one.
+    assert_in_delta loudness, -16.0, 1.0
+
+    {executable, encoded} = candidate_wrapper(root, log, replace_candidate(shortened), "m4a")
+
+    assert {:error, :duration_mismatch} =
+             Media.prepare_upload(
+               reference,
+               %{title: "The Long Book", author: "A. Writer"},
+               root: storage_root,
+               executable: executable
+             )
+
+    # The complete candidate was encoded first, so the duration comparison
+    # against the decoded source is what rejected the shorter replacement.
+    assert stages(log) == [:measurement, :encode, :verification]
+    assert_real_candidate(encoded, "The Long Book", "A. Writer", "mov", 44_100, 1)
+
+    book_path = Path.join(storage_root, reference.storage_directory)
+    assert Enum.sort(File.ls!(book_path)) == [".sound-shelf-owner", ".upload.m4a"]
+  end
+
+  test "rejects an AAC candidate that does not carry the entered title and author", %{
+    tmp_dir: root
+  } do
+    storage_root = Path.join(root, "storage")
+    log = Path.join(root, "invocations.log")
+    reference = stage!(storage_root, MediaFixtures.mono_m4a(root), "book.m4a")
+
+    other =
+      MediaFixtures.normalized_m4a(root, "other-tags.m4a", "Another Title", "Another Author")
+
+    {executable, encoded} = candidate_wrapper(root, log, replace_candidate(other), "m4a")
+
+    assert {:error, :metadata_mismatch} =
+             Media.prepare_upload(
+               reference,
+               %{title: "The Long Book", author: "A. Writer"},
+               root: storage_root,
+               executable: executable
+             )
+
+    assert stages(log) == [:measurement, :encode, :verification]
+    assert_real_candidate(encoded, "The Long Book", "A. Writer", "mov", 44_100, 1)
+
+    book_path = Path.join(storage_root, reference.storage_directory)
+    assert Enum.sort(File.ls!(book_path)) == [".sound-shelf-owner", ".upload.m4a"]
+  end
+
+  test "rejects an AAC candidate whose sample rate differs from the source", %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+    log = Path.join(root, "invocations.log")
+    reference = stage!(storage_root, MediaFixtures.mono_m4a(root), "book.m4a")
+
+    wrong_rate =
+      MediaFixtures.normalized_m4a(root, "wrong-rate.m4a", "The Long Book", "A. Writer", 22_050)
+
+    {executable, encoded} = candidate_wrapper(root, log, replace_candidate(wrong_rate), "m4a")
+
+    assert {:error, :invalid_candidate_media} =
+             Media.prepare_upload(
+               reference,
+               %{title: "The Long Book", author: "A. Writer"},
+               root: storage_root,
+               executable: executable
+             )
+
+    # The replacement decodes and probes as a valid AAC/M4A, so only the
+    # source-versus-candidate layout check can tell it apart.
+    assert stages(log) == [:measurement, :encode, :verification]
+    assert_real_candidate(encoded, "The Long Book", "A. Writer", "mov", 44_100, 1)
+
+    book_path = Path.join(storage_root, reference.storage_directory)
+    assert Enum.sort(File.ls!(book_path)) == [".sound-shelf-owner", ".upload.m4a"]
+  end
+
+  test "rejects an AAC candidate whose channel count differs from the source", %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+    log = Path.join(root, "invocations.log")
+    reference = stage!(storage_root, MediaFixtures.mono_m4a(root), "book.m4a")
+
+    wrong_channels =
+      MediaFixtures.normalized_m4a(
+        root,
+        "wrong-channels.m4a",
+        "The Long Book",
+        "A. Writer",
+        44_100,
+        2
+      )
+
+    {executable, encoded} = candidate_wrapper(root, log, replace_candidate(wrong_channels), "m4a")
+
+    assert {:error, :invalid_candidate_media} =
+             Media.prepare_upload(
+               reference,
+               %{title: "The Long Book", author: "A. Writer"},
+               root: storage_root,
+               executable: executable
+             )
+
+    # The stereo replacement decodes and probes as a valid AAC/M4A, so only
+    # the source-versus-candidate layout check can tell it apart.
+    assert stages(log) == [:measurement, :encode, :verification]
+    assert_real_candidate(encoded, "The Long Book", "A. Writer", "mov", 44_100, 1)
+
+    book_path = Path.join(storage_root, reference.storage_directory)
+    assert Enum.sort(File.ls!(book_path)) == [".sound-shelf-owner", ".upload.m4a"]
+  end
+
+  test "a MOV external-reference source cannot reach the sentinel during the measurement pass",
+       %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+    log = Path.join(root, "invocations.log")
+    source = MediaFixtures.mono_m4a(root)
+    reference = stage!(storage_root, source, "book.m4a")
+    sentinel = create_sentinel!(root)
+    hostile = MediaFixtures.external_reference(source, Path.join(root, "alias.m4a"), sentinel)
+    executable = hostile_input_wrapper(root, log, "measurement", hostile)
+
+    assert {:error, :unmeasurable_audio} =
+             Media.prepare_upload(
+               reference,
+               %{title: "The Long Book", author: "A. Writer"},
+               root: storage_root,
+               timeout: 30_000,
+               executable: executable
+             )
+
+    # The measurement pass really ran with the external-reference input and
+    # rejected it fast instead of blocking on the sentinel.
+    assert [measurement] = invocations(log)
+    assert option(measurement, "-i") == hostile
+    assert_isolated_input(measurement, "mov")
+
+    assert {:ok, staged} = Storage.resolve_upload(reference, root: storage_root)
+    assert File.exists?(staged)
+
+    book_path = Path.join(storage_root, reference.storage_directory)
+    assert Enum.sort(File.ls!(book_path)) == [".sound-shelf-owner", ".upload.m4a"]
+
+    # Positive control: the same external reference really reaches the
+    # sentinel when the MOV restrictions are absent.
+    assert_external_reference_reaches(hostile)
+  end
+
+  test "a MOV external-reference source cannot reach the sentinel during the encode pass",
+       %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+    log = Path.join(root, "invocations.log")
+    source = MediaFixtures.mono_m4a(root)
+    reference = stage!(storage_root, source, "book.m4a")
+    sentinel = create_sentinel!(root)
+    hostile = MediaFixtures.external_reference(source, Path.join(root, "alias.m4a"), sentinel)
+    executable = hostile_input_wrapper(root, log, "encode", hostile)
+
+    assert {:error, :decode_failed} =
+             Media.prepare_upload(
+               reference,
+               %{title: "The Long Book", author: "A. Writer"},
+               root: storage_root,
+               timeout: 30_000,
+               executable: executable
+             )
+
+    # The measurement really measured the staged source and only the encode
+    # pass received the external-reference input; its empty candidate then
+    # failed the verification decode instead of blocking on the sentinel.
+    assert {:ok, staged} = Storage.resolve_upload(reference, root: storage_root)
+    assert [measurement, encode, verification] = invocations(log)
+    assert option(measurement, "-i") == staged
+    assert_isolated_input(measurement, "mov")
+    assert option(encode, "-i") == hostile
+    assert_isolated_input(encode, "mov")
+    assert "-n" in encode
+    assert option(verification, "-i") =~ "candidate.m4a"
+
+    assert File.exists?(staged)
+
+    book_path = Path.join(storage_root, reference.storage_directory)
+    assert Enum.sort(File.ls!(book_path)) == [".sound-shelf-owner", ".upload.m4a"]
+
+    # Positive control: the same external reference really reaches the
+    # sentinel when the MOV restrictions are absent.
+    assert_external_reference_reaches(hostile)
+  end
+
+  test "a MOV external-reference candidate cannot reach the sentinel during verification",
+       %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+    log = Path.join(root, "invocations.log")
+    source = MediaFixtures.mono_m4a(root)
+    reference = stage!(storage_root, source, "book.m4a")
+    sentinel = create_sentinel!(root)
+    hostile = MediaFixtures.external_reference(source, Path.join(root, "alias.m4a"), sentinel)
+    encoded = Path.join(root, "encoded-candidate.m4a")
+    executable = hostile_input_wrapper(root, log, "verification", hostile, encoded)
+
+    assert {:error, :unmeasurable_audio} =
+             Media.prepare_upload(
+               reference,
+               %{title: "The Long Book", author: "A. Writer"},
+               root: storage_root,
+               timeout: 30_000,
+               executable: executable
+             )
+
+    # Measurement and encode really ran on the staged source and produced the
+    # real candidate, then only the verification pass read the
+    # external-reference input and rejected it fast.
+    assert [_measurement, _encode, verification] = invocations(log)
+    assert option(verification, "-i") == hostile
+    assert_isolated_input(verification, "mov")
+    assert "-xerror" in verification
+    assert_real_candidate(encoded, "The Long Book", "A. Writer", "mov", 44_100, 1)
+
+    assert {:ok, staged} = Storage.resolve_upload(reference, root: storage_root)
+    assert File.exists?(staged)
+
+    book_path = Path.join(storage_root, reference.storage_directory)
+    assert Enum.sort(File.ls!(book_path)) == [".sound-shelf-owner", ".upload.m4a"]
+
+    # Positive control: the same external reference really reaches the
+    # sentinel when the MOV restrictions are absent.
+    assert_external_reference_reaches(hostile)
+  end
+
+  test "a disguised playlist cannot contact a test-owned listener during the measurement pass",
+       %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+    log = Path.join(root, "invocations.log")
+    reference = stage!(storage_root, MediaFixtures.mono_m4a(root), "book.m4a")
+    {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, ip: {127, 0, 0, 1}])
+    on_exit(fn -> :gen_tcp.close(listener) end)
+    {:ok, port} = :inet.port(listener)
+    playlist = Path.join(root, "playlist.m4a")
+
+    File.write!(
+      playlist,
+      "#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\nhttp://127.0.0.1:#{port}/segment.m4s\n#EXT-X-ENDLIST\n"
+    )
+
+    executable = hostile_input_wrapper(root, log, "measurement", playlist)
+
+    assert {:error, :command_failed} =
+             Media.prepare_upload(
+               reference,
+               %{title: "The Long Book", author: "A. Writer"},
+               root: storage_root,
+               timeout: 30_000,
+               executable: executable
+             )
+
+    # The measurement pass really opened the playlist with the forced MOV
+    # demuxer and failed before any protocol could contact the listener.
+    assert [measurement] = invocations(log)
+    assert option(measurement, "-i") == playlist
+    assert_isolated_input(measurement, "mov")
+    assert {:error, :timeout} = :gen_tcp.accept(listener, 50)
+
+    assert {:ok, source} = Storage.resolve_upload(reference, root: storage_root)
+    assert File.exists?(source)
+
+    book_path = Path.join(storage_root, reference.storage_directory)
+    assert Enum.sort(File.ls!(book_path)) == [".sound-shelf-owner", ".upload.m4a"]
+
+    # Positive control: the same playlist really reaches the listener when
+    # the demuxer and protocol restrictions are absent.
+    responder =
+      Task.async(fn ->
+        {:ok, socket} = :gen_tcp.accept(listener, 2_000)
+        :gen_tcp.send(socket, "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")
+        :gen_tcp.close(socket)
+        :connected
+      end)
+
+    assert {:error, :command_failed} =
+             Runner.run(
+               System.find_executable("ffprobe"),
+               [
+                 "-v",
+                 "error",
+                 "-protocol_whitelist",
+                 "file,http,tcp",
+                 "-f",
+                 "hls",
+                 "-show_streams",
+                 "-i",
+                 playlist
+               ],
+               timeout: 2_000
+             )
+
+    assert :connected = Task.await(responder)
   end
 
   test "reports unmeasurable audio instead of a fabricated normalization", %{tmp_dir: root} do
@@ -845,9 +1368,12 @@ defmodule SoundShelf.Media.MasterTest do
   end
 
   # A test-owned wrapper that records every argument array FFmpeg receives.
-  defp capture_executable(root, log) do
-    path = Path.join(root, "capture-ffmpeg")
-    ffmpeg = System.find_executable("ffmpeg")
+  defp capture_executable(root, log), do: capture_tool(root, log, "ffmpeg")
+
+  # A test-owned wrapper that records every argument array the tool receives.
+  defp capture_tool(root, log, tool) do
+    path = Path.join(root, "capture-#{tool}")
+    real = System.find_executable(tool)
 
     File.write!(path, """
     #!/bin/sh
@@ -855,7 +1381,7 @@ defmodule SoundShelf.Media.MasterTest do
       printf 'invocation\\n'
       for arg in "$@"; do printf '%s\\n' "$arg"; done
     } >> '#{log}'
-    exec '#{ffmpeg}' "$@"
+    exec '#{real}' "$@"
     """)
 
     File.chmod!(path, 0o700)
@@ -864,7 +1390,7 @@ defmodule SoundShelf.Media.MasterTest do
 
   # A test-owned wrapper that measures normally but fails the encode, optionally
   # leaving an unexpected file beside the candidate.
-  defp failing_executable(root, log, stray?) do
+  defp failing_executable(root, log, stray?, extension \\ "mp3") do
     path = Path.join(root, "failing-ffmpeg")
     ffmpeg = System.find_executable("ffmpeg")
 
@@ -873,7 +1399,7 @@ defmodule SoundShelf.Media.MasterTest do
         """
         for arg in "$@"; do
           case "$arg" in
-            */candidate.mp3) printf 'stray' > "$(dirname "$arg")/stray.txt" ;;
+            */candidate.#{extension}) printf 'stray' > "$(dirname "$arg")/stray.txt" ;;
           esac
         done
         """
@@ -898,6 +1424,28 @@ defmodule SoundShelf.Media.MasterTest do
     path
   end
 
+  # A test-owned wrapper that records invocations and hangs only the encode
+  # pass, so that pass's own deadline has to end it.
+  defp hanging_encode_wrapper(root, log) do
+    path = Path.join(root, "hang-encode-ffmpeg")
+    ffmpeg = System.find_executable("ffmpeg")
+
+    File.write!(path, """
+    #!/bin/sh
+    {
+      printf 'invocation\\n'
+      for arg in "$@"; do printf '%s\\n' "$arg"; done
+    } >> '#{log}'
+    for arg in "$@"; do
+      if [ "$arg" = "-n" ]; then exec sleep 30; fi
+    done
+    exec '#{ffmpeg}' "$@"
+    """)
+
+    File.chmod!(path, 0o700)
+    path
+  end
+
   # A test-owned wrapper that reports an unreadable measurement.
   defp unusable_executable(root) do
     path = Path.join(root, "unusable-ffmpeg")
@@ -916,10 +1464,10 @@ defmodule SoundShelf.Media.MasterTest do
   # runs and copies the encoded candidate aside before a control changes it.
   # The candidate controls act at the verification stage, so the real encode
   # has already produced the candidate they change.
-  defp candidate_wrapper(root, log, snippet) do
+  defp candidate_wrapper(root, log, snippet, extension \\ "mp3") do
     path = Path.join(root, "candidate-ffmpeg")
     ffmpeg = System.find_executable("ffmpeg")
-    encoded = Path.join(root, "encoded-candidate.mp3")
+    encoded = Path.join(root, "encoded-candidate.#{extension}")
 
     File.write!(path, """
     #!/bin/sh
@@ -932,7 +1480,7 @@ defmodule SoundShelf.Media.MasterTest do
     previous=""
     for arg in "$@"; do
       case "$arg" in
-        libmp3lame) stage=encode ;;
+        libmp3lame|-n) stage=encode ;;
         -xerror) stage=verification ;;
       esac
       if [ "$previous" = "-i" ]; then input="$arg"; fi
@@ -956,8 +1504,9 @@ defmodule SoundShelf.Media.MasterTest do
   end
 
   # A test-owned wrapper that substitutes a hostile input for the real source
-  # at one stage, so the measurement or the encode really reads it.
-  defp hostile_input_wrapper(root, log, stage, hostile) do
+  # at one stage, so that pass really reads it. When save_input is given, the
+  # pass's original input is copied aside before the substitution runs.
+  defp hostile_input_wrapper(root, log, stage, hostile, save_input \\ nil) do
     path = Path.join(root, "hostile-ffmpeg")
     ffmpeg = System.find_executable("ffmpeg")
 
@@ -966,17 +1515,22 @@ defmodule SoundShelf.Media.MasterTest do
     current=measurement
     for arg in "$@"; do
       case "$arg" in
-        libmp3lame) current=encode ;;
+        libmp3lame|-n) current=encode ;;
         -xerror) current=verification ;;
       esac
     done
     arguments=()
+    input=""
     previous=""
     for arg in "$@"; do
+      if [ "$previous" = "-i" ]; then input="$arg"; fi
       if [ "$current" = '#{stage}' ] && [ "$previous" = "-i" ]; then arg='#{hostile}'; fi
       arguments+=("$arg")
       previous="$arg"
     done
+    if [ -n '#{save_input}' ] && [ "$current" = '#{stage}' ] && [ -n "$input" ]; then
+      cp "$input" '#{save_input}'
+    fi
     {
       printf 'invocation\\n'
       for arg in "${arguments[@]}"; do printf '%s\\n' "$arg"; done
@@ -1043,16 +1597,18 @@ defmodule SoundShelf.Media.MasterTest do
   defp stage(arguments) do
     cond do
       "-xerror" in arguments -> :verification
-      Enum.any?(arguments, &(&1 == "libmp3lame")) -> :encode
+      Enum.any?(arguments, &(&1 in ["libmp3lame", "-n"])) -> :encode
       true -> :measurement
     end
   end
 
   # The candidate the real encode produced before a control changed it.
-  defp assert_real_candidate(path, title, author) do
-    facts = probe_facts(path)
+  defp assert_real_candidate(path, title, author, demuxer \\ "mp3", rate \\ 44_100, channels \\ 1) do
+    facts = probe_facts(path, demuxer)
+    codec = if demuxer == "mov", do: "aac", else: "mp3"
+    sample_rate = Integer.to_string(rate)
 
-    assert [%{"codec_name" => "mp3", "sample_rate" => "44100", "channels" => 1}] =
+    assert [%{"codec_name" => ^codec, "sample_rate" => ^sample_rate, "channels" => ^channels}] =
              facts["streams"]
 
     assert_in_delta String.to_float(facts["format"]["duration"]), 12.0, 0.1
@@ -1093,6 +1649,30 @@ defmodule SoundShelf.Media.MasterTest do
              )
   end
 
+  # The unrestricted control for a real MOV external reference: with drefs
+  # enabled the alias really opens the test-owned FIFO sentinel and blocks on
+  # it until the deadline ends the probe.
+  defp assert_external_reference_reaches(hostile) do
+    assert {:error, :timeout} =
+             Runner.run(
+               System.find_executable("ffprobe"),
+               [
+                 "-v",
+                 "error",
+                 "-f",
+                 "mov",
+                 "-enable_drefs",
+                 "1",
+                 "-use_absolute_path",
+                 "1",
+                 "-show_streams",
+                 "-i",
+                 hostile
+               ],
+               timeout: 500
+             )
+  end
+
   # Every production input pass keeps only local files, forces the one
   # approved demuxer and disables MOV external references before -i.
   defp assert_isolated_input(args, demuxer) do
@@ -1110,6 +1690,36 @@ defmodule SoundShelf.Media.MasterTest do
         assert Enum.find_index(args, &(&1 == flag)) < input
       end
     end
+  end
+
+  # Both FFprobe passes must keep their restrictions: file-only protocols,
+  # the one approved demuxer (whitelisted on detection, forced afterwards)
+  # and disabled MOV external references/absolute aliases, all before -i.
+  defp assert_isolated_probe(args) do
+    input = Enum.find_index(args, &(&1 == "-i"))
+    assert is_integer(input)
+    assert option(args, "-protocol_whitelist") == "file"
+    assert option(args, "-enable_drefs") == "0"
+    assert option(args, "-use_absolute_path") == "0"
+
+    for flag <- ["-protocol_whitelist", "-enable_drefs", "-use_absolute_path"] do
+      assert Enum.find_index(args, &(&1 == flag)) < input
+    end
+
+    assert option(args, "-format_whitelist") == "mov" or option(args, "-f") == "mov"
+  end
+
+  # Independently counts the samples a file really decodes to, using the same
+  # input restrictions as the production passes. Returns samples per channel.
+  defp decoded_samples(path, demuxer, channels) do
+    {pcm, 0} =
+      System.cmd(
+        "ffmpeg",
+        ["-nostdin", "-v", "error", "-xerror"] ++
+          input_restrictions(demuxer) ++ ["-i", path, "-f", "s16le", "-"]
+      )
+
+    div(byte_size(pcm), 2 * channels)
   end
 
   # The same input restrictions the production passes use, applied to the
