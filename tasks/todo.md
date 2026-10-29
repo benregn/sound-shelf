@@ -1,6 +1,6 @@
 # Tasks: Staged upload to verified MP3 candidate
 
-Status: T1 and Checkpoint A complete, including independent Codex review (no findings). T2 is implemented on `feat/mp3-t2-candidate`: the Storage candidate-attempt portion and the Media preparation portion are both committed with observed evidence. The independent T2 review returned one accepted P2 finding about metadata keys; that finding is fixed and committed, but the re-review is still pending, so T2 is not accepted yet. T3 and T4 remain pending. Each task uses a stacked branch, MiniMax implementation, and Codex review before advancing.
+Status: T1 and Checkpoint A complete, including independent Codex review (no findings). T2 is implemented on `feat/mp3-t2-candidate`: the Storage candidate-attempt portion and the Media preparation portion are both committed with observed evidence. The independent T2 review returned one accepted P2 finding about metadata keys; fixed in `e63152b` and independently re-reviewed by Codex with verdict OK, no remaining findings. T2 is accepted (stacked draft PR #9). T3 implementation is next; T4 remains pending. Each task uses a stacked branch, MiniMax implementation, and Codex review before advancing.
 
 See [plan.md](plan.md) for scope, proposed defaults, boundaries and verification rules. Keep this personal-project increment simple: no exhaustive fault matrix, generic infrastructure or speculative modules.
 
@@ -69,12 +69,12 @@ All commands below run from `backend/`. Proposed test paths become runnable when
 - Guard mutation evidence: removing the explicit `-ar` failed the invocation capture test; changing the target to -20 LUFS failed three loudness assertions; removing the failure cleanup left the attempt directory behind and silenced the cleanup warning; removing the measured values dropped the mono fixture from linear to dynamic mode. All mutations were reverted.
 - Still open for T3: candidate verification (codec, duration, full decode, title/author, measured loudness and encoded true peak), the public preparation success and the isolation regressions.
 
-**Review finding (fixed, re-review pending):** the independent Codex T2 review raised one accepted P2 finding at `backend/lib/sound_shelf/media.ex` (`labels/1`): the `%{title: title, author: author}` pattern matched maps with extra keys, so unsupported optional metadata such as `chapters` or `artwork` was silently ignored, against the plan rule "do not silently accept optional metadata that is not implemented".
+**Review finding (fixed and re-reviewed):** the independent Codex T2 review raised one accepted P2 finding at `backend/lib/sound_shelf/media.ex` (`labels/1`): the `%{title: title, author: author}` pattern matched maps with extra keys, so unsupported optional metadata such as `chapters` or `artwork` was silently ignored, against the plan rule "do not silently accept optional metadata that is not implemented".
 
 - Fix: `labels/1` now matches only a map with exactly the implemented `title` and `author` keys (`when map_size(metadata) == 2`); any other metadata shape still returns the safe `{:error, :invalid_metadata}`.
 - Red first: the new regression `rejects metadata that carries optional keys this increment does not implement` failed before the fix with a false success (`{:ok, %SoundShelf.Media.Candidate{}}` for a metadata map carrying `chapters`), and passed after it. Removing the `map_size` guard is the equivalent guard mutation.
 - Regression: `backend/test/sound_shelf/media/master_test.exs` rejects a `chapters` key and an `artwork` key with `:invalid_metadata` and asserts that no attempt directory is left behind.
-- Scope: no other behavior changed; T3 work was not started. The re-review of this fix is still pending, so the checked criteria below rest on the implementer's own evidence plus the accepted finding's fix, not on a clean review.
+- Scope: no other behavior changed; T3 work was not started. Codex (`openai-codex/gpt-6.1-sol:medium`) independently re-reviewed `e63152b`: exact-key validation and regression confirmed, no new defects, verdict OK. Reviewer inspected source/diff; test runs remain worker-reported for this fix. Parent independently ran the preceding T2 suite (69 passed, seed 792438) and compile. PR: https://github.com/benregn/sound-shelf/pull/9.
 
 **Acceptance criteria:**
 
