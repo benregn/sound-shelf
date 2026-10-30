@@ -78,18 +78,20 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
     """
   end
 
-  # `get_audiobook` wraps its failures in `Ash.Error.Invalid`. An unparsable
-  # id arrives as `InvalidArgument` on the `:id` field and an absent record as
-  # `NotFound`; only those expected lookup failures may become a 404.
-  defp lookup_failure?(%Ash.Error.Invalid{errors: [_ | _] = errors}) do
-    Enum.all?(errors, fn
-      %Ash.Error.Query.NotFound{} -> true
-      %Ash.Error.Query.InvalidArgument{field: :id} -> true
-      _other -> false
-    end)
+  # AshPhoenix maps Ash errors to plug statuses, so a wrapped `NotFound`
+  # already classifies itself as 404; only the malformed-id special case
+  # still needs matching by hand.
+  defp lookup_failure?(error) do
+    Plug.Exception.status(error) == 404 or malformed_id?(error)
   end
 
-  defp lookup_failure?(_error), do: false
+  # An unparsable id arrives wrapped as `InvalidArgument` on the `:id` field,
+  # which AshPhoenix maps to 400; naming no record still answers 404 here.
+  defp malformed_id?(%Ash.Error.Invalid{errors: [_ | _] = errors}) do
+    Enum.all?(errors, &match?(%Ash.Error.Query.InvalidArgument{field: :id}, &1))
+  end
+
+  defp malformed_id?(_error), do: false
 
   defp present?(value), do: not blank?(value)
 
