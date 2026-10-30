@@ -516,19 +516,32 @@ defmodule SoundShelf.MediaFixtures do
     path
   end
 
-  def decorated(root, extension, codec) do
-    metadata = Path.join(root, "chapters-#{extension}.txt")
+  @doc """
+  A real file with metadata, one chapter and an attached picture.
+
+  By default the audio is a short tone that the frame limit truncates, so it
+  cannot be measured. With `measurable: true` the audio is a varying-level
+  signal that is long enough to measure loudness, so the file can also be
+  used as a preparation source. The measurable variant gets its own file
+  name, so both variants can exist in one directory.
+  """
+  def decorated(root, extension, codec, opts \\ []) do
+    measurable = Keyword.get(opts, :measurable, false)
+    name = if measurable, do: "decorated-measurable", else: "decorated"
+    metadata = Path.join(root, "chapters-#{name}-#{extension}.txt")
 
     File.write!(
       metadata,
-      ";FFMETADATA1\ntitle=Tagged tone\ncomment=RIFFdataWAVE\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=1000\ntitle=Opening\n"
+      ";FFMETADATA1\ntitle=Tagged tone\ncomment=RIFFdataWAVE\nalbum=Series One\ngenre=Science Fiction\ndate=2024-05-06\ncomposer=A. Composer\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=1000\ntitle=Opening\n"
     )
 
-    path = Path.join(root, "decorated.#{extension}")
+    path = Path.join(root, "#{name}.#{extension}")
 
     {_output, 0} =
       System.cmd(
         "ffmpeg",
+        # A frame limit truncates the audio, so only the short variant
+        # uses it.
         [
           "-nostdin",
           "-v",
@@ -536,7 +549,7 @@ defmodule SoundShelf.MediaFixtures do
           "-f",
           "lavfi",
           "-i",
-          "sine=duration=1",
+          decorated_audio(measurable),
           "-f",
           "lavfi",
           "-i",
@@ -558,16 +571,22 @@ defmodule SoundShelf.MediaFixtures do
           "-c:v",
           "mjpeg",
           "-disposition:v",
-          "attached_pic",
-          "-frames:v",
-          "1",
-          path
-        ],
+          "attached_pic"
+        ] ++
+          if(measurable, do: [], else: ["-frames:v", "1"]) ++ [path],
         stderr_to_stdout: true
       )
 
     path
   end
+
+  # The measurable audio is the same varying-level signal the plain audio
+  # fixtures use, so its loudness can be measured.
+  defp decorated_audio(true) do
+    "aevalsrc=exprs=0.15*sin(440*2*PI*t)*(0.6+0.4*sin(2*PI*t/4)):d=12:s=44100"
+  end
+
+  defp decorated_audio(false), do: "sine=duration=1"
 
   # Replace the self-contained MOV data reference with a real QuickTime alias.
   # moov is after mdat, so increasing its size doesn't invalidate sample offsets.
