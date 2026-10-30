@@ -20,6 +20,12 @@ defmodule SoundShelf.Library.Audiobook do
   gone. `record_attempt_error` stores the bounded error of an attempt that
   will be retried, while the audiobook is still processing.
 
+  A warning about the artwork is kept apart from the audio error.
+  `record_artwork_warning` stores it while the audiobook is processing, and
+  `mark_ready` does not clear it: a finished audiobook can report missing
+  artwork without its audio being called a failure. The stored warning stays
+  until a later warning replaces it.
+
   File references are relative to the configured storage roots. The resource
   never touches the filesystem. Verifying a file belongs to the storage and
   media modules, and their results reach this resource only through the
@@ -216,6 +222,22 @@ defmodule SoundShelf.Library.Audiobook do
       change set_attribute(:last_error, arg(:last_error))
       change set_attribute(:activity, nil)
     end
+
+    update :record_artwork_warning do
+      description "Records a warning about the artwork of an import."
+
+      public? false
+
+      argument :cover_error, :string do
+        allow_nil? false
+        public? false
+        constraints max_length: 4096
+      end
+
+      validate {MustBeProcessing, []}
+
+      change set_attribute(:cover_error, arg(:cover_error))
+    end
   end
 
   attributes do
@@ -254,6 +276,10 @@ defmodule SoundShelf.Library.Audiobook do
     end
 
     attribute :last_error, :string do
+      constraints max_length: 4096
+    end
+
+    attribute :cover_error, :string do
       constraints max_length: 4096
     end
 
