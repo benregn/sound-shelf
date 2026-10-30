@@ -49,27 +49,33 @@ defmodule SoundShelf.TLSFixture do
   end
 
   # The named generator serializes the callers: the first one generates the
-  # certificates and every other one waits for the same authority.
+  # certificates and every other one waits for the same authority. A failed
+  # generation is reported as a failure and leaves the generator in a state
+  # that reports the same failure, instead of a success that carries an
+  # error.
   defp generate_once do
-    case Agent.start(fn -> :pending end, name: __MODULE__) do
-      {:ok, pid} -> {:ok, generate(pid)}
-      {:error, {:already_started, pid}} -> {:ok, generate(pid)}
+    case Agent.start(fn -> {:pending, nil} end, name: __MODULE__) do
+      {:ok, pid} -> generate(pid)
+      {:error, {:already_started, pid}} -> generate(pid)
     end
   end
 
   defp generate(pid) do
-    Agent.get_and_update(pid, fn state ->
-      case state do
-        :pending -> generate_now()
-        certificates -> {certificates, certificates}
-      end
+    Agent.get_and_update(pid, fn
+      {:pending, _reason} -> generate_now()
+      {:ready, certificates} -> {{:ok, certificates}, {:ready, certificates}}
+      {:failed, reason} -> {{:error, reason}, {:failed, reason}}
     end)
   end
 
   defp generate_now do
-    with {:ok, certificates} <- generate_certificates() do
-      :persistent_term.put(@certificates_key, certificates)
-      {certificates, certificates}
+    case generate_certificates() do
+      {:ok, certificates} ->
+        :persistent_term.put(@certificates_key, certificates)
+        {{:ok, certificates}, {:ready, certificates}}
+
+      {:error, reason} ->
+        {{:error, reason}, {:failed, reason}}
     end
   end
 

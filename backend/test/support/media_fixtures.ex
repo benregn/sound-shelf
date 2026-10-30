@@ -422,6 +422,48 @@ defmodule SoundShelf.MediaFixtures do
     duration
   end
 
+  @doc """
+  A real MPEG-TS recording with two audio streams, one MP3 and one AC3.
+
+  The supported payload shape is exactly one audio stream, so this recording
+  has to be refused instead of being reduced to its first stream.
+  """
+  def mpegts_two_audio_streams(root, name \\ "two-audio.ts") do
+    path = Path.join(root, name)
+
+    {_output, 0} =
+      System.cmd(
+        "ffmpeg",
+        [
+          "-nostdin",
+          "-v",
+          "error",
+          "-f",
+          "lavfi",
+          "-i",
+          "sine=duration=3:sample_rate=44100",
+          "-f",
+          "lavfi",
+          "-i",
+          "sine=duration=3:sample_rate=44100",
+          "-map",
+          "0:a",
+          "-map",
+          "1:a",
+          "-c:a:0",
+          "libmp3lame",
+          "-c:a:1",
+          "ac3",
+          "-f",
+          "mpegts",
+          path
+        ],
+        stderr_to_stdout: true
+      )
+
+    %{reference: Path.basename(path), body: File.read!(path), duration: mpegts_duration(path)}
+  end
+
   def audio(root, extension, codec) do
     path = Path.join(root, "tone.#{extension}")
 
