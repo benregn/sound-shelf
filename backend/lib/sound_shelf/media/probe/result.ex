@@ -9,7 +9,7 @@ defmodule SoundShelf.Media.Probe.Result do
             %{
               codec: Zoi.string(),
               container: Zoi.string(),
-              duration: Zoi.positive(Zoi.float()),
+              duration: Zoi.float() |> Zoi.positive(),
               streams: Zoi.array(Stream.schema()),
               tags: Zoi.map(Zoi.string(), Zoi.string()),
               chapters: Zoi.array(@json_object),
