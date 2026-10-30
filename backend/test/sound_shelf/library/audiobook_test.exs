@@ -272,7 +272,13 @@ defmodule SoundShelf.Library.AudiobookTest do
     test "no lifecycle action accepts metadata or a master reference" do
       audiobook = generate(audiobook())
 
-      for action <- [:record_activity, :mark_failed, :retry, :record_attempt_error] do
+      for action <- [
+            :record_activity,
+            :mark_failed,
+            :retry,
+            :record_attempt_error,
+            :record_artwork_warning
+          ] do
         assert {:error, error} = apply(Library, action, [audiobook, %{title: "Another title"}])
         assert %Ash.Error.Invalid{} = error
       end
@@ -293,8 +299,12 @@ defmodule SoundShelf.Library.AudiobookTest do
       assert {:error, error} = Library.mark_failed(audiobook, %{last_error: "boom"})
       assert %Ash.Error.Invalid{} = error
 
+      assert {:error, error} = Library.record_artwork_warning(audiobook, %{cover_error: "boom"})
+      assert %Ash.Error.Invalid{} = error
+
       assert reload(audiobook).activity == nil
       assert reload(audiobook).last_error == nil
+      assert reload(audiobook).cover_error == nil
     end
 
     test "record_activity stores the current activity" do
@@ -512,6 +522,118 @@ defmodule SoundShelf.Library.AudiobookTest do
     end
   end
 
+  describe "a recorded artwork warning" do
+    test "records the warning while processing" do
+      audiobook = generate(audiobook())
+
+      assert {:ok, preparing} =
+               Library.record_activity(audiobook, %{}, private_arguments: %{activity: :preparing})
+
+      assert {:ok, book} =
+               Library.record_artwork_warning(preparing, %{}, private_arguments: %{cover_error: "artwork unsupported"})
+
+      assert book.state == :processing
+      assert book.cover_error == "artwork unsupported"
+      assert book.last_error == nil
+      assert book.activity == :preparing
+      assert book.upload_path == audiobook.upload_path
+
+      reloaded = reload(book)
+      assert reloaded.cover_error == "artwork unsupported"
+    end
+
+    test "keeps the approved metadata and the directory" do
+      audiobook = generate(audiobook())
+
+      assert {:ok, book} =
+               Library.record_artwork_warning(audiobook, %{}, private_arguments: %{cover_error: "artwork unsupported"})
+
+      assert book.title == audiobook.title
+      assert book.author == audiobook.author
+      assert book.series == audiobook.series
+      assert book.source_url == audiobook.source_url
+      assert book.storage_directory == audiobook.storage_directory
+      assert book.master_path == nil
+    end
+
+    test "survives a ready audiobook and stays separate from the audio error" do
+      audiobook = generate(audiobook())
+
+      assert {:ok, attempted} =
+               Library.record_attempt_error(audiobook, %{}, private_arguments: %{last_error: "boom"})
+
+      assert {:ok, warned} =
+               Library.record_artwork_warning(attempted, %{}, private_arguments: %{cover_error: "artwork unsupported"})
+
+      assert {:ok, ready} =
+               Library.mark_ready(warned, %{}, private_arguments: %{master_path: @master_path})
+
+      assert ready.state == :ready
+      assert ready.last_error == nil
+      assert ready.cover_error == "artwork unsupported"
+
+      reloaded = reload(ready)
+      assert reloaded.last_error == nil
+      assert reloaded.cover_error == "artwork unsupported"
+    end
+
+    test "is refused for a failed audiobook" do
+      audiobook = generate(audiobook())
+
+      assert {:ok, failed} =
+               Library.mark_failed(audiobook, %{}, private_arguments: %{last_error: "boom"})
+
+      assert {:error, error} =
+               Library.record_artwork_warning(failed, %{}, private_arguments: %{cover_error: "artwork unsupported"})
+
+      assert %Ash.Error.Invalid{} = error
+      assert invalid_inputs(error) == [:state]
+      assert reload(failed).state == :failed
+      assert reload(failed).cover_error == nil
+    end
+
+    test "cannot downgrade a ready audiobook" do
+      audiobook = generate(audiobook())
+      stale = audiobook
+
+      assert {:ok, _ready} =
+               Library.mark_ready(audiobook, %{}, private_arguments: %{master_path: @master_path})
+
+      assert {:error, error} =
+               Library.record_artwork_warning(stale, %{}, private_arguments: %{cover_error: "late warning"})
+
+      assert %Ash.Error.Invalid{} = error
+      assert invalid_inputs(error) == [:state]
+
+      reloaded = reload(stale)
+      assert reloaded.state == :ready
+      assert reloaded.cover_error == nil
+    end
+
+    test "does not accept the warning as ordinary input" do
+      audiobook = generate(audiobook())
+
+      assert {:error, error} = Library.record_artwork_warning(audiobook, %{cover_error: "boom"})
+
+      assert %Ash.Error.Invalid{} = error
+      assert reload(audiobook).cover_error == nil
+    end
+
+    test "refuses an unbounded warning" do
+      audiobook = generate(audiobook())
+
+      assert {:error, error} =
+               Library.record_artwork_warning(audiobook, %{},
+                 private_arguments: %{
+                   cover_error: String.duplicate("x", 4097)
+                 }
+               )
+
+      assert %Ash.Error.Invalid{} = error
+      assert reload(audiobook).cover_error == nil
+    end
+  end
+
   describe "stale records" do
     test "mark_ready refuses a record whose persisted state already changed" do
       audiobook = generate(audiobook())
@@ -715,7 +837,8 @@ defmodule SoundShelf.Library.AudiobookTest do
                :mark_failed,
                :retry,
                :clear_upload_source,
-               :record_attempt_error
+               :record_attempt_error,
+               :record_artwork_warning
              ]
 
       assert Enum.all?(actions, &(&1.type in [:create, :read, :update]))

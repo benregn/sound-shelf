@@ -21,6 +21,7 @@ defmodule SoundShelf.Library do
       define :retry, action: :retry
       define :clear_upload_source, action: :clear_upload_source
       define :record_attempt_error, action: :record_attempt_error
+      define :record_artwork_warning, action: :record_artwork_warning
     end
   end
 end
