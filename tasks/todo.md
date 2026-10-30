@@ -16,6 +16,7 @@ Implementation is authorized by the operator's current request. Work sequentiall
 - **P1 tag mapping approved by operator**: title→title, author→artist, series→album, source URL→comment (form fields → embedded audio fields). Explicit approval received during U3 review. Source URL remains metadata only, never a fetch target; supported other source tags are preserved.
 - Remaining tasks/checkpoints are unstarted. Checkboxes mean verified and review-accepted, not merely coded.
 - Supervisor owns task status, branches, commits and pushes. Agents must not advance to another task or modify these status files.
+- **Operator review cap (from U4 onward): at most two review rounds per task** — initial review plus one re-review. Fix required findings before advancing; if a blocker cannot be resolved within that cap, report it to the operator instead of starting a third round or silently advancing.
 - No operator/dev database migration is authorized by test commands. Use only the isolated partition below; report existing-row concerns before applying constraints elsewhere.
 - Final stacked cleanup branch will remove `tasks/plan.md` and `tasks/todo.md` only after all work is completed; blocked follow-ups must not be erased.
 
