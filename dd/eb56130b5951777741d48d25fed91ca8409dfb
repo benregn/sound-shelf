@@ -1,0 +1,31 @@
+backend/lib/sound_shelf_web/live/audiobook_live/show.ex
+  s_74f5925a519bce::t_625bb9b6461116 1-106
+backend/test/sound_shelf_web/live/audiobook_live/show_test.exs
+  s_74f5925a519bce::t_c0dcfd1eec8980 1-262
+backend/test/sound_shelf_web/live/audiobook_live/index_test.exs
+  s_74f5925a519bce::t_8c422ef9de414f 237-261,281-282
+  s_74f5925a519bce::t_3eb3a0257d9150 262-271,277,279-280
+  s_74f5925a519bce::t_fcbeb11b4d02a3 272-276
+  s_74f5925a519bce::t_02e0cb16e32a8a 278
+backend/lib/sound_shelf_web/router.ex
+  s_74f5925a519bce::t_a4d51854e6be2f 22
+backend/lib/sound_shelf_web/live/audiobook_live/index.ex
+  s_74f5925a519bce::t_3f7881aff7540c 31
+  s_74f5925a519bce::t_baa51b3830762e 37-39
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ddeb56130b5951777741d48d25fed91ca8409dfb",
+  "prompts": {},
+  "sessions": {
+    "s_74f5925a519bce": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "seen-valley",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
