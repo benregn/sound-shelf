@@ -1,5 +1,12 @@
 # HLS acquisition feasibility — Task 1 spike findings
 
+**Historical evidence / subsequent decision:** the operator approved a standalone application
+fetcher after this reviewed no-go. `SPEC-audiobook-backend.md` records the decision and narrow
+initial source shape. Spike scratch files, generated media/certificates, raw evidence and the
+throwaway reproduction script were removed before production implementation. Paths below
+describe the historical experiment, not currently available files. The committed reproduction
+is recoverable from `a2339e9:tasks/hls-feasibility-repro.py`; no private source data was committed.
+
 Branch `spike/hls-ffmpeg-feasibility` (on `plan/completed-hls-acquisition`). One bounded
 FFmpeg-first session on the installed binary, generated fixtures and test-owned endpoints only.
 No production code, no dependency kept, no system networking change, no representative source.
@@ -63,7 +70,7 @@ Consequences, applied to the whole report:
 
 ## 3. Minimal contained reproduction (the decisive counterexample) — finding 6
 
-`tasks/hls-feasibility-repro.py` (stdlib Python 3 only; needs `openssl` and `ffmpeg` on PATH;
+Archived `a2339e9:tasks/hls-feasibility-repro.py` (stdlib Python 3 only; needs `openssl` and `ffmpeg` on PATH;
 installs nothing; changes no networking). It generates a 1-second MP3 and its ended HLS playlist,
 serves them over TLS from a thread of the same process on `127.0.0.1`, and runs FFmpeg with
 `-tls_verify 1 -ca_file`.
@@ -82,7 +89,7 @@ Scope of that claim: it bounds the children this script starts. It is not a proc
 sandbox guarantee, and no child diagnostics are retained. No hardcoded LAN address is used.
 
 ```sh
-python3 tasks/hls-feasibility-repro.py
+git show a2339e9:tasks/hls-feasibility-repro.py | python3
 ```
 
 Observed output (`scratch/hls-feasibility/evidence/repro.txt`):
