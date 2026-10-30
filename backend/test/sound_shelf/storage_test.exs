@@ -693,6 +693,228 @@ defmodule SoundShelf.StorageTest do
     assert File.read!(legacy_marker) == legacy_contents
   end
 
+  test "finishes and resolves producer-independent MP3 and M4A source attempts", %{
+    tmp_dir: root
+  } do
+    storage_root = Path.join(root, "storage")
+
+    for {format, extension, encoder, codec} <- [
+          {:mp3, "mp3", "libmp3lame", "mp3"},
+          {:m4a, "m4a", "aac", "aac"}
+        ] do
+      input = MediaFixtures.audio(root, extension, encoder)
+      input_bytes = File.read!(input)
+
+      assert {:ok, reservation} =
+               Storage.reserve_audiobook(
+                 %{author: "Author", title: "Local #{extension}"},
+                 root: storage_root
+               )
+
+      assert {:ok, attempt} = Storage.allocate_source_attempt(reservation, root: storage_root)
+      assert attempt.audiobook_id == reservation.audiobook_id
+      assert attempt.storage_directory == reservation.storage_directory
+      assert Path.dirname(attempt.source_directory) == reservation.storage_directory
+      assert Path.basename(attempt.source_directory) =~ ~r/^\.source-[0-9a-f-]{36}$/
+      assert Path.type(attempt.source_directory) == :relative
+      assert Path.type(attempt.absolute_directory) == :absolute
+      assert attempt.absolute_directory == Path.join(storage_root, attempt.source_directory)
+      assert File.stat!(attempt.absolute_directory).mode |> Bitwise.band(0o777) == 0o700
+      refute attempt.absolute_directory |> Path.join("source.#{extension}") |> File.exists?()
+
+      output = Path.join(attempt.absolute_directory, "source.#{extension}")
+      File.cp!(input, output)
+
+      assert {:ok, reference} =
+               Storage.finish_source_attempt(attempt, format, root: storage_root)
+
+      assert Map.keys(reference) |> Enum.sort() == [
+               :audiobook_id,
+               :source_path,
+               :storage_directory
+             ]
+
+      assert reference.audiobook_id == reservation.audiobook_id
+      assert reference.storage_directory == reservation.storage_directory
+      assert reference.source_path == attempt.source_directory <> "/source.#{extension}"
+      refute inspect(reference) =~ storage_root
+      assert File.stat!(output).mode |> Bitwise.band(0o777) == 0o600
+      assert File.read!(output) == input_bytes
+      assert {:ok, ^output} = Storage.resolve_source(reference, root: storage_root)
+      assert {:ok, %{codec: ^codec}} = Probe.probe(output)
+    end
+  end
+
+  test "source completion refuses absent, malformed, mismatched and symlink outputs", %{
+    tmp_dir: root
+  } do
+    storage_root = Path.join(root, "storage")
+
+    assert {:ok, reservation} =
+             Storage.reserve_audiobook(%{author: "Author", title: "Book"}, root: storage_root)
+
+    assert {:ok, absent} = Storage.allocate_source_attempt(reservation, root: storage_root)
+
+    assert {:error, _reason} =
+             Storage.finish_source_attempt(absent, :mp3, root: storage_root)
+
+    assert {:error, _reason} =
+             Storage.finish_source_attempt(absent, :wav, root: storage_root)
+
+    assert {:ok, malformed} = Storage.allocate_source_attempt(reservation, root: storage_root)
+    malformed_path = Path.join(malformed.absolute_directory, "source.mp3")
+    File.write!(malformed_path, "not audio")
+
+    assert {:error, _reason} =
+             Storage.finish_source_attempt(malformed, :mp3, root: storage_root)
+
+    assert {:ok, mismatched} = Storage.allocate_source_attempt(reservation, root: storage_root)
+    mismatched_path = Path.join(mismatched.absolute_directory, "source.m4a")
+    File.cp!(MediaFixtures.audio(root, "mp3", "libmp3lame"), mismatched_path)
+
+    assert {:error, _reason} =
+             Storage.finish_source_attempt(mismatched, :m4a, root: storage_root)
+
+    assert {:ok, linked} = Storage.allocate_source_attempt(reservation, root: storage_root)
+    outside = MediaFixtures.audio(root, "mp3", "libmp3lame")
+    outside_bytes = File.read!(outside)
+    linked_path = Path.join(linked.absolute_directory, "source.mp3")
+    :ok = File.ln_s(outside, linked_path)
+
+    assert {:error, _reason} =
+             Storage.finish_source_attempt(linked, :mp3, root: storage_root)
+
+    assert File.lstat!(linked_path).type == :symlink
+    assert File.read!(outside) == outside_bytes
+  end
+
+  test "source resolution accepts only the exact owned generated source shape", %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+
+    assert {:ok, reservation} =
+             Storage.reserve_audiobook(%{author: "Author", title: "Book"}, root: storage_root)
+
+    assert {:ok, other} =
+             Storage.reserve_audiobook(%{author: "Author", title: "Other"}, root: storage_root)
+
+    assert {:ok, attempt} = Storage.allocate_source_attempt(reservation, root: storage_root)
+    output = Path.join(attempt.absolute_directory, "source.mp3")
+    File.cp!(MediaFixtures.audio(root, "mp3", "libmp3lame"), output)
+    assert {:ok, reference} = Storage.finish_source_attempt(attempt, :mp3, root: storage_root)
+
+    source_name = Path.basename(attempt.source_directory)
+
+    invalid_paths = [
+      output,
+      "../outside.mp3",
+      reservation.storage_directory <> "/.sound-shelf-owner",
+      reservation.storage_directory <>
+        "/.attempt-01234567-89ab-7def-8012-3456789abcdef/candidate.mp3",
+      reservation.storage_directory <> "/.source-not-a-uuid/source.mp3",
+      reservation.storage_directory <> "/" <> source_name <> "/other.mp3",
+      other.storage_directory <> "/" <> source_name <> "/source.mp3"
+    ]
+
+    for source_path <- invalid_paths do
+      assert {:error, :invalid_reference} =
+               Storage.resolve_source(%{reference | source_path: source_path}, root: storage_root)
+    end
+
+    assert {:error, :invalid_reference} =
+             Storage.resolve_source(
+               %{reference | audiobook_id: "00000000-0000-7000-8000-000000000000"},
+               root: storage_root
+             )
+
+    saved = output <> ".saved"
+    File.rename!(output, saved)
+    :ok = File.ln_s(saved, output)
+    assert {:error, :invalid_reference} = Storage.resolve_source(reference, root: storage_root)
+    assert File.regular?(saved)
+  end
+
+  test "source discard targets only the declared attempt and format", %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+
+    assert {:ok, reservation} =
+             Storage.reserve_audiobook(%{author: "Author", title: "Book"}, root: storage_root)
+
+    assert {:ok, partial} = Storage.allocate_source_attempt(reservation, root: storage_root)
+    partial_path = Path.join(partial.absolute_directory, "source.mp3")
+    File.write!(partial_path, "partial recording")
+
+    assert {:ok, completed_attempt} =
+             Storage.allocate_source_attempt(reservation, root: storage_root)
+
+    completed_path = Path.join(completed_attempt.absolute_directory, "source.m4a")
+    File.cp!(MediaFixtures.audio(root, "m4a", "aac"), completed_path)
+
+    assert {:ok, completed} =
+             Storage.finish_source_attempt(completed_attempt, :m4a, root: storage_root)
+
+    completed_bytes = File.read!(completed_path)
+    book_path = Path.join(storage_root, reservation.storage_directory)
+    marker = Path.join(book_path, ".sound-shelf-owner")
+    marker_bytes = File.read!(marker)
+
+    candidate =
+      Path.join(
+        book_path,
+        ".attempt-01234567-89ab-7def-8012-3456789abcdef/candidate.mp3"
+      )
+
+    File.mkdir_p!(Path.dirname(candidate))
+    File.write!(candidate, "preserve candidate")
+
+    assert {:error, :invalid_reference} =
+             Storage.discard_source_attempt(completed, :mp3, root: storage_root)
+
+    assert File.read!(completed_path) == completed_bytes
+    assert :ok = Storage.discard_source_attempt(partial, :mp3, root: storage_root)
+    refute File.exists?(partial.absolute_directory)
+    assert :ok = Storage.discard_source_attempt(partial, :mp3, root: storage_root)
+    assert File.read!(completed_path) == completed_bytes
+    assert File.read!(candidate) == "preserve candidate"
+    assert File.read!(marker) == marker_bytes
+
+    assert :ok = Storage.discard_source_attempt(completed, :m4a, root: storage_root)
+    refute File.exists?(completed_attempt.absolute_directory)
+    assert File.read!(candidate) == "preserve candidate"
+    assert File.read!(marker) == marker_bytes
+  end
+
+  test "source discard preserves unexpected files and refuses symlinks", %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+
+    assert {:ok, reservation} =
+             Storage.reserve_audiobook(%{author: "Author", title: "Book"}, root: storage_root)
+
+    assert {:ok, attempt} = Storage.allocate_source_attempt(reservation, root: storage_root)
+    source = Path.join(attempt.absolute_directory, "source.mp3")
+    other = Path.join(attempt.absolute_directory, "source.m4a")
+    File.write!(source, "partial mp3")
+    File.write!(other, "preserve other source")
+
+    assert {:error, :unexpected_files} =
+             Storage.discard_source_attempt(attempt, :mp3, root: storage_root)
+
+    refute File.exists?(source)
+    assert File.read!(other) == "preserve other source"
+    assert File.dir?(attempt.absolute_directory)
+
+    assert {:ok, linked} = Storage.allocate_source_attempt(reservation, root: storage_root)
+    outside = Path.join(root, "outside-sentinel")
+    File.write!(outside, "preserve outside")
+    linked_source = Path.join(linked.absolute_directory, "source.mp3")
+    :ok = File.ln_s(outside, linked_source)
+
+    assert {:error, :cleanup_failed} =
+             Storage.discard_source_attempt(linked, :mp3, root: storage_root)
+
+    assert File.lstat!(linked_source).type == :symlink
+    assert File.read!(outside) == "preserve outside"
+  end
+
   defp recording_close(parent, handle, fail?) do
     fn file ->
       result = File.close(file)
