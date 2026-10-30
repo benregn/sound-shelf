@@ -20,10 +20,10 @@ than implementing a universal client/parser.
 
 ## Task 2 — Bounded public-HTTPS transport
 
-**Status:** implementation done on `hls/bounded-https` (stacked on the reviewed/pushed
-`hls-fetcher-scope` documentation branch); **awaiting independent Codex review**, not
-globally done. Fresh MiniMax implementation and Codex review sessions; no later task
-starts before required review fixes.
+**Status:** complete and **Codex-approved** on `hls/bounded-https` (stacked on
+`hls-fetcher-scope`). All eight original and two follow-up required findings were fixed
+before advancing. The reviewer independently reran 50 focused tests with no warnings;
+implementation-agent full CI passed 267 tests. Evidence gaps below remain explicit.
 **Scope:** a small synchronous transport using existing locked libraries, not a client framework.
 
 **Acceptance:**
@@ -31,7 +31,8 @@ starts before required review fixes.
       connections with chain/hostname checks, public IPv4/IPv6/mapped policy and rejection of
       mixed DNS answers, URL credentials and unsafe schemes. No pooled re-resolution bypass.
 - [x] Redirect targets are revalidated; shared finite request/byte/idle/absolute/overall budgets
-      in the plan are enforced during work. Results/errors/logs expose no URLs, tokens or paths.
+      in the plan are enforced during work. Outward errors/logs expose no URLs, tokens or paths;
+      internal responses contain secret-bearing body/headers/effective URL and are never diagnostics.
       No unbounded response buffering, implicit retries or cookie/proxy forwarding.
 - [x] Focused real-connection TLS and adversarial destination/redirect/limit tests pass;
       distinguish policy tests from loopback capability tests and document unavailable evidence.
@@ -59,6 +60,56 @@ starts before required review fixes.
 - Known gap for the reviewer: URL ports are taken from the URL (no 443-only restriction); the
   IPv6 peer comparison and a controlled mixed-DNS answer set are only covered by the injected
   resolver, not by a controlled public DNS server.
+
+**Review fixes (independent Codex review, all 8 required findings):**
+1. IPv6 policy now requires the global unicast space (`2000::/3`) and excludes the
+   special-use ranges inside it (IETF protocol assignments `2001::/23`, documentation
+   `2001:db8::/32`, 6to4 `2002::/16`, AS112 `2620:4f:8000::/48`, documentation `3fff::/20`);
+   site-local, benchmark, reserved and documentation addresses are refused with boundary tests.
+2. Name resolution looks up both families independently: a family without records is skipped,
+   a family whose lookup failed makes the resolution incomplete and is refused
+   (`Destination.combine/2`).
+3. Name resolution, connection establishment and reading run inside the request and overall
+   deadlines: the resolver runs in a worker that is killed when the deadline passes, the
+   connect timeout is the smaller of the two remaining budgets and no work starts after a
+   deadline has passed. During-work deadline tests were added, not only pre-expired ones.
+4. Header values are no longer lowercased, so a redirect target keeps its case; a mixed-case
+   signed redirect is a regression test.
+5. The address family of the pinned address selects the transport family explicitly
+   (`inet6`/`inet4`), both families are resolved independently and a generated IPv6 loopback
+   TLS fixture proves an IPv6 connection.
+6. Response headers and trailers are kept apart, so a trailer can no longer replace the
+   initial headers; a wire-level chunked response with `Content-Encoding: gzip` and a
+   trailer is refused.
+7. A successful response carries the effective (final, validated) URL next to the body and
+   the headers; the module documents that body, headers and effective URL are internal,
+   secret-bearing transport data while the error reasons stay safe.
+8. The connection is closed on every path after it was opened, including a refused peer and
+   an exception while the request runs.
+- Review verification: the unused-variable warning in the focused test file is gone.
+- Checks after the fixes: `MIX_TEST_PARTITION=_hls mix ci` green (262 tests, credo --strict
+  clean, no clones, reach OK, warnings as errors). The authorized public manifest check still
+  succeeds (status 200, 1,663 bytes, one request).
+- Still unverified (kept explicit): a real public IPv6 destination, a controlled public
+  DNS/mixed-answer or rebinding server, an expired certificate, and a reproduced
+  peer-mismatch rejection.
+
+**Second review fixes (two remaining required findings):**
+9. A status event now starts a new response: the headers of an earlier informational
+   response (1xx) are dropped, so a `103 Early Hints` can no longer hide the
+   `Content-Encoding` of the final response, while the final headers stay protected from
+   trailers. Wire-level regression tests cover the reviewer's `103 Link` + `200
+   Content-Encoding: gzip` response and a `103` + `302 Location` response.
+10. A timed out name resolution is cancelled safely: the worker is killed, its exit signal is
+    awaited with a bounded confirmation and a result that raced the cancellation is dropped,
+    so tested ordinary cancellations leave no reply in the caller's mailbox. The one-second
+    cleanup fallback is bounded confirmation, not an unconditional guarantee under VM stalls.
+    A resolver that raises is
+    contained and reported as `:dns_resolution_failed`. Tests cover the timeout cleanup, a
+    lookup that finishes just in time and a crashing resolver.
+- Checks after the second fixes: focused suite 50 passed, `MIX_TEST_PARTITION=_hls mix ci`
+  green (267 tests, credo --strict clean, no clones, reach OK, warnings as errors) and the
+  authorized public manifest check still succeeds (status 200, 1,663 bytes, one request).
 
 **Verify:** focused new transport tests with `MIX_TEST_PARTITION=_hls`; compile with warnings
 as errors; independent review and fix required findings before Task 3.
