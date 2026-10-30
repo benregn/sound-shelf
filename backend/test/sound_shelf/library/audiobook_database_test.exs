@@ -20,6 +20,7 @@ defmodule SoundShelf.Library.AudiobookDatabaseTest do
     upload_path: "A. Writer/The Long Book/source.m4a",
     activity: nil,
     last_error: nil,
+    cover_error: nil,
     storage_directory: "A. Writer/The Long Book",
     master_path: nil,
     state: "processing"
@@ -41,11 +42,10 @@ defmodule SoundShelf.Library.AudiobookDatabaseTest do
              ]
     end
 
-    test "has no artwork columns" do
+    test "has no artwork file columns" do
       columns = columns()
 
       refute "cover_image_url" in columns
-      refute "cover_error" in columns
       refute "cover_path" in columns
     end
   end
@@ -199,6 +199,29 @@ defmodule SoundShelf.Library.AudiobookDatabaseTest do
       audiobook = Library.get_audiobook!(id)
       assert audiobook.state == :ready
       assert audiobook.upload_path == nil
+    end
+  end
+
+  describe "the artwork warning column" do
+    test "keeps a warning without an artwork file reference" do
+      id = insert_row(%{cover_error: "artwork unsupported"})
+
+      audiobook = Library.get_audiobook!(id)
+      assert audiobook.cover_error == "artwork unsupported"
+      assert audiobook.state == :processing
+    end
+
+    test "keeps the warning when the audiobook becomes ready" do
+      id =
+        insert_row(%{
+          cover_error: "artwork unsupported",
+          state: "ready",
+          master_path: "A. Writer/The Long Book/The Long Book.m4a"
+        })
+
+      audiobook = Library.get_audiobook!(id)
+      assert audiobook.state == :ready
+      assert audiobook.cover_error == "artwork unsupported"
     end
   end
 
