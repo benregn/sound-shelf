@@ -1,9 +1,9 @@
 defmodule SoundShelf.Media do
   @moduledoc """
-  Prepares a private, normalized and verified candidate from an owned staged
+  Prepares a private, normalized and verified candidate from an owned local
   MP3 or AAC/M4A source.
 
-  The staged source is resolved through `SoundShelf.Storage`, probed with the
+  The source is resolved through `SoundShelf.Storage`, probed with the
   approved demuxer, measured with the FFmpeg `loudnorm` filter and encoded
   once into a generated, exclusively created attempt directory. The freshly
   probed codec and container choose the encoder: `libmp3lame -q:a 2` into the
@@ -148,7 +148,7 @@ defmodule SoundShelf.Media do
               normalization_type: nil
   end
 
-  # Prepares and verifies an owned candidate from a staged upload reference.
+  # Prepares and verifies an owned candidate from a local source reference.
   # `metadata` carries the entered `title` and `author`, which become the
   # candidate's title and artist tags. The remaining options are trusted
   # application settings: the storage `root`, the FFmpeg `executable`, the
@@ -159,8 +159,8 @@ defmodule SoundShelf.Media do
   # verification check. The result is a private candidate, not a published
   # master.
   @doc """
-  Prepares and verifies an owned MP3 or AAC/M4A candidate from a staged
-  upload reference.
+  Prepares and verifies an owned MP3 or AAC/M4A candidate from a local
+  source reference.
 
   The source's freshly validated probe chooses the codec: MP3 sources encode
   with `libmp3lame -q:a 2`, AAC/M4A sources with the native `aac` encoder at
@@ -174,8 +174,8 @@ defmodule SoundShelf.Media do
   The returned reference is the owned relative candidate reference. The
   absolute attempt path, raw diagnostics and any attempt detail stay private.
   """
-  @spec prepare_upload(map(), map(), keyword()) :: {:ok, Prepared.t()} | {:error, atom()}
-  def prepare_upload(reference, metadata, opts \\ []) do
+  @spec prepare_source(map(), map(), keyword()) :: {:ok, Prepared.t()} | {:error, atom()}
+  def prepare_source(reference, metadata, opts \\ []) do
     with {:ok, attempt} <- prepare(reference, metadata, opts) do
       case verify(attempt, opts) do
         {:ok, observation} ->
@@ -225,7 +225,7 @@ defmodule SoundShelf.Media do
   defp label(_value), do: {:error, :invalid_metadata}
 
   defp resolve(reference, opts) do
-    case Storage.resolve_upload(reference, storage_options(opts)) do
+    case Storage.resolve_source(reference, storage_options(opts)) do
       {:ok, source} -> {:ok, source}
       {:error, _reason} -> {:error, :invalid_reference}
     end

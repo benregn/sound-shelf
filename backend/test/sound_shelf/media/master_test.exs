@@ -18,7 +18,7 @@ defmodule SoundShelf.Media.MasterTest do
     reference = stage!(storage_root, MediaFixtures.mono_mp3(root), "book.mp3")
 
     assert {:ok, prepared} =
-             Media.prepare_upload(
+             Media.prepare_source(
                reference,
                %{title: "The Long Book", author: "A. Writer"},
                root: storage_root
@@ -53,8 +53,44 @@ defmodule SoundShelf.Media.MasterTest do
     assert_in_delta loudness, -16.0, 1.0
     assert true_peak <= -1.0
 
-    assert {:ok, source} = Storage.resolve_upload(reference, root: storage_root)
+    assert {:ok, source} = Storage.resolve_source(reference, root: storage_root)
     assert File.exists?(source)
+  end
+
+  test "prepares producer-independent MP3 and M4A sources through the shared path", %{
+    tmp_dir: root
+  } do
+    storage_root = Path.join(root, "storage")
+
+    for {format, extension, fixture} <- [
+          {:mp3, "mp3", MediaFixtures.mono_mp3(root)},
+          {:m4a, "m4a", MediaFixtures.mono_m4a(root)}
+        ] do
+      assert {:ok, reservation} =
+               Storage.reserve_audiobook(
+                 %{author: "A. Writer", title: "Local #{extension}"},
+                 root: storage_root
+               )
+
+      assert {:ok, attempt} = Storage.allocate_source_attempt(reservation, root: storage_root)
+      output = Path.join(attempt.absolute_directory, "source.#{extension}")
+      File.cp!(fixture, output)
+      source_bytes = File.read!(output)
+      assert {:ok, reference} = Storage.finish_source_attempt(attempt, format, root: storage_root)
+
+      assert {:ok, prepared} =
+               Media.prepare_source(
+                 reference,
+                 %{title: "Local #{extension}", author: "A. Writer"},
+                 root: storage_root
+               )
+
+      assert String.ends_with?(prepared.candidate_reference, "/candidate.#{extension}")
+      assert_in_delta prepared.loudness, -16.0, 1.0
+      assert prepared.true_peak <= -1.0
+      assert {:ok, source} = Storage.resolve_source(reference, root: storage_root)
+      assert File.read!(source) == source_bytes
+    end
   end
 
   test "prepares and verifies a normalized stereo candidate and keeps the source layout", %{
@@ -64,7 +100,7 @@ defmodule SoundShelf.Media.MasterTest do
     reference = stage!(storage_root, MediaFixtures.stereo_mp3(root), "book.mp3")
 
     assert {:ok, prepared} =
-             Media.prepare_upload(
+             Media.prepare_source(
                reference,
                %{title: "Stereo Book", author: "B. Writer"},
                root: storage_root
@@ -94,7 +130,7 @@ defmodule SoundShelf.Media.MasterTest do
     reference = stage!(storage_root, MediaFixtures.mono_mp3(root), "book.mp3")
 
     assert {:ok, prepared} =
-             Media.prepare_upload(
+             Media.prepare_source(
                reference,
                %{title: "The Long Book", author: "A. Writer"},
                root: storage_root
@@ -127,7 +163,7 @@ defmodule SoundShelf.Media.MasterTest do
     reference = stage!(storage_root, MediaFixtures.stereo_mp3(root), "book.mp3")
 
     assert {:ok, prepared} =
-             Media.prepare_upload(
+             Media.prepare_source(
                reference,
                %{title: "The Long Book", author: "A. Writer"},
                root: storage_root,
@@ -169,18 +205,18 @@ defmodule SoundShelf.Media.MasterTest do
     reference = stage!(storage_root, MediaFixtures.mono_mp3(root), "book.mp3")
 
     assert {:error, :timeout} =
-             Media.prepare_upload(
+             Media.prepare_source(
                reference,
                %{title: "The Long Book", author: "A. Writer"},
                root: storage_root,
                timeout: 1
              )
 
-    assert {:ok, source} = Storage.resolve_upload(reference, root: storage_root)
+    assert {:ok, source} = Storage.resolve_source(reference, root: storage_root)
     assert File.exists?(source)
 
     book_path = Path.join(storage_root, reference.storage_directory)
-    assert book_path |> File.ls!() |> Enum.sort() == [".sound-shelf-owner", ".upload.mp3"]
+    assert_only_source(book_path, reference)
   end
 
   test "keeps the source and removes the attempt when the encode fails", %{tmp_dir: root} do
@@ -189,18 +225,18 @@ defmodule SoundShelf.Media.MasterTest do
     reference = stage!(storage_root, MediaFixtures.mono_mp3(root), "book.mp3")
 
     assert {:error, :command_failed} =
-             Media.prepare_upload(
+             Media.prepare_source(
                reference,
                %{title: "The Long Book", author: "A. Writer"},
                root: storage_root,
                executable: failing_executable(root, log, false)
              )
 
-    assert {:ok, source} = Storage.resolve_upload(reference, root: storage_root)
+    assert {:ok, source} = Storage.resolve_source(reference, root: storage_root)
     assert File.exists?(source)
 
     book_path = Path.join(storage_root, reference.storage_directory)
-    assert book_path |> File.ls!() |> Enum.sort() == [".sound-shelf-owner", ".upload.mp3"]
+    assert_only_source(book_path, reference)
   end
 
   test "keeps the primary error when the candidate cleanup is refused", %{tmp_dir: root} do
@@ -211,7 +247,7 @@ defmodule SoundShelf.Media.MasterTest do
     output =
       capture_log(fn ->
         assert {:error, :command_failed} =
-                 Media.prepare_upload(
+                 Media.prepare_source(
                    reference,
                    %{title: "The Long Book", author: "A. Writer"},
                    root: storage_root,
@@ -222,7 +258,7 @@ defmodule SoundShelf.Media.MasterTest do
     assert output =~ "candidate_cleanup_failed"
     assert output =~ "reason=unexpected_files"
 
-    assert {:ok, source} = Storage.resolve_upload(reference, root: storage_root)
+    assert {:ok, source} = Storage.resolve_source(reference, root: storage_root)
     assert File.exists?(source)
 
     book_path = Path.join(storage_root, reference.storage_directory)
@@ -237,11 +273,11 @@ defmodule SoundShelf.Media.MasterTest do
        %{tmp_dir: root} do
     storage_root = Path.join(root, "storage")
     reference = stage!(storage_root, MediaFixtures.mono_m4a(root), "book.m4a")
-    staged = Path.join(storage_root, reference.upload_path)
+    staged = Path.join(storage_root, reference.source_path)
     staged_bytes = File.read!(staged)
 
     assert {:ok, prepared} =
-             Media.prepare_upload(
+             Media.prepare_source(
                reference,
                %{title: "The Lóng Book — entrée", author: "A. Wríter & friends"},
                root: storage_root
@@ -291,11 +327,11 @@ defmodule SoundShelf.Media.MasterTest do
        %{tmp_dir: root} do
     storage_root = Path.join(root, "storage")
     reference = stage!(storage_root, MediaFixtures.stereo_m4a(root), "book.m4a")
-    staged = Path.join(storage_root, reference.upload_path)
+    staged = Path.join(storage_root, reference.source_path)
     staged_bytes = File.read!(staged)
 
     assert {:ok, prepared} =
-             Media.prepare_upload(
+             Media.prepare_source(
                reference,
                %{title: "Stereo Book", author: "B. Writer"},
                root: storage_root
@@ -341,10 +377,10 @@ defmodule SoundShelf.Media.MasterTest do
     log = Path.join(root, "invocations.log")
     probe_log = Path.join(root, "probe-invocations.log")
     reference = stage!(storage_root, MediaFixtures.stereo_m4a(root), "book.m4a")
-    {:ok, source} = Storage.resolve_upload(reference, root: storage_root)
+    {:ok, source} = Storage.resolve_source(reference, root: storage_root)
 
     assert {:ok, prepared} =
-             Media.prepare_upload(
+             Media.prepare_source(
                reference,
                %{title: "The Long Book", author: "A. Writer"},
                root: storage_root,
@@ -404,11 +440,11 @@ defmodule SoundShelf.Media.MasterTest do
        %{tmp_dir: root} do
     storage_root = Path.join(root, "storage")
     reference = stage!(storage_root, MediaFixtures.mono_m4a(root), "book.m4a")
-    staged = Path.join(storage_root, reference.upload_path)
+    staged = Path.join(storage_root, reference.source_path)
     staged_bytes = File.read!(staged)
 
     assert {:ok, prepared} =
-             Media.prepare_upload(
+             Media.prepare_source(
                reference,
                %{title: "The Long Book", author: "A. Writer"},
                root: storage_root
@@ -435,11 +471,11 @@ defmodule SoundShelf.Media.MasterTest do
        %{tmp_dir: root} do
     storage_root = Path.join(root, "storage")
     reference = stage!(storage_root, MediaFixtures.low_rate_m4a(root), "book.m4a")
-    staged = Path.join(storage_root, reference.upload_path)
+    staged = Path.join(storage_root, reference.source_path)
     staged_bytes = File.read!(staged)
 
     assert {:ok, prepared} =
-             Media.prepare_upload(
+             Media.prepare_source(
                reference,
                %{title: "The Long Book", author: "A. Writer"},
                root: storage_root
@@ -481,14 +517,14 @@ defmodule SoundShelf.Media.MasterTest do
     reference = stage!(storage_root, MediaFixtures.silent_m4a(root), "book.m4a")
 
     assert {:error, :unmeasurable_audio} =
-             Media.prepare_upload(
+             Media.prepare_source(
                reference,
                %{title: "The Long Book", author: "A. Writer"},
                root: storage_root
              )
 
     book_path = Path.join(storage_root, reference.storage_directory)
-    assert book_path |> File.ls!() |> Enum.sort() == [".sound-shelf-owner", ".upload.m4a"]
+    assert_only_source(book_path, reference)
   end
 
   test "keeps the AAC source and removes the attempt when the encode fails", %{tmp_dir: root} do
@@ -497,7 +533,7 @@ defmodule SoundShelf.Media.MasterTest do
     reference = stage!(storage_root, MediaFixtures.mono_m4a(root), "book.m4a")
 
     assert {:error, :command_failed} =
-             Media.prepare_upload(
+             Media.prepare_source(
                reference,
                %{title: "The Long Book", author: "A. Writer"},
                root: storage_root,
@@ -507,11 +543,11 @@ defmodule SoundShelf.Media.MasterTest do
     # The measurement really ran and only the encode failed.
     assert stages(log) == [:measurement, :encode]
 
-    assert {:ok, source} = Storage.resolve_upload(reference, root: storage_root)
+    assert {:ok, source} = Storage.resolve_source(reference, root: storage_root)
     assert File.exists?(source)
 
     book_path = Path.join(storage_root, reference.storage_directory)
-    assert book_path |> File.ls!() |> Enum.sort() == [".sound-shelf-owner", ".upload.m4a"]
+    assert_only_source(book_path, reference)
   end
 
   test "a timed-out AAC encode keeps the source and removes the attempt", %{tmp_dir: root} do
@@ -521,7 +557,7 @@ defmodule SoundShelf.Media.MasterTest do
     executable = hanging_encode_wrapper(root, log)
 
     assert {:error, :timeout} =
-             Media.prepare_upload(
+             Media.prepare_source(
                reference,
                %{title: "The Long Book", author: "A. Writer"},
                root: storage_root,
@@ -535,11 +571,11 @@ defmodule SoundShelf.Media.MasterTest do
     assert "-n" in encode
     assert option(encode, "-c:a") == "aac"
 
-    assert {:ok, source} = Storage.resolve_upload(reference, root: storage_root)
+    assert {:ok, source} = Storage.resolve_source(reference, root: storage_root)
     assert File.exists?(source)
 
     book_path = Path.join(storage_root, reference.storage_directory)
-    assert book_path |> File.ls!() |> Enum.sort() == [".sound-shelf-owner", ".upload.m4a"]
+    assert_only_source(book_path, reference)
   end
 
   test "keeps the primary error when the AAC candidate cleanup is refused", %{tmp_dir: root} do
@@ -550,7 +586,7 @@ defmodule SoundShelf.Media.MasterTest do
     output =
       capture_log(fn ->
         assert {:error, :command_failed} =
-                 Media.prepare_upload(
+                 Media.prepare_source(
                    reference,
                    %{title: "The Long Book", author: "A. Writer"},
                    root: storage_root,
@@ -561,7 +597,7 @@ defmodule SoundShelf.Media.MasterTest do
     assert output =~ "candidate_cleanup_failed"
     assert output =~ "reason=unexpected_files"
 
-    assert {:ok, source} = Storage.resolve_upload(reference, root: storage_root)
+    assert {:ok, source} = Storage.resolve_source(reference, root: storage_root)
     assert File.exists?(source)
 
     book_path = Path.join(storage_root, reference.storage_directory)
@@ -579,7 +615,7 @@ defmodule SoundShelf.Media.MasterTest do
     {executable, encoded} = candidate_wrapper(root, log, corrupt_candidate(), "m4a")
 
     assert {:error, :decode_failed} =
-             Media.prepare_upload(
+             Media.prepare_source(
                reference,
                %{title: "The Long Book", author: "A. Writer"},
                root: storage_root,
@@ -592,7 +628,7 @@ defmodule SoundShelf.Media.MasterTest do
     assert_real_candidate(encoded, "The Long Book", "A. Writer", "mov", 44_100, 1)
 
     book_path = Path.join(storage_root, reference.storage_directory)
-    assert book_path |> File.ls!() |> Enum.sort() == [".sound-shelf-owner", ".upload.m4a"]
+    assert_only_source(book_path, reference)
   end
 
   test "rejects a shortened but decodable AAC candidate on duration", %{tmp_dir: root} do
@@ -610,7 +646,7 @@ defmodule SoundShelf.Media.MasterTest do
     {executable, encoded} = candidate_wrapper(root, log, replace_candidate(shortened), "m4a")
 
     assert {:error, :duration_mismatch} =
-             Media.prepare_upload(
+             Media.prepare_source(
                reference,
                %{title: "The Long Book", author: "A. Writer"},
                root: storage_root,
@@ -623,7 +659,7 @@ defmodule SoundShelf.Media.MasterTest do
     assert_real_candidate(encoded, "The Long Book", "A. Writer", "mov", 44_100, 1)
 
     book_path = Path.join(storage_root, reference.storage_directory)
-    assert book_path |> File.ls!() |> Enum.sort() == [".sound-shelf-owner", ".upload.m4a"]
+    assert_only_source(book_path, reference)
   end
 
   test "rejects an AAC candidate that does not carry the entered title and author", %{
@@ -639,7 +675,7 @@ defmodule SoundShelf.Media.MasterTest do
     {executable, encoded} = candidate_wrapper(root, log, replace_candidate(other), "m4a")
 
     assert {:error, :metadata_mismatch} =
-             Media.prepare_upload(
+             Media.prepare_source(
                reference,
                %{title: "The Long Book", author: "A. Writer"},
                root: storage_root,
@@ -650,7 +686,7 @@ defmodule SoundShelf.Media.MasterTest do
     assert_real_candidate(encoded, "The Long Book", "A. Writer", "mov", 44_100, 1)
 
     book_path = Path.join(storage_root, reference.storage_directory)
-    assert book_path |> File.ls!() |> Enum.sort() == [".sound-shelf-owner", ".upload.m4a"]
+    assert_only_source(book_path, reference)
   end
 
   test "rejects an AAC candidate whose sample rate differs from the source", %{tmp_dir: root} do
@@ -664,7 +700,7 @@ defmodule SoundShelf.Media.MasterTest do
     {executable, encoded} = candidate_wrapper(root, log, replace_candidate(wrong_rate), "m4a")
 
     assert {:error, :invalid_candidate_media} =
-             Media.prepare_upload(
+             Media.prepare_source(
                reference,
                %{title: "The Long Book", author: "A. Writer"},
                root: storage_root,
@@ -677,7 +713,7 @@ defmodule SoundShelf.Media.MasterTest do
     assert_real_candidate(encoded, "The Long Book", "A. Writer", "mov", 44_100, 1)
 
     book_path = Path.join(storage_root, reference.storage_directory)
-    assert book_path |> File.ls!() |> Enum.sort() == [".sound-shelf-owner", ".upload.m4a"]
+    assert_only_source(book_path, reference)
   end
 
   test "rejects an AAC candidate whose channel count differs from the source", %{tmp_dir: root} do
@@ -698,7 +734,7 @@ defmodule SoundShelf.Media.MasterTest do
     {executable, encoded} = candidate_wrapper(root, log, replace_candidate(wrong_channels), "m4a")
 
     assert {:error, :invalid_candidate_media} =
-             Media.prepare_upload(
+             Media.prepare_source(
                reference,
                %{title: "The Long Book", author: "A. Writer"},
                root: storage_root,
@@ -711,7 +747,7 @@ defmodule SoundShelf.Media.MasterTest do
     assert_real_candidate(encoded, "The Long Book", "A. Writer", "mov", 44_100, 1)
 
     book_path = Path.join(storage_root, reference.storage_directory)
-    assert book_path |> File.ls!() |> Enum.sort() == [".sound-shelf-owner", ".upload.m4a"]
+    assert_only_source(book_path, reference)
   end
 
   test "a MOV external-reference source cannot reach the sentinel during the measurement pass",
@@ -725,7 +761,7 @@ defmodule SoundShelf.Media.MasterTest do
     executable = hostile_input_wrapper(root, log, "measurement", hostile)
 
     assert {:error, :unmeasurable_audio} =
-             Media.prepare_upload(
+             Media.prepare_source(
                reference,
                %{title: "The Long Book", author: "A. Writer"},
                root: storage_root,
@@ -739,11 +775,11 @@ defmodule SoundShelf.Media.MasterTest do
     assert option(measurement, "-i") == hostile
     assert_isolated_input(measurement, "mov")
 
-    assert {:ok, staged} = Storage.resolve_upload(reference, root: storage_root)
+    assert {:ok, staged} = Storage.resolve_source(reference, root: storage_root)
     assert File.exists?(staged)
 
     book_path = Path.join(storage_root, reference.storage_directory)
-    assert book_path |> File.ls!() |> Enum.sort() == [".sound-shelf-owner", ".upload.m4a"]
+    assert_only_source(book_path, reference)
 
     # Positive control: the same external reference really reaches the
     # sentinel when the MOV restrictions are absent.
@@ -761,7 +797,7 @@ defmodule SoundShelf.Media.MasterTest do
     executable = hostile_input_wrapper(root, log, "encode", hostile)
 
     assert {:error, :decode_failed} =
-             Media.prepare_upload(
+             Media.prepare_source(
                reference,
                %{title: "The Long Book", author: "A. Writer"},
                root: storage_root,
@@ -772,7 +808,7 @@ defmodule SoundShelf.Media.MasterTest do
     # The measurement really measured the staged source and only the encode
     # pass received the external-reference input; its empty candidate then
     # failed the verification decode instead of blocking on the sentinel.
-    assert {:ok, staged} = Storage.resolve_upload(reference, root: storage_root)
+    assert {:ok, staged} = Storage.resolve_source(reference, root: storage_root)
     assert [measurement, encode, verification] = invocations(log)
     assert option(measurement, "-i") == staged
     assert_isolated_input(measurement, "mov")
@@ -784,7 +820,7 @@ defmodule SoundShelf.Media.MasterTest do
     assert File.exists?(staged)
 
     book_path = Path.join(storage_root, reference.storage_directory)
-    assert book_path |> File.ls!() |> Enum.sort() == [".sound-shelf-owner", ".upload.m4a"]
+    assert_only_source(book_path, reference)
 
     # Positive control: the same external reference really reaches the
     # sentinel when the MOV restrictions are absent.
@@ -803,7 +839,7 @@ defmodule SoundShelf.Media.MasterTest do
     executable = hostile_input_wrapper(root, log, "verification", hostile, encoded)
 
     assert {:error, :unmeasurable_audio} =
-             Media.prepare_upload(
+             Media.prepare_source(
                reference,
                %{title: "The Long Book", author: "A. Writer"},
                root: storage_root,
@@ -820,11 +856,11 @@ defmodule SoundShelf.Media.MasterTest do
     assert "-xerror" in verification
     assert_real_candidate(encoded, "The Long Book", "A. Writer", "mov", 44_100, 1)
 
-    assert {:ok, staged} = Storage.resolve_upload(reference, root: storage_root)
+    assert {:ok, staged} = Storage.resolve_source(reference, root: storage_root)
     assert File.exists?(staged)
 
     book_path = Path.join(storage_root, reference.storage_directory)
-    assert book_path |> File.ls!() |> Enum.sort() == [".sound-shelf-owner", ".upload.m4a"]
+    assert_only_source(book_path, reference)
 
     # Positive control: the same external reference really reaches the
     # sentinel when the MOV restrictions are absent.
@@ -849,7 +885,7 @@ defmodule SoundShelf.Media.MasterTest do
     executable = hostile_input_wrapper(root, log, "measurement", playlist)
 
     assert {:error, :command_failed} =
-             Media.prepare_upload(
+             Media.prepare_source(
                reference,
                %{title: "The Long Book", author: "A. Writer"},
                root: storage_root,
@@ -864,11 +900,11 @@ defmodule SoundShelf.Media.MasterTest do
     assert_isolated_input(measurement, "mov")
     assert {:error, :timeout} = :gen_tcp.accept(listener, 50)
 
-    assert {:ok, source} = Storage.resolve_upload(reference, root: storage_root)
+    assert {:ok, source} = Storage.resolve_source(reference, root: storage_root)
     assert File.exists?(source)
 
     book_path = Path.join(storage_root, reference.storage_directory)
-    assert book_path |> File.ls!() |> Enum.sort() == [".sound-shelf-owner", ".upload.m4a"]
+    assert_only_source(book_path, reference)
 
     # Positive control: the same playlist really reaches the listener when
     # the demuxer and protocol restrictions are absent.
@@ -906,14 +942,14 @@ defmodule SoundShelf.Media.MasterTest do
     reference = stage!(storage_root, MediaFixtures.silent_mp3(root), "book.mp3")
 
     assert {:error, :unmeasurable_audio} =
-             Media.prepare_upload(
+             Media.prepare_source(
                reference,
                %{title: "The Long Book", author: "A. Writer"},
                root: storage_root
              )
 
     book_path = Path.join(storage_root, reference.storage_directory)
-    assert book_path |> File.ls!() |> Enum.sort() == [".sound-shelf-owner", ".upload.mp3"]
+    assert_only_source(book_path, reference)
   end
 
   test "rejects an invalid measurement report without touching the source", %{tmp_dir: root} do
@@ -921,18 +957,18 @@ defmodule SoundShelf.Media.MasterTest do
     reference = stage!(storage_root, MediaFixtures.mono_mp3(root), "book.mp3")
 
     assert {:error, :invalid_measurement} =
-             Media.prepare_upload(
+             Media.prepare_source(
                reference,
                %{title: "The Long Book", author: "A. Writer"},
                root: storage_root,
                executable: unusable_executable(root)
              )
 
-    assert {:ok, source} = Storage.resolve_upload(reference, root: storage_root)
+    assert {:ok, source} = Storage.resolve_source(reference, root: storage_root)
     assert File.exists?(source)
 
     book_path = Path.join(storage_root, reference.storage_directory)
-    assert book_path |> File.ls!() |> Enum.sort() == [".sound-shelf-owner", ".upload.mp3"]
+    assert_only_source(book_path, reference)
   end
 
   test "rejects blank, missing and unbounded title and author", %{tmp_dir: root} do
@@ -947,7 +983,7 @@ defmodule SoundShelf.Media.MasterTest do
           %{title: "The Long Book"}
         ] do
       assert {:error, :invalid_metadata} =
-               Media.prepare_upload(reference, metadata, root: storage_root)
+               Media.prepare_source(reference, metadata, root: storage_root)
     end
   end
 
@@ -962,11 +998,11 @@ defmodule SoundShelf.Media.MasterTest do
           %{title: "The Long Book", author: "A. Writer", artwork: "cover.jpg"}
         ] do
       assert {:error, :invalid_metadata} =
-               Media.prepare_upload(reference, metadata, root: storage_root)
+               Media.prepare_source(reference, metadata, root: storage_root)
     end
 
     book_path = Path.join(storage_root, reference.storage_directory)
-    assert book_path |> File.ls!() |> Enum.sort() == [".sound-shelf-owner", ".upload.mp3"]
+    assert_only_source(book_path, reference)
   end
 
   test "falls back to dynamic normalization when the linear constraints fail", %{tmp_dir: root} do
@@ -974,7 +1010,7 @@ defmodule SoundShelf.Media.MasterTest do
     reference = stage!(storage_root, MediaFixtures.varied_mp3(root), "book.mp3")
 
     assert {:ok, prepared} =
-             Media.prepare_upload(
+             Media.prepare_source(
                reference,
                %{title: "The Long Book", author: "A. Writer"},
                root: storage_root
@@ -1001,7 +1037,7 @@ defmodule SoundShelf.Media.MasterTest do
     {executable, encoded} = candidate_wrapper(root, log, corrupt_candidate())
 
     assert {:error, :decode_failed} =
-             Media.prepare_upload(
+             Media.prepare_source(
                reference,
                %{title: "The Long Book", author: "A. Writer"},
                root: storage_root,
@@ -1014,7 +1050,7 @@ defmodule SoundShelf.Media.MasterTest do
     assert_real_candidate(encoded, "The Long Book", "A. Writer")
 
     book_path = Path.join(storage_root, reference.storage_directory)
-    assert book_path |> File.ls!() |> Enum.sort() == [".sound-shelf-owner", ".upload.mp3"]
+    assert_only_source(book_path, reference)
   end
 
   test "rejects a shortened candidate that still decodes", %{tmp_dir: root} do
@@ -1032,7 +1068,7 @@ defmodule SoundShelf.Media.MasterTest do
     {executable, encoded} = candidate_wrapper(root, log, replace_candidate(shortened))
 
     assert {:error, :duration_mismatch} =
-             Media.prepare_upload(
+             Media.prepare_source(
                reference,
                %{title: "The Long Book", author: "A. Writer"},
                root: storage_root,
@@ -1045,7 +1081,7 @@ defmodule SoundShelf.Media.MasterTest do
     assert_real_candidate(encoded, "The Long Book", "A. Writer")
 
     book_path = Path.join(storage_root, reference.storage_directory)
-    assert book_path |> File.ls!() |> Enum.sort() == [".sound-shelf-owner", ".upload.mp3"]
+    assert_only_source(book_path, reference)
   end
 
   test "rejects a silent candidate instead of reporting a verified loudness", %{tmp_dir: root} do
@@ -1057,7 +1093,7 @@ defmodule SoundShelf.Media.MasterTest do
     {executable, encoded} = candidate_wrapper(root, log, replace_candidate(silent))
 
     assert {:error, :unmeasurable_audio} =
-             Media.prepare_upload(
+             Media.prepare_source(
                reference,
                %{title: "The Long Book", author: "A. Writer"},
                root: storage_root,
@@ -1068,7 +1104,7 @@ defmodule SoundShelf.Media.MasterTest do
     assert_real_candidate(encoded, "The Long Book", "A. Writer")
 
     book_path = Path.join(storage_root, reference.storage_directory)
-    assert book_path |> File.ls!() |> Enum.sort() == [".sound-shelf-owner", ".upload.mp3"]
+    assert_only_source(book_path, reference)
   end
 
   test "rejects a candidate that does not carry the entered title and author", %{tmp_dir: root} do
@@ -1082,7 +1118,7 @@ defmodule SoundShelf.Media.MasterTest do
     {executable, encoded} = candidate_wrapper(root, log, replace_candidate(other))
 
     assert {:error, :metadata_mismatch} =
-             Media.prepare_upload(
+             Media.prepare_source(
                reference,
                %{title: "The Long Book", author: "A. Writer"},
                root: storage_root,
@@ -1093,7 +1129,7 @@ defmodule SoundShelf.Media.MasterTest do
     assert_real_candidate(encoded, "The Long Book", "A. Writer")
 
     book_path = Path.join(storage_root, reference.storage_directory)
-    assert book_path |> File.ls!() |> Enum.sort() == [".sound-shelf-owner", ".upload.mp3"]
+    assert_only_source(book_path, reference)
   end
 
   test "rejects a candidate whose loudness is outside the approved tolerance", %{tmp_dir: root} do
@@ -1105,7 +1141,7 @@ defmodule SoundShelf.Media.MasterTest do
     {executable, encoded} = candidate_wrapper(root, log, replace_candidate(unnormalized))
 
     assert {:error, :loudness_out_of_range} =
-             Media.prepare_upload(
+             Media.prepare_source(
                reference,
                %{title: "The Long Book", author: "A. Writer"},
                root: storage_root,
@@ -1116,7 +1152,7 @@ defmodule SoundShelf.Media.MasterTest do
     assert_real_candidate(encoded, "The Long Book", "A. Writer")
 
     book_path = Path.join(storage_root, reference.storage_directory)
-    assert book_path |> File.ls!() |> Enum.sort() == [".sound-shelf-owner", ".upload.mp3"]
+    assert_only_source(book_path, reference)
   end
 
   test "rejects a candidate whose encoded true peak is above the approved limit", %{
@@ -1130,7 +1166,7 @@ defmodule SoundShelf.Media.MasterTest do
     {executable, encoded} = candidate_wrapper(root, log, replace_candidate(peaky))
 
     assert {:error, :true_peak_too_high} =
-             Media.prepare_upload(
+             Media.prepare_source(
                reference,
                %{title: "The Long Book", author: "A. Writer"},
                root: storage_root,
@@ -1141,7 +1177,7 @@ defmodule SoundShelf.Media.MasterTest do
     assert_real_candidate(encoded, "The Long Book", "A. Writer")
 
     book_path = Path.join(storage_root, reference.storage_directory)
-    assert book_path |> File.ls!() |> Enum.sort() == [".sound-shelf-owner", ".upload.mp3"]
+    assert_only_source(book_path, reference)
   end
 
   test "rejects a malformed verification report", %{tmp_dir: root} do
@@ -1152,7 +1188,7 @@ defmodule SoundShelf.Media.MasterTest do
     {executable, encoded} = candidate_wrapper(root, log, fake_verification("not a measurement"))
 
     assert {:error, :invalid_measurement} =
-             Media.prepare_upload(
+             Media.prepare_source(
                reference,
                %{title: "The Long Book", author: "A. Writer"},
                root: storage_root,
@@ -1163,7 +1199,7 @@ defmodule SoundShelf.Media.MasterTest do
     assert_real_candidate(encoded, "The Long Book", "A. Writer")
 
     book_path = Path.join(storage_root, reference.storage_directory)
-    assert book_path |> File.ls!() |> Enum.sort() == [".sound-shelf-owner", ".upload.mp3"]
+    assert_only_source(book_path, reference)
   end
 
   test "rejects a non-finite verification observation", %{tmp_dir: root} do
@@ -1179,7 +1215,7 @@ defmodule SoundShelf.Media.MasterTest do
       )
 
     assert {:error, :unmeasurable_audio} =
-             Media.prepare_upload(
+             Media.prepare_source(
                reference,
                %{title: "The Long Book", author: "A. Writer"},
                root: storage_root,
@@ -1190,7 +1226,7 @@ defmodule SoundShelf.Media.MasterTest do
     assert_real_candidate(encoded, "The Long Book", "A. Writer")
 
     book_path = Path.join(storage_root, reference.storage_directory)
-    assert book_path |> File.ls!() |> Enum.sort() == [".sound-shelf-owner", ".upload.mp3"]
+    assert_only_source(book_path, reference)
   end
 
   test "keeps the source, another book and a single encode when verification fails", %{
@@ -1203,7 +1239,7 @@ defmodule SoundShelf.Media.MasterTest do
     {executable, encoded} = candidate_wrapper(root, log, corrupt_candidate())
 
     assert {:error, :decode_failed} =
-             Media.prepare_upload(
+             Media.prepare_source(
                reference,
                %{title: "The Long Book", author: "A. Writer"},
                root: storage_root,
@@ -1213,14 +1249,14 @@ defmodule SoundShelf.Media.MasterTest do
     assert stages(log) == [:measurement, :encode, :verification]
     assert_real_candidate(encoded, "The Long Book", "A. Writer")
 
-    assert {:ok, source} = Storage.resolve_upload(reference, root: storage_root)
+    assert {:ok, source} = Storage.resolve_source(reference, root: storage_root)
     assert File.exists?(source)
 
     book_path = Path.join(storage_root, reference.storage_directory)
-    assert book_path |> File.ls!() |> Enum.sort() == [".sound-shelf-owner", ".upload.mp3"]
+    assert_only_source(book_path, reference)
 
     other_path = Path.join(storage_root, other.storage_directory)
-    assert other_path |> File.ls!() |> Enum.sort() == [".sound-shelf-owner", ".upload.mp3"]
+    assert_only_source(other_path, other)
 
     assert log
            |> invocations()
@@ -1235,7 +1271,7 @@ defmodule SoundShelf.Media.MasterTest do
     {executable, _encoded} = candidate_wrapper(root, log, hang_verification())
 
     assert {:error, :timeout} =
-             Media.prepare_upload(
+             Media.prepare_source(
                reference,
                %{title: "The Long Book", author: "A. Writer"},
                root: storage_root,
@@ -1248,11 +1284,11 @@ defmodule SoundShelf.Media.MasterTest do
     assert [_measurement, _encode, verification] = invocations(log)
     assert "-xerror" in verification
 
-    assert {:ok, source} = Storage.resolve_upload(reference, root: storage_root)
+    assert {:ok, source} = Storage.resolve_source(reference, root: storage_root)
     assert File.exists?(source)
 
     book_path = Path.join(storage_root, reference.storage_directory)
-    assert book_path |> File.ls!() |> Enum.sort() == [".sound-shelf-owner", ".upload.mp3"]
+    assert_only_source(book_path, reference)
   end
 
   test "a disguised playlist candidate cannot read a sibling sentinel", %{tmp_dir: root} do
@@ -1263,7 +1299,7 @@ defmodule SoundShelf.Media.MasterTest do
     {executable, encoded} = candidate_wrapper(root, log, disguise_candidate(sentinel))
 
     assert {:error, :decode_failed} =
-             Media.prepare_upload(
+             Media.prepare_source(
                reference,
                %{title: "The Long Book", author: "A. Writer"},
                root: storage_root,
@@ -1281,11 +1317,11 @@ defmodule SoundShelf.Media.MasterTest do
     assert "-xerror" in verification
     assert option(verification, "-i") =~ "candidate.mp3"
 
-    assert {:ok, source} = Storage.resolve_upload(reference, root: storage_root)
+    assert {:ok, source} = Storage.resolve_source(reference, root: storage_root)
     assert File.exists?(source)
 
     book_path = Path.join(storage_root, reference.storage_directory)
-    assert book_path |> File.ls!() |> Enum.sort() == [".sound-shelf-owner", ".upload.mp3"]
+    assert_only_source(book_path, reference)
 
     # Positive control: the same playlist really does reach the sentinel when
     # the demuxer and the protocol restrictions are absent.
@@ -1301,7 +1337,7 @@ defmodule SoundShelf.Media.MasterTest do
     executable = hostile_input_wrapper(root, log, "measurement", hostile)
 
     assert {:error, :command_failed} =
-             Media.prepare_upload(
+             Media.prepare_source(
                reference,
                %{title: "The Long Book", author: "A. Writer"},
                root: storage_root,
@@ -1316,11 +1352,11 @@ defmodule SoundShelf.Media.MasterTest do
     assert option(measurement, "-protocol_whitelist") == "file"
     assert options(measurement, "-f") == ["mp3", "null"]
 
-    assert {:ok, source} = Storage.resolve_upload(reference, root: storage_root)
+    assert {:ok, source} = Storage.resolve_source(reference, root: storage_root)
     assert File.exists?(source)
 
     book_path = Path.join(storage_root, reference.storage_directory)
-    assert book_path |> File.ls!() |> Enum.sort() == [".sound-shelf-owner", ".upload.mp3"]
+    assert_only_source(book_path, reference)
 
     # Positive control: the same playlist really does reach the sentinel when
     # the demuxer and the protocol restrictions are absent.
@@ -1334,10 +1370,10 @@ defmodule SoundShelf.Media.MasterTest do
     sentinel = create_sentinel!(root)
     hostile = create_hostile_playlist!(root, sentinel)
     executable = hostile_input_wrapper(root, log, "encode", hostile)
-    assert {:ok, source} = Storage.resolve_upload(reference, root: storage_root)
+    assert {:ok, source} = Storage.resolve_source(reference, root: storage_root)
 
     assert {:error, :command_failed} =
-             Media.prepare_upload(
+             Media.prepare_source(
                reference,
                %{title: "The Long Book", author: "A. Writer"},
                root: storage_root,
@@ -1357,11 +1393,20 @@ defmodule SoundShelf.Media.MasterTest do
     assert File.exists?(source)
 
     book_path = Path.join(storage_root, reference.storage_directory)
-    assert book_path |> File.ls!() |> Enum.sort() == [".sound-shelf-owner", ".upload.mp3"]
+    assert_only_source(book_path, reference)
 
     # Positive control: the same playlist really does reach the sentinel when
     # the demuxer and the protocol restrictions are absent.
     assert_sentinel_reachable(hostile)
+  end
+
+  defp assert_only_source(book_path, reference) do
+    source_directory = reference.source_path |> Path.dirname() |> Path.basename()
+
+    assert book_path |> File.ls!() |> Enum.sort() == [
+             ".sound-shelf-owner",
+             source_directory
+           ]
   end
 
   defp stage!(storage_root, source, filename, title \\ "The Long Book") do

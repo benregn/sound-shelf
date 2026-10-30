@@ -38,18 +38,25 @@ defmodule SoundShelf.StorageTest do
 
       assert reference.audiobook_id =~ ~r/^[0-9a-f-]{36}$/
       assert String.starts_with?(reference.storage_directory, "A. Writer/The Long Book")
-      assert reference.upload_path == "#{reference.storage_directory}/.upload.#{extension}"
+
+      assert String.starts_with?(
+               reference.source_path,
+               reference.storage_directory <> "/.source-"
+             )
+
+      assert String.ends_with?(reference.source_path, "/source." <> extension)
+      assert Path.basename(Path.dirname(reference.source_path)) =~ ~r/^\.source-[0-9a-f-]{36}$/
       refute Path.type(reference.storage_directory) == :absolute
 
-      assert {:ok, resolved} = Storage.resolve_upload(reference, root: storage_root)
+      assert {:ok, resolved} = Storage.resolve_source(reference, root: storage_root)
       assert File.stat!(resolved).mode |> Bitwise.band(0o077) == 0
 
-      marker = resolved |> Path.dirname() |> Path.join(".sound-shelf-owner")
+      marker = resolved |> Path.dirname() |> Path.dirname() |> Path.join(".sound-shelf-owner")
       assert File.stat!(marker).mode |> Bitwise.band(0o077) == 0
 
       assert {:ok, media} = Probe.probe(resolved)
       assert media.codec == codec
-      assert {:ok, ^resolved} = Storage.resolve_upload(reference, root: storage_root)
+      assert {:ok, ^resolved} = Storage.resolve_source(reference, root: storage_root)
     end
   end
 
@@ -66,7 +73,7 @@ defmodule SoundShelf.StorageTest do
                max_upload_bytes: 1_000_000
              )
 
-    sibling_source = Path.join(storage_root, sibling.upload_path)
+    sibling_source = Path.join(storage_root, sibling.source_path)
     sibling_bytes = File.read!(sibling_source)
     sibling_sentinel = sibling_source |> Path.dirname() |> Path.join("sibling-sentinel")
     outside_sentinel = Path.join(root, "outside-sentinel")
@@ -85,7 +92,7 @@ defmodule SoundShelf.StorageTest do
     assert File.read!(sibling_source) == sibling_bytes
     assert File.read!(sibling_sentinel) == "preserve sibling"
     assert File.read!(outside_sentinel) == "preserve outside"
-    assert {:ok, ^sibling_source} = Storage.resolve_upload(sibling, root: storage_root)
+    assert {:ok, ^sibling_source} = Storage.resolve_source(sibling, root: storage_root)
   end
 
   test "a completed staging call has exited before the owned source is reused", %{tmp_dir: root} do
@@ -111,7 +118,7 @@ defmodule SoundShelf.StorageTest do
     assert_receive {:DOWN, ^ref, :process, ^caller, reason}
     assert reason in [:normal, :noproc]
     File.rm!(input)
-    assert {:ok, path} = Storage.resolve_upload(reference, root: storage_root)
+    assert {:ok, path} = Storage.resolve_source(reference, root: storage_root)
     assert {:ok, %{codec: "mp3"}} = Probe.probe(path)
   end
 
@@ -130,7 +137,7 @@ defmodule SoundShelf.StorageTest do
                max_upload_bytes: size - 1
              )
 
-    refute storage_root |> Path.join("Author/Book/.upload.mp3") |> File.exists?()
+    refute storage_root |> Path.join("Author/Book") |> File.exists?()
 
     assert {:ok, exact_reference} =
              Storage.stage_upload(upload, metadata,
@@ -144,9 +151,9 @@ defmodule SoundShelf.StorageTest do
                max_upload_bytes: size + 1
              )
 
-    assert {:ok, path} = Storage.resolve_upload(exact_reference, root: storage_root)
+    assert {:ok, path} = Storage.resolve_source(exact_reference, root: storage_root)
     assert File.stat!(path).size == size
-    assert {:ok, _path} = Storage.resolve_upload(below_reference, root: storage_root)
+    assert {:ok, _path} = Storage.resolve_source(below_reference, root: storage_root)
 
     assert {:error, :invalid_limit} =
              Storage.stage_upload(upload, metadata, root: storage_root, max_upload_bytes: 0)
@@ -165,7 +172,7 @@ defmodule SoundShelf.StorageTest do
                max_upload_bytes: 1_000_000
              )
 
-    refute storage_root |> Path.join("Author/Empty/.upload.mp3") |> File.exists?()
+    refute storage_root |> Path.join("Author/Empty") |> File.exists?()
     assert storage_root |> Path.join("Author") |> File.ls!() == []
   end
 
@@ -203,7 +210,7 @@ defmodule SoundShelf.StorageTest do
 
       assert_receive {:storage_handle_closed, :target, :ok}
       assert_receive {:storage_handle_closed, :source, :ok}
-      refute storage_root |> Path.join("Author/Book/.upload.mp3") |> File.exists?()
+      refute storage_root |> Path.join("Author/Book") |> File.exists?()
       assert storage_root |> Path.join("Author") |> File.ls!() == []
     end
   end
@@ -218,7 +225,7 @@ defmodule SoundShelf.StorageTest do
     metadata = %{author: "Author", title: "Book"}
 
     assert {:ok, sibling} = Storage.stage_upload(upload, metadata, options)
-    sibling_source = Path.join(storage_root, sibling.upload_path)
+    sibling_source = Path.join(storage_root, sibling.source_path)
     sibling_bytes = File.read!(sibling_source)
     sibling_sentinel = sibling_source |> Path.dirname() |> Path.join("sibling-sentinel")
     outside_sentinel = Path.join(root, "outside-sentinel")
@@ -252,11 +259,11 @@ defmodule SoundShelf.StorageTest do
     refute log =~ "eio"
     assert File.read!(unexpected) == "preserve unowned file"
     assert failed_book |> Path.join(".sound-shelf-owner") |> File.regular?()
-    refute failed_book |> Path.join(".upload.mp3") |> File.exists?()
+    refute failed_book |> File.ls!() |> Enum.any?(&String.starts_with?(&1, ".source-"))
     assert File.read!(sibling_source) == sibling_bytes
     assert File.read!(sibling_sentinel) == "preserve sibling"
     assert File.read!(outside_sentinel) == "preserve outside"
-    assert {:ok, ^sibling_source} = Storage.resolve_upload(sibling, root: storage_root)
+    assert {:ok, ^sibling_source} = Storage.resolve_source(sibling, root: storage_root)
   end
 
   test "rejects unsupported and malformed submitted filenames without creating reservations", %{
@@ -294,8 +301,8 @@ defmodule SoundShelf.StorageTest do
 
     refute first.audiobook_id == second.audiobook_id
     refute first.storage_directory == second.storage_directory
-    assert {:ok, _first_path} = Storage.resolve_upload(first, root: storage_root)
-    assert {:ok, _second_path} = Storage.resolve_upload(second, root: storage_root)
+    assert {:ok, _first_path} = Storage.resolve_source(first, root: storage_root)
+    assert {:ok, _second_path} = Storage.resolve_source(second, root: storage_root)
   end
 
   test "a probe failure removes only its owned reservation", %{tmp_dir: root} do
@@ -340,8 +347,12 @@ defmodule SoundShelf.StorageTest do
 
     book = Path.join(storage_root, "Author/Book")
     assert book |> Path.join(".sound-shelf-owner") |> File.regular?()
-    assert book |> Path.join("unexpected") |> File.regular?()
-    refute book |> Path.join(".upload.mp3") |> File.exists?()
+
+    assert [source_directory] =
+             book |> File.ls!() |> Enum.filter(&String.starts_with?(&1, ".source-"))
+
+    assert book |> Path.join(source_directory) |> Path.join("unexpected") |> File.regular?()
+    refute book |> Path.join(source_directory) |> Path.join("source.mp3") |> File.exists?()
   end
 
   test "simultaneous reservations for identical labels receive separate owned directories", %{
@@ -369,8 +380,8 @@ defmodule SoundShelf.StorageTest do
     assert [{:ok, first}, {:ok, second}] = results
     refute first.audiobook_id == second.audiobook_id
     refute first.storage_directory == second.storage_directory
-    assert {:ok, _first_path} = Storage.resolve_upload(first, root: storage_root)
-    assert {:ok, _second_path} = Storage.resolve_upload(second, root: storage_root)
+    assert {:ok, _first_path} = Storage.resolve_source(first, root: storage_root)
+    assert {:ok, _second_path} = Storage.resolve_source(second, root: storage_root)
   end
 
   test "rejects unrelated input ancestry before copying or creating storage", %{tmp_dir: root} do
@@ -443,12 +454,15 @@ defmodule SoundShelf.StorageTest do
                max_upload_bytes: 1_000_000
              )
 
-    source = Path.join(storage_root, reference.upload_path)
+    source = Path.join(storage_root, reference.source_path)
     stat_fun = stat_overrides(%{storage_parent => %{uid: unrelated_uid, mode: 0o755}})
     options = [root: storage_root, stat_fun: stat_fun]
 
-    assert {:error, :invalid_reference} = Storage.resolve_upload(reference, options)
-    assert {:error, :not_owned} = Storage.discard_upload(reference, options)
+    assert {:error, :invalid_reference} = Storage.resolve_source(reference, options)
+
+    assert {:error, _reason} =
+             Storage.discard_source_attempt(reference, :mp3, options)
+
     assert File.regular?(source)
   end
 
@@ -482,9 +496,15 @@ defmodule SoundShelf.StorageTest do
                )
 
       assert {:ok, _path} =
-               Storage.resolve_upload(reference, root: storage_root, stat_fun: stat_fun)
+               Storage.resolve_source(reference, root: storage_root, stat_fun: stat_fun)
 
-      assert :ok = Storage.discard_upload(reference, root: storage_root, stat_fun: stat_fun)
+      assert :ok =
+               Storage.discard_source_attempt(reference, :mp3,
+                 root: storage_root,
+                 stat_fun: stat_fun
+               )
+
+      assert :ok = Storage.discard_reservation(reference, root: storage_root, stat_fun: stat_fun)
     end
   end
 
@@ -502,7 +522,7 @@ defmodule SoundShelf.StorageTest do
 
     book_path = Path.join(storage_root, reference.storage_directory)
     marker = Path.join(book_path, ".sound-shelf-owner")
-    source = Path.join(storage_root, reference.upload_path)
+    source = Path.join(storage_root, reference.source_path)
     current_uid = File.stat!(root).uid
     unrelated_uid = if current_uid == 0, do: 12_345, else: 0
 
@@ -511,7 +531,7 @@ defmodule SoundShelf.StorageTest do
       stat_fun = stat_overrides(%{leaf => %{uid: unrelated_uid, mode: mode}})
 
       assert {:error, :invalid_reference} =
-               Storage.resolve_upload(reference, root: storage_root, stat_fun: stat_fun)
+               Storage.resolve_source(reference, root: storage_root, stat_fun: stat_fun)
     end
 
     assert File.regular?(source)
@@ -559,11 +579,11 @@ defmodule SoundShelf.StorageTest do
                max_upload_bytes: 1_000_000
              )
 
-    source = Path.join(storage_root, reference.upload_path)
+    source = Path.join(storage_root, reference.source_path)
     saved = source <> ".saved"
     File.rename!(source, saved)
     :ok = File.ln_s(input, source)
-    assert {:error, :invalid_reference} = Storage.resolve_upload(reference, root: storage_root)
+    assert {:error, :invalid_reference} = Storage.resolve_source(reference, root: storage_root)
     File.rm!(source)
     File.rename!(saved, source)
   end
@@ -583,10 +603,10 @@ defmodule SoundShelf.StorageTest do
              )
 
     assert {:error, _reason} =
-             Storage.resolve_upload(%{reference | upload_path: "../outside"}, root: storage_root)
+             Storage.resolve_source(%{reference | source_path: "../outside"}, root: storage_root)
 
     assert {:error, _reason} =
-             Storage.resolve_upload(
+             Storage.resolve_source(
                %{reference | audiobook_id: "00000000-0000-7000-8000-000000000000"},
                root: storage_root
              )
@@ -595,7 +615,7 @@ defmodule SoundShelf.StorageTest do
 
     File.rm!(marker)
     File.write!(marker, "not the owner")
-    assert {:error, _reason} = Storage.resolve_upload(reference, root: storage_root)
+    assert {:error, _reason} = Storage.resolve_source(reference, root: storage_root)
   end
 
   test "reserves owned book directories before a source format is known", %{tmp_dir: root} do
@@ -946,12 +966,13 @@ defmodule SoundShelf.StorageTest do
 
     assert {:ok, first} = Storage.stage_upload(upload, metadata, options)
     assert {:ok, second} = Storage.stage_upload(upload, metadata, options)
-    {:ok, sibling_path} = Storage.resolve_upload(second, root: storage_root)
+    {:ok, sibling_path} = Storage.resolve_source(second, root: storage_root)
     sibling_bytes = File.read!(sibling_path)
 
-    assert :ok = Storage.discard_upload(first, root: storage_root)
-    assert {:error, _reason} = Storage.resolve_upload(first, root: storage_root)
-    assert {:ok, ^sibling_path} = Storage.resolve_upload(second, root: storage_root)
+    assert :ok = Storage.discard_source_attempt(first, :mp3, root: storage_root)
+    assert :ok = Storage.discard_reservation(first, root: storage_root)
+    assert {:error, _reason} = Storage.resolve_source(first, root: storage_root)
+    assert {:ok, ^sibling_path} = Storage.resolve_source(second, root: storage_root)
     assert File.read!(sibling_path) == sibling_bytes
   end
 
@@ -971,7 +992,7 @@ defmodule SoundShelf.StorageTest do
                max_upload_bytes: 1_000_000
              )
 
-    existing_source = Path.join(storage_root, existing.upload_path)
+    existing_source = Path.join(storage_root, existing.source_path)
     existing_bytes = File.read!(existing_source)
     growth_counter = :counters.new(1, [])
 
@@ -993,9 +1014,9 @@ defmodule SoundShelf.StorageTest do
              )
 
     assert File.read!(existing_source) == existing_bytes
-    assert {:ok, ^existing_source} = Storage.resolve_upload(existing, root: storage_root)
+    assert {:ok, ^existing_source} = Storage.resolve_source(existing, root: storage_root)
     assert storage_root |> Path.join("Author") |> File.ls!() == ["Book"]
-    refute storage_root |> Path.join("Author/Book (1)/.upload.mp3") |> File.exists?()
+    refute storage_root |> Path.join("Author/Book (1)") |> File.exists?()
   end
 
   test "returns :reservation_exhausted and preserves every occupied reservation name", %{
@@ -1046,7 +1067,7 @@ defmodule SoundShelf.StorageTest do
     assert {:ok, sibling} =
              Storage.stage_upload(upload, %{author: "Author", title: "Other"}, options)
 
-    sibling_source = Path.join(storage_root, sibling.upload_path)
+    sibling_source = Path.join(storage_root, sibling.source_path)
     sibling_bytes = File.read!(sibling_source)
     outside_sentinel = Path.join(root, "outside-sentinel")
     File.write!(outside_sentinel, "preserve outside")
@@ -1065,7 +1086,7 @@ defmodule SoundShelf.StorageTest do
     assert storage_root |> Path.join("Author") |> File.ls!() == ["Other"]
     assert File.read!(sibling_source) == sibling_bytes
     assert File.read!(outside_sentinel) == "preserve outside"
-    assert {:ok, ^sibling_source} = Storage.resolve_upload(sibling, root: storage_root)
+    assert {:ok, ^sibling_source} = Storage.resolve_source(sibling, root: storage_root)
   end
 
   test "a late directory sync failure keeps its primary error when cleanup is refused", %{
@@ -1100,7 +1121,7 @@ defmodule SoundShelf.StorageTest do
     assert log =~ "reason=sync_failed"
     assert book_path |> Path.join("unexpected") |> File.read!() == "preserve unowned file"
     assert book_path |> Path.join(".sound-shelf-owner") |> File.regular?()
-    refute book_path |> Path.join(".upload.mp3") |> File.exists?()
+    refute book_path |> File.ls!() |> Enum.any?(&String.starts_with?(&1, ".source-"))
   end
 
   test "allocates a private generated attempt directory with an absent candidate path", %{
@@ -1131,7 +1152,7 @@ defmodule SoundShelf.StorageTest do
       assert File.stat!(attempt_path).mode |> Bitwise.band(0o077) == 0
       assert attempt.audiobook_id == reference.audiobook_id
       assert attempt.storage_directory == reference.storage_directory
-      assert attempt.upload_path == reference.upload_path
+      assert attempt.source_path == reference.source_path
 
       refute File.exists?(attempt.candidate_path)
       assert Path.basename(attempt.candidate_path) == basename
@@ -1187,11 +1208,16 @@ defmodule SoundShelf.StorageTest do
              )
 
     assert {:error, :invalid_reference} =
-             Storage.allocate_candidate_attempt(%{reference | upload_path: "../outside"},
+             Storage.allocate_candidate_attempt(%{reference | source_path: "../outside"},
                root: storage_root
              )
 
-    assert book_path |> File.ls!() |> Enum.sort() == [".sound-shelf-owner", ".upload.mp3"]
+    source_directory = reference.source_path |> Path.dirname() |> Path.basename()
+
+    assert book_path |> File.ls!() |> Enum.sort() == [
+             ".sound-shelf-owner",
+             source_directory
+           ]
   end
 
   test "discards only this attempt's candidate and empty directory and retains the source", %{
@@ -1208,7 +1234,7 @@ defmodule SoundShelf.StorageTest do
                max_upload_bytes: 1_000_000
              )
 
-    source = Path.join(storage_root, reference.upload_path)
+    source = Path.join(storage_root, reference.source_path)
     source_bytes = File.read!(source)
 
     assert {:ok, attempt} = Storage.allocate_candidate_attempt(reference, root: storage_root)
@@ -1219,7 +1245,36 @@ defmodule SoundShelf.StorageTest do
     refute File.exists?(attempt.candidate_path)
     refute storage_root |> Path.join(attempt.attempt_directory) |> File.exists?()
     assert File.read!(source) == source_bytes
-    assert {:ok, ^source} = Storage.resolve_upload(reference, root: storage_root)
+    assert {:ok, ^source} = Storage.resolve_source(reference, root: storage_root)
+
+    assert [storage_root, reference.storage_directory, ".sound-shelf-owner"]
+           |> Path.join()
+           |> File.regular?()
+  end
+
+  test "candidate cleanup works after its source is absent and retains the reservation", %{
+    tmp_dir: root
+  } do
+    storage_root = Path.join(root, "storage")
+    input = MediaFixtures.audio(root, "mp3", "libmp3lame")
+
+    assert {:ok, reference} =
+             Storage.stage_upload(
+               %{path: input, filename: "book.mp3"},
+               %{author: "Author", title: "Book"},
+               root: storage_root,
+               max_upload_bytes: 1_000_000
+             )
+
+    assert {:ok, attempt} = Storage.allocate_candidate_attempt(reference, root: storage_root)
+    File.write!(attempt.candidate_path, "candidate bytes")
+    source = Path.join(storage_root, reference.source_path)
+    File.rm!(source)
+
+    assert :ok = Storage.discard_candidate_attempt(attempt, root: storage_root)
+    refute storage_root |> Path.join(attempt.attempt_directory) |> File.exists?()
+    refute File.exists?(source)
+    assert source |> Path.dirname() |> File.dir?()
 
     assert [storage_root, reference.storage_directory, ".sound-shelf-owner"]
            |> Path.join()
@@ -1248,9 +1303,9 @@ defmodule SoundShelf.StorageTest do
                options
              )
 
-    source = Path.join(storage_root, reference.upload_path)
+    source = Path.join(storage_root, reference.source_path)
     source_bytes = File.read!(source)
-    sibling_source = Path.join(storage_root, sibling.upload_path)
+    sibling_source = Path.join(storage_root, sibling.source_path)
     sibling_bytes = File.read!(sibling_source)
 
     assert {:ok, first} = Storage.allocate_candidate_attempt(reference, root: storage_root)
@@ -1306,7 +1361,7 @@ defmodule SoundShelf.StorageTest do
     refute File.exists?(attempt_path)
     assert File.read!(source) == source_bytes
     assert File.read!(sibling_source) == sibling_bytes
-    assert {:ok, ^sibling_source} = Storage.resolve_upload(sibling, root: storage_root)
+    assert {:ok, ^sibling_source} = Storage.resolve_source(sibling, root: storage_root)
     assert File.read!(first.candidate_path) == "first candidate bytes"
 
     assert [storage_root, reference.storage_directory, ".sound-shelf-owner"]
@@ -1326,7 +1381,7 @@ defmodule SoundShelf.StorageTest do
                max_upload_bytes: 1_000_000
              )
 
-    source = Path.join(storage_root, reference.upload_path)
+    source = Path.join(storage_root, reference.source_path)
 
     assert {:ok, attempt} = Storage.allocate_candidate_attempt(reference, root: storage_root)
     attempt_path = Path.dirname(attempt.candidate_path)
@@ -1425,7 +1480,7 @@ defmodule SoundShelf.StorageTest do
                max_upload_bytes: 1_000_000
              )
 
-    sibling_source = Path.join(storage_root, sibling.upload_path)
+    sibling_source = Path.join(storage_root, sibling.source_path)
     sibling_bytes = File.read!(sibling_source)
 
     assert {:ok, attempt} = Storage.allocate_candidate_attempt(reference, root: storage_root)
@@ -1434,7 +1489,7 @@ defmodule SoundShelf.StorageTest do
     assert :ok = Storage.discard_candidate_attempt(attempt, root: storage_root)
 
     assert File.read!(sibling_source) == sibling_bytes
-    assert {:ok, ^sibling_source} = Storage.resolve_upload(sibling, root: storage_root)
-    assert storage_root |> Path.join(reference.upload_path) |> File.regular?()
+    assert {:ok, ^sibling_source} = Storage.resolve_source(sibling, root: storage_root)
+    assert storage_root |> Path.join(reference.source_path) |> File.regular?()
   end
 end
