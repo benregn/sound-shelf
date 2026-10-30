@@ -1,0 +1,78 @@
+backend/lib/sound_shelf_web/live/audiobook_live/show.ex
+  s_74f5925a519bce::t_625bb9b6461116 1-28,30-42,44-80,86-87,95-108
+  s_46c1cf7ddef3b4::t_9d5267e1f8ed21 81-85,88-94
+  s_504d58e4fa8462::t_d8b8cf478ff48a 29
+  s_504d58e4fa8462::t_39cd61fbc929ab 43
+backend/test/sound_shelf_web/live/audiobook_live/show_test.exs
+  s_74f5925a519bce::t_c0dcfd1eec8980 1-24,26-89,91-100,102-107,109-122,124-140,142-160,162-176,178-201,203-222,224-228,246-279
+  s_46c1cf7ddef3b4::t_f1178daf19fd3f 161
+  s_46c1cf7ddef3b4::t_11ef4ec796ed02 101,108
+  s_46c1cf7ddef3b4::t_8c881d84a4ef27 25
+  s_46c1cf7ddef3b4::t_e834eb476939e2 223
+  s_46c1cf7ddef3b4::t_a414a6451af7a7 202
+  s_46c1cf7ddef3b4::t_5c7319d4144a2b 123
+  s_46c1cf7ddef3b4::t_7c1b0a142d0a94 177
+  s_46c1cf7ddef3b4::t_36343a6ca366ee 141
+  s_504d58e4fa8462::t_a8d45f20b0fad7 90
+  s_504d58e4fa8462::t_d631038f13c35c 229-245
+backend/test/sound_shelf_web/live/audiobook_live/index_test.exs
+  s_74f5925a519bce::t_8c422ef9de414f 238-258,260-262,282-283
+  s_74f5925a519bce::t_3eb3a0257d9150 263-272,278,280-281
+  s_74f5925a519bce::t_fcbeb11b4d02a3 273-277
+  s_74f5925a519bce::t_02e0cb16e32a8a 279
+  s_504d58e4fa8462::t_a3996a6796708f 259
+  s_504d58e4fa8462::t_4cb57a57f9f52a 284-309
+backend/lib/sound_shelf_web/router.ex
+  s_74f5925a519bce::t_a4d51854e6be2f 22
+backend/lib/sound_shelf_web/live/audiobook_live/index.ex
+  s_504d58e4fa8462::t_a9a29a4c0868b1 71-72
+  s_504d58e4fa8462::t_5c1879b7f72242 36-44,46-52,54-59
+  s_504d58e4fa8462::t_2335d068cf3fa3 23-35
+backend/README.md
+  s_504d58e4fa8462::t_631e6d27107f1f 27-32
+backend/lib/sound_shelf_web/components/layouts/root.html.heex
+  s_504d58e4fa8462::t_aa102ccbe0cec7 9
+backend/lib/sound_shelf_web/components/layouts.ex
+  s_504d58e4fa8462::t_1a43dc7065a9c9 130-134,138-140,148-150,158-160
+  s_504d58e4fa8462::t_7a42b5721c5c04 37-50,52-58,60,64
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "1d62f7d67205e87eebe469a0a789ac09300744b6",
+  "prompts": {},
+  "sessions": {
+    "s_46c1cf7ddef3b4": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "pushy-colossus",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_504d58e4fa8462": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "succinct-ruby",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_74f5925a519bce": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "seen-valley",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_91441a5bf1a53c": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a188df-6568-7165-8d0d-6fa7bd658897",
+        "model": "k3.1-pro"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
