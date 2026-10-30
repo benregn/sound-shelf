@@ -68,7 +68,7 @@ defmodule SoundShelfWeb.AudiobookLive.Index do
   # parameters handed to the collection through `safe_url_params/1`.
   @impl Phoenix.LiveView
   def handle_params(params, uri, socket) do
-    socket = Cinder.UrlSync.handle_params(safe_url_params(params), uri, socket)
+    socket = params |> safe_url_params() |> Cinder.UrlSync.handle_params(uri, socket)
     {:noreply, assign(socket, :page_title, "Audiobooks")}
   end
 

@@ -116,8 +116,9 @@ defmodule SoundShelf.Media.ProbeTest do
     ebin = :erlexec |> :code.lib_dir() |> to_string() |> Path.join("ebin")
 
     assert {:ok, %{stdout: output}} =
-             Runner.run(
-               System.find_executable("elixir"),
+             "elixir"
+             |> System.find_executable()
+             |> Runner.run(
                ["--erl", "+S 2:2", "-pa", ebin, "-e", code],
                timeout: 20_000
              )
@@ -173,7 +174,7 @@ defmodule SoundShelf.Media.ProbeTest do
     disguised = Path.join(root, "tone.m4a")
     File.cp!(mp3, disguised)
     assert {:error, _reason} = Probe.probe(disguised)
-    assert {:error, :unsupported_format} = Probe.probe(Path.join(root, "tone.wav"))
+    assert {:error, :unsupported_format} = root |> Path.join("tone.wav") |> Probe.probe()
     File.write!(disguised, "not audio")
     assert {:error, _reason} = Probe.probe(disguised)
   end
@@ -199,12 +200,13 @@ defmodule SoundShelf.Media.ProbeTest do
     )
 
     File.chmod!(executable, 0o700)
+    input = Path.join(root, "input.mp3")
 
     assert {:error, :command_failed} =
-             Probe.probe(Path.join(root, "input.mp3"), executable: executable)
+             Probe.probe(input, executable: executable)
 
     assert {:error, :output_limit} =
-             Probe.probe(Path.join(root, "input.mp3"),
+             Probe.probe(input,
                executable: executable,
                diagnostic_limit: 16
              )
@@ -255,8 +257,9 @@ defmodule SoundShelf.Media.ProbeTest do
     # Positive control: the same alias really tries to open our sentinel and
     # blocks. The fixture must exercise drefs, not merely contain a path string.
     assert {:error, :timeout} =
-             Runner.run(
-               System.find_executable("ffprobe"),
+             "ffprobe"
+             |> System.find_executable()
+             |> Runner.run(
                [
                  "-v",
                  "error",
@@ -295,8 +298,9 @@ defmodule SoundShelf.Media.ProbeTest do
     end
 
     assert {:error, :timeout} =
-             Runner.run(
-               System.find_executable("ffprobe"),
+             "ffprobe"
+             |> System.find_executable()
+             |> Runner.run(
                [
                  "-v",
                  "error",
@@ -334,8 +338,9 @@ defmodule SoundShelf.Media.ProbeTest do
       end)
 
     assert {:error, :command_failed} =
-             Runner.run(
-               System.find_executable("ffprobe"),
+             "ffprobe"
+             |> System.find_executable()
+             |> Runner.run(
                [
                  "-v",
                  "error",
@@ -435,7 +440,7 @@ defmodule SoundShelf.Media.ProbeTest do
     assert [%{sample_rate: 44_100, channels: 1}, %{codec: "png", sample_rate: nil, tags: %{}}] =
              media.streams
 
-    refute Map.has_key?(List.last(media.streams), :extra)
+    refute media.streams |> List.last() |> Map.has_key?(:extra)
 
     assert {:error, :invalid_media} =
              probe_json(root, Map.put(data, "chapters", [%{chapter | "end_time" => "-1"}]), input)

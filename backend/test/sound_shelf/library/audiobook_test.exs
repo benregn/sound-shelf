@@ -156,7 +156,7 @@ defmodule SoundShelf.Library.AudiobookTest do
                })
 
       assert %Ash.Error.Invalid{} = error
-      assert Enum.sort(invalid_inputs(error)) == [:acquisition_kind, :master_path, :state]
+      assert error |> invalid_inputs() |> Enum.sort() == [:acquisition_kind, :master_path, :state]
     end
   end
 

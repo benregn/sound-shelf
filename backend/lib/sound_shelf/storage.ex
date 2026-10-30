@@ -193,7 +193,7 @@ defmodule SoundShelf.Storage do
 
   defp validate_input(path, stat_fun) when is_binary(path) do
     with true <- Path.type(path) == :absolute,
-         :ok <- safe_path_components(Path.dirname(Path.expand(path)), stat_fun),
+         :ok <- path |> Path.expand() |> Path.dirname() |> safe_path_components(stat_fun),
          {:ok, %File.Stat{type: :regular, uid: uid}} <- stat_fun.(path),
          true <- uid == current_uid() do
       {:ok, Path.expand(path)}
@@ -661,12 +661,14 @@ defmodule SoundShelf.Storage do
     do: match?({:ok, _uuid}, Ecto.UUID.dump(identity)) and String.at(identity, 14) == "7"
 
   defp validate_owned_book(book_path, identity, directory, upload_path, stat_fun) do
+    marker_path = Path.join(book_path, @owner_file)
+
     with :ok <- safe_path_components(book_path, stat_fun),
          :ok <- verify_private_directory(book_path, stat_fun),
          {:ok, %File.Stat{type: :regular, mode: mode, uid: uid}} <-
-           stat_fun.(Path.join(book_path, @owner_file)),
+           stat_fun.(marker_path),
          true <- uid == current_uid() and private_mode?(mode),
-         {:ok, contents} <- File.read(Path.join(book_path, @owner_file)),
+         {:ok, contents} <- File.read(marker_path),
          {:ok, marker} <- Jason.decode(contents),
          true <-
            marker == %{
@@ -703,7 +705,7 @@ defmodule SoundShelf.Storage do
 
   defp remove_marker(book_path, identity, directory, upload_path, stat_fun) do
     case validate_owned_book(book_path, identity, directory, upload_path, stat_fun) do
-      :ok -> File.rm(Path.join(book_path, @owner_file))
+      :ok -> book_path |> Path.join(@owner_file) |> File.rm()
       error -> error
     end
   end
@@ -767,7 +769,9 @@ defmodule SoundShelf.Storage do
   end
 
   defp absent_candidate?(attempt_path, basename, stat_fun) do
-    case stat_fun.(Path.join(attempt_path, basename)) do
+    candidate_path = Path.join(attempt_path, basename)
+
+    case stat_fun.(candidate_path) do
       {:error, :enoent} -> true
       _existing_or_invalid -> false
     end
@@ -838,7 +842,7 @@ defmodule SoundShelf.Storage do
   defp sync_directory(path) do
     # OTP's :directory open mode exposes a directory descriptor for fsync;
     # Elixir's File API has no equivalent directory-handle operation.
-    case :file.open(String.to_charlist(path), [:read, :directory]) do
+    case path |> String.to_charlist() |> :file.open([:read, :directory]) do
       {:ok, descriptor} ->
         sync_result = :file.sync(descriptor)
         close_result = :file.close(descriptor)
