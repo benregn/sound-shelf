@@ -1661,7 +1661,7 @@ defmodule SoundShelf.Media.MasterTest do
 
       # One measurement, one encode and one verification. The encode is the
       # only invocation that names an encoder.
-      assert stages(log) == [:measurement, :encode, :verification]
+      assert stages(log) == [:artwork, :measurement, :encode, :verification, :artwork]
 
       assert log |> invocations() |> Enum.count(&("-c:a" in &1)) == 1
 
@@ -1761,7 +1761,7 @@ defmodule SoundShelf.Media.MasterTest do
 
     # The real encode produced the candidate and only the verification stage
     # changed it, so the tag comparison is what rejected it.
-    assert stages(log) == [:measurement, :encode, :verification]
+    assert stages(log) == [:artwork, :measurement, :encode, :verification]
     assert_real_candidate(encoded, title, "A. Writer")
     assert format_tags(encoded)["genre"] == "Science Fiction"
 
@@ -1798,7 +1798,7 @@ defmodule SoundShelf.Media.MasterTest do
 
       # The rerun measured the source and decoded the master. It never
       # encoded and never allocated a candidate.
-      assert stages(log) == [:measurement, :verification]
+      assert stages(log) == [:artwork, :measurement, :verification, :artwork]
       refute log |> invocations() |> Enum.any?(&("-c:a" in &1))
 
       tags = format_tags(master, demuxer)
@@ -1909,7 +1909,7 @@ defmodule SoundShelf.Media.MasterTest do
 
       # One measurement, one encode and one verification, so the only lossy
       # encode stays at one.
-      assert stages(log) == [:measurement, :encode, :verification]
+      assert stages(log) == [:artwork, :measurement, :encode, :verification, :artwork]
       assert log |> invocations() |> Enum.count(&("-c:a" in &1)) == 1
 
       # The source is still there.
@@ -1977,7 +1977,7 @@ defmodule SoundShelf.Media.MasterTest do
                executable: executable
              )
 
-    assert stages(log) == [:measurement, :encode, :verification]
+    assert stages(log) == [:artwork, :measurement, :encode, :verification]
 
     # The real encode had preserved the chapters, so the chapter comparison
     # is what rejected the candidate.
@@ -2021,7 +2021,7 @@ defmodule SoundShelf.Media.MasterTest do
 
       # The rerun measured the source and decoded the master. It never
       # encoded and never allocated a candidate.
-      assert stages(log) == [:measurement, :verification]
+      assert stages(log) == [:artwork, :measurement, :verification, :artwork]
       refute log |> invocations() |> Enum.any?(&("-c:a" in &1))
 
       # The master still carries the source's chapters.
@@ -2065,6 +2065,216 @@ defmodule SoundShelf.Media.MasterTest do
 
     # The verification changed nothing and the source is still there.
     assert File.read!(master) == stripped_bytes
+    assert {:ok, resolved} = Storage.resolve_source(reference, root: storage_root)
+    assert File.regular?(resolved)
+  end
+
+  test "preserves the supported attached picture in the candidate", %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+    title = "The Long Book"
+
+    for {extension, codec, demuxer} <- [{"mp3", "libmp3lame", "mp3"}, {"m4a", "aac", "mov"}] do
+      log = Path.join(root, "artwork-#{extension}.log")
+      source = MediaFixtures.decorated(root, extension, codec, measurable: true)
+      source_bytes = File.read!(source)
+      reference = stage!(storage_root, source, "book.#{extension}", title)
+
+      assert {:ok, prepared} =
+               Media.prepare_source(
+                 reference,
+                 %{title: title, author: "A. Writer"},
+                 root: storage_root,
+                 executable: capture_executable(root, log)
+               )
+
+      candidate = Path.join(storage_root, prepared.candidate_reference)
+
+      # The candidate carries the source's picture with its attached
+      # disposition.
+      picture = attached_picture(candidate, demuxer)
+      assert picture["codec_name"] == "mjpeg"
+      assert picture["disposition"]["attached_pic"] == 1
+
+      # The copied picture has the same payload as the source's picture.
+      source_digest = artwork_digest(source, demuxer)
+      candidate_digest = artwork_digest(candidate, demuxer)
+      assert candidate_digest == source_digest
+
+      # The picture is copied inside the same encode, so the audio is still
+      # encoded exactly once.
+      encode = log |> invocations() |> Enum.find(&("-c:a" in &1))
+      assert option(encode, "-c:v") == "copy"
+      assert "0:v:0" in options(encode, "-map")
+      assert log |> invocations() |> Enum.count(&("-c:a" in &1)) == 1
+
+      # The source is still there, byte for byte.
+      assert {:ok, resolved} = Storage.resolve_source(reference, root: storage_root)
+      assert File.read!(resolved) == source_bytes
+    end
+  end
+
+  test "fails the candidate verification when the supported attached picture was dropped", %{
+    tmp_dir: root
+  } do
+    storage_root = Path.join(root, "storage")
+    log = Path.join(root, "invocations.log")
+    title = "The Long Book"
+
+    reference =
+      stage!(
+        storage_root,
+        MediaFixtures.decorated(root, "mp3", "libmp3lame", measurable: true),
+        "book.mp3",
+        title
+      )
+
+    # The control drops the attached picture of the encoded candidate right
+    # before the verification reads it and changes nothing else.
+    {executable, encoded} = candidate_wrapper(root, log, strip_artwork())
+
+    assert {:error, :artwork_mismatch} =
+             Media.prepare_source(reference, %{title: title, author: "A. Writer"},
+               root: storage_root,
+               executable: executable
+             )
+
+    # The picture is gone, so the verification stopped at the artwork check
+    # and never measured the payload of a picture that is not there.
+    assert stages(log) == [:artwork, :measurement, :encode, :verification]
+
+    # The real encode had preserved the picture, so the artwork comparison is
+    # what rejected the candidate.
+    assert attached_picture(encoded)["codec_name"] == "mjpeg"
+
+    # The source is still there and the failed candidate is gone.
+    assert {:ok, resolved} = Storage.resolve_source(reference, root: storage_root)
+    assert File.regular?(resolved)
+
+    book_path = Path.join(storage_root, reference.storage_directory)
+    assert_only_source(book_path, reference)
+  end
+
+  test "verifies a published master whose supported attached picture survived", %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+    title = "The Long Book"
+    metadata = %{title: title, author: "A. Writer"}
+
+    for {extension, codec, demuxer} <- [{"mp3", "libmp3lame", "mp3"}, {"m4a", "aac", "mov"}] do
+      log = Path.join(root, "verify-artwork-#{extension}.log")
+      source = MediaFixtures.decorated(root, extension, codec, measurable: true)
+      reference = stage!(storage_root, source, "book.#{extension}", title)
+
+      assert {:ok, prepared} = Media.prepare_source(reference, metadata, root: storage_root)
+
+      master_path = publish_master!(storage_root, reference, title, prepared)
+      master = Path.join(storage_root, master_path)
+
+      assert {:ok, verified} =
+               Media.verify_published_master(reference, metadata,
+                 root: storage_root,
+                 executable: capture_executable(root, log)
+               )
+
+      assert verified.master_reference ==
+               reference.storage_directory <> "/The Long Book." <> extension
+
+      # The rerun measured the source, decoded the master and compared the
+      # picture. It never encoded and never allocated a candidate.
+      assert stages(log) == [:artwork, :measurement, :verification, :artwork]
+      refute log |> invocations() |> Enum.any?(&("-c:a" in &1))
+
+      # The master still carries the source's picture with the same payload.
+      picture = attached_picture(master, demuxer)
+      assert picture["codec_name"] == "mjpeg"
+      assert picture["disposition"]["attached_pic"] == 1
+      assert artwork_digest(master, demuxer) == artwork_digest(source, demuxer)
+    end
+  end
+
+  test "fails the shared published-master verification when the supported attached picture was dropped",
+       %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+    title = "The Long Book"
+    metadata = %{title: title, author: "A. Writer"}
+
+    source = MediaFixtures.decorated(root, "mp3", "libmp3lame", measurable: true)
+    reference = stage!(storage_root, source, "book.mp3", title)
+
+    assert {:ok, prepared} = Media.prepare_source(reference, metadata, root: storage_root)
+
+    master_path = publish_master!(storage_root, reference, title, prepared)
+    master = Path.join(storage_root, master_path)
+
+    picture = attached_picture(master)
+    assert picture["codec_name"] == "mjpeg"
+
+    # The master loses its picture, but keeps its audio, its tags and its
+    # chapters.
+    strip_artwork!(master)
+    stripped_bytes = File.read!(master)
+
+    assert {:error, :artwork_mismatch} =
+             Media.verify_published_master(reference, metadata, root: storage_root)
+
+    # The verification changed nothing and the source is still there.
+    assert File.read!(master) == stripped_bytes
+    assert {:ok, resolved} = Storage.resolve_source(reference, root: storage_root)
+    assert File.regular?(resolved)
+  end
+
+  test "warns about an unsupported attached picture and keeps the verified audio usable", %{
+    tmp_dir: root
+  } do
+    storage_root = Path.join(root, "storage")
+    log = Path.join(root, "unsupported-artwork.log")
+    title = "The Long Book"
+    metadata = %{title: title, author: "A. Writer"}
+
+    # A PNG attached picture is a genuine unsupported case: the JPEG picture
+    # is the supported one.
+    source =
+      MediaFixtures.decorated(root, "mp3", "libmp3lame", measurable: true, image: :png)
+
+    reference = stage!(storage_root, source, "book.mp3", title)
+
+    assert {:ok, prepared} =
+             Media.prepare_source(reference, metadata,
+               root: storage_root,
+               executable: capture_executable(root, log)
+             )
+
+    candidate = Path.join(storage_root, prepared.candidate_reference)
+
+    # The unsupported picture is not copied, and the result carries a
+    # separate warning about it.
+    assert attached_picture(candidate) == nil
+
+    assert prepared.artwork_warning ==
+             "attached artwork uses an unsupported image codec and was not preserved"
+
+    # The audio is still usable and verified: one encode, the entered values
+    # win and the normalization holds.
+    assert_in_delta prepared.loudness, -16.0, 1.0
+    assert prepared.true_peak <= -1.0
+    assert stages(log) == [:measurement, :encode, :verification]
+    assert log |> invocations() |> Enum.count(&("-c:a" in &1)) == 1
+
+    tags = format_tags(candidate)
+    assert tags["title"] == title
+    assert tags["artist"] == "A. Writer"
+    assert tags["genre"] == "Science Fiction"
+
+    # The rerun reports the same warning and the same usable audio.
+    master_path = publish_master!(storage_root, reference, title, prepared)
+    master = Path.join(storage_root, master_path)
+
+    assert {:ok, verified} =
+             Media.verify_published_master(reference, metadata, root: storage_root)
+
+    assert verified.artwork_warning == prepared.artwork_warning
+    assert attached_picture(master) == nil
+
+    # The source is still there.
     assert {:ok, resolved} = Storage.resolve_source(reference, root: storage_root)
     assert File.regular?(resolved)
   end
@@ -2335,6 +2545,7 @@ defmodule SoundShelf.Media.MasterTest do
 
   defp stage(arguments) do
     cond do
+      "md5" in arguments -> :artwork
       "-xerror" in arguments -> :verification
       Enum.any?(arguments, &(&1 in ["libmp3lame", "-n"])) -> :encode
       true -> :measurement
@@ -2348,7 +2559,7 @@ defmodule SoundShelf.Media.MasterTest do
     sample_rate = Integer.to_string(rate)
 
     assert [%{"codec_name" => ^codec, "sample_rate" => ^sample_rate, "channels" => ^channels}] =
-             facts["streams"]
+             facts["streams"] |> Enum.filter(&Map.has_key?(&1, "sample_rate"))
 
     assert_in_delta String.to_float(facts["format"]["duration"]), 12.0, 0.1
     assert facts["format"]["tags"]["title"] == title
@@ -2492,7 +2703,7 @@ defmodule SoundShelf.Media.MasterTest do
   end
 
   # A control that drops the chapters of the encoded candidate and changes
-  # nothing else: the audio and the tags are copied as they are.
+  # nothing else: the audio, the tags and the attached picture are copied.
   defp strip_chapters do
     """
     case "$input" in
@@ -2500,12 +2711,13 @@ defmodule SoundShelf.Media.MasterTest do
       *) demuxer=mp3; muxer=mp3 ;;
     esac
     stripped="$input.stripped"
-    '#{System.find_executable("ffmpeg")}' -nostdin -v error -y -protocol_whitelist file -f "$demuxer" -i "$input" -map 0:a:0 -c copy -map_metadata 0 -map_chapters -1 -f "$muxer" "$stripped"
+    '#{System.find_executable("ffmpeg")}' -nostdin -v error -y -protocol_whitelist file -f "$demuxer" -i "$input" -map 0:a:0 -map 0:v:0 -c copy -map_metadata 0 -map_chapters -1 -disposition:v:0 attached_pic -f "$muxer" "$stripped"
     mv "$stripped" "$input"
     """
   end
 
-  # Drops the chapters of a real file and keeps its audio and its tags.
+  # Drops the chapters of a real file and keeps its audio, its tags and its
+  # attached picture.
   defp strip_chapters!(path) do
     demuxer = if Path.extname(path) == ".m4a", do: "mov", else: "mp3"
     muxer = if demuxer == "mov", do: "ipod", else: "mp3"
@@ -2528,12 +2740,75 @@ defmodule SoundShelf.Media.MasterTest do
           path,
           "-map",
           "0:a:0",
+          "-map",
+          "0:v:0",
           "-c",
           "copy",
           "-map_metadata",
           "0",
           "-map_chapters",
           "-1",
+          "-disposition:v:0",
+          "attached_pic",
+          "-f",
+          muxer,
+          stripped
+        ],
+        stderr_to_stdout: true
+      )
+
+    contents = File.read!(stripped)
+    File.write!(path, contents)
+    File.rm!(stripped)
+  end
+
+  # A control that drops the attached picture of the encoded candidate and
+  # changes nothing else: the audio, the tags and the chapters are copied.
+  # The timestamps are copied as well, so the copied chapters keep their
+  # times and only the picture is missing.
+  defp strip_artwork do
+    """
+    case "$input" in
+      *.m4a) demuxer=mov; muxer=ipod ;;
+      *) demuxer=mp3; muxer=mp3 ;;
+    esac
+    stripped="$input.stripped"
+    '#{System.find_executable("ffmpeg")}' -nostdin -v error -y -copyts -protocol_whitelist file -f "$demuxer" -i "$input" -map 0:a:0 -c copy -map_metadata 0 -map_chapters 0 -f "$muxer" "$stripped"
+    mv "$stripped" "$input"
+    """
+  end
+
+  # Drops the attached picture of a real file and keeps its audio, its tags
+  # and its chapters.
+  defp strip_artwork!(path) do
+    demuxer = if Path.extname(path) == ".m4a", do: "mov", else: "mp3"
+    muxer = if demuxer == "mov", do: "ipod", else: "mp3"
+    stripped = path <> ".stripped"
+    ffmpeg = System.find_executable("ffmpeg")
+
+    {_output, 0} =
+      System.cmd(
+        ffmpeg,
+        [
+          "-nostdin",
+          "-v",
+          "error",
+          "-y",
+          "-copyts",
+          "-protocol_whitelist",
+          "file",
+          "-f",
+          demuxer,
+          "-i",
+          path,
+          "-map",
+          "0:a:0",
+          "-c",
+          "copy",
+          "-map_metadata",
+          "0",
+          "-map_chapters",
+          "0",
           "-f",
           muxer,
           stripped
@@ -2618,6 +2893,44 @@ defmodule SoundShelf.Media.MasterTest do
         title: get_in(chapter, ["tags", "title"])
       }
     end)
+  end
+
+  # The attached picture of a real file, with its disposition.
+  defp attached_picture(path, demuxer \\ "mp3") do
+    {output, 0} =
+      System.cmd(
+        "ffprobe",
+        ["-v", "error"] ++
+          input_restrictions(demuxer) ++
+          [
+            "-show_entries",
+            "stream=codec_name,codec_type:stream_disposition=attached_pic",
+            "-of",
+            "json",
+            path
+          ],
+        stderr_to_stdout: true
+      )
+
+    output
+    |> Jason.decode!()
+    |> Map.get("streams", [])
+    |> Enum.find(&(&1["codec_type"] == "video"))
+  end
+
+  # The payload of the attached picture, measured the same way the media
+  # module measures it.
+  defp artwork_digest(path, demuxer) do
+    {output, 0} =
+      System.cmd(
+        "ffmpeg",
+        ["-nostdin", "-v", "error"] ++
+          input_restrictions(demuxer) ++
+          ["-i", path, "-map", "0:v:0", "-c", "copy", "-f", "md5", "-"],
+        stderr_to_stdout: true
+      )
+
+    output |> String.trim() |> String.replace_prefix("MD5=", "")
   end
 
   defp loudness_facts(path, demuxer \\ "mp3") do
