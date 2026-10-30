@@ -1,6 +1,6 @@
 # Plan: completed-HLS acquisition — FFmpeg-first feasibility
 
-Status: revised proposal only, baseline `9c27b17`, branch `plan/completed-hls-acquisition`. The existing incomplete plan is being revised for the same work at the operator's request. **No runtime spike, media/test/build command or dependency installation was performed in this revision.** Tasks: [todo.md](todo.md).
+Status: the planning revision below (baseline `9c27b17`, branch `plan/completed-hls-acquisition`) is a proposal only — **that revision performed no runtime spike, media/test/build command or dependency installation**. Since then, **Task 1 has been executed** on branch `spike/hls-ffmpeg-feasibility` and ended in a decisive failure: native FFmpeg acquires HLS functionally but enforces no public-destination/peer policy and does not propagate TLS trust settings to nested HLS requests. Findings: [hls-feasibility.md](hls-feasibility.md); task state: [todo.md](todo.md). The operator decision that the plan asks for is **outstanding**, so every conditional section below is still a placeholder and no architecture, dependency or client design is selected.
 
 > "Make sure the implementation is scoped according to the fact that this is personal hobby software -- simple solutions are way better than handling all possible edge cases in the universe."
 
@@ -21,6 +21,8 @@ A trusted caller uses `Storage.reserve_audiobook/2`; acquisition uses `allocate_
 MP3 must stay MP3; AAC must become compatible M4A by stream copy, including any required packaging/bitstream adaptation, not a lossy intermediate. Unsupported codecs fail clearly. Retain useful source metadata, chapters and artwork where supported; do not infer chapters from segments or silently drop mandatory preservation requirements. Entered metadata, normalization and final candidate verification belong to preparation/shared work; publication belongs to the future coordinator.
 
 ## Task 1: bounded FFmpeg-first spike
+
+**Executed on `spike/hls-ffmpeg-feasibility`; results in [hls-feasibility.md](hls-feasibility.md).** Summary: functional feasibility observed (MP3/AAC stream copy, deterministic selection), mandatory safeguards **not** met (no peer/public-destination policy; no TLS trust propagation to nested requests; no native byte/deadline/ENDLIST control), practical compatibility with a representative source still **unknown**. The STOP gate below was reached with a failure to present.
 
 **Timebox: one focused session, at most two hours of investigation.** Stop earlier on a decisive counterexample. An incomplete result is valid research but not a security pass. Use a small generated fixture set, not a cross-product or permanent test infrastructure.
 
@@ -53,6 +55,8 @@ Produce a short `tasks/hls-feasibility.md` in the future spike, with minimal gen
 
 **STOP and present that report to the operator.** Do not continue automatically:
 
+- **Current state:** the report was produced and presented ([hls-feasibility.md](hls-feasibility.md)); the native-FFmpeg branch **failed** (missing peer policy, missing nested TLS propagation, missing finite byte/deadline/ENDLIST controls). The operator decision on the smallest compliant alternative is still pending, so nothing below is authorized.
+
 - If native FFmpeg meets the contract, request approval of the smallest FFmpeg-based producer and evidence-derived supported subset/budgets, then refine the conditional tasks below.
 - If it fails, name the specific missing safeguard/counterexample and the smallest alternatives for decision. A constrained in-application transport using existing dependencies, or pausing HLS, may be considered; no custom-client design is selected here. No assumed Mint/parser fallback, external fetch service, proxy/sandbox infrastructure, dependency addition or policy waiver. Every alternative must preserve the same safeguards and obtain approval before further design/building.
 - Unknown mandatory controls block a go decision. A compatible source or successful remux cannot outweigh a security failure.
@@ -74,8 +78,15 @@ Final metadata/chapters/artwork/normalization and whole-import HTTP/browser/down
 
 ## Research retained as unproved leads
 
+These leads were written before the spike and are kept as research history; the runtime outcome
+is in [hls-feasibility.md](hls-feasibility.md). Where the spike contradicts a lead, the runtime
+observation wins: the installed binary's GnuTLS backend did verify chain **and** hostname at the
+top level, but the same binary did **not** propagate those settings to nested HLS requests
+(`ffio_copy_url_options` copies only `headers`, `user_agent`, `cookies`, `http_proxy`,
+`referer`, `rw_timeout`, `icy`), and it has no peer-address control at all.
+
 - FFmpeg 8.1.1 tagged [protocol documentation](https://github.com/FFmpeg/FFmpeg/blob/n8.1.1/doc/protocols.texi) describes `tls_verify`, `ca_file`, protocol allowlists and per-I/O `rw_timeout`. Its OpenSSL hostname warning differs from the tagged [OpenSSL implementation](https://github.com/FFmpeg/FFmpeg/blob/n8.1.1/libavformat/tls_openssl.c), whose TLS client path includes `SSL_set1_host`; [GnuTLS source](https://github.com/FFmpeg/FFmpeg/blob/n8.1.1/libavformat/tls_gnutls.c) includes hostname checking. These are backend/version-specific research leads, neither a runtime pass nor a reason to reject FFmpeg without testing.
 - [HLS demuxer docs](https://github.com/FFmpeg/FFmpeg/blob/n8.1.1/doc/demuxers.texi), [AAC bitstream filter docs](https://github.com/FFmpeg/FFmpeg/blob/n8.1.1/doc/bitstream_filters.texi) and [RFC 8216](https://www.rfc-editor.org/rfc/rfc8216) inform variant/ENDLIST/stream-copy experiments, not production recipes. IANA [IPv4](https://www.iana.org/assignments/iana-ipv4-special-registry/iana-ipv4-special-registry.xhtml)/[IPv6](https://www.iana.org/assignments/iana-ipv6-special-registry/iana-ipv6-special-registry.xhtml) define relevant special-use ranges.
 - Existing locks include Req 0.7.5, Finch 0.24.0, transitive Mint 1.11.0 and HLS 0.1.4. Earlier [Mint API](https://hexdocs.pm/mint/1.11.0/Mint.HTTP.html#connect/4) research indicates tuple-address/hostname separation; [HLS parser source](https://preview.hex.pm/preview/hls/0.1.4/show/lib/hls/manifest.ex) is permissive. Neither establishes an application-fetch architecture; no dependency change is proposed.
 
-Unresolved questions for the supervisor/operator: what does the FFmpeg-first spike actually establish, can a controlled public fixture and later authorized representative source be supplied, and which smallest compliant approach/subset/budgets should be approved after the report? No runtime answer is claimed in this revision.
+Unresolved questions for the supervisor/operator: which smallest compliant alternative should replace native fetching (an in-application transport under the existing locked HTTP stack, a constrained egress path, or pausing HLS), whether a controlled public fixture and a later authorized representative source can be supplied, and which subset/budgets should be approved afterwards. The spike answered the FFmpeg-first question in the negative on the mandatory safeguards; no runtime answer is claimed for representative-source compatibility.
