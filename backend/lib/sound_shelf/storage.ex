@@ -55,8 +55,8 @@ defmodule SoundShelf.Storage do
 
     with {:ok, root} <- storage_root(opts),
          {:ok, identity, directory} <- reservation_parts(reservation),
-         :ok <- validate_root(root, stat_fun),
-         book_path = Path.join(root, directory) do
+         :ok <- validate_root(root, stat_fun) do
+      book_path = Path.join(root, directory)
       discard_empty_book(book_path, identity, directory, stat_fun)
     else
       _invalid_result -> {:error, :not_owned}
@@ -750,7 +750,9 @@ defmodule SoundShelf.Storage do
        when is_binary(source_path) do
     with {:ok, identity, directory} <- reservation_parts(reference),
          [relative_directory, basename] <-
-           String.split(String.replace_prefix(source_path, directory <> "/", ""), "/"),
+           source_path
+           |> String.replace_prefix(directory <> "/", "")
+           |> String.split("/"),
          true <- String.starts_with?(source_path, directory <> "/"),
          {:ok, name} <- generated_source_name(directory, directory <> "/" <> relative_directory),
          extension when extension in ["mp3", "m4a"] <- source_basename_extension(basename) do
@@ -774,9 +776,8 @@ defmodule SoundShelf.Storage do
   end
 
   defp source_cleanup_parts(%{source_path: _source_path} = reference, extension) do
-    with {:ok, identity, directory, name, ^extension} <- source_reference_parts(reference) do
-      {:ok, identity, directory, name}
-    else
+    case source_reference_parts(reference) do
+      {:ok, identity, directory, name, ^extension} -> {:ok, identity, directory, name}
       _invalid_result -> {:error, :invalid_reference}
     end
   end

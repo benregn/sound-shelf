@@ -45,7 +45,10 @@ defmodule SoundShelf.StorageTest do
              )
 
       assert String.ends_with?(reference.source_path, "/source." <> extension)
-      assert Path.basename(Path.dirname(reference.source_path)) =~ ~r/^\.source-[0-9a-f-]{36}$/
+
+      assert reference.source_path |> Path.dirname() |> Path.basename() =~
+               ~r/^\.source-[0-9a-f-]{36}$/
+
       refute Path.type(reference.storage_directory) == :absolute
 
       assert {:ok, resolved} = Storage.resolve_source(reference, root: storage_root)
@@ -625,7 +628,7 @@ defmodule SoundShelf.StorageTest do
     assert {:ok, first} = Storage.reserve_audiobook(metadata, root: storage_root)
     assert {:ok, second} = Storage.reserve_audiobook(metadata, root: storage_root)
 
-    assert Map.keys(first) |> Enum.sort() == [:audiobook_id, :storage_directory]
+    assert first |> Map.keys() |> Enum.sort() == [:audiobook_id, :storage_directory]
     assert first.audiobook_id =~ ~r/^[0-9a-f-]{36}$/
     refute first.audiobook_id == second.audiobook_id
     refute first.storage_directory == second.storage_directory
@@ -638,7 +641,7 @@ defmodule SoundShelf.StorageTest do
       assert File.stat!(book_path).mode |> Bitwise.band(0o777) == 0o700
       assert File.stat!(marker_path).mode |> Bitwise.band(0o777) == 0o600
 
-      assert Jason.decode!(File.read!(marker_path)) == %{
+      assert marker_path |> File.read!() |> Jason.decode!() == %{
                "version" => 2,
                "audiobook_id" => reservation.audiobook_id,
                "storage_directory" => reservation.storage_directory
@@ -683,7 +686,7 @@ defmodule SoundShelf.StorageTest do
       marker_path = Path.join(book_path, ".sound-shelf-owner")
       marker_bytes = File.read!(marker_path)
       content_path = Path.join(book_path, contents)
-      File.mkdir_p!(Path.dirname(content_path))
+      content_path |> Path.dirname() |> File.mkdir_p!()
       File.write!(content_path, "preserve contents")
 
       assert {:error, :not_owned} =
@@ -748,7 +751,7 @@ defmodule SoundShelf.StorageTest do
       assert {:ok, reference} =
                Storage.finish_source_attempt(attempt, format, root: storage_root)
 
-      assert Map.keys(reference) |> Enum.sort() == [
+      assert reference |> Map.keys() |> Enum.sort() == [
                :audiobook_id,
                :source_path,
                :storage_directory
@@ -790,7 +793,7 @@ defmodule SoundShelf.StorageTest do
 
     assert {:ok, mismatched} = Storage.allocate_source_attempt(reservation, root: storage_root)
     mismatched_path = Path.join(mismatched.absolute_directory, "source.m4a")
-    File.cp!(MediaFixtures.audio(root, "mp3", "libmp3lame"), mismatched_path)
+    root |> MediaFixtures.audio("mp3", "libmp3lame") |> File.cp!(mismatched_path)
 
     assert {:error, _reason} =
              Storage.finish_source_attempt(mismatched, :m4a, root: storage_root)
@@ -819,7 +822,7 @@ defmodule SoundShelf.StorageTest do
 
     assert {:ok, attempt} = Storage.allocate_source_attempt(reservation, root: storage_root)
     output = Path.join(attempt.absolute_directory, "source.mp3")
-    File.cp!(MediaFixtures.audio(root, "mp3", "libmp3lame"), output)
+    root |> MediaFixtures.audio("mp3", "libmp3lame") |> File.cp!(output)
     assert {:ok, reference} = Storage.finish_source_attempt(attempt, :mp3, root: storage_root)
 
     source_name = Path.basename(attempt.source_directory)
@@ -867,7 +870,7 @@ defmodule SoundShelf.StorageTest do
              Storage.allocate_source_attempt(reservation, root: storage_root)
 
     completed_path = Path.join(completed_attempt.absolute_directory, "source.m4a")
-    File.cp!(MediaFixtures.audio(root, "m4a", "aac"), completed_path)
+    root |> MediaFixtures.audio("m4a", "aac") |> File.cp!(completed_path)
 
     assert {:ok, completed} =
              Storage.finish_source_attempt(completed_attempt, :m4a, root: storage_root)
@@ -883,7 +886,7 @@ defmodule SoundShelf.StorageTest do
         ".attempt-01234567-89ab-7def-8012-3456789abcdef/candidate.mp3"
       )
 
-    File.mkdir_p!(Path.dirname(candidate))
+    candidate |> Path.dirname() |> File.mkdir_p!()
     File.write!(candidate, "preserve candidate")
 
     assert {:error, :invalid_reference} =
