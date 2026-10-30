@@ -4,5 +4,8 @@ defmodule SoundShelfWeb.PageHTML do
   """
   use SoundShelfWeb, :html
 
+  # The generated welcome page includes Phoenix branding and decorative artwork,
+  # not application icons; preserve its original SVGs in the embedded template.
+  # credo:disable-for-next-line Rbtz.CredoChecks.Design.RawSvgInHeex
   embed_templates "page_html/*"
 end
