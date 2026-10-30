@@ -47,6 +47,24 @@ defmodule SoundShelf.Media do
   verification and the published-master verification compare exactly these
   tags, so a dropped supported tag fails both.
 
+  The supported attached artwork is preserved explicitly as well. The encode
+  maps the source's attached picture with an explicit `-map 0:v:0` and copies
+  it with `-c:v copy`, so the picture reaches the candidate inside the same
+  single audio encode. Only the JPEG case is supported: a source that carries
+  one attached JPEG picture keeps it, and the candidate has to carry the same
+  picture as well. The comparison covers the presence of the picture, its
+  `attached_pic` disposition and the identity of its payload, so a candidate
+  that lost or replaced the picture fails with `:artwork_mismatch`. The
+  payload is measured with the MD5 muxer, which reads the picture without
+  writing a file.
+
+  An attached picture of any other codec is a genuine unsupported case: it is
+  not mapped into the candidate, the audio stays usable and verified, and the
+  result carries a separate artwork warning. That warning is a technical
+  observation only: it is never a silent waiver of the supported picture and
+  it never changes the audio result. A later worker persists it through the
+  library's own artwork warning action.
+
   The supported source chapters are preserved explicitly as well. The encode
   maps the source's chapters with an explicit `-map_chapters 0`, and the
   candidate and the published master have to carry the same supported
@@ -124,6 +142,13 @@ defmodule SoundShelf.Media do
   @preserved_tags ["album", "comment", "date", "genre", "composer"]
   # The order the tags are written in and compared in.
   @tag_order ["title", "artist"] ++ @preserved_tags
+  # The attached image codecs the candidate preserves. Only the JPEG case is
+  # proven by the generated fixtures, so any other attached picture takes the
+  # unsupported path and produces a separate warning instead of an unproven
+  # copy.
+  @supported_image_codecs ["mjpeg"]
+  # The safe warning a source with an unsupported attached picture produces.
+  @unsupported_artwork_warning "attached artwork uses an unsupported image codec and was not preserved"
   # The sample rates libmp3lame accepts for MPEG audio.
   @mp3_sample_rates [8_000, 11_025, 12_000, 16_000, 22_050, 24_000, 32_000, 44_100, 48_000]
   # The sample rates FFmpeg's native AAC encoder accepts.
@@ -167,7 +192,8 @@ defmodule SoundShelf.Media do
             loudness: float(),
             true_peak: float(),
             source_loudness: float(),
-            normalization_type: atom() | nil
+            normalization_type: atom() | nil,
+            artwork_warning: String.t() | nil
           }
 
     defstruct candidate_reference: nil,
@@ -178,7 +204,8 @@ defmodule SoundShelf.Media do
               loudness: nil,
               true_peak: nil,
               source_loudness: nil,
-              normalization_type: nil
+              normalization_type: nil,
+              artwork_warning: nil
   end
 
   defmodule Verified do
@@ -197,7 +224,8 @@ defmodule SoundShelf.Media do
             source_duration: float(),
             duration: float(),
             loudness: float(),
-            true_peak: float()
+            true_peak: float(),
+            artwork_warning: String.t() | nil
           }
 
     defstruct master_reference: nil,
@@ -206,7 +234,8 @@ defmodule SoundShelf.Media do
               source_duration: nil,
               duration: nil,
               loudness: nil,
-              true_peak: nil
+              true_peak: nil,
+              artwork_warning: nil
   end
 
   # The attempt context stays private. It carries the absolute candidate path
@@ -216,6 +245,7 @@ defmodule SoundShelf.Media do
             attempt: map(),
             expected_tags: [{String.t(), String.t()}],
             expected_chapters: [map()],
+            expected_artwork: map(),
             codec: String.t(),
             demuxer: String.t(),
             sample_rate: pos_integer(),
@@ -228,6 +258,7 @@ defmodule SoundShelf.Media do
     defstruct attempt: nil,
               expected_tags: [],
               expected_chapters: [],
+              expected_artwork: nil,
               codec: nil,
               demuxer: nil,
               sample_rate: nil,
@@ -273,6 +304,15 @@ defmodule SoundShelf.Media do
   sample rate. A dropped supported chapter fails the verification with
   `:chapter_mismatch`.
 
+  The supported attached picture is preserved as well. The encode maps it
+  explicitly with `-map 0:v:0` and copies it with `-c:v copy`, so the
+  picture reaches the candidate inside the same single audio encode. The
+  candidate has to carry the same picture: the same presence, the same
+  `attached_pic` disposition and the same payload. A dropped or replaced
+  picture fails the verification with `:artwork_mismatch`. An attached
+  picture of another codec is unsupported: it is not copied, the audio stays
+  usable and the result carries a separate artwork warning.
+
   The returned reference is the owned relative candidate reference. The
   absolute attempt path, raw diagnostics and any attempt detail stay private.
 
@@ -316,7 +356,11 @@ defmodule SoundShelf.Media do
   preparation builds them. A master that dropped a supported source tag
   fails here too, so a rerun cannot accept a master the preparation would
   have refused. The supported source chapters are compared the same way: a
-  master that dropped a supported chapter fails with `:chapter_mismatch`.
+  master that dropped a supported chapter fails with `:chapter_mismatch`. The
+  supported attached picture is compared the same way: a master that dropped
+  the supported picture fails with `:artwork_mismatch`. A source with an
+  unsupported picture produces the same separate artwork warning as the
+  preparation, and the audio stays verified.
 
   The operation allocates no candidate and runs no encoder. It changes nothing
   on disk and returns safe observations or a safe reason.
@@ -333,6 +377,7 @@ defmodule SoundShelf.Media do
          {:ok, source} <- resolve(reference, opts),
          {:ok, media} <- Probe.probe(source, probe_options(opts)),
          {:ok, format} <- supported_format(media),
+         {:ok, artwork} <- artwork_expectation(source, media, opts),
          {:ok, measurement} <- measure(source, format, opts),
          {:ok, observation} <-
            verify_media(
@@ -341,7 +386,8 @@ defmodule SoundShelf.Media do
                format,
                measurement.duration,
                expected_tags(media.tags, metadata),
-               supported_chapters(media.chapters)
+               supported_chapters(media.chapters),
+               artwork
              ),
              opts
            ) do
@@ -353,7 +399,8 @@ defmodule SoundShelf.Media do
          source_duration: measurement.duration,
          duration: observation.duration,
          loudness: observation.loudness,
-         true_peak: observation.true_peak
+         true_peak: observation.true_peak,
+         artwork_warning: artwork_warning(artwork)
        }}
     end
   end
@@ -365,8 +412,9 @@ defmodule SoundShelf.Media do
          {:ok, source} <- resolve(reference, opts),
          {:ok, media} <- Probe.probe(source, probe_options(opts)),
          {:ok, format} <- supported_format(media),
+         {:ok, artwork} <- artwork_expectation(source, media, opts),
          {:ok, measurement} <- measure(source, format, opts) do
-      encode_candidate(reference, source, format, measurement, metadata, media, opts)
+      encode_candidate(reference, source, format, measurement, metadata, media, artwork, opts)
     end
   end
 
@@ -536,18 +584,19 @@ defmodule SoundShelf.Media do
     end
   end
 
-  defp encode_candidate(reference, source, format, measurement, metadata, media, opts) do
+  defp encode_candidate(reference, source, format, measurement, metadata, media, artwork, opts) do
     expected_tags = expected_tags(media.tags, metadata)
     expected_chapters = supported_chapters(media.chapters)
 
     with {:ok, attempt} <- Storage.allocate_candidate_attempt(reference, storage_options(opts)) do
-      case encode(source, format, measurement, attempt, expected_tags, opts) do
+      case encode(source, format, measurement, attempt, expected_tags, artwork, opts) do
         {:ok, stats} ->
           {:ok,
            %Attempt{
              attempt: attempt,
              expected_tags: expected_tags,
              expected_chapters: expected_chapters,
+             expected_artwork: artwork,
              codec: format.codec,
              demuxer: format.demuxer,
              sample_rate: format.sample_rate,
@@ -564,14 +613,15 @@ defmodule SoundShelf.Media do
     end
   end
 
-  defp encode(source, format, measurement, attempt, expected_tags, opts) do
+  defp encode(source, format, measurement, attempt, expected_tags, artwork, opts) do
     arguments =
       encode_arguments(
         source,
         format,
         measurement.values,
         attempt.candidate_path,
-        expected_tags
+        expected_tags,
+        artwork
       )
 
     with {:ok, executable} <- executable(opts),
@@ -613,7 +663,8 @@ defmodule SoundShelf.Media do
         },
         attempt.source_duration,
         attempt.expected_tags,
-        attempt.expected_chapters
+        attempt.expected_chapters,
+        attempt.expected_artwork
       )
 
     verify_media(attempt.attempt.candidate_path, context, opts)
@@ -631,6 +682,7 @@ defmodule SoundShelf.Media do
          :ok <- check_tags(media.tags, context.expected_tags),
          :ok <-
            check_chapters(media.chapters, context.expected_chapters, context.chapter_tolerance),
+         :ok <- check_artwork(media, path, context, opts),
          :ok <- check_loudness(observation.loudness),
          :ok <- check_true_peak(observation.true_peak) do
       {:ok, observation}
@@ -639,8 +691,9 @@ defmodule SoundShelf.Media do
 
   # The expected baseline of the verification: the codec, container and audio
   # layout of the source, its freshly measured decoded duration, the tags the
-  # candidate has to carry and the supported chapters it has to preserve.
-  defp verification_context(format, source_duration, expected_tags, expected_chapters) do
+  # candidate has to carry, the supported chapters it has to preserve and the
+  # attached picture it has to keep.
+  defp verification_context(format, source_duration, expected_tags, expected_chapters, artwork) do
     %{
       codec: format.codec,
       demuxer: format.demuxer,
@@ -649,6 +702,7 @@ defmodule SoundShelf.Media do
       source_duration: source_duration,
       expected_tags: expected_tags,
       expected_chapters: expected_chapters,
+      expected_artwork: artwork,
       chapter_tolerance: chapter_tolerance(format)
     }
   end
@@ -897,6 +951,121 @@ defmodule SoundShelf.Media do
     abs(actual - expected) <= tolerance
   end
 
+  # The source's attached picture decides what the candidate has to carry. A
+  # single JPEG picture is supported: its payload is measured, so the
+  # candidate can be compared with it. Any other picture is a genuine
+  # unsupported case: it is not mapped into the candidate and it produces a
+  # separate warning instead of an unproven copy.
+  defp artwork_expectation(source, media, opts) do
+    case media.artwork do
+      [artwork] -> supported_artwork(source, artwork, media, opts)
+      [] -> {:ok, %{status: :none, digest: nil}}
+      _multiple -> {:ok, %{status: :unsupported, digest: nil}}
+    end
+  end
+
+  defp supported_artwork(source, artwork, media, opts) do
+    if supported_image?(artwork) do
+      measured_artwork(source, media, opts)
+    else
+      {:ok, %{status: :unsupported, digest: nil}}
+    end
+  end
+
+  defp measured_artwork(source, media, opts) do
+    with {:ok, digest} <- artwork_digest(source, media.container, opts) do
+      {:ok, %{status: :supported, digest: digest}}
+    end
+  end
+
+  defp supported_image?(artwork), do: artwork["codec_name"] in @supported_image_codecs
+
+  # The safe warning an unsupported attached picture produces. It is a
+  # technical observation about the artwork only: it never changes the audio
+  # result and it never replaces a failed supported-picture check.
+  defp artwork_warning(%{status: :unsupported}), do: @unsupported_artwork_warning
+  defp artwork_warning(_artwork), do: nil
+
+  # The candidate and the published master have to carry the supported
+  # picture: the same presence, the same `attached_pic` disposition and the
+  # same payload. A dropped or replaced picture fails here, before the source
+  # may be cleaned up.
+  defp check_artwork(media, path, context, opts) do
+    case context.expected_artwork.status do
+      :supported -> check_supported_artwork(media, path, context, opts)
+      _other -> :ok
+    end
+  end
+
+  defp check_supported_artwork(media, path, context, opts) do
+    # The probe lists only the attached pictures, so one entry means exactly
+    # one picture with the `attached_pic` disposition.
+    with [%{"codec_name" => codec}] <- media.artwork,
+         {:ok, digest} <- artwork_digest(path, context.demuxer, opts) do
+      if codec in @supported_image_codecs and digest == context.expected_artwork.digest do
+        :ok
+      else
+        {:error, :artwork_mismatch}
+      end
+    else
+      {:error, reason} -> {:error, reason}
+      _other -> {:error, :artwork_mismatch}
+    end
+  end
+
+  # The payload of the attached picture is measured with the MD5 muxer, so
+  # the source and the candidate are compared without writing a file.
+  defp artwork_digest(path, demuxer, opts) do
+    with {:ok, executable} <- executable(opts),
+         {:ok, output} <-
+           Runner.run(executable, digest_arguments(path, demuxer), runner_options(opts)),
+         {:ok, digest} <- parse_digest(output.stdout) do
+      {:ok, digest}
+    else
+      {:error, reason} -> {:error, reason}
+      _other -> {:error, :invalid_artwork}
+    end
+  end
+
+  defp digest_arguments(path, demuxer) do
+    [
+      "-hide_banner",
+      "-nostdin",
+      "-v",
+      "error"
+    ] ++
+      input_arguments(demuxer, path) ++
+      [
+        "-map",
+        "0:v:0",
+        "-c",
+        "copy",
+        "-f",
+        "md5",
+        "-"
+      ]
+  end
+
+  defp parse_digest(stdout) do
+    line =
+      stdout
+      |> String.split("\n", trim: true)
+      |> Enum.find(&String.starts_with?(&1, "MD5="))
+
+    case line do
+      nil -> {:error, :invalid_artwork}
+      digest -> parse_digest_hash(String.replace_prefix(digest, "MD5=", ""))
+    end
+  end
+
+  defp parse_digest_hash(digest) do
+    if Regex.match?(~r/^[0-9a-f]{32}$/, digest) do
+      {:ok, digest}
+    else
+      {:error, :invalid_artwork}
+    end
+  end
+
   defp prepared(attempt, observation) do
     %Prepared{
       candidate_reference: attempt.attempt.candidate_reference,
@@ -907,7 +1076,8 @@ defmodule SoundShelf.Media do
       loudness: observation.loudness,
       true_peak: observation.true_peak,
       source_loudness: attempt.source_loudness,
-      normalization_type: attempt.normalization_type
+      normalization_type: attempt.normalization_type,
+      artwork_warning: artwork_warning(attempt.expected_artwork)
     }
   end
 
@@ -976,7 +1146,7 @@ defmodule SoundShelf.Media do
       ]
   end
 
-  defp encode_arguments(source, format, measurement, path, expected_tags) do
+  defp encode_arguments(source, format, measurement, path, expected_tags, artwork) do
     [
       "-hide_banner",
       "-nostdin",
@@ -999,6 +1169,7 @@ defmodule SoundShelf.Media do
         "-ac",
         Integer.to_string(format.channels)
       ] ++
+      artwork_arguments(artwork) ++
       encoder_arguments(format) ++
       metadata_arguments(expected_tags) ++
       [
@@ -1007,6 +1178,15 @@ defmodule SoundShelf.Media do
         path
       ]
   end
+
+  # The supported attached picture is copied into the candidate inside the
+  # same encode, so the audio is never encoded twice. An unsupported picture
+  # is not mapped at all.
+  defp artwork_arguments(%{status: :supported}) do
+    ["-map", "0:v:0", "-c:v", "copy", "-disposition:v:0", "attached_pic"]
+  end
+
+  defp artwork_arguments(_artwork), do: []
 
   # The candidate carries the entered title and author, the supplied optional
   # values and the preserved source tags. Every one of them is written
