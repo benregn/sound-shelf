@@ -295,18 +295,20 @@ defmodule SoundShelf.Storage do
   defp safe_path_components(path, stat_fun) do
     application_uid = current_uid()
 
-    path
-    |> Path.expand()
-    |> Path.split()
-    |> Enum.reduce_while("", fn component, parent ->
-      current = if parent == "", do: component, else: Path.join(parent, component)
+    result =
+      path
+      |> Path.expand()
+      |> Path.split()
+      |> Enum.reduce_while("", fn component, parent ->
+        current = if parent == "", do: component, else: Path.join(parent, component)
 
-      case inspect_directory(current, stat_fun, application_uid) do
-        :ok -> {:cont, current}
-        error -> {:halt, error}
-      end
-    end)
-    |> case do
+        case inspect_directory(current, stat_fun, application_uid) do
+          :ok -> {:cont, current}
+          error -> {:halt, error}
+        end
+      end)
+
+    case result do
       {:error, _reason} -> {:error, :unsafe_path}
       _path -> :ok
     end

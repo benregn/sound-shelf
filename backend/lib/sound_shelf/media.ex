@@ -648,16 +648,18 @@ defmodule SoundShelf.Media do
   end
 
   defp progress_value(stderr, key) do
-    stderr
-    |> String.split("\n")
-    |> Enum.reverse()
-    |> Enum.find_value(fn line ->
-      case String.split(line, "=", parts: 2) do
-        [^key, value] -> value
-        _other -> nil
-      end
-    end)
-    |> case do
+    value =
+      stderr
+      |> String.split("\n")
+      |> Enum.reverse()
+      |> Enum.find_value(fn line ->
+        case String.split(line, "=", parts: 2) do
+          [^key, value] -> value
+          _other -> nil
+        end
+      end)
+
+    case value do
       nil ->
         :error
 
