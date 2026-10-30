@@ -12,12 +12,18 @@ defmodule SoundShelf.HLS.Manifest do
       `EXT-X-ENDLIST`, so the recording is complete;
     * media segments with a finite positive `EXTINF` duration;
     * optionally one `AES-128` key with an explicit IV and the identity key
-      format.
+      format in its first version.
+
+  The key tag may only carry the attributes the acquisition understands
+  (`METHOD`, `URI`, `IV`, `KEYFORMAT` and `KEYFORMATVERSIONS`). Any other
+  attribute is refused while the tag is read instead of being collected and
+  ignored.
 
   Everything that changes what has to be acquired is refused instead of being
   ignored: master playlists and alternate renditions, key rotation, implicit
   IVs, initialization maps, byte ranges, discontinuities and every tag the
-  parser does not know. Comments and descriptive tags are ignored.
+  parser does not know. Comments and descriptive tags are ignored, but they
+  still have to carry the exact syntax the standard gives them.
 
   The parser does not look at the container of a segment. The acquisition
   probes the codec of what it downloaded.
@@ -43,6 +49,10 @@ defmodule SoundShelf.HLS.Manifest do
   # The quote character that surrounds a quoted attribute value.
   @quote 34
 
+  # The only attributes of an `EXT-X-KEY` tag the acquisition understands. Any
+  # other attribute is refused instead of being collected and ignored.
+  @supported_attributes ~w(IV KEYFORMAT KEYFORMATVERSIONS METHOD URI)
+
   @type reason ::
           :empty_manifest
           | :manifest_too_large
@@ -57,6 +67,7 @@ defmodule SoundShelf.HLS.Manifest do
           | :invalid_key_uri
           | :unsupported_encryption
           | :unsupported_key_format
+          | :unsupported_attribute
           | :implicit_iv
           | :invalid_iv
           | :key_rotation
@@ -97,15 +108,19 @@ defmodule SoundShelf.HLS.Manifest do
   """
   @spec parse(binary(), URI.t()) :: {:ok, Plan.t()} | {:error, reason()}
   def parse(body, effective_url) when is_binary(body) and is_struct(effective_url, URI) do
-    lines = body |> strip_bom() |> String.split("\n")
-
     with :ok <- check_body(body),
-         {:ok, state} <- read_lines(lines, effective_url, new_state()) do
+         {:ok, state} <- read_lines(lines(body), effective_url, new_state()) do
       build_plan(state)
     end
   end
 
   def parse(_body, _effective_url), do: {:error, :invalid_manifest}
+
+  # The body is checked before it is split, so an oversized snapshot never
+  # reaches the line reader.
+  defp lines(body) do
+    body |> strip_bom() |> String.split("\n")
+  end
 
   # Some servers put a byte order mark in front of the header. It carries no
   # meaning, so it is dropped before the first line is read.
@@ -172,28 +187,28 @@ defmodule SoundShelf.HLS.Manifest do
     end
   end
 
-  # A tag without a value has an empty value, so a bare `EXTINF` is refused
+  # A tag without a value has no value at all, so a bare `EXTINF` is refused
   # instead of raising.
   defp split_tag(text) do
     case String.split(text, ":", parts: 2) do
-      [name] -> {name, ""}
+      [name] -> {name, nil}
       [name, value] -> {name, value}
     end
   end
 
   defp handle_named_tag(name, value, base, state) do
     case name do
-      "EXTM3U" -> handle_header(state)
+      "EXTM3U" -> handle_header(value, state)
       "EXT-X-VERSION" -> handle_version(value, state)
-      "EXT-X-ENDLIST" -> handle_endlist(state)
+      "EXT-X-ENDLIST" -> handle_endlist(value, state)
       "EXT-X-KEY" -> handle_key(value, base, state)
       "EXTINF" -> handle_extinf(value, state)
-      _other -> handle_acquisition_tag(name, state)
+      _other -> handle_acquisition_tag(name, value, state)
     end
   end
 
   # A tag that changes what has to be acquired is refused, not ignored.
-  defp handle_acquisition_tag(name, state) do
+  defp handle_acquisition_tag(name, value, state) do
     case name do
       "EXT-X-MAP" -> {:error, :unsupported_map}
       "EXT-X-BYTERANGE" -> {:error, :unsupported_byte_range}
@@ -201,29 +216,37 @@ defmodule SoundShelf.HLS.Manifest do
       "EXT-X-MEDIA" -> {:error, :alternate_rendition}
       "EXT-X-STREAM-INF" -> {:error, :master_playlist}
       "EXT-X-I-FRAME-STREAM-INF" -> {:error, :master_playlist}
-      _other -> handle_descriptive_tag(name, state)
+      _other -> handle_descriptive_tag(name, value, state)
     end
   end
 
-  # A descriptive tag says nothing about what has to be acquired.
-  defp handle_descriptive_tag(name, state) do
+  # A descriptive tag says nothing about what has to be acquired, but it still
+  # has to have the exact syntax the standard gives it.
+  defp handle_descriptive_tag(name, value, state) do
     case name do
-      "EXT-X-TARGETDURATION" -> {:ok, state}
-      "EXT-X-MEDIA-SEQUENCE" -> {:ok, state}
-      "EXT-X-PLAYLIST-TYPE" -> {:ok, state}
-      "EXT-X-DISCONTINUITY-SEQUENCE" -> {:ok, state}
-      "EXT-X-INDEPENDENT-SEGMENTS" -> {:ok, state}
-      "EXT-X-START" -> {:ok, state}
+      "EXT-X-TARGETDURATION" -> require_value(value, state)
+      "EXT-X-MEDIA-SEQUENCE" -> require_value(value, state)
+      "EXT-X-PLAYLIST-TYPE" -> require_value(value, state)
+      "EXT-X-DISCONTINUITY-SEQUENCE" -> require_value(value, state)
+      "EXT-X-INDEPENDENT-SEGMENTS" -> require_no_value(value, state)
+      "EXT-X-START" -> require_value(value, state)
       _other -> {:error, :unsupported_tag}
     end
   end
 
-  # The header has to be the first line of the snapshot.
-  defp handle_header(state) do
-    if state.header or state.lines != 1 do
-      {:error, :invalid_manifest}
-    else
-      {:ok, %{state | header: true}}
+  defp require_value(value, state) when is_binary(value), do: {:ok, state}
+  defp require_value(_value, _state), do: {:error, :invalid_manifest}
+
+  defp require_no_value(nil, state), do: {:ok, state}
+  defp require_no_value(_value, _state), do: {:error, :invalid_manifest}
+
+  # The header has to be the first line of the snapshot and carries no value.
+  defp handle_header(value, state) do
+    cond do
+      value != nil -> {:error, :invalid_manifest}
+      state.header -> {:error, :invalid_manifest}
+      state.lines != 1 -> {:error, :invalid_manifest}
+      true -> {:ok, %{state | header: true}}
     end
   end
 
@@ -235,8 +258,13 @@ defmodule SoundShelf.HLS.Manifest do
     end
   end
 
-  defp handle_endlist(state) do
-    if state.ended, do: {:error, :invalid_manifest}, else: {:ok, %{state | ended: true}}
+  # The end list completes the snapshot and carries no value.
+  defp handle_endlist(value, state) do
+    cond do
+      value != nil -> {:error, :invalid_manifest}
+      state.ended -> {:error, :invalid_manifest}
+      true -> {:ok, %{state | ended: true}}
+    end
   end
 
   defp handle_extinf(value, state) do
@@ -294,9 +322,18 @@ defmodule SoundShelf.HLS.Manifest do
   # The identity key format is the default, so the attribute may be absent.
   defp check_key_format(attributes) do
     case List.keyfind(attributes, "KEYFORMAT", 0) do
+      nil -> check_key_format_version(attributes)
+      {_name, "identity"} -> check_key_format_version(attributes)
+      {_name, _other} -> {:error, :unsupported_key_format}
+    end
+  end
+
+  # The identity key format has exactly one version.
+  defp check_key_format_version(attributes) do
+    case List.keyfind(attributes, "KEYFORMATVERSIONS", 0) do
       nil -> :ok
-      {_name, "identity"} -> :ok
-      _other -> {:error, :unsupported_key_format}
+      {_name, "1"} -> :ok
+      {_name, _other} -> {:error, :unsupported_key_format}
     end
   end
 
@@ -307,18 +344,20 @@ defmodule SoundShelf.HLS.Manifest do
     end
   end
 
-  defp parse_iv(text) do
+  defp parse_iv(text) when is_binary(text) do
     case Regex.run(~r/\A0[xX][0-9a-fA-F]{32}\z/, text) do
       [_match] -> {:ok, decode_hex(text)}
       nil -> {:error, :invalid_iv}
     end
   end
 
+  defp parse_iv(_text), do: {:error, :invalid_iv}
+
   defp decode_hex(text) do
     text |> binary_part(2, byte_size(text) - 2) |> Base.decode16!(case: :mixed)
   end
 
-  defp parse_duration(value) do
+  defp parse_duration(value) when is_binary(value) do
     with [text, _title] <- String.split(value, ",", parts: 2),
          number = String.trim(text),
          [_number] <- Regex.run(~r/\A\d+(?:\.\d+)?\z/, number),
@@ -328,6 +367,8 @@ defmodule SoundShelf.HLS.Manifest do
       _other -> {:error, :invalid_duration}
     end
   end
+
+  defp parse_duration(_value), do: {:error, :invalid_duration}
 
   # A relative reference resolves against the effective URL of the snapshot.
   # The resolved URL has to pass the same destination policy as any other URL
@@ -347,11 +388,13 @@ defmodule SoundShelf.HLS.Manifest do
     _error -> {:error, :invalid_manifest}
   end
 
-  defp parse_attributes(value) do
+  defp parse_attributes(value) when is_binary(value) do
     with {:ok, parts} <- split_attributes(value) do
       build_attributes(parts)
     end
   end
+
+  defp parse_attributes(_value), do: {:error, :invalid_manifest}
 
   # Commas inside a quoted value belong to the value, so the split has to know
   # about the quotes.
@@ -398,11 +441,21 @@ defmodule SoundShelf.HLS.Manifest do
 
   defp parse_attribute(part) do
     with [name, raw] <- part |> String.trim() |> String.split("=", parts: 2),
-         attribute_name = String.trim(name),
+         attribute_name = name |> String.trim() |> String.upcase(),
          true <- valid_attribute_name?(attribute_name) do
-      raw |> String.trim() |> attribute_value(attribute_name)
+      build_attribute(attribute_name, raw)
     else
       _other -> {:error, :invalid_manifest}
+    end
+  end
+
+  # An attribute the acquisition does not know is refused while the tag is
+  # read, so it is never collected and never ignored.
+  defp build_attribute(name, raw) do
+    if name in @supported_attributes do
+      raw |> String.trim() |> attribute_value(name)
+    else
+      {:error, :unsupported_attribute}
     end
   end
 
@@ -412,7 +465,7 @@ defmodule SoundShelf.HLS.Manifest do
 
   defp attribute_value(raw, name) do
     with {:ok, value} <- attribute_value(raw) do
-      {:ok, {String.upcase(name), value}}
+      {:ok, {name, value}}
     end
   end
 
@@ -443,18 +496,29 @@ defmodule SoundShelf.HLS.Manifest do
       not state.ended -> {:error, :live_playlist}
       state.pending_duration != nil -> {:error, :invalid_manifest}
       segments == [] -> {:error, :empty_playlist}
-      true -> {:ok, build_success(segments, state)}
+      true -> build_success(segments, state)
     end
   end
 
   defp build_success(segments, state) do
-    total = Enum.reduce(segments, 0.0, fn segment, sum -> sum + segment.duration end)
+    with {:ok, total} <- total_duration(segments) do
+      {:ok,
+       %Plan{
+         encryption: state.encryption,
+         segments: segments,
+         total_duration: total,
+         version: state.version
+       }}
+    end
+  end
 
-    %Plan{
-      encryption: state.encryption,
-      segments: segments,
-      total_duration: total,
-      version: state.version
-    }
+  # The sum of the durations has to stay finite. Two individually finite
+  # durations can still overflow, so the aggregation is guarded.
+  defp total_duration(segments) do
+    total = Enum.reduce(segments, 0.0, fn segment, sum -> sum + segment.duration end)
+    if total > 0.0, do: {:ok, total}, else: {:error, :invalid_duration}
+  rescue
+    # Adding two finite floats raises when their sum is not finite.
+    ArithmeticError -> {:error, :invalid_duration}
   end
 end
