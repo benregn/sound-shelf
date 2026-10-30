@@ -1,0 +1,19 @@
+tasks/todo.md
+  s_91441a5bf1a53c::t_f325b43b9fbd65 3,134-136,150-152,189-190,192
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "a092ea7cca54a7a2ad0d8485957ddda140773ee3",
+  "prompts": {},
+  "sessions": {
+    "s_91441a5bf1a53c": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a188df-6568-7165-8d0d-6fa7bd658897",
+        "model": "k3.1-pro"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
