@@ -598,6 +598,101 @@ defmodule SoundShelf.StorageTest do
     assert {:error, _reason} = Storage.resolve_upload(reference, root: storage_root)
   end
 
+  test "reserves owned book directories before a source format is known", %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+    metadata = %{author: "A. Writer", title: "The Long Book"}
+
+    assert {:ok, first} = Storage.reserve_audiobook(metadata, root: storage_root)
+    assert {:ok, second} = Storage.reserve_audiobook(metadata, root: storage_root)
+
+    assert Map.keys(first) |> Enum.sort() == [:audiobook_id, :storage_directory]
+    assert first.audiobook_id =~ ~r/^[0-9a-f-]{36}$/
+    refute first.audiobook_id == second.audiobook_id
+    refute first.storage_directory == second.storage_directory
+    assert first.storage_directory == "A. Writer/The Long Book"
+    assert second.storage_directory == "A. Writer/The Long Book (1)"
+
+    for reservation <- [first, second] do
+      book_path = Path.join(storage_root, reservation.storage_directory)
+      marker_path = Path.join(book_path, ".sound-shelf-owner")
+      assert File.stat!(book_path).mode |> Bitwise.band(0o777) == 0o700
+      assert File.stat!(marker_path).mode |> Bitwise.band(0o777) == 0o600
+
+      assert Jason.decode!(File.read!(marker_path)) == %{
+               "version" => 2,
+               "audiobook_id" => reservation.audiobook_id,
+               "storage_directory" => reservation.storage_directory
+             }
+    end
+  end
+
+  test "discards only an owned empty reservation", %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+    metadata = %{author: "Author", title: "Book"}
+    assert {:ok, reservation} = Storage.reserve_audiobook(metadata, root: storage_root)
+    assert {:ok, sibling} = Storage.reserve_audiobook(metadata, root: storage_root)
+
+    sibling_marker =
+      Path.join([storage_root, sibling.storage_directory, ".sound-shelf-owner"])
+
+    sibling_bytes = File.read!(sibling_marker)
+
+    assert :ok = Storage.discard_reservation(reservation, root: storage_root)
+    refute storage_root |> Path.join(reservation.storage_directory) |> File.exists?()
+    assert File.read!(sibling_marker) == sibling_bytes
+  end
+
+  test "reservation discard refuses contents and version-1 markers without deleting them", %{
+    tmp_dir: root
+  } do
+    storage_root = Path.join(root, "storage")
+
+    for contents <- [
+          ".source-01234567-89ab-7def-8012-3456789abcdef/source.mp3",
+          ".attempt-01234567-89ab-7def-8012-3456789abcdef/candidate.mp3",
+          "unexpected",
+          "nested/keep"
+        ] do
+      assert {:ok, reservation} =
+               Storage.reserve_audiobook(
+                 %{author: "Author", title: "Book #{contents}"},
+                 root: storage_root
+               )
+
+      book_path = Path.join(storage_root, reservation.storage_directory)
+      marker_path = Path.join(book_path, ".sound-shelf-owner")
+      marker_bytes = File.read!(marker_path)
+      content_path = Path.join(book_path, contents)
+      File.mkdir_p!(Path.dirname(content_path))
+      File.write!(content_path, "preserve contents")
+
+      assert {:error, :not_owned} =
+               Storage.discard_reservation(reservation, root: storage_root)
+
+      assert File.read!(content_path) == "preserve contents"
+      assert File.read!(marker_path) == marker_bytes
+    end
+
+    assert {:ok, legacy} =
+             Storage.reserve_audiobook(%{author: "Author", title: "Legacy"}, root: storage_root)
+
+    legacy_book = Path.join(storage_root, legacy.storage_directory)
+    legacy_marker = Path.join(legacy_book, ".sound-shelf-owner")
+
+    legacy_contents =
+      Jason.encode!(%{
+        version: 1,
+        audiobook_id: legacy.audiobook_id,
+        storage_directory: legacy.storage_directory,
+        upload_path: legacy.storage_directory <> "/.upload.mp3"
+      })
+
+    File.write!(legacy_marker, legacy_contents)
+
+    assert {:error, :not_owned} = Storage.discard_reservation(legacy, root: storage_root)
+    assert File.read!(legacy_marker) == legacy_contents
+  end
+
   defp recording_close(parent, handle, fail?) do
     fn file ->
       result = File.close(file)
