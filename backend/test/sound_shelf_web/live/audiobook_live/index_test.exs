@@ -60,17 +60,17 @@ defmodule SoundShelfWeb.AudiobookLive.IndexTest do
     test "shows each saved state without claiming execution status", %{conn: conn} do
       processing = generate(audiobook(title: "Processing One"))
 
-      assert {:ok, _} =
+      assert {:ok, _updated_book} =
                Library.record_activity(processing, %{}, private_arguments: %{activity: :verifying})
 
       ready = generate(audiobook(title: "Ready One"))
 
-      assert {:ok, _} =
+      assert {:ok, _ready_book} =
                Library.mark_ready(ready, %{}, private_arguments: %{master_path: master_path(ready)})
 
       failed = generate(audiobook(title: "Failed One"))
 
-      assert {:ok, _} =
+      assert {:ok, _failed_book} =
                Library.mark_failed(failed, %{}, private_arguments: %{last_error: "ffmpeg failed"})
 
       conn

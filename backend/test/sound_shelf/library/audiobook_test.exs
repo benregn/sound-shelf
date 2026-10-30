@@ -292,7 +292,7 @@ defmodule SoundShelf.Library.AudiobookTest do
       audiobook = generate(audiobook())
       stale = audiobook
 
-      {:ok, _} =
+      {:ok, _ready_book} =
         Library.mark_ready(audiobook, %{}, private_arguments: %{master_path: @master_path})
 
       assert {:error, error} =
@@ -306,7 +306,7 @@ defmodule SoundShelf.Library.AudiobookTest do
       audiobook = generate(audiobook())
       stale = audiobook
 
-      {:ok, _} =
+      {:ok, _failed_book} =
         Library.mark_failed(audiobook, %{}, private_arguments: %{last_error: "boom"})
 
       assert {:error, error} =
@@ -330,7 +330,9 @@ defmodule SoundShelf.Library.AudiobookTest do
     test "mark_ready refuses a record whose persisted state already changed" do
       audiobook = generate(audiobook())
       stale = audiobook
-      {:ok, _} = Library.mark_failed(audiobook, %{}, private_arguments: %{last_error: "boom"})
+
+      {:ok, _failed_book} =
+        Library.mark_failed(audiobook, %{}, private_arguments: %{last_error: "boom"})
 
       assert stale.state == :processing
       assert reload(stale).state == :failed
@@ -347,7 +349,7 @@ defmodule SoundShelf.Library.AudiobookTest do
       audiobook = generate(audiobook())
       stale = audiobook
 
-      {:ok, _} =
+      {:ok, _ready_book} =
         Library.mark_ready(audiobook, %{}, private_arguments: %{master_path: @master_path})
 
       assert {:error, error} =
@@ -365,7 +367,7 @@ defmodule SoundShelf.Library.AudiobookTest do
       {:ok, failed} =
         Library.mark_failed(audiobook, %{}, private_arguments: %{last_error: "boom"})
 
-      {:ok, _} = Library.retry(failed)
+      {:ok, _retried_book} = Library.retry(failed)
 
       assert {:error, error} = Library.retry(stale)
       assert %Ash.Error.Invalid{} = error
@@ -376,7 +378,7 @@ defmodule SoundShelf.Library.AudiobookTest do
       audiobook = generate(audiobook())
       stale = audiobook
 
-      {:ok, _} =
+      {:ok, _ready_book} =
         Library.mark_ready(audiobook, %{}, private_arguments: %{master_path: @master_path})
 
       assert {:error, error} =
@@ -405,7 +407,9 @@ defmodule SoundShelf.Library.AudiobookTest do
     test "two audiobooks cannot publish the same master" do
       first = generate(audiobook())
       second = generate(audiobook())
-      {:ok, _} = Library.mark_ready(first, %{}, private_arguments: %{master_path: @master_path})
+
+      {:ok, _ready_book} =
+        Library.mark_ready(first, %{}, private_arguments: %{master_path: @master_path})
 
       assert {:error, error} =
                Library.mark_ready(second, %{}, private_arguments: %{master_path: @master_path})
@@ -444,7 +448,7 @@ defmodule SoundShelf.Library.AudiobookTest do
     end
 
     test "orders equal timestamps deterministically" do
-      books = for _ <- 1..3, do: generate(audiobook())
+      books = for _index <- 1..3, do: generate(audiobook())
 
       # Test-only adjustment: give every fixture the same timestamp so the
       # id tie-breaker has to order them.
@@ -458,7 +462,7 @@ defmodule SoundShelf.Library.AudiobookTest do
     end
 
     test "walks adjacent pages without overlap" do
-      for _ <- 1..5, do: generate(audiobook())
+      for _index <- 1..5, do: generate(audiobook())
 
       all_ids = Enum.map(Library.list_audiobooks!().results, & &1.id)
       assert Enum.count(all_ids) == 5
@@ -488,7 +492,7 @@ defmodule SoundShelf.Library.AudiobookTest do
     end
 
     test "a default read stops at twenty audiobooks" do
-      for _ <- 1..21, do: generate(audiobook())
+      for _index <- 1..21, do: generate(audiobook())
 
       page = Library.list_audiobooks!()
 
@@ -498,7 +502,7 @@ defmodule SoundShelf.Library.AudiobookTest do
     end
 
     test "an oversize page request is clamped to fifty" do
-      for _ <- 1..55, do: generate(audiobook())
+      for _index <- 1..55, do: generate(audiobook())
 
       page = Library.list_audiobooks!(page: [limit: 100])
 

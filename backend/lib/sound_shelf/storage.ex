@@ -42,11 +42,11 @@ defmodule SoundShelf.Storage do
       stage_reserved(input, reservation, limit, opts, stat_fun)
     else
       {:error, reason} -> {:error, safe_reason(reason)}
-      _ -> {:error, :staging_failed}
+      _unexpected_result -> {:error, :staging_failed}
     end
   end
 
-  def stage_upload(_, _, _), do: {:error, :invalid_upload}
+  def stage_upload(_upload, _metadata, _opts), do: {:error, :invalid_upload}
 
   @doc "Resolves and revalidates an owned staged source under the supplied root."
   def resolve_upload(reference, opts \\ []) do
@@ -61,7 +61,7 @@ defmodule SoundShelf.Storage do
          :ok <- regular_private_file(source, stat_fun) do
       {:ok, source}
     else
-      _ -> {:error, :invalid_reference}
+      _invalid_result -> {:error, :invalid_reference}
     end
   end
 
@@ -82,7 +82,7 @@ defmodule SoundShelf.Storage do
       :ok
     else
       {:error, :enoent} -> :ok
-      _ -> {:error, :not_owned}
+      _invalid_result -> {:error, :not_owned}
     end
   end
 
@@ -182,7 +182,7 @@ defmodule SoundShelf.Storage do
     end
   end
 
-  defp submitted_format(_), do: {:error, :invalid_filename}
+  defp submitted_format(_filename), do: {:error, :invalid_filename}
 
   defp valid_submitted_filename?(filename) do
     String.valid?(filename) and filename != "" and
@@ -198,11 +198,11 @@ defmodule SoundShelf.Storage do
          true <- uid == current_uid() do
       {:ok, Path.expand(path)}
     else
-      _ -> {:error, :invalid_upload}
+      _invalid_result -> {:error, :invalid_upload}
     end
   end
 
-  defp validate_input(_, _stat_fun), do: {:error, :invalid_upload}
+  defp validate_input(_path, _stat_fun), do: {:error, :invalid_upload}
 
   defp labels(author, title, extension) do
     with {:ok, author} <- sanitize_component(author),
@@ -211,7 +211,7 @@ defmodule SoundShelf.Storage do
            byte_size(author) + byte_size(title) + byte_size(extension) + 64 <= @max_relative_bytes do
       {:ok, author, title}
     else
-      _ -> {:error, :invalid_metadata_labels}
+      _invalid_result -> {:error, :invalid_metadata_labels}
     end
   end
 
@@ -233,13 +233,13 @@ defmodule SoundShelf.Storage do
          true <- clipped not in ["", ".", ".."] do
       {:ok, clipped}
     else
-      _ -> {:error, :invalid_metadata_labels}
+      _invalid_result -> {:error, :invalid_metadata_labels}
     end
   rescue
-    _ -> {:error, :invalid_metadata_labels}
+    _exception -> {:error, :invalid_metadata_labels}
   end
 
-  defp sanitize_component(_), do: {:error, :invalid_metadata_labels}
+  defp sanitize_component(_value), do: {:error, :invalid_metadata_labels}
 
   defp truncate_utf8(value, max_bytes) when byte_size(value) <= max_bytes, do: value
 
@@ -266,7 +266,7 @@ defmodule SoundShelf.Storage do
           sync_directory(Path.dirname(root))
         end
 
-      _ ->
+      _invalid_stat ->
         {:error, :unsafe_storage_root}
     end
   end
@@ -280,7 +280,7 @@ defmodule SoundShelf.Storage do
          true <- uid == current_uid() do
       :ok
     else
-      _ -> {:error, :unsafe_storage_root}
+      _invalid_result -> {:error, :unsafe_storage_root}
     end
   end
 
@@ -307,8 +307,8 @@ defmodule SoundShelf.Storage do
       end
     end)
     |> case do
-      {:error, _} -> {:error, :unsafe_path}
-      _ -> :ok
+      {:error, _reason} -> {:error, :unsafe_path}
+      _path -> :ok
     end
   end
 
@@ -317,7 +317,7 @@ defmodule SoundShelf.Storage do
          true <- trusted_directory?(mode, uid, application_uid) do
       :ok
     else
-      _ -> {:error, :unsafe_path}
+      _invalid_result -> {:error, :unsafe_path}
     end
   end
 
@@ -337,7 +337,7 @@ defmodule SoundShelf.Storage do
   defp current_uid do
     case System.cmd("/usr/bin/id", ["-u"], stderr_to_stdout: true) do
       {uid, 0} -> uid |> String.trim() |> String.to_integer()
-      _ -> -1
+      _failed_command -> -1
     end
   end
 
@@ -446,7 +446,7 @@ defmodule SoundShelf.Storage do
           :ok ->
             :ok
 
-          {:error, _} ->
+          {:error, _cleanup_reason} ->
             Logger.warning(
               "upload_staging_cleanup_failed event=upload_staging_cleanup_failed id=#{identity} operation=discard reason=#{safe_reason(reason)}"
             )
@@ -464,7 +464,7 @@ defmodule SoundShelf.Storage do
           {:ok, target} ->
             copy_to_open_file(source, target, destination, limit, stat_fun, opts)
 
-          _ ->
+          _open_error ->
             {:error, :copy_failed}
         end
 
@@ -472,12 +472,12 @@ defmodule SoundShelf.Storage do
       source_close_result = source_close_fun.(source)
 
       case {result, source_close_result} do
-        {{:error, reason}, _} -> {:error, reason}
+        {{:error, reason}, _close_result} -> {:error, reason}
         {:ok, :ok} -> :ok
-        {:ok, _} -> {:error, :copy_failed}
+        {:ok, _close_result} -> {:error, :copy_failed}
       end
     else
-      _ -> {:error, :copy_failed}
+      _invalid_result -> {:error, :copy_failed}
     end
   end
 
@@ -496,16 +496,16 @@ defmodule SoundShelf.Storage do
     target_close_result = target_close_fun.(target)
 
     case {copy_result, target_close_result} do
-      {{:error, :upload_too_large}, _} ->
+      {{:error, :upload_too_large}, _close_result} ->
         {:error, :upload_too_large}
 
-      {{:error, :empty_upload}, _} ->
+      {{:error, :empty_upload}, _close_result} ->
         {:error, :empty_upload}
 
-      {{:error, :sync_failed}, _} ->
+      {{:error, :sync_failed}, _close_result} ->
         {:error, :sync_failed}
 
-      {{:error, _}, _} ->
+      {{:error, _reason}, _close_result} ->
         {:error, :copy_failed}
 
       {:ok, :ok} ->
@@ -514,10 +514,10 @@ defmodule SoundShelf.Storage do
           :ok
         else
           {:error, :sync_failed} -> {:error, :sync_failed}
-          _ -> {:error, :copy_failed}
+          _invalid_result -> {:error, :copy_failed}
         end
 
-      {:ok, _} ->
+      {:ok, _close_result} ->
         {:error, :copy_failed}
     end
   end
@@ -525,14 +525,14 @@ defmodule SoundShelf.Storage do
   defp copy_sync(sync_fun, target) do
     case sync_fun.(target) do
       :ok -> :ok
-      _ -> {:error, :sync_failed}
+      _sync_error -> {:error, :sync_failed}
     end
   end
 
   defp sync_directory_check(sync_fun, path) do
     case sync_fun.(path) do
       :ok -> :ok
-      _ -> {:error, :sync_failed}
+      _sync_error -> {:error, :sync_failed}
     end
   end
 
@@ -543,7 +543,7 @@ defmodule SoundShelf.Storage do
           :ok ->
             stream_copy(source, target, limit, copied + byte_size(bytes), read_fun, write_fun)
 
-          _ ->
+          _write_error ->
             {:error, :copy_failed}
         end
 
@@ -553,7 +553,7 @@ defmodule SoundShelf.Storage do
       :eof ->
         if copied > 0, do: :ok, else: {:error, :empty_upload}
 
-      _ ->
+      _read_error ->
         {:error, :copy_failed}
     end
   end
@@ -564,7 +564,7 @@ defmodule SoundShelf.Storage do
          true <- uid == current_uid() do
       :ok
     else
-      _ -> {:error, :unsafe_file}
+      _invalid_result -> {:error, :unsafe_file}
     end
   end
 
@@ -575,7 +575,7 @@ defmodule SoundShelf.Storage do
          true <- private_mode?(mode) do
       :ok
     else
-      _ -> {:error, :unsafe_file}
+      _invalid_result -> {:error, :unsafe_file}
     end
   end
 
@@ -587,10 +587,10 @@ defmodule SoundShelf.Storage do
 
         case {sync_result, close_result} do
           {:ok, :ok} -> :ok
-          _ -> {:error, :sync_failed}
+          _failed_result -> {:error, :sync_failed}
         end
 
-      _ ->
+      _open_error ->
         {:error, :sync_failed}
     end
   end
@@ -601,7 +601,7 @@ defmodule SoundShelf.Storage do
          true <- private_mode?(mode) do
       :ok
     else
-      _ -> {:error, :unsafe_directory}
+      _invalid_result -> {:error, :unsafe_directory}
     end
   end
 
@@ -627,10 +627,10 @@ defmodule SoundShelf.Storage do
              :ok <- sync_file(marker) do
           :ok
         else
-          _ -> {:error, :marker_failed}
+          _failed_result -> {:error, :marker_failed}
         end
 
-      _ ->
+      _open_error ->
         {:error, :marker_failed}
     end
   end
@@ -649,14 +649,14 @@ defmodule SoundShelf.Storage do
       extension = Path.extname(upload_path)
       {:ok, identity, directory, upload_path, extension}
     else
-      _ -> {:error, :invalid_reference}
+      _invalid_result -> {:error, :invalid_reference}
     end
   end
 
-  defp reference_parts(_), do: {:error, :invalid_reference}
+  defp reference_parts(_reference), do: {:error, :invalid_reference}
 
   defp uuid_v7?(identity),
-    do: match?({:ok, _}, Ecto.UUID.dump(identity)) and String.at(identity, 14) == "7"
+    do: match?({:ok, _uuid}, Ecto.UUID.dump(identity)) and String.at(identity, 14) == "7"
 
   defp validate_owned_book(book_path, identity, directory, upload_path, stat_fun) do
     with :ok <- safe_path_components(book_path, stat_fun),
@@ -675,7 +675,7 @@ defmodule SoundShelf.Storage do
            } do
       :ok
     else
-      _ -> {:error, :not_owned}
+      _invalid_result -> {:error, :not_owned}
     end
   end
 
@@ -687,7 +687,7 @@ defmodule SoundShelf.Storage do
       {:ok, %File.Stat{type: :regular}} ->
         with :ok <- regular_private_file(path, stat_fun), do: File.rm(path)
 
-      _ ->
+      _invalid_stat ->
         {:error, :unsafe_file}
     end
   end
@@ -695,7 +695,7 @@ defmodule SoundShelf.Storage do
   defp only_owner_marker?(book_path) do
     case File.ls(book_path) do
       {:ok, [@owner_file]} -> :ok
-      _ -> {:error, :unexpected_files}
+      _unexpected_result -> {:error, :unexpected_files}
     end
   end
 
@@ -714,7 +714,7 @@ defmodule SoundShelf.Storage do
          :ok <- File.rmdir(book_path) do
       :ok
     else
-      _ -> {:error, :cleanup_failed}
+      _cleanup_error -> {:error, :cleanup_failed}
     end
   end
 
@@ -733,8 +733,8 @@ defmodule SoundShelf.Storage do
          true <- absent_candidate?(attempt_path, basename, stat_fun) do
       {:ok, name, attempt_path}
     else
-      _ ->
-        _ = File.rmdir(attempt_path)
+      _allocation_error ->
+        _cleanup_result = File.rmdir(attempt_path)
         {:error, :candidate_allocation_failed}
     end
   end
@@ -753,13 +753,13 @@ defmodule SoundShelf.Storage do
       :ok ->
         case File.chmod(path, 0o700) do
           :ok -> {:ok, name, path}
-          _ -> {:error, :candidate_allocation_failed}
+          _chmod_error -> {:error, :candidate_allocation_failed}
         end
 
       {:error, :eexist} ->
         create_attempt_directory(book_path, attempt + 1)
 
-      _ ->
+      _mkdir_error ->
         {:error, :candidate_allocation_failed}
     end
   end
@@ -767,7 +767,7 @@ defmodule SoundShelf.Storage do
   defp absent_candidate?(attempt_path, basename, stat_fun) do
     case stat_fun.(Path.join(attempt_path, basename)) do
       {:error, :enoent} -> true
-      _ -> false
+      _existing_or_invalid -> false
     end
   end
 
@@ -779,7 +779,7 @@ defmodule SoundShelf.Storage do
          true <- Regex.match?(@attempt_name, name) do
       {:ok, name}
     else
-      _ -> {:error, :invalid_reference}
+      _invalid_result -> {:error, :invalid_reference}
     end
   end
 
@@ -787,7 +787,7 @@ defmodule SoundShelf.Storage do
     case stat_fun.(attempt_path) do
       {:error, :enoent} -> :ok
       {:ok, %File.Stat{type: :directory}} -> verify_private_directory(attempt_path, stat_fun)
-      _ -> {:error, :unsafe_directory}
+      _invalid_stat -> {:error, :unsafe_directory}
     end
   end
 
@@ -797,7 +797,7 @@ defmodule SoundShelf.Storage do
     case stat_fun.(path) do
       {:error, :enoent} -> :ok
       {:ok, %File.Stat{type: :regular}} -> remove_owned_candidate(path, stat_fun)
-      _ -> {:error, :cleanup_failed}
+      _invalid_stat -> {:error, :cleanup_failed}
     end
   end
 
@@ -806,10 +806,10 @@ defmodule SoundShelf.Storage do
       :ok ->
         case File.rm(path) do
           :ok -> :ok
-          _ -> {:error, :cleanup_failed}
+          _remove_error -> {:error, :cleanup_failed}
         end
 
-      _ ->
+      _unsafe_file ->
         {:error, :cleanup_failed}
     end
   end
@@ -819,7 +819,7 @@ defmodule SoundShelf.Storage do
       :ok ->
         case sync_directory(book_path) do
           :ok -> :ok
-          _ -> {:error, :cleanup_failed}
+          _sync_error -> {:error, :cleanup_failed}
         end
 
       {:error, :enoent} ->
@@ -828,7 +828,7 @@ defmodule SoundShelf.Storage do
       {:error, reason} when reason in [:eexist, :enotempty] ->
         {:error, :unexpected_files}
 
-      _ ->
+      _remove_error ->
         {:error, :cleanup_failed}
     end
   end
@@ -843,10 +843,10 @@ defmodule SoundShelf.Storage do
 
         case {sync_result, close_result} do
           {:ok, :ok} -> :ok
-          _ -> {:error, :sync_failed}
+          _failed_result -> {:error, :sync_failed}
         end
 
-      _ ->
+      _open_error ->
         {:error, :sync_failed}
     end
   end
@@ -869,5 +869,5 @@ defmodule SoundShelf.Storage do
             ],
        do: reason
 
-  defp safe_reason(_), do: :staging_failed
+  defp safe_reason(_reason), do: :staging_failed
 end

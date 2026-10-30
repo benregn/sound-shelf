@@ -100,7 +100,7 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
         |> visit("/audiobooks/#{book.id}")
         |> assert_has("main p.font-medium", text: "Processing", exact: true)
 
-      assert {:ok, _} =
+      assert {:ok, _failed_book} =
                Library.mark_failed(book, %{}, private_arguments: %{last_error: "ffmpeg failed"})
 
       session
@@ -114,7 +114,7 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
     test "shows stale recorded activity only as the saved processing state", %{conn: conn} do
       book = generate(audiobook(title: "Stale Book"))
 
-      assert {:ok, _} =
+      assert {:ok, _updated_book} =
                Library.record_activity(book, %{}, private_arguments: %{activity: :verifying})
 
       session =
@@ -132,7 +132,7 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
       book = generate(audiobook(title: "Ready Book"))
       master = book.storage_directory <> "/master.m4a"
 
-      assert {:ok, _} =
+      assert {:ok, _ready_book} =
                Library.mark_ready(book, %{}, private_arguments: %{master_path: master})
 
       session =
@@ -153,7 +153,7 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
     test "maps the recognized error to fixed safe text", %{conn: conn} do
       book = generate(audiobook(title: "Failed Book"))
 
-      assert {:ok, _} =
+      assert {:ok, _failed_book} =
                Library.mark_failed(book, %{}, private_arguments: %{last_error: "ffmpeg failed"})
 
       conn
@@ -168,7 +168,7 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
 
       book = generate(audiobook(title: "Failed With Raw"))
 
-      assert {:ok, _} =
+      assert {:ok, _failed_book} =
                Library.mark_failed(book, %{}, private_arguments: %{last_error: raw})
 
       session =
@@ -195,7 +195,7 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
     test "says no diagnostic was recorded when a failure has no error", %{conn: conn} do
       book = generate(audiobook(title: "Bare Failure"))
 
-      assert {:ok, _} = Library.mark_failed(book, %{})
+      assert {:ok, _failed_book} = Library.mark_failed(book, %{})
 
       conn
       |> visit("/audiobooks/#{book.id}")
@@ -208,7 +208,7 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
       book = generate(audiobook(title: "Ready With Error"))
       master = book.storage_directory <> "/master.m4a"
 
-      assert {:ok, _} =
+      assert {:ok, _ready_book} =
                Library.mark_ready(book, %{}, private_arguments: %{master_path: master})
 
       # Test-only adjustment: no action can leave an error on a ready record,

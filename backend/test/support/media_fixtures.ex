@@ -66,7 +66,7 @@ defmodule SoundShelf.MediaFixtures do
   def varied_mp3(root, name \\ "varied.mp3") do
     path = Path.join(root, name)
 
-    {_, 0} =
+    {_output, 0} =
       System.cmd(
         "ffmpeg",
         [
@@ -99,7 +99,7 @@ defmodule SoundShelf.MediaFixtures do
   def silent_mp3(root, name \\ "silent.mp3") do
     path = Path.join(root, name)
 
-    {_, 0} =
+    {_output, 0} =
       System.cmd(
         "ffmpeg",
         [
@@ -128,7 +128,7 @@ defmodule SoundShelf.MediaFixtures do
   def silent_m4a(root, name \\ "silent.m4a") do
     path = Path.join(root, name)
 
-    {_, 0} =
+    {_output, 0} =
       System.cmd(
         "ffmpeg",
         [
@@ -165,7 +165,7 @@ defmodule SoundShelf.MediaFixtures do
       ) do
     path = Path.join(root, name)
 
-    {_, 0} =
+    {_output, 0} =
       System.cmd(
         "ffmpeg",
         [
@@ -313,7 +313,7 @@ defmodule SoundShelf.MediaFixtures do
   def audio(root, extension, codec) do
     path = Path.join(root, "tone.#{extension}")
 
-    {_, 0} =
+    {_output, 0} =
       System.cmd(
         "ffmpeg",
         [
@@ -339,7 +339,7 @@ defmodule SoundShelf.MediaFixtures do
   def wav_wrapped_mp3(root) do
     path = Path.join(root, "wrapped.mp3")
 
-    {_, 0} =
+    {_output, 0} =
       System.cmd(
         "ffmpeg",
         [
@@ -372,7 +372,7 @@ defmodule SoundShelf.MediaFixtures do
 
     path = Path.join(root, "decorated.#{extension}")
 
-    {_, 0} =
+    {_output, 0} =
       System.cmd(
         "ffmpeg",
         [
@@ -433,7 +433,7 @@ defmodule SoundShelf.MediaFixtures do
   defp generate_tagged_mp3(root, name, source, title, author, extra \\ []) do
     path = Path.join(root, name)
 
-    {_, 0} =
+    {_output, 0} =
       System.cmd(
         "ffmpeg",
         [
@@ -470,7 +470,7 @@ defmodule SoundShelf.MediaFixtures do
   defp generate_tagged_m4a(root, name, source, title, author, sample_rate, channels, extra) do
     path = Path.join(root, name)
 
-    {_, 0} =
+    {_output, 0} =
       System.cmd(
         "ffmpeg",
         [
@@ -507,7 +507,7 @@ defmodule SoundShelf.MediaFixtures do
   defp generate_m4a(root, name, source) do
     path = Path.join(root, name)
 
-    {_, 0} =
+    {_output, 0} =
       System.cmd(
         "ffmpeg",
         [
@@ -537,7 +537,7 @@ defmodule SoundShelf.MediaFixtures do
   defp generate_mp3(root, name, source, encoder_options) do
     path = Path.join(root, name)
 
-    {_, 0} =
+    {_output, 0} =
       System.cmd(
         "ffmpeg",
         ["-nostdin", "-v", "error", "-f", "lavfi", "-i", source, "-c:a", "libmp3lame"] ++

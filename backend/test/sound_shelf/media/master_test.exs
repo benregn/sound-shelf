@@ -1622,7 +1622,7 @@ defmodule SoundShelf.Media.MasterTest do
     outside = Path.join(root, "outside")
     File.mkdir_p!(outside)
     sentinel = Path.join(outside, "sentinel")
-    {_, 0} = System.cmd("mkfifo", [sentinel])
+    {_output, 0} = System.cmd("mkfifo", [sentinel])
     on_exit(fn -> File.rm(sentinel) end)
     sentinel
   end
@@ -1793,8 +1793,8 @@ defmodule SoundShelf.Media.MasterTest do
         stderr_to_stdout: true
       )
 
-    [_, loudness] = last_match(output, ~r/I:\s+(-?[\d.]+) LUFS/)
-    [_, true_peak] = last_match(output, ~r/Peak:\s+(-?[\d.]+) dBFS/)
+    [_match, loudness] = last_match(output, ~r/I:\s+(-?[\d.]+) LUFS/)
+    [_match, true_peak] = last_match(output, ~r/Peak:\s+(-?[\d.]+) dBFS/)
     {String.to_float(loudness), String.to_float(true_peak)}
   end
 

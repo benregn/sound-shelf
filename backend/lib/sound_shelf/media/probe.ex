@@ -122,7 +122,7 @@ defmodule SoundShelf.Media.Probe do
       {:ok, media}
     else
       {:error, reason} when is_atom(reason) -> {:error, reason}
-      _ -> {:error, :invalid_media}
+      _invalid_result -> {:error, :invalid_media}
     end
   end
 
@@ -144,7 +144,7 @@ defmodule SoundShelf.Media.Probe do
       :ok
     else
       {:error, reason} when is_atom(reason) -> {:error, reason}
-      _ -> {:error, :invalid_media}
+      _invalid_result -> {:error, :invalid_media}
     end
   end
 
@@ -197,7 +197,7 @@ defmodule SoundShelf.Media.Probe do
          {:ok, result} <- Zoi.parse(Result.schema(), normalized_result(raw, data, format)) do
       {:ok, result}
     else
-      _ -> {:error, :invalid_media}
+      _invalid_result -> {:error, :invalid_media}
     end
   end
 
@@ -211,7 +211,7 @@ defmodule SoundShelf.Media.Probe do
       valid_audio_streams?(audio_streams, format.codec)
   end
 
-  defp valid_media?(_, _), do: false
+  defp valid_media?(_data, _format), do: false
 
   defp valid_audio_streams?([stream], codec) do
     stream["codec_name"] == codec and
@@ -219,7 +219,7 @@ defmodule SoundShelf.Media.Probe do
       is_integer(stream["channels"]) and stream["channels"] > 0
   end
 
-  defp valid_audio_streams?(_, _), do: false
+  defp valid_audio_streams?(_streams, _codec), do: false
 
   defp normalized_result(data, original, format) do
     info = data["format"]
@@ -242,7 +242,7 @@ defmodule SoundShelf.Media.Probe do
       (format.brands == [] or get_in(info, ["tags", "major_brand"]) in format.brands)
   end
 
-  defp container?(_, _), do: false
+  defp container?(_info, _format), do: false
 
   defp artwork_only?(stream) do
     stream["codec_type"] != "video" or get_in(stream, ["disposition", "attached_pic"]) == 1

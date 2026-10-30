@@ -146,7 +146,7 @@ defmodule SoundShelf.StorageTest do
 
     assert {:ok, path} = Storage.resolve_upload(exact_reference, root: storage_root)
     assert File.stat!(path).size == size
-    assert {:ok, _} = Storage.resolve_upload(below_reference, root: storage_root)
+    assert {:ok, _path} = Storage.resolve_upload(below_reference, root: storage_root)
 
     assert {:error, :invalid_limit} =
              Storage.stage_upload(upload, metadata, root: storage_root, max_upload_bytes: 0)
@@ -266,7 +266,7 @@ defmodule SoundShelf.StorageTest do
     storage_root = Path.join(root, "storage")
 
     for filename <- ["book.wav", "../book.mp3", "nested/book.mp3", "bad\0name.mp3", ""] do
-      assert {:error, _} =
+      assert {:error, _reason} =
                Storage.stage_upload(
                  %{path: input, filename: filename},
                  %{author: "Author", title: "Book"},
@@ -294,8 +294,8 @@ defmodule SoundShelf.StorageTest do
 
     refute first.audiobook_id == second.audiobook_id
     refute first.storage_directory == second.storage_directory
-    assert {:ok, _} = Storage.resolve_upload(first, root: storage_root)
-    assert {:ok, _} = Storage.resolve_upload(second, root: storage_root)
+    assert {:ok, _first_path} = Storage.resolve_upload(first, root: storage_root)
+    assert {:ok, _second_path} = Storage.resolve_upload(second, root: storage_root)
   end
 
   test "a probe failure removes only its owned reservation", %{tmp_dir: root} do
@@ -353,7 +353,7 @@ defmodule SoundShelf.StorageTest do
     results =
       1..2
       |> Task.async_stream(
-        fn _ ->
+        fn _index ->
           Storage.stage_upload(
             %{path: input, filename: "book.mp3"},
             %{author: "Author", title: "Book"},
@@ -369,8 +369,8 @@ defmodule SoundShelf.StorageTest do
     assert [{:ok, first}, {:ok, second}] = results
     refute first.audiobook_id == second.audiobook_id
     refute first.storage_directory == second.storage_directory
-    assert {:ok, _} = Storage.resolve_upload(first, root: storage_root)
-    assert {:ok, _} = Storage.resolve_upload(second, root: storage_root)
+    assert {:ok, _first_path} = Storage.resolve_upload(first, root: storage_root)
+    assert {:ok, _second_path} = Storage.resolve_upload(second, root: storage_root)
   end
 
   test "rejects unrelated input ancestry before copying or creating storage", %{tmp_dir: root} do
@@ -481,7 +481,9 @@ defmodule SoundShelf.StorageTest do
                  stat_fun: stat_fun
                )
 
-      assert {:ok, _} = Storage.resolve_upload(reference, root: storage_root, stat_fun: stat_fun)
+      assert {:ok, _path} =
+               Storage.resolve_upload(reference, root: storage_root, stat_fun: stat_fun)
+
       assert :ok = Storage.discard_upload(reference, root: storage_root, stat_fun: stat_fun)
     end
   end
@@ -580,10 +582,10 @@ defmodule SoundShelf.StorageTest do
                options
              )
 
-    assert {:error, _} =
+    assert {:error, _reason} =
              Storage.resolve_upload(%{reference | upload_path: "../outside"}, root: storage_root)
 
-    assert {:error, _} =
+    assert {:error, _reason} =
              Storage.resolve_upload(
                %{reference | audiobook_id: "00000000-0000-7000-8000-000000000000"},
                root: storage_root
@@ -594,7 +596,7 @@ defmodule SoundShelf.StorageTest do
 
     File.rm!(marker)
     File.write!(marker, "not the owner")
-    assert {:error, _} = Storage.resolve_upload(reference, root: storage_root)
+    assert {:error, _reason} = Storage.resolve_upload(reference, root: storage_root)
   end
 
   defp recording_close(parent, handle, fail?) do
@@ -632,7 +634,7 @@ defmodule SoundShelf.StorageTest do
     sibling_bytes = File.read!(sibling_path)
 
     assert :ok = Storage.discard_upload(first, root: storage_root)
-    assert {:error, _} = Storage.resolve_upload(first, root: storage_root)
+    assert {:error, _reason} = Storage.resolve_upload(first, root: storage_root)
     assert {:ok, ^sibling_path} = Storage.resolve_upload(second, root: storage_root)
     assert File.read!(sibling_path) == sibling_bytes
   end

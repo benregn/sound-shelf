@@ -122,7 +122,7 @@ defmodule SoundShelf.Media.ProbeTest do
                timeout: 20_000
              )
 
-    [_, os_pid] = Regex.run(~r/OWNED_CHILD=(\d+)/, output)
+    [_match, os_pid] = Regex.run(~r/OWNED_CHILD=(\d+)/, output)
     assert_dead(String.to_integer(os_pid))
   end
 
@@ -135,7 +135,10 @@ defmodule SoundShelf.Media.ProbeTest do
       assert media.codec == codec
       assert media.duration > 0
       assert media.tags["title"] == "Test tone"
-      assert [%{codec: ^codec, type: "audio", sample_rate: sample_rate} | _] = media.streams
+
+      assert [%{codec: ^codec, type: "audio", sample_rate: sample_rate} | _other_streams] =
+               media.streams
+
       assert is_integer(sample_rate) and sample_rate > 0
       assert is_struct(hd(media.streams), Probe.Stream)
       assert media.chapters == []
@@ -152,7 +155,7 @@ defmodule SoundShelf.Media.ProbeTest do
       assert media.tags["comment"] == "RIFFdataWAVE"
       assert [%{"tags" => %{"title" => "Opening"}}] = media.chapters
       assert [%{"codec_type" => "video", "disposition" => %{"attached_pic" => 1}}] = media.artwork
-      assert [%{type: "audio", sample_rate: sample_rate} | _] = media.streams
+      assert [%{type: "audio", sample_rate: sample_rate} | _other_streams] = media.streams
       assert is_integer(sample_rate) and sample_rate > 0
       assert Enum.any?(media.streams, &match?(%{type: "video", sample_rate: nil}, &1))
     end
@@ -169,17 +172,17 @@ defmodule SoundShelf.Media.ProbeTest do
     generate(mp3, "libmp3lame")
     disguised = Path.join(root, "tone.m4a")
     File.cp!(mp3, disguised)
-    assert {:error, _} = Probe.probe(disguised)
+    assert {:error, _reason} = Probe.probe(disguised)
     assert {:error, :unsupported_format} = Probe.probe(Path.join(root, "tone.wav"))
     File.write!(disguised, "not audio")
-    assert {:error, _} = Probe.probe(disguised)
+    assert {:error, _reason} = Probe.probe(disguised)
   end
 
   test "raw ADTS AAC renamed .m4a is not accepted as an MPEG-4 upload", %{tmp_dir: root} do
     adts = MediaFixtures.audio(root, "aac", "aac")
     disguised = Path.join(root, "adts.m4a")
     File.cp!(adts, disguised)
-    assert {:error, _} = Probe.probe(disguised)
+    assert {:error, _reason} = Probe.probe(disguised)
   end
 
   test "probe enforces the structured-output cap", %{tmp_dir: root} do
@@ -216,7 +219,7 @@ defmodule SoundShelf.Media.ProbeTest do
   test "AAC in a QuickTime MOV is not accepted as an MPEG-4 upload", %{tmp_dir: root} do
     path = Path.join(root, "quicktime.m4a")
 
-    {_, 0} =
+    {_output, 0} =
       System.cmd(
         "ffmpeg",
         [
@@ -246,7 +249,7 @@ defmodule SoundShelf.Media.ProbeTest do
     File.mkdir_p!(outside)
     source = MediaFixtures.audio(book, "m4a", "aac")
     sentinel = Path.join(outside, "sentinel")
-    {_, 0} = System.cmd("mkfifo", [sentinel])
+    {_output, 0} = System.cmd("mkfifo", [sentinel])
     hostile = MediaFixtures.external_reference(source, Path.join(book, "alias.m4a"), sentinel)
 
     # Positive control: the same alias really tries to open our sentinel and
@@ -279,7 +282,7 @@ defmodule SoundShelf.Media.ProbeTest do
     File.mkdir_p!(book)
     File.mkdir_p!(outside)
     sentinel = Path.join(outside, "sentinel")
-    {_, 0} = System.cmd("mkfifo", [sentinel])
+    {_output, 0} = System.cmd("mkfifo", [sentinel])
     File.ln_s!(sentinel, Path.join(book, "sentinel"))
     # A safe-looking relative concat reference can follow a symlink. Concat's
     # default safe=1 is not a replacement for forcing the approved demuxer.
@@ -496,7 +499,7 @@ defmodule SoundShelf.Media.ProbeTest do
   end
 
   defp assert_eventually_dead(os_pid, deadline) do
-    {_, status} =
+    {_output, status} =
       System.cmd("/bin/kill", ["-0", Integer.to_string(os_pid)], stderr_to_stdout: true)
 
     if status == 0 do
@@ -521,14 +524,14 @@ defmodule SoundShelf.Media.ProbeTest do
   end
 
   defp assert_dead(os_pid) do
-    assert {_, status} =
+    assert {_output, status} =
              System.cmd("/bin/kill", ["-0", Integer.to_string(os_pid)], stderr_to_stdout: true)
 
     assert status != 0
   end
 
   defp generate(path, codec) do
-    {_, 0} =
+    {_output, 0} =
       System.cmd(
         "ffmpeg",
         [
