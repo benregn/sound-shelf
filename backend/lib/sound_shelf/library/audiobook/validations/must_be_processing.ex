@@ -11,7 +11,7 @@ defmodule SoundShelf.Library.Audiobook.Validations.MustBeProcessing do
 
   alias Ash.Error.Changes.InvalidAttribute
 
-  @impl true
+  @impl Ash.Resource.Validation
   def atomic(_changeset, _opts, _context) do
     {:atomic, [], expr(^ref(:state) != :processing),
      expr(
