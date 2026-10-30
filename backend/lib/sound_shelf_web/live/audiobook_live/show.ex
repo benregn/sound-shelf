@@ -85,7 +85,7 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
 
   # An unparsable id arrives wrapped as `InvalidArgument` on the `:id` field,
   # which AshPhoenix maps to 400; naming no record still answers 404 here.
-  defp malformed_id?(%Ash.Error.Invalid{errors: [_ | _] = errors}) do
+  defp malformed_id?(%Ash.Error.Invalid{errors: [_first | _rest] = errors}) do
     Enum.all?(errors, &match?(%Ash.Error.Query.InvalidArgument{field: :id}, &1))
   end
 
