@@ -1,0 +1,31 @@
+tasks/plan.md
+  s_d450deaaf2e96a::t_67425534243f27 1-102
+tasks/todo.md
+  s_d450deaaf2e96a::t_22cdc44ead8f4e 1-138
+backend/docs/local-media.md
+  s_d08a48a3c92539::t_688b22a6bbe9f4 152
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "551479a837ce20f72ddad76d34ec9d2f68173c06",
+  "prompts": {},
+  "sessions": {
+    "s_d08a48a3c92539": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a18cee-c435-736a-8616-1454786b7e72",
+        "model": "k3.1-pro"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_d450deaaf2e96a": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a187ec-208b-736a-8616-144a50e89817",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
