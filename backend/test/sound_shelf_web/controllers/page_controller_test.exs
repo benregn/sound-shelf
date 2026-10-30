@@ -1,5 +1,5 @@
 defmodule SoundShelfWeb.PageControllerTest do
-  use SoundShelfWeb.ConnCase
+  use SoundShelfWeb.ConnCase, async: true
 
   test "GET /", %{conn: conn} do
     conn = get(conn, ~p"/")
