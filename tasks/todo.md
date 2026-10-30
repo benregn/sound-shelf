@@ -1,73 +1,108 @@
-# Tasks: completed-HLS acquisition — revised
+# Tasks: standalone completed-HLS acquisition
 
-Read [plan.md](plan.md). The operator's implementation request authorized Task 1's bounded investigation, and that spike has now been executed on `spike/hls-ffmpeg-feasibility` (stacked on `plan/completed-hls-acquisition`). **Task 1 is complete as a bounded no-go**: native FFmpeg acquires HLS functionally (MP3/AAC stream copy), but no peer/public-destination control was identified in the inspected options and none was enforced in the tested invocation, and TLS trust settings do not propagate to nested HLS requests. It is **not** a comprehensive certification: several cases were never performed and stay UNKNOWN (see the unchecked evidence boxes below), and the original harness's containment failed, so per-case request counts were withdrawn. Findings: [hls-feasibility.md](hls-feasibility.md); portable minimal reproduction: [hls-feasibility-repro.py](hls-feasibility-repro.py). The mandatory operator decision is **outstanding**; Tasks 2–3 remain blocked and no client/parser/dependency architecture is selected. Corrections from the requested Codex reviews are applied and **Task 1 is review-approved**; the reviewer and supervisor independently reran the minimal counterexample and its synthetic timeout check. The final branch removing `tasks/plan.md` and `tasks/todo.md` is deferred until all approved work is complete.
+Operator decision: use a standalone application fetcher, initially for the supplied PubHub
+media-playlist shape. Read [plan.md](plan.md) and `SPEC-audiobook-backend.md`. Each task gets a
+stacked branch, fresh MiniMax implementation agent, fresh Codex reviewer, fixes before advancing,
+and frequent commits/pushes. Keep hobby-sized solutions; reject unsupported HLS features rather
+than implementing a universal client/parser.
 
-## Task 1 — Timeboxed FFmpeg-first feasibility spike
+## Task 1 — FFmpeg-first feasibility (complete)
 
-**Description:** In one focused session (maximum two hours, stop earlier on a decisive failure), determine whether the installed/pinned FFmpeg can acquire completed HLS with stream copying while enforcing the actual required safeguards. Use short generated recordings and controlled test-owned endpoints/sentinels. Do not implement production acquisition or install/upgrade dependencies. Unknown results remain unknown, not passes.
+- [x] Reviewed bounded no-go recorded in [hls-feasibility.md](hls-feasibility.md).
+- [x] Operator chose application fetching; native FFmpeg downloading is rejected.
+- [x] Inspected authorized representative manifest: direct ended version-3 media playlist,
+      five MPEG-TS references, identity AES-128, one key URI, explicit IV, signed HTTPS URLs.
+      Codec/full acquisition remain unverified. No key or segment was fetched for this inspection.
+- [x] Removed spike scratch/generated files and throwaway reproduction script. Historical
+      committed reproduction remains recoverable from `a2339e9`; no experimental code is reused.
+- [x] Spec/plan/tasks direction update approved by Codex, committed and pushed **before implementation**.
+      Branch: `docs/hls-fetcher-scope`, on `spike/hls-ffmpeg-feasibility`.
 
-**Acceptance criteria:**
-- [x] Record executable/version/build/TLS backend, exact options and minimal reproductions. Generated ended MP3/AAC and variant fixtures establish packet-copy/container behavior and deterministic selection; live and VOD-without-ENDLIST cases establish rejection or a concrete gap. Identify the smallest reliable check of ENDLIST on the selected media snapshot actually acquired, not merely a successful exit. Check representative-source features/compatibility early only with later operator authorization; otherwise mark compatibility unknown before choosing a subset. — Done: FFmpeg 8.1.1 (Homebrew ffmpeg-full), GnuTLS TLS backend, options captured in `scratch/hls-feasibility/evidence/`; MP3/AAC stream copy observed; master-fixture **repeatability only** for one fixture (two identical-order runs → identical request sequence and identical output hash) while both variants are fetched; no reordering/tie/`-map` run was made, so no selection rule is claimed; live and VOD-without-ENDLIST are **not** rejected (reload until the harness deadline, partial output left; request counts withdrawn, see `hls-feasibility.md` §2); no applicable native ENDLIST check was identified in the inspected options (smallest reliable check = a bounded fetch of the selected media playlist, a missing helper left unbuilt); representative-source compatibility recorded as **unknown**.
-- [x] Report pass/fail/unknown for the three focused groups in `plan.md`: explicit chain AND hostname verification with nested propagation; actual public-HTTPS destination enforcement (IPv4/IPv6, literals/mapped, mixed DNS/rebinding, credentials/local protocols and redirects); and enforceable nested-request/redirect/byte/network/overall limits plus bounded/redacted subprocess diagnostics. — Delivered in `hls-feasibility.md` §4 for the cases that were actually run (top-level chain/hostname, nested variant/media, redirect, loopback v4/v6, RFC1918 peer, plaintext, `file:` reference, URL credentials, native redirect cap, query-token leakage). The matrix was deliberately **not** extended after the decisive failure.
-- [ ] Not performed, therefore UNKNOWN and unchecked: nested **key** requests, nested expired-certificate and nested hostname-mismatch placements, mixed DNS answers/rebinding, the IPv4-mapped literal peer outcome, a positive public-HTTPS run against a controlled public endpoint, the production `Media.Runner` path, and any aggregate byte/request/deadline budget mechanism. These stay open by design after the decisive counterexample; they do not change the no-go.
-- [x] Produce a short feasibility report separating actual observations, official docs/source claims and missing/unknown controls. Include request/connection evidence and the smallest failing safeguard/reproduction, if any. Proposed budget values are evaluation targets, not promised FFmpeg controls; harness deadlines cannot stand in for download-byte or connection restrictions. No architecture/dependency/client implementation follows automatically. — Done: `tasks/hls-feasibility.md` §1–§7; the smallest failing safeguard is reproduced by the minimal script `tasks/hls-feasibility-repro.py`.
+## Task 2 — Bounded public-HTTPS transport
 
-**Verification / future commands (not executed now):**
-- [x] Capture `ffmpeg -version`, `ffmpeg -buildconf`, `ffprobe -version`, `ffmpeg -protocols`, `ffmpeg -h protocol=tls`, `ffmpeg -h protocol=https`, `ffmpeg -h demuxer=hls`; note unsupported help/options rather than assuming them available. Inspect source matching the actual backend/version when documentation disagrees. — Done: `scratch/hls-feasibility/evidence/ffmpeg-version.txt` and `ffmpeg-help.txt`; source read for n8.1.1 (`aviobuf.c`, `hls.c`, `http.c`) matching the installed version.
-- [ ] Run a bounded Runner-based harness, e.g. `MIX_ENV=test MIX_TEST_PARTITION=_hls mix run ../scratch/hls-feasibility/run.exs` once authored. Give each generated experiment the proposed 20-second deadline/256 KiB capture bound; inspect test-owned endpoint/sentinel observations and real restricted output probes. If executables/dependencies or safe public/DNS fixtures are unavailable, record the gap instead of installing or modifying system networking without approval. — **Not run as written.** Backend dependencies are not installed and installing them was ruled out by the operator, so the production `SoundShelf.Media.Runner` could not be used. The spike instead used a stdlib-only harness whose containment failed (`Port.close/1` only, no acknowledged child termination); all per-case counts and isolation claims from it were withdrawn (`tasks/hls-feasibility.md` §2) and it was **not rerun**. The retained reproduction is the minimal script `tasks/hls-feasibility-repro.py` against a test-owned loopback peer only: every child runs in its own process group with stdin/stdout/stderr on `DEVNULL` (zero bytes captured), `wait(timeout <= 20 s)`, and SIGKILL+wait of the owned group on timeout, with cleanup in `finally`.
-- [x] Run the minimal counterexample and keep it reproducible: `python3 tasks/hls-feasibility-repro.py` → timeout-path check on a synthetic stdlib child (`timed_out=True returncode=-9 exit_acknowledged=True`), zero child bytes captured, FFmpeg exit 0, loopback peer accepted, 8612 bytes acquired; transcript in `scratch/hls-feasibility/evidence/repro.txt`; no spike-owned FFmpeg/Elixir/Python processes afterwards. The script bounds only the children it starts — no broader process-tree guarantee is claimed.
-- [x] Review the report against the necessary controls, not just working audio. A real native connection counterexample can establish failure; mocks, DNS prechecks and accepted flags alone cannot establish success. Leave production/spec/system-design changes absent. — Done: real native connections to loopback/private peers are the decisive failure; no production, spec or `docs/system-design.md` change was made.
+**Status:** next; documentation preparation reviewed. Implementation starts only after its commit/push.
+**Scope:** a small synchronous transport using existing locked libraries, not a client framework.
 
-**Dependencies:** operator approval to run the spike; available pinned tools/dependencies and controlled fixtures. Representative private/signed-source access requires separate later authorization. No new dependency approval is assumed.
+**Acceptance:**
+- [ ] Verify versioned library docs/source; implement actual address-pinned public-HTTPS
+      connections with chain/hostname checks, public IPv4/IPv6/mapped policy and rejection of
+      mixed DNS answers, URL credentials and unsafe schemes. No pooled re-resolution bypass.
+- [ ] Redirect targets are revalidated; shared finite request/byte/idle/absolute/overall budgets
+      in the plan are enforced during work. Results/errors/logs expose no URLs, tokens or paths.
+      No unbounded response buffering, implicit retries or cookie/proxy forwarding.
+- [ ] Focused real-connection TLS and adversarial destination/redirect/limit tests pass;
+      distinguish policy tests from loopback capability tests and document unavailable evidence.
 
-**Likely future files:** `scratch/hls-feasibility/run.exs` and small generated fixture/endpoint support under that ignored directory; `tasks/hls-feasibility.md` for secret-free results. Reuse existing `MediaFixtures`/Runner where practical. No production module or permanent fetch infrastructure.
+**Verify:** focused new transport tests with `MIX_TEST_PARTITION=_hls`; compile with warnings
+as errors; independent review and fix required findings before Task 3.
+**Likely files:** `backend/lib/sound_shelf/hls/http.ex`, focused HTTP tests, a small TLS fixture
+helper, `backend/mix.exs` only if declaring an already-locked library directly. No new versions.
+**Dependencies:** reviewed documentation commit. Restore locked dependencies only; no DB reset,
+setup or seeds. **Size:** Medium (about 3–5 files).
 
-**Scope:** one bounded research session, approximately 2–3 authored files. Not an exhaustive security certification; unproved mandatory controls block continuation.
+## Task 3 — Narrow completed-media manifest
 
-## Mandatory checkpoint — STOP for operator decision
+**Status:** pending Task 2 review.
+**Acceptance:**
+- [ ] Pure bounded parser accepts valid nonempty ended media snapshots with finite positive
+      EXTINF durations and ordered references; relative references resolve against the effective
+      fetched URL. It never downloads or refetches a different snapshot.
+- [ ] Supports ordinary unencrypted MPEG-TS and the observed one identity AES-128 key with
+      explicit IV. Clearly rejects live, malformed, master/alternate, key rotation, implicit IV,
+      map, byte-range, discontinuity and other unsupported acquisition-affecting features.
+- [ ] Generated fixtures cover supported shape, encryption declarations and ordinary rejection;
+      no signed source URL, key or private content committed. Deterministic variant selection
+      remains out of scope because masters are rejected.
 
-- [x] Present the exact binary/backend/options, functional and practical-compatibility findings, necessary-control pass/fail/unknown results and minimal reproductions. Never save private URLs/query tokens/content or unredacted logs in the report. — Done in `tasks/hls-feasibility.md` and the Task 1 report to the operator; only synthetic placeholders appear in the report, and the redaction limits of the raw transcript are disclosed there.
-- [ ] **STOP.** If native FFmpeg meets the contract, obtain approval for the small FFmpeg producer, observed supported subset and enforceable finite budgets before refining Task 2. If it fails, present the specific missing safeguard and smallest compliant alternatives for decision before custom-client design. Unknown mandatory controls are not a go. — **STOP performed at the end of Task 1**: native FFmpeg fails the mandatory safeguards; the specific missing safeguards and the smallest compliant alternatives are listed in `tasks/hls-feasibility.md` §5. The **operator decision is still outstanding**, so this box stays open.
-- [x] Do not automatically promote Mint, build a bespoke parser/downloader, add a proxy/service/sandbox, waive policy or run unrestricted FFmpeg after a precheck. Any alternative requires its own approved design; Tasks 2–3 do not authorize it. — Observed: nothing was implemented, no dependency added, no proxy/sandbox, no policy waiver, no precheck-plus-unrestricted-FFmpeg design.
+**Verify:** focused parser tests; compile warnings-as-errors; independent review/fixes.
+**Likely files:** `backend/lib/sound_shelf/hls/manifest.ex`, focused manifest tests.
+**Dependencies:** Task 2. **Size:** Small (about 2 files).
 
-## Task 2 — Conditional: approved standalone producer
+## Task 4 — Owned standalone producer and preparation handoff
 
-**Description:** Only after the checkpoint, refine and implement the smallest approved FFmpeg-based acquisition using demonstrated controls. If another approach is chosen, replace this placeholder with an approved plan rather than improvising it.
+**Status:** pending Task 3 review.
+**Acceptance:**
+- [ ] Sequentially fetch/decrypt supported segments through Task 2, enforce shared budgets and
+      assemble bounded local input; use restricted local FFmpeg stream copy into MP3 or AAC/M4A.
+      Validate expected duration/complete decode; no lossy intermediate or accepted partial audio.
+      Unsupported codec/payload/encryption fails clearly. No remote reference reaches FFmpeg.
+- [ ] Reuse reserve -> allocate -> finish -> neutral reference. Only minimal checked owned scratch
+      support if necessary; clean partial scratch/source on failure, preserve primary error,
+      reservation and sibling attempts, retain complete sources. No records/jobs/publication.
+- [ ] Real generated MP3/AAC (including AES-128) acquire successfully, one existing preparation
+      handoff smoke test per format passes, failure/cleanup/limit/isolation tests pass. Inspect
+      metadata/chapters/artwork support or report a concrete blocker rather than silently waive it.
 
-**Acceptance criteria (conditional):**
-- [ ] Native fetching, deterministic selected-ended-playlist checking, supported inputs and finite limits match the reviewed evidence. Live, inaccessible, malformed and unsupported inputs fail clearly without accepted partial audio, skipped missing media or blanket conversion to AAC. Generated MP3 and AAC acquire by stream copy into MP3/compatible M4A with no lossy intermediate; supported metadata/chapters/artwork preservation is retained and limitations documented, not silently waived.
-- [ ] Reuse reserve → allocate source attempt → fixed complete source → finish → neutral reference. The DB-free producer creates no record/job/publication and accepts no client paths. One existing `Media.prepare_source/3` handoff smoke test per format proves reuse; preparation still owns normalization/verification and retains the source.
-- [ ] Focused regression tests retain actual-connection TLS/public-destination controls, local-media isolation and Runner bounds. Required controls must be enforced, not merely exposed as configuration. No new framework, registry or segment-resume/catalogue.
+**Verify:** new producer + storage + media tests under `MIX_TEST_PARTITION=_hls`; compile
+warnings-as-errors; independent review/fixes.
+**Likely files:** `backend/lib/sound_shelf/hls.ex`, focused HLS tests, existing media fixtures,
+`storage.ex`/storage tests only for a necessary checked scratch helper. Split further if >5 files.
+**Dependencies:** Tasks 2–3. **Size:** Medium.
 
-**Verification (after refinement):** `MIX_TEST_PARTITION=_hls mix test test/sound_shelf/hls_test.exs test/sound_shelf/storage_test.exs test/sound_shelf/media`; `mix compile --warnings-as-errors`. Include the reviewed controlled HTTPS/real-media reproductions, not only mocks.
+## Task 5 — Standalone source evidence and documentation
 
-**Dependencies:** Task 1 **and explicit operator go decision**; evidence-derived subset/budgets. No unconditional new dependencies.
+**Status:** pending Task 4 review.
+**Acceptance:**
+- [ ] Focused authorized-source acquisition/inspection records only safe feature, codec,
+      duration/format and compatibility results. Never retain signed URLs, keys or raw source
+      content in git. Failure/access gaps remain explicit; no authentication/DRM bypass.
+- [ ] Document supported subset, finite settings, source API, cleanup/retry behavior and remaining
+      later integration. Standalone success is not publication, normalization or book completeness.
+- [ ] Focused tests, `mix compile --warnings-as-errors`, `mix assets.build` and isolated
+      `MIX_TEST_PARTITION=_hls mix ci` pass, or report an explicit blocker without weakening gates.
+      Repository test aliases run `ash.setup`; do not run setup/reset/seed commands separately.
 
-**Likely files:** tentative `backend/lib/sound_shelf/hls.ex`, `backend/test/sound_shelf/hls_test.exs`, `backend/test/support/media_fixtures.ex`; refine after the gate. Reuse Storage/Probe/Runner rather than rebuilding the shared boundary.
+**Verify:** above checks plus independent review/fixes; safe standalone evidence summary.
+**Likely files:** `backend/docs/local-media.md`, `backend/README.md`, evidence note if necessary.
+**Dependencies:** Task 4. **Size:** Small.
 
-**Scope:** provisional Medium, roughly three files; not ready for implementation before the gate.
+## Task 6 — Final stacked cleanup
 
-## Task 3 — Conditional: cleanup, standalone evidence and handoff
+**Status:** pending all prior task reviews and checks.
+- [ ] Create final stacked branch removing only `tasks/plan.md` and `tasks/todo.md` after all
+      implementation/checks are complete. Preserve durable findings in spec/docs/evidence note.
+- [ ] Review cleanup, commit/push and update stacked PRs. Confirm clean worktree and clear
+      verification/integration gaps in final handoff; no automatic merging.
 
-**Description:** After the approved producer works, finish ordinary failure tests and documentation. No schema/action/endpoint/worker integration belongs here.
-
-**Acceptance criteria (conditional):**
-- [ ] Failed acquisition cleans its partial source/necessary scratch through checked owned Storage operations, preserves the primary failure on cleanup refusal and never deletes another attempt/reservation/candidate. Completed sources remain for preparation; preparation cleans failed candidates. HLS retries reacquire rather than resume. Logs/results are bounded safe reasons, not URLs/secrets/raw command output/private paths. Add only scratch helpers demonstrated necessary by the approved approach.
-- [ ] Document exact versions/options, observed supported inputs, enforceable settings, generated/public HTTPS evidence and later authorized representative playback/inspection. Distinguish gaps from passes. Metadata/chapters, normalization, publication and whole-import/browser/download evidence remain required in shared/later integration; standalone source success is not a finished master or proof of original-book completeness.
-- [ ] Preserve the durable track's integration contract: minimal later HLS persistence, then transactional acceptance plus branching of one end-to-end worker only after durable uploads and standalone acquisition. Job args contain only `audiobook_id`; reruns verify/reuse an owned published master before acquiring/encoding; worker coordinates Storage's success cleanup; post-ready cleanup failure is warning/job success, never another encode.
-
-**Verification (future, from `backend/`):**
-- [ ] `MIX_TEST_PARTITION=_hls mix test test/sound_shelf/hls_test.exs test/sound_shelf/storage_test.exs test/sound_shelf/media`
-- [ ] `mix compile --warnings-as-errors`; `mix assets.build`; `MIX_TEST_PARTITION=_hls mix ci`
-- [ ] Record the authorized controlled-public-HTTPS standalone run and representative evidence/gaps. Repository test aliases run `ash.setup` against the isolated test partition; do not use database reset/setup/seed commands. No checks were run in this revision.
-
-**Dependencies:** approved/refined Task 2; authorized evidence inputs. Unavailable evidence must remain explicit.
-
-**Likely files:** producer/focused test as needed, `backend/docs/local-media.md`, `backend/README.md`; a checked Storage helper only if justified at the gate (split work if it exceeds five files). No specs or `docs/system-design.md` changes.
-
-**Scope:** provisional Small/Medium; refine after Task 1, not a second architecture roadmap.
-
-### Conditional completion checkpoint
-
-- [ ] Relevant tests/backend checks and documented network/media evidence support the approved implementation; verification gaps and remaining integration work are visible.
-- [ ] Supervisor/operator review confirms hobby-sized scope and unchanged safeguards. The **investigation** is complete (Task 1 concluded as a review-approved bounded no-go); **implementation** has not started and stays blocked until the operator decides on the candidate alternatives.
+**Verify:** `git diff --check`, no broken links to removed task files, stack/remote inspection.
+**Dependencies:** all earlier tasks. **Size:** Small (two deletions plus necessary link cleanup).
