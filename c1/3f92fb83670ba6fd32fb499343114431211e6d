@@ -1,0 +1,41 @@
+backend/docs/local-media.md
+  s_5d92615586c9f1::t_81d9b28db5c8fa 335-348
+backend/config/test.exs
+  s_5d92615586c9f1::t_1220567f3c026d 17-20
+backend/priv/repo/migrations/20261031101500_add_oban.exs
+  s_5d92615586c9f1::t_77f05c769d68af 1-14
+tasks/todo.md
+  s_596b9f2eea75ff::t_06e669f434a6ba 15
+backend/lib/sound_shelf/application.ex
+  s_5d92615586c9f1::t_fee0ba3b331b0c 11-13
+backend/config/config.exs
+  s_5d92615586c9f1::t_4ec0b097d5eff8 64-76
+backend/test/sound_shelf/library/oban_config_test.exs
+  s_5d92615586c9f1::t_66583037b5ad3e 53-57
+  s_5d92615586c9f1::t_7fc5f0245211c6 1-52,58-106,110-133
+  s_5d92615586c9f1::t_791f79fa9036fb 107-109
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c13f92fb83670ba6fd32fb499343114431211e6d",
+  "prompts": {},
+  "sessions": {
+    "s_596b9f2eea75ff": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a18dce-10c3-721b-968c-eeb904fe2bde",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_5d92615586c9f1": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a18f0d-f2e1-7260-bf10-e355b70d3c0c",
+        "model": "MiniMax-M3.1-Flash"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
