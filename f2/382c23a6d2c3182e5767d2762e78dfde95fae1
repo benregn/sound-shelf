@@ -1,0 +1,48 @@
+backend/test/sound_shelf/library/audiobook_test.exs
+  s_4a4816f2f687f2::t_80c8f95bafa7aa 422,429-507
+  s_4a4816f2f687f2::t_c304da9c27399b 508
+backend/test/sound_shelf/library/generator_test.exs
+  s_4a4816f2f687f2::t_edc9e8b20bebc5 38
+backend/lib/sound_shelf/library/audiobook.ex
+  s_4a4816f2f687f2::t_caa8708ec83093 104-112
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "f2382c23a6d2c3182e5767d2762e78dfde95fae1",
+  "prompts": {},
+  "sessions": {
+    "s_22160bf709e380": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a1889d-f640-721f-8bdb-f98f5f263e5d",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_4a4816f2f687f2": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "alive-flea",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_91441a5bf1a53c": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a188df-6568-7165-8d0d-6fa7bd658897",
+        "model": "k3.1-pro"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_cc94d94b7c7ad7": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a18868-4065-7221-8d02-a3f22736baa0",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}

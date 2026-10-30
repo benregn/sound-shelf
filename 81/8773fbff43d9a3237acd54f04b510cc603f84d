@@ -1,0 +1,21 @@
+backend/test/sound_shelf/library/audiobook_test.exs
+  s_f662e8e561c6a4::t_460de8415dcdb6 506
+  s_f662e8e561c6a4::t_e14ef7e773b8e4 464
+  s_f662e8e561c6a4::t_b527590e5084f5 496
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "818773fbff43d9a3237acd54f04b510cc603f84d",
+  "prompts": {},
+  "sessions": {
+    "s_f662e8e561c6a4": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "hickory-open",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
