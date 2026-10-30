@@ -420,18 +420,58 @@ warnings-as-errors; independent review/fixes.
 
 ## Task 5 — Standalone source evidence and documentation
 
-**Status:** in progress on `hls/standalone-evidence`, stacked on reviewed/pushed
-`hls/standalone-producer`. Fresh implementation and operator-requested Devin review sessions;
-no durable/job/endpoint or final task-file cleanup until approved.
+**Status:** implemented on `hls/standalone-evidence`, stacked on reviewed/pushed
+`hls/standalone-producer`. Awaiting the operator-requested Devin review; no durable/job/endpoint
+work and no final task-file cleanup until it is approved.
 **Acceptance:**
-- [ ] Focused authorized-source acquisition/inspection records only safe feature, codec,
+- [x] Focused authorized-source acquisition/inspection records only safe feature, codec,
       duration/format and compatibility results. Never retain signed URLs, keys or raw source
       content in git. Failure/access gaps remain explicit; no authentication/DRM bypass.
-- [ ] Document supported subset, finite settings, source API, cleanup/retry behavior and remaining
+- [x] Document supported subset, finite settings, source API, cleanup/retry behavior and remaining
       later integration. Standalone success is not publication, normalization or book completeness.
-- [ ] Focused tests, `mix compile --warnings-as-errors`, `mix assets.build` and isolated
+- [x] Focused tests, `mix compile --warnings-as-errors`, `mix assets.build` and isolated
       `MIX_TEST_PARTITION=_hls mix ci` pass, or report an explicit blocker without weakening gates.
       Repository test aliases run `ash.setup`; do not run setup/reset/seed commands separately.
+
+**Implementation (fresh MiniMax session):**
+- The real standalone API `SoundShelf.HLS.acquire/3` was run once against the authorized PubHub
+  recording, with an ordinary trusted reservation and an isolated private temporary storage root
+  (mode 0700, resolved system temp path, removed again). The production transport, the production
+  manifest parser, the production producer and the production storage path were used unchanged;
+  no production code was changed.
+- Observed: the playlist is a version 3 media playlist with `EXT-X-ENDLIST`, five ordered MPEG-TS
+  segments and 520.935 s of declared audio (1,663 bytes); the encryption is one identity AES-128
+  key of 16 bytes with an explicit IV. The acquisition completed in about 3.2 s with 7 HTTPS
+  requests and 3,119,903 received bytes and no redirect hop. The acquired source is AAC in
+  MPEG-4/M4A, 44,100 Hz, mono, one audio stream, 521.056 s and 2,862,585 bytes, 0.121 s from the
+  declared duration. The recording carries no chapters, no artwork and no usable tags: only
+  container and stream tags are present, so the source transfers none of them.
+- The optional preparation handoff of that acquired source was run once and was **refused** with
+  `:true_peak_too_high`: the source measures -20.99 LUFS integrated and -2.76 dBTP true peak,
+  while the preparation encodes with a -2 dBTP target and verifies the candidate at or below
+  -1 dBTP. The standalone acquisition is unaffected. The gate belongs to the later normalization
+  boundary and was not weakened, changed or waived here.
+- Cleanup after the inspection: the owned source was removed with `Storage.discard_source_attempt/3`,
+  the reservation with `Storage.discard_reservation/2`, and the empty temporary root with a
+  directory removal of that exact path. No broad removal was used and nothing was left behind.
+- Nothing secret was stored: no URL, key, IV, playlist body, manifest, source content, absolute
+  path or temporary path is in the repository, in the documentation or in the task files. The
+  evidence script itself was temporary, lived in the git-ignored scratch directory and was deleted.
+- Documentation: `backend/docs/local-media.md` gained a standalone HLS section (calling contract,
+  supported subset, transport policy and finite settings, cleanup and retry, metadata limits and
+  the observed result); `backend/README.md` gained a short HLS source-availability section; the
+  acquisition facts and the normalization observation in `SPEC-audiobook-backend.md` were corrected
+  to the current state. The upload and preparation sections were left unchanged apart from two
+  statements that had become untrue.
+- Checks: `mix compile --warnings-as-errors` clean, `mix assets.build` clean, the focused
+  HLS/media/storage suites 255 tests, and the isolated `MIX_TEST_PARTITION=_hls mix ci` green
+  with 358 tests, credo --strict clean, no clones, reach OK and warnings as errors. No database
+  reset, setup or seed was run outside the repository test alias.
+- Known gaps: the request and byte counters of the run were read from the shared transport budget
+  through an Erlang trace of the transport return value, because the producer does not return its
+  budget; the counters are therefore observed, not part of the public result. The evidence covers
+  the standalone acquisition only: no publication, no normalization result, no job, no browser or
+  download path, and no proof that the recording contains an entire audiobook.
 
 **Verify:** above checks plus independent review/fixes; safe standalone evidence summary.
 **Likely files:** `backend/docs/local-media.md`, `backend/README.md`, evidence note if necessary.
