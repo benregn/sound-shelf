@@ -49,7 +49,8 @@ defmodule SoundShelf.Media do
 
   require Logger
 
-  alias SoundShelf.Media.{Probe, Runner}
+  alias SoundShelf.Media.Probe
+  alias SoundShelf.Media.Runner
   alias SoundShelf.Storage
 
   @target_loudness -16.0

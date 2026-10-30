@@ -16,7 +16,8 @@ defmodule SoundShelf.Storage do
 
   require Logger
 
-  alias SoundShelf.Media.{Probe, UploadFormats}
+  alias SoundShelf.Media.Probe
+  alias SoundShelf.Media.UploadFormats
 
   @owner_file ".sound-shelf-owner"
   @max_component_bytes 180
