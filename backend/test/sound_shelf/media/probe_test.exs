@@ -498,7 +498,7 @@ defmodule SoundShelf.Media.ProbeTest do
   defp probe_json(root, data, input) do
     executable = Path.join(root, "json-probe")
     File.write!(executable <> ".json", Jason.encode!(data))
-    File.write!(executable, "#!/bin/sh\nexec /bin/cat \"${0}.json\"\n")
+    File.write!(executable, ~s|#!/bin/sh\nexec /bin/cat "${0}.json"\n|)
     File.chmod!(executable, 0o700)
     Probe.probe(input, executable: executable)
   end

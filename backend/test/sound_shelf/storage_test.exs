@@ -323,7 +323,7 @@ defmodule SoundShelf.StorageTest do
 
     File.write!(
       executable,
-      "#!/bin/sh\nfor arg do last=$arg; done\ntouch \"$(dirname \"$last\")/unexpected\"\nexit 1\n"
+      ~s|#!/bin/sh\nfor arg do last=$arg; done\ntouch "$(dirname "$last")/unexpected"\nexit 1\n|
     )
 
     File.chmod!(executable, 0o700)
