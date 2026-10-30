@@ -1,0 +1,43 @@
+backend/lib/sound_shelf/hls/manifest.ex
+  s_c4cea6ef0731ca::t_1b32123a48c824 246
+  s_c4cea6ef0731ca::t_807653530e9375 519,521
+  s_c4cea6ef0731ca::t_a416ff51c3014f 52-55,70,112,119-124,190,194,201,203,206,211,219,223-225,227-232,237-245,247-249,261-263,265-267
+  s_c4cea6ef0731ca::t_35752650f49f8c 15-20,25-26
+  s_c4cea6ef0731ca::t_e8df74c9ff3161 264
+  s_c4cea6ef0731ca::t_b2c7c1d1d36fd5 325-333,335-336,347,354-355,360,371-372,391,397-398,444,446,452-461,468,499,504,512-513,515-518,520,522
+  s_c4cea6ef0731ca::t_cdb5b946dcc3fd 505-511
+backend/test/sound_shelf/hls/manifest_test.exs
+  s_c4cea6ef0731ca::t_5e94f9e9406b98 243-287,298-309,622-663,695,697-699,701-719
+  s_c4cea6ef0731ca::t_ddb15a4ddebb62 288-297
+  s_c4cea6ef0731ca::t_1652aba27ae332 681-694,696,700
+  s_c4cea6ef0731ca::t_94c7d6dddf0182 664
+  s_c4cea6ef0731ca::t_505e1ec27a6493 720
+tasks/todo.md
+  s_88e651a422fc59::t_ee13ea637a35a8 123-126
+  s_c4cea6ef0731ca::t_488018ee27e649 168-200
+  s_c4cea6ef0731ca::t_5f7c662ce322ff 159,165,201-217
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "0e375684a26cedc05c859a15e5448c06808e6d2e",
+  "prompts": {},
+  "sessions": {
+    "s_88e651a422fc59": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a18dcd-77e1-7312-ac4b-7bc4ac52a4ea",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_c4cea6ef0731ca": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a18e3d-8511-7559-984f-2bf7ecabe514",
+        "model": "MiniMax-M3.1-Flash"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
