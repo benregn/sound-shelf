@@ -248,7 +248,7 @@ Observed support, not universal artwork portability:
 - The picture is copied, never re-encoded, and the payload comparison proves that the copied bytes are the source's bytes.
 - No cover file, no cover resource and no remote cover URL exist here. The artwork warning is a processing observation, not a stored image.
 
-Checked with an isolated test partition: the focused media and probe suite passed 94 tests and the full suite 275, with `mix compile --warnings-as-errors`, `mix format --check-formatted`, strict Credo, zero-duplication and architecture checks green. The artwork evidence comes from generated decorated fixtures only; no real recording was used.
+Checked with an isolated test partition: the focused media and probe suite passed 96 tests and the full suite 277, with `mix compile --warnings-as-errors`, `mix format --check-formatted`, strict Credo, zero-duplication and architecture checks green. The artwork evidence comes from generated decorated fixtures only; no real recording was used.
 
 ### Preserved chapters
 
@@ -362,7 +362,7 @@ Two controls proved the shared tag comparison instead of only the entered values
 
 Two more controls proved the shared chapter comparison: an encoded candidate whose chapters were dropped right before the verification failed with `:chapter_mismatch`, and a published master whose chapters were dropped failed the published-master verification with `:chapter_mismatch` while the master stayed untouched. In both cases the source was kept.
 
-Two further controls proved the shared artwork comparison the same way: an encoded candidate whose attached picture was dropped right before the verification failed with `:artwork_mismatch`, and a published master whose attached picture was dropped failed the published-master verification with `:artwork_mismatch` while the master stayed untouched. In both cases the source was kept. A generated source with an unsupported attached PNG picture took the warning path instead: the picture was not copied, the audio stayed verified and usable, and the result carried the separate artwork warning without another encode.
+Two further controls proved the shared artwork comparison the same way: an encoded candidate whose attached picture was dropped right before the verification failed with `:artwork_mismatch`, and a published master whose attached picture was dropped failed the published-master verification with `:artwork_mismatch` while the master stayed untouched. In both cases the source was kept. Two more controls replaced the picture instead of dropping it, with a generated JPEG of the same codec and a different payload: the replaced candidate and the replaced published master both failed with `:artwork_mismatch`, the source was kept, the failed candidate was removed and the published master stayed unchanged. A generated source with an unsupported attached PNG picture took the warning path instead: the picture was not copied, the audio stayed verified and usable, and the result carried the separate artwork warning without another encode.
 
 ### Budgets and boundaries
 

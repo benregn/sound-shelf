@@ -517,6 +517,39 @@ defmodule SoundShelf.MediaFixtures do
   end
 
   @doc """
+  A real JPEG picture with a payload of its own.
+
+  It differs from the decorated fixture's picture in color and size, so a
+  control can replace one attached picture with another picture of the same
+  codec and a different payload.
+  """
+  def replacement_jpeg(root, name \\ "replacement.jpg") do
+    path = Path.join(root, name)
+
+    {_output, 0} =
+      System.cmd(
+        "ffmpeg",
+        [
+          "-nostdin",
+          "-v",
+          "error",
+          "-f",
+          "lavfi",
+          "-i",
+          "color=c=orange:s=48x48:d=0.04",
+          "-frames:v",
+          "1",
+          "-c:v",
+          "mjpeg",
+          path
+        ],
+        stderr_to_stdout: true
+      )
+
+    path
+  end
+
+  @doc """
   A real file with metadata, one chapter and an attached picture.
 
   By default the audio is a short tone that the frame limit truncates, so it
