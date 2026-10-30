@@ -1,0 +1,23 @@
+backend/.credo.exs
+  s_0fcb54239cbacc::t_d7558bcc9cc5a2 105-106,114,126-135,160-167,183,189-190,214-219,221
+backend/mix.exs
+  s_0fcb54239cbacc::t_f0b57e04ad544b 73
+backend/mix.lock
+  s_0fcb54239cbacc::t_afe9c29a57a013 64
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "6550c1b128ea31cf6e36060cb1529c8983c651e7",
+  "prompts": {},
+  "sessions": {
+    "s_0fcb54239cbacc": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a18c55-775e-7079-bea5-b4b7a588b9bd",
+        "model": "gpt-6.1-terra"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
