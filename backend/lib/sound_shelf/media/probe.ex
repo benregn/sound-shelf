@@ -16,7 +16,7 @@ defmodule SoundShelf.Media.Probe do
     @schema Zoi.struct(
               __MODULE__,
               %{
-                index: Zoi.integer() |> Zoi.non_negative(),
+                index: Zoi.non_negative(Zoi.integer()),
                 codec: Zoi.nullable(Zoi.string()),
                 type: Zoi.string(),
                 sample_rate: Zoi.nullable(Zoi.integer()),
@@ -44,7 +44,7 @@ defmodule SoundShelf.Media.Probe do
               %{
                 codec: Zoi.string(),
                 container: Zoi.string(),
-                duration: Zoi.float() |> Zoi.positive(),
+                duration: Zoi.positive(Zoi.float()),
                 streams: Zoi.array(Stream.schema()),
                 tags: Zoi.map(Zoi.string(), Zoi.string()),
                 chapters: Zoi.array(@json_object),
@@ -66,16 +66,16 @@ defmodule SoundShelf.Media.Probe do
   alias SoundShelf.Media.UploadFormats
 
   @tags Zoi.map(Zoi.string(), Zoi.string())
-  @positive_float Zoi.intersection([Zoi.string(), Zoi.float(coerce: true) |> Zoi.positive()])
-  @positive_integer Zoi.intersection([Zoi.string(), Zoi.integer(coerce: true) |> Zoi.positive()])
+  @positive_float Zoi.intersection([Zoi.string(), Zoi.positive(Zoi.float(coerce: true))])
+  @positive_integer Zoi.intersection([Zoi.string(), Zoi.positive(Zoi.integer(coerce: true))])
   @non_negative_float Zoi.intersection([
                         Zoi.string(),
-                        Zoi.float(coerce: true) |> Zoi.non_negative()
+                        Zoi.non_negative(Zoi.float(coerce: true))
                       ])
 
   @stream Zoi.map(
             %{
-              "index" => Zoi.integer() |> Zoi.non_negative(),
+              "index" => Zoi.non_negative(Zoi.integer()),
               "codec_type" => Zoi.string(),
               "codec_name" => Zoi.optional(Zoi.nullable(Zoi.string())),
               "sample_rate" => Zoi.optional(Zoi.nullable(@positive_integer)),
