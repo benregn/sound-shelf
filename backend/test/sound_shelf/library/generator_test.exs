@@ -11,20 +11,26 @@ defmodule SoundShelf.Library.GeneratorTest do
   alias SoundShelf.Library
 
   test "honors the overrides" do
+    directory = "A. Writer/Another Book"
+    source_path = "#{directory}/.source-#{Ash.UUIDv7.generate()}/source.m4a"
+
     audiobook =
       generate(
         audiobook(
           title: "Another Title",
           author: "Another Writer",
-          storage_directory: "A. Writer/Another Book",
-          upload_path: "A. Writer/Another Book/source.m4a"
+          staged_source: %{
+            audiobook_id: Ash.UUIDv7.generate(),
+            storage_directory: directory,
+            source_path: source_path
+          }
         )
       )
 
     assert audiobook.title == "Another Title"
     assert audiobook.author == "Another Writer"
-    assert audiobook.storage_directory == "A. Writer/Another Book"
-    assert audiobook.upload_path == "A. Writer/Another Book/source.m4a"
+    assert audiobook.storage_directory == directory
+    assert audiobook.upload_path == source_path
     assert audiobook.state == :processing
   end
 
@@ -34,6 +40,7 @@ defmodule SoundShelf.Library.GeneratorTest do
 
     assert first.storage_directory != second.storage_directory
     assert first.upload_path != second.upload_path
+    assert first.id != second.id
 
     ids = Library.list_audiobooks!().results |> Enum.map(& &1.id)
     assert first.id in ids
