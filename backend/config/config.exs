@@ -61,6 +61,19 @@ config :sound_shelf,
 config :sound_shelf,
   ash_domains: [SoundShelf.Library]
 
+# Configure Oban for durable import jobs.
+#
+# One consumer drains the `imports` queue. Basic engine limits apply per node, so exactly one
+# application instance may consume this queue.
+#
+# The lifeline service rescues jobs that are stuck `executing` after a node dies. The rescue is
+# time-based, not proof that a worker stopped, so 24 hours stays well beyond the worker deadline.
+config :sound_shelf, Oban,
+  repo: SoundShelf.Repo,
+  engine: Oban.Engines.Basic,
+  queues: [imports: 1],
+  lifeline: [rescue_after: {24, :hours}]
+
 # Configure the endpoint
 config :sound_shelf, SoundShelfWeb.Endpoint,
   url: [host: "localhost"],

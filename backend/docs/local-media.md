@@ -420,3 +420,17 @@ The retained source is probed and measured again, so the decoded duration and th
 Observed on generated fixtures only: a published MP3 and a published M4A master were each verified again against their retained source with two FFmpeg passes (one measurement of the source, one full decode of the master), no encoder invocation and no candidate attempt directory. A published master of a decorated source whose supported tags survived was verified the same way, and a master whose supported tags were replaced by a recording without them failed with `:metadata_mismatch` and stayed untouched. A published master of a decorated source whose three chapters survived was verified the same way, and a master whose chapters were dropped failed with `:chapter_mismatch` and stayed untouched. No real input was cleaned up, and no download, job or browser path was exercised.
 
 Checked with an isolated test partition: the focused media, probe and storage suite passed 140 tests and the full suite 261, with `mix compile --warnings-as-errors`, `mix format --check-formatted`, strict Credo, zero-duplication and architecture checks green. The published-master cases used generated decorated candidates only; no real input was cleaned up, and no download, job or browser path was exercised.
+
+## Background job queue
+
+The already-installed Oban dependency is initialized, but there is no import worker and no enqueue path yet. The queue is a foundation for the later upload steps, and nothing uploads a book through it today.
+
+`config :sound_shelf, Oban` in `config/config.exs` names `SoundShelf.Repo`, selects the Basic engine, declares one `imports` consumer with a limit of one, and sets the lifeline service to a 24-hour rescue window. Oban starts after `SoundShelf.Repo` in the supervision tree, and its tables come from the forward `add_oban` migration on that repo. Ordinary Oban scheduling and backoff apply; the application adds no cron entries, no recovery polling and no cleanup subsystem of its own.
+
+Only one application instance may consume the `imports` queue. Basic engine limits are per node rather than global, so a second consumer on another node would double the concurrency that the limit of one expresses. There is no distributed lock and no cross-node coordination.
+
+The lifeline rescue is time-based. A job that is still `executing` after 24 hours becomes `available` again, which is not proof that its worker died: a genuinely long job can be rescued while it still runs, and the work can then run twice. The 24-hour window sits beyond the planned worker deadline, so an ordinary slow job is not rescued, but the duplicate-work risk remains and a rare hard crash still needs operator attention.
+
+Tests run Oban in manual mode (`config/test.exs`). An inserted job is stored and never picked up, so it stays unexecuted until a test explicitly drains it. Development and production databases need `mix ecto.migrate` before the application starts, because Oban refuses to start without its tables.
+
+Checked with an isolated test partition: the focused queue suite passed 7 tests and the full suite 284, with `mix compile --warnings-as-errors`, `mix format --check-formatted`, strict Credo, zero-duplication and architecture checks green. The migration was rolled back and re-applied on the isolated test database only; the development and operator databases were not migrated. No job was executed, so the queue limit is a configured value rather than an observed concurrency.
