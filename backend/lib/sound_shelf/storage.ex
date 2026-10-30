@@ -1,17 +1,17 @@
 defmodule SoundShelf.Storage do
   @moduledoc """
-  Owns durable upload reservations beneath a private local storage root.
+  Owns durable local recording reservations beneath a private storage root.
 
   References contain only server-generated identity and relative paths. Resolve
   them against the current root and revalidate the private owner marker before
-  accessing the staged source.
+  accessing the source.
 
   Candidate preparation happens in a private, exclusively created attempt
   directory beneath the same owned reservation. The attempt holds one fixed
   candidate path — candidate.mp3 for an MP3 source, candidate.m4a for M4A —
   that starts absent, so an encoder can refuse to overwrite. Ordinary cleanup
-  removes only that candidate and its empty attempt directory; the staged
-  source is never removed here.
+  removes only that candidate and its empty attempt directory; the source is
+  never removed here.
   """
 
   alias SoundShelf.Media.Probe
@@ -39,8 +39,8 @@ defmodule SoundShelf.Storage do
     with {:ok, root, _limit} <- options(opts),
          {:ok, author, title} <- labels(author, title, ""),
          :ok <- ensure_root(root, stat_fun),
-         {:ok, reserved} <- reserve(root, author, title, "", stat_fun) do
-      {:ok, Map.take(reserved.reference, [:audiobook_id, :storage_directory])}
+         {:ok, reserved} <- reserve(root, author, title, stat_fun) do
+      {:ok, reserved.reference}
     else
       {:error, reason} -> {:error, safe_reason(reason)}
       _unexpected_result -> {:error, :staging_failed}
@@ -87,6 +87,7 @@ defmodule SoundShelf.Storage do
   @doc "Validates and completes a fixed-name MP3 or M4A source attempt."
   def finish_source_attempt(attempt, format, opts \\ []) do
     stat_fun = stat_fun(opts)
+    sync_fun = Keyword.get(opts, :sync_directory_fun, &sync_directory/1)
 
     with {:ok, extension} <- source_extension(format),
          {:ok, root} <- storage_root(opts),
@@ -103,7 +104,7 @@ defmodule SoundShelf.Storage do
          {:ok, media} <- Probe.probe(source, Keyword.get(opts, :probe, [])),
          :ok <- validate_source_media(media, format),
          :ok <- sync_file(source),
-         :ok <- sync_directory(attempt_path) do
+         :ok <- sync_directory_check(sync_fun, attempt_path) do
       {:ok,
        %{
          audiobook_id: identity,
@@ -159,8 +160,8 @@ defmodule SoundShelf.Storage do
          {:ok, input} <- validate_input(input, stat_fun),
          {:ok, author, title} <- labels(author, title, format.extension),
          :ok <- ensure_root(root, stat_fun),
-         {:ok, reservation} <- reserve(root, author, title, format.extension, stat_fun) do
-      stage_reserved(input, reservation, limit, opts, stat_fun)
+         {:ok, reservation} <- reserve(root, author, title, stat_fun) do
+      stage_reserved(input, reservation, format, limit, opts, stat_fun)
     else
       {:error, reason} -> {:error, safe_reason(reason)}
       _unexpected_result -> {:error, :staging_failed}
@@ -169,47 +170,13 @@ defmodule SoundShelf.Storage do
 
   def stage_upload(_upload, _metadata, _opts), do: {:error, :invalid_upload}
 
-  @doc "Resolves and revalidates an owned staged source under the supplied root."
-  def resolve_upload(reference, opts \\ []) do
-    stat_fun = stat_fun(opts)
-
-    with {:ok, root, _limit} <- options(opts),
-         {:ok, identity, directory, upload_path, _extension} <- reference_parts(reference),
-         :ok <- validate_root(root, stat_fun),
-         book_path = Path.join(root, directory),
-         :ok <- validate_owned_book(book_path, identity, directory, stat_fun),
-         source = Path.join(root, upload_path),
-         :ok <- regular_private_file(source, stat_fun) do
-      {:ok, source}
-    else
-      _invalid_result -> {:error, :invalid_reference}
-    end
-  end
-
-  @doc "Discards only an owned reservation that has not been accepted."
-  def discard_upload(reference, opts \\ []) do
-    stat_fun = stat_fun(opts)
-
-    with {:ok, root, _limit} <- options(opts),
-         {:ok, identity, directory, upload_path, _extension} <- reference_parts(reference),
-         :ok <- validate_root(root, stat_fun),
-         book_path = Path.join(root, directory),
-         :ok <- validate_owned_book(book_path, identity, directory, stat_fun),
-         :ok <- remove_owned_source(Path.join(root, upload_path), stat_fun) do
-      discard_empty_book(book_path, identity, directory, stat_fun)
-    else
-      {:error, :enoent} -> :ok
-      _invalid_result -> {:error, :not_owned}
-    end
-  end
-
   @doc """
   Allocates a private, exclusively created attempt directory beneath the owned
   reservation and returns its fixed, absent candidate path.
 
   The returned map carries the owned identity of the reservation, the relative
   attempt directory and candidate reference, and the absolute candidate path
-  for the encoder. The fixed candidate name keeps the staged source's format:
+  for the encoder. The fixed candidate name keeps the source's format:
   candidate.mp3 or candidate.m4a. No caller-supplied output path or flag is
   accepted.
   """
@@ -218,7 +185,7 @@ defmodule SoundShelf.Storage do
     stat_fun = stat_fun(opts)
 
     with {:ok, root} <- storage_root(opts),
-         {:ok, identity, directory, upload_path, extension} <- reference_parts(reference),
+         {:ok, identity, directory, _name, extension} <- source_reference_parts(reference),
          :ok <- validate_root(root, stat_fun),
          book_path = Path.join(root, directory),
          :ok <- validate_owned_book(book_path, identity, directory, stat_fun),
@@ -228,7 +195,7 @@ defmodule SoundShelf.Storage do
        %{
          audiobook_id: identity,
          storage_directory: directory,
-         upload_path: upload_path,
+         source_path: reference.source_path,
          attempt_directory: directory <> "/" <> name,
          candidate_path: Path.join(attempt_path, basename),
          candidate_reference: directory <> "/" <> name <> "/" <> basename
@@ -240,7 +207,7 @@ defmodule SoundShelf.Storage do
   Removes only this attempt's known candidate and its empty attempt directory.
 
   Unexpected files are left alone and keep the attempt directory in place.
-  The staged source and every other reservation are never touched. The result
+  The source and every other reservation are never touched. The result
   is a safe reason, so a caller can keep its primary error when cleanup fails.
   """
   @spec discard_candidate_attempt(map(), keyword()) :: :ok | {:error, atom()}
@@ -248,7 +215,7 @@ defmodule SoundShelf.Storage do
     stat_fun = stat_fun(opts)
 
     with {:ok, root} <- storage_root(opts),
-         {:ok, identity, directory, _upload_path, extension} <- reference_parts(attempt),
+         {:ok, identity, directory, _source_name, extension} <- source_reference_parts(attempt),
          {:ok, name} <- attempt_name(directory, attempt),
          :ok <- validate_root(root, stat_fun),
          book_path = Path.join(root, directory),
@@ -462,11 +429,11 @@ defmodule SoundShelf.Storage do
     end
   end
 
-  defp reserve(root, author, title, extension, stat_fun) do
+  defp reserve(root, author, title, stat_fun) do
     author_path = Path.join(root, author)
 
     with :ok <- ensure_author_directory(author_path, stat_fun) do
-      reserve_book(root, author_path, author, title, extension, 0, stat_fun)
+      reserve_book(root, author_path, author, title, 0, stat_fun)
     end
   end
 
@@ -486,10 +453,10 @@ defmodule SoundShelf.Storage do
     end
   end
 
-  defp reserve_book(_root, _author_path, _author, _title, _extension, 100, _stat_fun),
+  defp reserve_book(_root, _author_path, _author, _title, 100, _stat_fun),
     do: {:error, :reservation_exhausted}
 
-  defp reserve_book(root, author_path, author, title, extension, attempt, stat_fun) do
+  defp reserve_book(root, author_path, author, title, attempt, stat_fun) do
     suffix = if attempt == 0, do: "", else: " (#{attempt})"
     available = @max_component_bytes - byte_size(suffix)
     book = truncate_utf8(title, available) <> suffix
@@ -499,62 +466,50 @@ defmodule SoundShelf.Storage do
     case File.mkdir(book_path) do
       :ok ->
         id = Ash.UUIDv7.generate()
-        upload_path = directory <> "/.upload" <> extension
-        source = Path.join(root, upload_path)
-        reference = %{audiobook_id: id, storage_directory: directory, upload_path: upload_path}
+        reference = %{audiobook_id: id, storage_directory: directory}
 
         with :ok <- File.chmod(book_path, 0o700),
              :ok <- sync_directory(author_path),
              :ok <- write_marker(book_path, id, directory),
              :ok <- sync_directory(book_path) do
-          {:ok,
-           %{
-             author_path: author_path,
-             book_path: book_path,
-             source: source,
-             reference: reference
-           }}
+          {:ok, %{author_path: author_path, book_path: book_path, reference: reference}}
         else
           error ->
-            cleanup_created_book(book_path, id, directory, upload_path, stat_fun)
+            _cleanup_result = discard_empty_book(book_path, id, directory, stat_fun)
             error
         end
 
       {:error, :eexist} ->
-        reserve_book(root, author_path, author, title, extension, attempt + 1, stat_fun)
+        reserve_book(root, author_path, author, title, attempt + 1, stat_fun)
 
       error ->
         error
     end
   end
 
-  defp stage_reserved(
-         input,
-         %{
-           author_path: author_path,
-           book_path: book_path,
-           source: source,
-           reference:
-             %{
-               audiobook_id: identity,
-               storage_directory: directory,
-               upload_path: upload_path
-             } = reference
-         },
-         limit,
-         opts,
-         stat_fun
-       ) do
-    # The per-call directory sync function is an internal test seam; production
-    # always syncs the real directories.
+  defp stage_reserved(input, reserved, format, limit, opts, stat_fun) do
+    reservation = reserved.reference
+
+    case allocate_source_attempt(reservation, opts) do
+      {:ok, attempt} ->
+        stage_source_attempt(input, reserved, attempt, format, limit, opts, stat_fun)
+
+      {:error, reason} ->
+        cleanup_failed_stage(reservation, nil, nil, reason, opts)
+    end
+  end
+
+  defp stage_source_attempt(input, reserved, attempt, format, limit, opts, stat_fun) do
+    source_format = upload_source_format(format)
+    source = Path.join(attempt.absolute_directory, "source" <> format.extension)
     sync_fun = Keyword.get(opts, :sync_directory_fun, &sync_directory/1)
 
     result =
       with :ok <- copy_upload(input, source, limit, stat_fun, opts),
-           {:ok, _media} <- Probe.probe(source, Keyword.get(opts, :probe, [])),
-           :ok <- sync_directory_check(sync_fun, book_path),
-           :ok <- sync_directory_check(sync_fun, author_path),
-           :ok <- sync_directory_check(sync_fun, Path.dirname(author_path)) do
+           {:ok, reference} <- finish_source_attempt(attempt, source_format, opts),
+           :ok <- sync_directory_check(sync_fun, reserved.book_path),
+           :ok <- sync_directory_check(sync_fun, reserved.author_path),
+           :ok <- sync_directory_check(sync_fun, Path.dirname(reserved.author_path)) do
         {:ok, reference}
       end
 
@@ -563,18 +518,30 @@ defmodule SoundShelf.Storage do
         success
 
       {:error, reason} ->
-        case cleanup_created_book(book_path, identity, directory, upload_path, stat_fun) do
-          :ok ->
-            :ok
-
-          {:error, _cleanup_reason} ->
-            Logger.warning(
-              "upload_staging_cleanup_failed event=upload_staging_cleanup_failed id=#{identity} operation=discard reason=#{safe_reason(reason)}"
-            )
-        end
-
-        {:error, safe_reason(reason)}
+        cleanup_failed_stage(reserved.reference, attempt, source_format, reason, opts)
     end
+  end
+
+  defp upload_source_format(%{extension: ".mp3"}), do: :mp3
+  defp upload_source_format(%{extension: ".m4a"}), do: :m4a
+
+  defp cleanup_failed_stage(reservation, attempt, format, reason, opts) do
+    source_cleanup =
+      if attempt do
+        discard_source_attempt(attempt, format, opts)
+      else
+        :ok
+      end
+
+    reservation_cleanup = discard_reservation(reservation, opts)
+
+    if source_cleanup != :ok or reservation_cleanup != :ok do
+      Logger.warning(
+        "upload_staging_cleanup_failed event=upload_staging_cleanup_failed id=#{reservation.audiobook_id} operation=discard reason=#{safe_reason(reason)}"
+      )
+    end
+
+    {:error, safe_reason(reason)}
   end
 
   defp copy_upload(input, destination, limit, stat_fun, opts) do
@@ -755,25 +722,6 @@ defmodule SoundShelf.Storage do
     end
   end
 
-  defp reference_parts(
-         %{
-           audiobook_id: _identity,
-           storage_directory: _directory,
-           upload_path: upload_path
-         } = reference
-       )
-       when is_binary(upload_path) do
-    with {:ok, identity, directory} <- reservation_parts(reference),
-         true <- upload_path in [directory <> "/.upload.mp3", directory <> "/.upload.m4a"] do
-      extension = Path.extname(upload_path)
-      {:ok, identity, directory, upload_path, extension}
-    else
-      _invalid_result -> {:error, :invalid_reference}
-    end
-  end
-
-  defp reference_parts(_reference), do: {:error, :invalid_reference}
-
   defp reservation_parts(%{audiobook_id: identity, storage_directory: directory})
        when is_binary(identity) and is_binary(directory) do
     with true <- uuid_v7?(identity),
@@ -872,19 +820,6 @@ defmodule SoundShelf.Storage do
     end
   end
 
-  defp remove_owned_source(path, stat_fun) do
-    case stat_fun.(path) do
-      {:error, :enoent} ->
-        :ok
-
-      {:ok, %File.Stat{type: :regular}} ->
-        with :ok <- regular_private_file(path, stat_fun), do: File.rm(path)
-
-      _invalid_stat ->
-        {:error, :unsafe_file}
-    end
-  end
-
   defp only_owner_marker?(book_path) do
     case File.ls(book_path) do
       {:ok, [@owner_file]} -> :ok
@@ -909,16 +844,6 @@ defmodule SoundShelf.Storage do
     else
       {:error, :enoent} -> :ok
       _invalid_result -> {:error, :not_owned}
-    end
-  end
-
-  defp cleanup_created_book(book_path, identity, directory, upload_path, stat_fun) do
-    with :ok <- validate_owned_book(book_path, identity, directory, stat_fun),
-         :ok <- remove_owned_source(Path.join(book_path, Path.basename(upload_path)), stat_fun),
-         :ok <- discard_empty_book(book_path, identity, directory, stat_fun) do
-      :ok
-    else
-      _cleanup_error -> {:error, :cleanup_failed}
     end
   end
 
@@ -976,8 +901,8 @@ defmodule SoundShelf.Storage do
     end
   end
 
-  # The fixed candidate name always follows the validated staged extension.
-  defp candidate_basename(extension), do: "candidate" <> extension
+  # The fixed candidate name always follows the validated source extension.
+  defp candidate_basename(extension), do: "candidate." <> extension
 
   defp create_attempt_directory(_book_path, attempt) when attempt >= @attempt_attempts,
     do: {:error, :candidate_allocation_failed}
