@@ -1,0 +1,21 @@
+backend/lib/sound_shelf/storage.ex
+  s_d08a48a3c92539::t_31c1fd3a4e0d9b 69,76,852-854,856,862-868,872
+backend/test/sound_shelf/storage_test.exs
+  s_d08a48a3c92539::t_d58b8d4ebeffef 771-797
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "e3cf8253c2512c8acd0c9deb072d63022aa59250",
+  "prompts": {},
+  "sessions": {
+    "s_d08a48a3c92539": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a18cee-c435-736a-8616-1454786b7e72",
+        "model": "k3.1-pro"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
