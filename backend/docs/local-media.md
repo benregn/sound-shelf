@@ -233,8 +233,28 @@ Generated M4A files carrying a real external data reference could not reach a te
 ### Budgets and boundaries
 
 - The measurement, the encode and the verification each get their own six-hour deadline, so the preparation budget is the sum of three, not a six-hour total. The probe passes keep their own shorter per-invocation deadline. Trusted callers can pass a shorter `timeout:` per call.
-- The candidate is private. There is no publication, master naming, download, job or browser path yet, and nothing here marks an audiobook ready. The standalone HLS acquisition produces an owned source for this path, and it publishes nothing either.
+- The candidate is private, and preparation publishes nothing by itself: `prepare_source/3` only returns a candidate reference. Publication is a separate storage step (see [Master publication](#master-publication)). There is still no download, job or browser path, and nothing here marks an audiobook ready. The standalone HLS acquisition produces an owned source for this path, and it publishes nothing either.
 - Verification describes the supplied recording only. It is no claim that the source contains an entire book.
 - The installed FFmpeg 8.1.1 exits with status `0` when `-n` refuses to open an output file that already exists, printing a diagnostic but leaving the file untouched. Preparation relies on `-n` together with the candidate path starting absent inside an exclusively created attempt directory, so no stale file can reach that path here. Hostile same-UID processes and administrators remain outside the ownership model, and the runner still manages direct children rather than a guaranteed process tree.
 - No authorized representative local recording was supplied for this milestone. The results above come from generated signals, and no candidate was played by hand, so there is no manual playback evidence. No end-to-end import or download path was exercised either; verification here stops at the private candidate.
 - Checked with an isolated test partition on the tool versions above: the focused media/probe/storage suite passed 114 tests with seed 812347 and again with seed 764542. `mix compile --warnings-as-errors`, `mix assets.build`, and full `mix ci` also passed, including 230 tests and the format, strict Credo, zero-duplication, and architecture checks. These real-media runs covered both upload staging and producer-independent MP3/M4A source attempts; they did not exercise durable jobs. The standalone HLS acquisition was exercised separately against the authorized recording, as recorded in [HLS acquisition](#hls-acquisition); the generated HLS tests serve generated recordings through `Req.Test` and never contact a public source.
+
+## Master publication
+
+`SoundShelf.Storage` can publish one candidate as the book's master. This is a storage step only: it creates no audiobook and no job, and it marks nothing ready.
+
+- `expected_master_path(reference, title)` returns the deterministic relative master path for the book's immutable title and its source codec, whether or not the master exists. A rerun can therefore look for the expected master before anything was published.
+- `publish_master(reference, title, opts)` publishes a candidate. The reference carries the owned identity, the reserved directory, the source reference (its codec decides the `.mp3` or `.m4a` extension) and the relative candidate reference. The absolute candidate path is never taken from the caller.
+- `resolve_master(reference, opts)` resolves an owned master from `%{audiobook_id, storage_directory, master_path}` and returns its absolute path, or a safe reason such as `:master_missing`, `:not_owned`, `:unsafe_file` or `:invalid_reference`.
+
+The basename comes from the sanitized title, while the reserved directory keeps its own collision suffix: a book reserved as `Book (1)` publishes `A. Writer/Book (1)/Book.mp3`.
+
+Publication is an exclusive hard link (`File.ln/2`). The master and the candidate share one inode, and an existing destination is never overwritten. An existing master returns `{:error, :master_exists}`; the caller has to resolve and verify that master before reusing it, because its existence alone is not success. There is no rename or copy fallback, so a filesystem that cannot link fails safely with `:publication_unsupported`.
+
+Before the link, the candidate is checked as an owned, private regular file in a generated attempt directory; afterwards the published file and its directory are synced. A late sync error keeps the linked master, so a later attempt can verify and reuse it. Only the known candidate link and its empty attempt directory are removed, by the ordinary `discard_candidate_attempt/2`; the source, the owner marker and unexpected files are preserved.
+
+Publication does not check the candidate's content. The media verification of a published master, and the worker that publishes, marks ready and cleans up, are later steps.
+
+Observed on generated fixtures only: the ExUnit temporary directory sits on an APFS volume, where the link was created and observed as one inode with two links, and the master still held its bytes after the candidate link was removed. That is an observation for this filesystem, not a promise for every filesystem.
+
+Checked with an isolated test partition: the focused storage suite passed 51 tests and the full suite 242, with `mix compile --warnings-as-errors`, `mix format --check-formatted`, strict Credo, zero-duplication and architecture checks green. The publication cases used generated candidates only; no real input was cleaned up, and no download, job or browser path was exercised.
