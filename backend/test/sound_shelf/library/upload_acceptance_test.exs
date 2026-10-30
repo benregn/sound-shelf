@@ -14,6 +14,7 @@ defmodule SoundShelf.Library.UploadAcceptanceTest do
   import ExUnit.CaptureLog
 
   alias SoundShelf.Library
+  alias SoundShelf.Library.Audiobook
   alias SoundShelf.Library.Audiobook.Changes.AcceptStagedUpload
   alias SoundShelf.MediaFixtures
   alias SoundShelf.Storage
@@ -91,7 +92,28 @@ defmodule SoundShelf.Library.UploadAcceptanceTest do
     refute reservation?(storage_root, reference)
   end
 
-  test "rolls the record back and removes the staged source of a failed insert", %{
+  test "removes the staged source of a known rejection that rolls the record back", %{
+    tmp_dir: tmp_dir,
+    storage_root: storage_root
+  } do
+    reference = stage_upload(tmp_dir, storage_root, "mp3")
+
+    # A known rejection: the metadata is incomplete, so the record is rolled
+    # back and the staged source is removed.
+    assert {:error, error} =
+             Library.accept_upload(
+               %{title: "The Long Book"},
+               private_arguments: %{staged_source: reference, storage_root: storage_root}
+             )
+
+    assert %Ash.Error.Invalid{} = error
+    assert Library.list_audiobooks!().results == []
+
+    assert {:error, :invalid_reference} = Storage.resolve_source(reference, root: storage_root)
+    refute reservation?(storage_root, reference)
+  end
+
+  test "keeps the staged source of an unknown database outcome", %{
     tmp_dir: tmp_dir,
     storage_root: storage_root
   } do
@@ -106,12 +128,40 @@ defmodule SoundShelf.Library.UploadAcceptanceTest do
                private_arguments: %{staged_source: reference, storage_root: storage_root}
              )
 
-    assert %Ash.Error.Invalid{} = error
+    # The database could not say whether the record was written, so the
+    # acceptance stays uncertain and the staged source is kept.
+    assert %Ash.Error.Unknown{} = error
     assert Library.list_audiobooks!().results == []
+    assert {:ok, _source} = Storage.resolve_source(reference, root: storage_root)
+    assert reservation?(storage_root, reference)
+  end
 
-    # the known rejection cleaned the staged source and its empty reservation
-    assert {:error, :invalid_reference} = Storage.resolve_source(reference, root: storage_root)
-    refute reservation?(storage_root, reference)
+  test "keeps the staged source of an unknown outcome in the action hook itself", %{
+    tmp_dir: tmp_dir,
+    storage_root: storage_root
+  } do
+    reference = stage_upload(tmp_dir, storage_root, "mp3")
+
+    # The installed action hook, exercised with an ambiguous database error.
+    changeset =
+      Ash.Changeset.for_create(
+        Audiobook,
+        :accept_upload,
+        %{title: "The Long Book", author: "A. Writer"},
+        private_arguments: %{staged_source: reference, storage_root: storage_root}
+      )
+
+    error =
+      Ash.Error.Unknown.exception(
+        errors: [Ash.Error.Unknown.UnknownError.exception(error: "database outcome unavailable")]
+      )
+
+    assert {:error, %Ash.Error.Unknown{}} =
+             Ash.Changeset.run_after_transactions({:error, error}, changeset)
+
+    # the staged source is kept, so the acceptance is never replayed blindly
+    assert {:ok, _source} = Storage.resolve_source(reference, root: storage_root)
+    assert reservation?(storage_root, reference)
   end
 
   test "keeps the source of a duplicate accepted identity", %{
@@ -132,9 +182,10 @@ defmodule SoundShelf.Library.UploadAcceptanceTest do
                private_arguments: %{staged_source: reference, storage_root: storage_root}
              )
 
+    # the duplicate is a known rejection, and the committed identity keeps
+    # its source
     assert %Ash.Error.Invalid{} = error
 
-    # the committed identity keeps its source
     assert {:ok, _source} = Storage.resolve_source(reference, root: storage_root)
     assert Library.get_audiobook!(audiobook.id).id == audiobook.id
     assert Library.list_audiobooks!().results |> length() == 1
