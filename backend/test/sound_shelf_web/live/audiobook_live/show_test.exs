@@ -1,5 +1,6 @@
 defmodule SoundShelfWeb.AudiobookLive.ShowTest do
-  use SoundShelfWeb.ConnCase, async: true
+  # The read-failure test alters the database schema and must run exclusively.
+  use SoundShelfWeb.ConnCase, async: false
 
   import PhoenixTest
   import SoundShelf.Generator
