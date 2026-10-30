@@ -19,6 +19,8 @@ defmodule SoundShelf.Library do
       define :mark_ready, action: :mark_ready
       define :mark_failed, action: :mark_failed
       define :retry, action: :retry
+      define :clear_upload_source, action: :clear_upload_source
+      define :record_attempt_error, action: :record_attempt_error
     end
   end
 end
