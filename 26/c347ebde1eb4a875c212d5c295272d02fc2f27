@@ -1,0 +1,22 @@
+backend/docs/local-media.md
+  s_d08a48a3c92539::t_0f50882185504b 3,5-7,12-38,47,57,77,79,81,87,98,117,119
+  s_d08a48a3c92539::t_8043e43b3e175a 137,141
+backend/README.md
+  s_d08a48a3c92539::t_c1b989beb8d9bd 57
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "26c347ebde1eb4a875c212d5c295272d02fc2f27",
+  "prompts": {},
+  "sessions": {
+    "s_d08a48a3c92539": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a18cee-c435-736a-8616-1454786b7e72",
+        "model": "k3.1-pro"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
