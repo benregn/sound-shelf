@@ -3,6 +3,12 @@ defmodule SoundShelf.Media do
   Prepares a private, normalized and verified candidate from an owned local
   MP3 or AAC/M4A source.
 
+  A published master can be verified again without preparing it a second
+  time. `verify_published_master/3` resolves the book's own master, measures
+  the retained source again and applies the same strict decode, codec,
+  container, layout, title, author, loudness, peak and decoded-duration
+  checks. It allocates no candidate and runs no encoder.
+
   The source is resolved through `SoundShelf.Storage`, probed with the
   approved demuxer, measured with the FFmpeg `loudnorm` filter and encoded
   once into a generated, exclusively created attempt directory. The freshly
@@ -45,6 +51,13 @@ defmodule SoundShelf.Media do
   A prepared candidate is still private. It is not a published master, and
   verification describes the supplied recording only: it is no proof that the
   source contains an entire book.
+
+  Both operations accept one trusted per-call `before_verification` callback.
+  It runs immediately before the real verification, so trusted worker code can
+  record its own activity at that exact moment. A failing callback stops the
+  verification, cleans the failed candidate and keeps the input. The callback
+  is application code supplied per call; it is never a client value, a job
+  argument or a registered stage.
   """
 
   alias SoundShelf.Media.Probe
@@ -120,6 +133,34 @@ defmodule SoundShelf.Media do
               normalization_type: nil
   end
 
+  defmodule Verified do
+    @moduledoc """
+    Safe observations from a published master that passed the shared
+    verification.
+
+    The master reference is the owned relative path. The observations are
+    bounded numbers measured from the master and from the retained source.
+    """
+
+    @type t :: %__MODULE__{
+            master_reference: String.t(),
+            sample_rate: pos_integer(),
+            channels: pos_integer(),
+            source_duration: float(),
+            duration: float(),
+            loudness: float(),
+            true_peak: float()
+          }
+
+    defstruct master_reference: nil,
+              sample_rate: nil,
+              channels: nil,
+              source_duration: nil,
+              duration: nil,
+              loudness: nil,
+              true_peak: nil
+  end
+
   # The attempt context stays private. It carries the absolute candidate path
   # and the storage attempt map, and never leaves this module.
   defmodule Attempt do
@@ -173,6 +214,11 @@ defmodule SoundShelf.Media do
 
   The returned reference is the owned relative candidate reference. The
   absolute attempt path, raw diagnostics and any attempt detail stay private.
+
+  The trusted per-call `before_verification` callback runs immediately before
+  the real verification. It returns `:ok` or `{:error, reason}`. A failing
+  callback stops the verification, removes the candidate and keeps the
+  source.
   """
   @spec prepare_source(map(), map(), keyword()) :: {:ok, Prepared.t()} | {:error, atom()}
   def prepare_source(reference, metadata, opts \\ []) do
@@ -185,6 +231,56 @@ defmodule SoundShelf.Media do
           discard(attempt.attempt, opts)
           {:error, reason}
       end
+    end
+  end
+
+  @doc """
+  Verifies an already published master against the retained owned source.
+
+  The reference is the same owned source reference the preparation uses. The
+  book's deterministic master path comes from its immutable title and the
+  source codec, so this operation verifies exactly the file the publication
+  step created. The master is resolved through `Storage.resolve_master/2`,
+  which refuses a missing, foreign or symlinked master.
+
+  The retained source is probed and measured again, so the decoded duration
+  and the audio layout come from the source that is still on disk. The master
+  then passes the same strict checks the prepared candidate passes: a
+  complete decode, the source's codec and container, the source's sample rate
+  and channel count, the entered title and author, the normalized loudness
+  and true peak, and the decoded duration.
+
+  The operation allocates no candidate and runs no encoder. It changes nothing
+  on disk and returns safe observations or a safe reason.
+
+  The trusted per-call `before_verification` callback runs immediately before
+  the real check, exactly as it does for the preparation.
+  """
+  @spec verify_published_master(map(), map(), keyword()) ::
+          {:ok, Verified.t()} | {:error, atom()}
+  def verify_published_master(reference, metadata, opts \\ []) do
+    with {:ok, title, author} <- labels(metadata),
+         {:ok, master_path, master_reference} <- resolve_published_master(reference, title, opts),
+         {:ok, source} <- resolve(reference, opts),
+         {:ok, media} <- Probe.probe(source, probe_options(opts)),
+         {:ok, format} <- supported_format(media),
+         {:ok, measurement} <- measure(source, format, opts),
+         {:ok, observation} <-
+           verify_media(
+             master_path,
+             verification_context(format, measurement.duration, title, author),
+             opts
+           ) do
+      {:ok,
+       %Verified{
+         master_reference: master_reference,
+         sample_rate: format.sample_rate,
+         channels: format.channels,
+         source_duration: measurement.duration,
+         duration: observation.duration,
+         loudness: observation.loudness,
+         true_peak: observation.true_peak
+       }}
     end
   end
 
@@ -369,17 +465,93 @@ defmodule SoundShelf.Media do
   # Verification reads the encoded candidate once. The same pass has to decode
   # the whole file and measure the encoded loudness and true peak, so a
   # candidate that only decodes partially never reaches the later checks.
+  # The trusted per-call callback runs immediately before that real check.
   defp verify(attempt, opts) do
-    with {:ok, observation} <-
-           decode_candidate(attempt.attempt.candidate_path, attempt.demuxer, opts),
-         {:ok, media} <- probe_candidate(attempt.attempt.candidate_path, opts),
-         :ok <- check_candidate_codec(media, attempt),
-         :ok <- check_candidate_layout(media, attempt),
-         :ok <- check_duration(observation.duration, attempt.source_duration, attempt),
-         :ok <- check_tags(media.tags, attempt.title, attempt.author),
+    context =
+      verification_context(
+        %{
+          codec: attempt.codec,
+          demuxer: attempt.demuxer,
+          sample_rate: attempt.sample_rate,
+          channels: attempt.channels
+        },
+        attempt.source_duration,
+        attempt.title,
+        attempt.author
+      )
+
+    verify_media(attempt.attempt.candidate_path, context, opts)
+  end
+
+  # The shared strict gate. A prepared candidate and a published master both
+  # pass exactly these checks.
+  defp verify_media(path, context, opts) do
+    with :ok <- before_verification(opts),
+         {:ok, observation} <- decode_candidate(path, context.demuxer, opts),
+         {:ok, media} <- probe_candidate(path, opts),
+         :ok <- check_candidate_codec(media, context),
+         :ok <- check_candidate_layout(media, context),
+         :ok <- check_duration(observation.duration, context.source_duration, context),
+         :ok <- check_tags(media.tags, context.title, context.author),
          :ok <- check_loudness(observation.loudness),
          :ok <- check_true_peak(observation.true_peak) do
       {:ok, observation}
+    end
+  end
+
+  # The expected baseline of the verification: the codec, container and audio
+  # layout of the source, its freshly measured decoded duration and the
+  # entered labels.
+  defp verification_context(format, source_duration, title, author) do
+    %{
+      codec: format.codec,
+      demuxer: format.demuxer,
+      sample_rate: format.sample_rate,
+      channels: format.channels,
+      source_duration: source_duration,
+      title: title,
+      author: author
+    }
+  end
+
+  # The trusted per-call callback. It is application code supplied by the
+  # caller for this call only: never a client value, a job argument or a
+  # registered stage.
+  defp before_verification(opts) do
+    case Keyword.get(opts, :before_verification) do
+      nil ->
+        :ok
+
+      callback when is_function(callback, 0) ->
+        invoke_callback(callback)
+
+      _invalid ->
+        {:error, :invalid_callback}
+    end
+  end
+
+  defp invoke_callback(callback) do
+    case callback.() do
+      :ok -> :ok
+      {:error, reason} when is_atom(reason) -> {:error, reason}
+      _other -> {:error, :verification_callback_failed}
+    end
+  rescue
+    _exception -> {:error, :verification_callback_failed}
+  end
+
+  # The published master is the book's own deterministic file. The absolute
+  # path is never taken from the caller. A storage failure is returned as its
+  # own safe reason.
+  defp resolve_published_master(reference, title, opts) do
+    with {:ok, master_reference} <- Storage.expected_master_path(reference, title),
+         master = %{
+           audiobook_id: reference.audiobook_id,
+           storage_directory: reference.storage_directory,
+           master_path: master_reference
+         },
+         {:ok, master_path} <- Storage.resolve_master(master, storage_options(opts)) do
+      {:ok, master_path, master_reference}
     end
   end
 
@@ -416,11 +588,11 @@ defmodule SoundShelf.Media do
   # The probe rejects a candidate that does not keep the source's approved
   # codec/container pair. This states the requirement for the verification
   # result explicitly.
-  defp check_candidate_codec(media, attempt) do
+  defp check_candidate_codec(media, context) do
     audio = Enum.find(media.streams, &(&1.type == "audio"))
-    codec = attempt.codec
+    codec = context.codec
 
-    if media.container == attempt.demuxer and match?(%{codec: ^codec}, audio) do
+    if media.container == context.demuxer and match?(%{codec: ^codec}, audio) do
       :ok
     else
       {:error, :invalid_candidate_media}
@@ -429,10 +601,10 @@ defmodule SoundShelf.Media do
 
   # The candidate must also keep the source's encoded sample rate and channel
   # count instead of silently resampling or remixing.
-  defp check_candidate_layout(media, attempt) do
+  defp check_candidate_layout(media, context) do
     audio = Enum.find(media.streams, &(&1.type == "audio"))
-    sample_rate = attempt.sample_rate
-    channels = attempt.channels
+    sample_rate = context.sample_rate
+    channels = context.channels
 
     if match?(%{sample_rate: ^sample_rate, channels: ^channels}, audio) do
       :ok
@@ -457,8 +629,8 @@ defmodule SoundShelf.Media do
     end
   end
 
-  defp check_duration(candidate, source, attempt) do
-    if candidate > 0 and abs(candidate - source) <= duration_tolerance(attempt, source) do
+  defp check_duration(candidate, source, context) do
+    if candidate > 0 and abs(candidate - source) <= duration_tolerance(context, source) do
       :ok
     else
       {:error, :duration_mismatch}

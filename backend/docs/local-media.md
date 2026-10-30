@@ -187,6 +187,25 @@ The candidate stays inside the source reservation's directory: the entered title
 
 `metadata` carries exactly the entered `title` and `author`. Both must be non-blank and at most 512 characters, and they become the candidate's title and artist tags. Any other metadata shape is rejected with `:invalid_metadata` instead of being silently ignored, because optional metadata, chapters and artwork are not implemented yet.
 
+### The before-verification callback
+
+`prepare_source/3` accepts one trusted per-call `before_verification` callback. It runs immediately before the real verification, after the encode, so trusted worker code can record its own activity at that exact moment:
+
+```elixir
+{:ok, prepared} =
+  Media.prepare_source(
+    reference,
+    %{title: "The Long Book", author: "A. Writer"},
+    root: storage_root,
+    # The caller's own trusted function records the verifying activity here.
+    before_verification: fn -> :ok end
+  )
+```
+
+The callback returns `:ok` or `{:error, reason}`. A failing callback stops the verification, removes the candidate and keeps the source, and the preparation returns the callback's safe reason (`:verification_callback_failed` for an unusable result or a raised exception). An option that is not a zero-arity function is refused with `:invalid_callback`.
+
+The callback is application code supplied for one call. It is never a client value, a job argument, a registered stage or a configurable pipeline, and no stage registry exists.
+
 The candidate is encoded into an exclusively created attempt directory beneath the owned reservation, at a fixed candidate name that starts absent and keeps the source's format (`candidate.mp3` or `candidate.m4a`), so the encoder runs with `-n` and overwrites nothing. The result stays private: it is not a published master, and it is no proof that the source contains an entire book.
 
 ### Settings and checks
@@ -253,8 +272,36 @@ Publication is an exclusive hard link (`File.ln/2`). The master and the candidat
 
 Before the link, the candidate is checked as an owned, private regular file in a generated attempt directory; afterwards the published file and its directory are synced. A late sync error keeps the linked master, so a later attempt can verify and reuse it. Only the known candidate link and its empty attempt directory are removed, by the ordinary `discard_candidate_attempt/2`; the source, the owner marker and unexpected files are preserved.
 
-Publication does not check the candidate's content. The media verification of a published master, and the worker that publishes, marks ready and cleans up, are later steps.
+Publication does not check the candidate's content. The media verification of a published master is [Published-master verification](#published-master-verification); the worker that publishes, marks ready and cleans up is a later step.
 
 Observed on generated fixtures only: the ExUnit temporary directory sits on an APFS volume, where the link was created and observed as one inode with two links, and the master still held its bytes after the candidate link was removed. That is an observation for this filesystem, not a promise for every filesystem.
 
 Checked with an isolated test partition: the focused storage suite passed 51 tests and the full suite 242, with `mix compile --warnings-as-errors`, `mix format --check-formatted`, strict Credo, zero-duplication and architecture checks green. The publication cases used generated candidates only; no real input was cleaned up, and no download, job or browser path was exercised.
+
+## Published-master verification
+
+`SoundShelf.Media.verify_published_master/3` verifies a master that was already published, without preparing it a second time. It is a technical operation for a rerun: it allocates no candidate, runs no encoder and changes nothing on disk.
+
+```elixir
+alias SoundShelf.Media
+
+{:ok, verified} =
+  Media.verify_published_master(
+    reference,
+    %{title: "The Long Book", author: "A. Writer"},
+    root: storage_root
+  )
+
+verified.master_reference
+#=> "A. Writer/Book (1)/The Long Book.mp3"
+```
+
+The reference is the same owned source reference the preparation uses. The master's relative path comes from the book's immutable title and the source codec, so the operation verifies exactly the file the publication step created; the file itself is resolved through `Storage.resolve_master/2`, which refuses a missing, foreign or symlinked master with `:master_missing`, `:not_owned` or `:unsafe_file`.
+
+The retained source is probed and measured again, so the decoded duration and the audio layout come from the source that is still on disk rather than from an earlier run. The master then passes the same strict gate the prepared candidate passes: a complete decode without diagnostic output, the source's codec and container, the source's sample rate and channel count, the entered title and author, the normalized loudness and true peak, and the decoded duration within the same tolerance. A corrupt master fails with `:decode_failed`, a shortened but decodable master with `:duration_mismatch`, and a master carrying other tags with `:metadata_mismatch`. A failed verification leaves the master and the source untouched.
+
+`metadata` carries exactly the entered `title` and `author`, like the preparation. The trusted per-call `before_verification` callback runs immediately before the real check here as well, so a worker can record its activity at the same moment in both paths.
+
+Observed on generated fixtures only: a published MP3 and a published M4A master were each verified again against their retained source with two FFmpeg passes (one measurement of the source, one full decode of the master), no encoder invocation and no candidate attempt directory. No real input was cleaned up, and no download, job or browser path was exercised.
+
+Checked with an isolated test partition: the focused media, probe and storage suite passed 129 tests and the full suite 250, with `mix compile --warnings-as-errors`, `mix format --check-formatted`, strict Credo, zero-duplication and architecture checks green.
