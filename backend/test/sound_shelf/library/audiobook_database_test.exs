@@ -26,13 +26,17 @@ defmodule SoundShelf.Library.AudiobookDatabaseTest do
   }
 
   describe "the check constraints the table keeps" do
-    test "keeps only the six checks that earn their place" do
+    test "keeps the checks that earn their place" do
       assert check_constraints() == [
+               "audiobooks_acquisition_kind_known",
+               "audiobooks_activity_known",
                "audiobooks_author_not_blank",
                "audiobooks_master_path_published",
                "audiobooks_master_path_relative",
+               "audiobooks_state_known",
                "audiobooks_storage_directory_relative",
                "audiobooks_title_not_blank",
+               "audiobooks_upload_path_relative",
                "audiobooks_upload_path_retained"
              ]
     end
@@ -100,6 +104,44 @@ defmodule SoundShelf.Library.AudiobookDatabaseTest do
     test "rejects a master reference with an empty segment" do
       assert_raise Postgrex.Error, ~r/audiobooks_master_path_relative/, fn ->
         insert_row(%{master_path: "A. Writer//The Long Book.m4a"})
+      end
+    end
+
+    test "rejects an absolute source reference" do
+      assert_raise Postgrex.Error, ~r/audiobooks_upload_path_relative/, fn ->
+        insert_row(%{upload_path: "/A. Writer/The Long Book/source.m4a"})
+      end
+    end
+
+    test "rejects a source reference that climbs out of the storage root" do
+      assert_raise Postgrex.Error, ~r/audiobooks_upload_path_relative/, fn ->
+        insert_row(%{upload_path: "A. Writer/../../etc/passwd"})
+      end
+    end
+
+    test "rejects a source reference with an empty segment" do
+      assert_raise Postgrex.Error, ~r/audiobooks_upload_path_relative/, fn ->
+        insert_row(%{upload_path: "A. Writer//source.m4a"})
+      end
+    end
+  end
+
+  describe "known values" do
+    test "rejects an unknown state" do
+      assert_raise Postgrex.Error, ~r/audiobooks_state_known/, fn ->
+        insert_row(%{state: "publishing"})
+      end
+    end
+
+    test "rejects an unknown acquisition kind" do
+      assert_raise Postgrex.Error, ~r/audiobooks_acquisition_kind_known/, fn ->
+        insert_row(%{acquisition_kind: "hls"})
+      end
+    end
+
+    test "rejects an unknown activity" do
+      assert_raise Postgrex.Error, ~r/audiobooks_activity_known/, fn ->
+        insert_row(%{activity: "sleeping"})
       end
     end
   end

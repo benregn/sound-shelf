@@ -4,7 +4,7 @@ Implementation is authorized by the operator's current request. Work sequentiall
 
 ## Implementation status
 
-- **U1 in progress** on `feat/upload-u1-lifecycle`, stacked on `plan/durable-local-upload` (`1caa6cc`). Fresh implementation: `upload-u1-impl` (MiniMax-M3.1-Flash:high). Review pending.
+- **U1 implemented; review in progress** on `feat/upload-u1-lifecycle`, stacked on `plan/durable-local-upload` (`1caa6cc`), draft PR #33. Fresh agents: `upload-u1-impl` (MiniMax-M3.1-Flash:high), `upload-u1-review` (gpt-6.1-sol:medium). Implementation reports 75 focused / 235 full tests, isolated `mix ci`, compile, formatting and migration generation check passing. Supervisor review acceptance pending; no dev/operator migration applied.
 - Remaining tasks/checkpoints are unstarted. Checkboxes mean verified and review-accepted, not merely coded.
 - Supervisor owns task status, branches, commits and pushes. Agents must not advance to another task or modify these status files.
 - No operator/dev database migration is authorized by test commands. Use only the isolated partition below; report existing-row concerns before applying constraints elsewhere.
