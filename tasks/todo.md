@@ -1,6 +1,6 @@
 # Tasks: completed-HLS acquisition — revised
 
-Plan-only revision of the same incomplete work. Read [plan.md](plan.md). **No spike was run.** Only Task 1 is ready to investigate after approval; Tasks 2–3 are conditional placeholders and must be refined after the mandatory operator decision. No client/parser/dependency/scratch architecture is selected.
+Read [plan.md](plan.md). The operator's implementation request authorizes Task 1's bounded investigation. **Task 1 is in progress** on `spike/hls-ffmpeg-feasibility`, stacked on `plan/completed-hls-acquisition`. Tasks 2–3 remain conditional placeholders until the mandatory operator decision; no client/parser/dependency architecture is selected. A fresh MiniMax implementation agent and fresh Codex review agent will investigate/review Task 1, with required findings fixed before any next task. The final branch removing `tasks/plan.md` and `tasks/todo.md` is deferred until all approved work is complete.
 
 ## Task 1 — Timeboxed FFmpeg-first feasibility spike
 
