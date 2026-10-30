@@ -191,6 +191,44 @@ defmodule SoundShelf.Media.ProbeTest do
     assert {:error, :output_limit} = Probe.probe(path, output_limit: 16)
   end
 
+  test "probe shares one absolute deadline across its two invocations", %{tmp_dir: root} do
+    executable = Path.join(root, "slow-probe")
+    marker = Path.join(root, "probe-called")
+
+    File.write!(
+      executable,
+      """
+      #!/bin/sh
+      if [ -f "#{marker}" ]; then
+        sleep 3
+      else
+        touch "#{marker}"
+        sleep 1.5
+      fi
+      exec #{System.find_executable("ffprobe")} "$@"
+      """
+    )
+
+    File.chmod!(executable, 0o700)
+    path = MediaFixtures.audio(root, "mp3", "libmp3lame")
+    deadline = System.monotonic_time(:millisecond) + 2_000
+
+    started = System.monotonic_time(:millisecond)
+
+    assert {:error, :timeout} =
+             Probe.probe(path, executable: executable, absolute_deadline_ms: deadline)
+
+    elapsed = System.monotonic_time(:millisecond) - started
+    assert elapsed < 3_500, "the second invocation reused the timeout of the first one"
+  end
+
+  test "probe keeps the timeout of its caller without an absolute deadline", %{tmp_dir: root} do
+    path = MediaFixtures.audio(root, "mp3", "libmp3lame")
+
+    assert {:ok, media} = Probe.probe(path, timeout: 30_000)
+    assert media.codec == "mp3"
+  end
+
   test "probe bounds and discards private failure diagnostics", %{tmp_dir: root} do
     executable = Path.join(root, "private-probe")
 

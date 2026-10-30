@@ -21,17 +21,25 @@ defmodule SoundShelf.HLS do
   affecting feature is refused by `SoundShelf.HLS.Manifest` instead of being
   ignored.
 
-  The acquired media has to be MPEG-TS carrying MP3 or AAC audio. The
-  container and the codec are probed, never assumed from a file name: MP3
-  becomes an MP3 source and AAC becomes an AAC/M4A source. Any other codec
-  fails clearly.
+  The acquired media has to be MPEG-TS carrying exactly one MP3 or AAC audio
+  stream. Every segment is probed and decoded on its own before it is
+  assembled, so an empty, foreign or corrupt segment fails clearly instead
+  of disappearing into the assembled recording. The container and the codec
+  are facts about the bytes, never a guess from a file name.
 
   ## Budgets and limits
 
   One shared transport budget covers the manifest, the key, every segment and
-  every redirect hop. The overall acquisition deadline covers the local file
-  work, the probe, the remux and the verification as well, so a slow local
-  step cannot outlive the acquisition.
+  every redirect hop. One overall deadline covers the local work as well: the
+  parse, the decryption, the file work, the probes, the remux and the
+  finishing of the source. The remaining time is passed to every local
+  invocation, and an expired deadline is refused before a success is
+  reported.
+
+  The assembled recording and the finished source are both bounded by a
+  finite source limit. The remux writes through a file size cap of its own,
+  because a truncated source is refused by the decode and the duration check
+  instead of being published.
 
   The local FFmpeg and FFprobe invocations use argument arrays, a null stdin,
   the forced local demuxer and the local `file` protocol only. No remote
@@ -50,14 +58,16 @@ defmodule SoundShelf.HLS do
   ## Metadata, chapters and artwork
 
   The producer copies the metadata and the chapters the acquired recording
-  really carries, and it infers none. The supported MPEG-TS shape of the
+  carries and it infers none. That is a copy of what the recording carries,
+  not a guarantee about every recording: the supported MPEG-TS shape of the
   observed recording carries no chapters, no artwork and no usable tags, so
-  a supported recording transfers none of them. That is a limitation of the
-  source format, not a silent waiver.
+  a supported recording transfers none of them.
 
-  Artwork is not retained: the producer copies the audio stream only. The
-  entered title and author are applied by the separate preparation step,
-  `SoundShelf.Media.prepare_source/3`.
+  Artwork is not part of the supported payload shape. A recording with a
+  second stream is refused as an unsupported payload shape instead of being
+  silently reduced to its first audio stream, so no stream is ever dropped
+  unnoticed. The entered title and author are applied by the separate
+  preparation step, `SoundShelf.Media.prepare_source/3`.
   """
 
   alias SoundShelf.HLS.HTTP
@@ -78,7 +88,11 @@ defmodule SoundShelf.HLS do
   @default_diagnostic_limit 262_144
   @default_max_requests 20_000
   @default_max_bytes 1_073_741_824
+  @default_max_source_bytes 1_073_741_824
   @default_overall_timeout_ms 14_400_000
+  @default_idle_timeout_ms 15_000
+  @default_request_timeout_ms 60_000
+  @default_max_redirects 3
 
   # The acquired recording has to be plausible against the declared duration
   # of the snapshot. MPEG-TS timing and AAC framing move the decoded duration
@@ -86,9 +100,10 @@ defmodule SoundShelf.HLS do
   @duration_absolute_tolerance 1.0
   @duration_relative_tolerance 0.01
 
-  # The scratch file holds the acquired MPEG-TS recording until it is remuxed.
-  # It lives inside the owned attempt directory, so it is private and owned.
-  @scratch_basename "input.ts"
+  # The two owned scratch files of the attempt: the segment that is checked
+  # and the recording that is assembled from the checked segments.
+  @segment_scratch_name "segment.ts"
+  @assembled_scratch_name "input.ts"
 
   # FFmpeg writes a progress block at most this often, which keeps the
   # diagnostic output of a long recording bounded.
@@ -107,8 +122,8 @@ defmodule SoundShelf.HLS do
 
   The remaining options are trusted application settings: the storage `root`,
   the shared `budget` settings of the transport, the finite `limits` of the
-  acquisition, the transport settings of a controlled test destination and
-  the `storage_opts` of the storage path.
+  acquisition, the transport controls of a request, the transport settings of
+  a controlled test destination and the `storage_opts` of the storage path.
 
   The result is the existing neutral source reference. A failure removes the
   owned scratch and the failed source, keeps the reservation and every
@@ -177,54 +192,117 @@ defmodule SoundShelf.HLS do
   end
 
   defp acquire_media(plan, key, attempt, budget, settings) do
-    scratch = Path.join(attempt.absolute_directory, @scratch_basename)
+    case open_scratches(attempt, settings) do
+      {:ok, scratches} ->
+        context = context(plan, key, attempt, budget, scratches, settings)
 
-    case open_scratch(scratch) do
-      {:ok, file} ->
-        collected = collect_segments(plan, key, file, budget, settings)
-        closed = close_scratch(file)
+        result =
+          try do
+            acquire_recording(plan, context)
+          catch
+            kind, _reason when kind in [:error, :throw] -> {:error, :acquisition_failed, context}
+          after
+            close_scratches(scratches)
+          end
 
-        case {collected, closed} do
-          {{:ok, budget}, :ok} ->
-            build_source(plan, scratch, attempt, budget, settings)
-
-          {{:error, reason}, _closed} ->
-            failed_attempt(attempt, scratch, nil, reason, settings)
-
-          {_collected, {:error, reason}} ->
-            failed_attempt(attempt, scratch, nil, reason, settings)
+        case result do
+          {:ok, reference} -> {:ok, reference}
+          {:error, reason, context} -> failed_attempt(context, reason)
         end
 
       {:error, reason} ->
-        failed_attempt(attempt, scratch, nil, reason, settings)
+        discard_empty_attempt(attempt, settings)
+        {:error, reason}
     end
   end
 
-  # The segments are acquired one after another and appended to the scratch
-  # file, so only one segment is held in memory at a time. A whole recording
-  # is never loaded.
-  defp collect_segments(plan, key, file, budget, settings) do
-    Enum.reduce_while(plan.segments, {:ok, budget}, fn segment, {:ok, budget} ->
-      case fetch_segment(segment, plan.encryption, key, budget, settings) do
-        {:ok, bytes, budget} -> write_segment(file, bytes, budget)
-        {:error, reason} -> {:halt, {:error, reason}}
-      end
-    end)
-  end
-
-  defp write_segment(file, bytes, budget) do
-    case IO.binwrite(file, bytes) do
-      :ok -> {:cont, {:ok, budget}}
-      _write_error -> {:halt, {:error, :write_failed}}
+  # The recording is acquired, checked, remuxed and finished. Every step
+  # that can fail reports the ownership state of the attempt, so the cleanup
+  # removes exactly the files this acquisition created.
+  defp acquire_recording(plan, context) do
+    with {:ok, context} <- acquire_segments(plan.segments, context),
+         {:ok, context} <- build_source(context) do
+      finish_recording(context)
     end
   end
 
-  defp fetch_segment(segment, encryption, key, budget, settings) do
-    options = transport_options(budget, settings, settings.limits.max_segment_bytes)
+  defp finish_recording(context) do
+    with :ok <- remove_scratches(context),
+         {:ok, reference} <- finish_source(context),
+         :ok <- check_deadline(context.budget) do
+      {:ok, reference}
+    else
+      {:error, reason} -> {:error, reason, context}
+    end
+  end
+
+  defp context(plan, key, attempt, budget, scratches, settings) do
+    %{
+      attempt: attempt,
+      budget: budget,
+      bytes: 0,
+      declared_duration: plan.total_duration,
+      encryption: plan.encryption,
+      format: nil,
+      key: key,
+      output: nil,
+      output_created: false,
+      duration: nil,
+      scratches: scratches,
+      settings: settings,
+      shape: nil
+    }
+  end
+
+  # The scratch files are created exclusively, so a file that already exists
+  # is never adopted and never removed by the producer.
+  defp open_scratches(attempt, settings) do
+    options = storage_options(settings)
+
+    with {:ok, segment} <- Storage.create_source_scratch(attempt, @segment_scratch_name, options) do
+      open_assembled_scratch(segment, attempt, options)
+    end
+  end
+
+  defp open_assembled_scratch(segment, attempt, options) do
+    case Storage.create_source_scratch(attempt, @assembled_scratch_name, options) do
+      {:ok, assembled} -> {:ok, %{segment: segment, assembled: assembled}}
+      {:error, reason} -> refuse_assembled_scratch(segment, attempt, options, reason)
+    end
+  end
+
+  # The scratch that was created before the refused one is closed and removed
+  # again, so a refused scratch leaves no owned file and no open descriptor
+  # behind.
+  defp refuse_assembled_scratch(segment, attempt, options, reason) do
+    close_quietly(segment.file)
+    _removed = Storage.discard_source_scratch(attempt, segment, options)
+    {:error, reason}
+  end
+
+  # Every segment is acquired, checked and assembled before the next one is
+  # requested. A segment that is empty, foreign or corrupt fails the whole
+  # acquisition instead of disappearing into the assembled recording.
+  defp acquire_segments([], context), do: {:ok, context}
+
+  defp acquire_segments([segment | rest], context) do
+    with {:ok, bytes, budget} <- fetch_segment(segment, context),
+         :ok <- check_deadline(budget),
+         {:ok, shape} <- validate_segment(bytes, context),
+         {:ok, context} <- assemble_segment(bytes, context) do
+      acquire_segments(rest, %{context | budget: budget, shape: shape})
+    else
+      {:error, reason} -> {:error, reason, context}
+    end
+  end
+
+  defp fetch_segment(segment, context) do
+    settings = context.settings
+    options = transport_options(context.budget, settings, settings.limits.max_segment_bytes)
     url = URI.to_string(segment.uri)
 
     with {:ok, response, budget} <- HTTP.fetch(url, options),
-         {:ok, bytes} <- decrypt_segment(response.body, encryption, key) do
+         {:ok, bytes} <- decrypt_segment(response.body, context.encryption, context.key) do
       {:ok, bytes, budget}
     else
       {:error, reason, _budget} -> {:error, reason}
@@ -267,100 +345,196 @@ defmodule SoundShelf.HLS do
     end
   end
 
-  defp open_scratch(path) do
-    case File.open(path, [:write, :binary, :exclusive]) do
-      {:ok, file} ->
-        case File.chmod(path, 0o600) do
-          :ok ->
-            {:ok, file}
-
-          _chmod_error ->
-            _closed = close_scratch(file)
-            {:error, :scratch_failed}
-        end
-
-      _open_error ->
-        {:error, :scratch_failed}
+  # A segment is checked on its own before it is assembled: it has to be a
+  # supported MPEG-TS recording with exactly one supported audio stream, and
+  # it has to decode completely.
+  defp validate_segment(bytes, context) do
+    with :ok <- write_segment(bytes, context),
+         {:ok, shape} <- probe_segment(context),
+         :ok <- decode_segment(context),
+         :ok <- check_shape(shape, context.shape) do
+      {:ok, shape}
     end
   end
 
-  defp close_scratch(file) do
-    case File.close(file) do
-      :ok -> :ok
-      _close_error -> {:error, :write_failed}
+  defp write_segment(bytes, context) do
+    with :ok <- truncate(context.scratches.segment.file),
+         :ok <- IO.binwrite(context.scratches.segment.file, bytes) do
+      :ok
+    else
+      _failed -> {:error, :write_failed}
     end
   end
 
-  # The acquired recording is probed with the forced MPEG-TS demuxer, so the
-  # codec is a fact about the bytes and not a guess.
-  defp build_source(plan, scratch, attempt, budget, settings) do
-    case check_deadline(budget) do
-      :ok ->
-        case probe_input(scratch, budget, settings) do
-          {:ok, format} -> produce(plan, scratch, attempt, format, budget, settings)
-          {:error, reason} -> failed_attempt(attempt, scratch, nil, reason, settings)
-        end
-
-      {:error, reason} ->
-        failed_attempt(attempt, scratch, nil, reason, settings)
+  # The file is truncated at its current position, so the position is moved
+  # to the beginning first and the segment cannot keep the bytes of the
+  # segment before it.
+  defp truncate(file) do
+    with {:ok, _position} <- :file.position(file, :bof),
+         :ok <- :file.truncate(file) do
+      :ok
+    else
+      _failed -> {:error, :write_failed}
     end
   end
 
-  defp probe_input(scratch, budget, settings) do
-    with {:ok, executable} <- executable(settings, :ffprobe),
+  # The payload shape is narrow: exactly one audio stream with a supported
+  # codec. A second stream is refused instead of being dropped unnoticed.
+  defp probe_segment(context) do
+    path = context.scratches.segment.path
+
+    with {:ok, executable} <- executable(context.settings, :ffprobe),
          {:ok, output} <-
-           Runner.run(executable, probe_arguments(scratch), runner_options(settings, budget)),
+           Runner.run(
+             executable,
+             probe_arguments(path),
+             runner_options(context.settings, context.budget)
+           ),
          {:ok, data} <- Jason.decode(output.stdout) do
-      audio_codec(data)
+      segment_shape(data)
     else
       {:error, :timeout} -> {:error, :timeout}
-      {:error, :command_failed} -> {:error, :invalid_media}
+      {:error, :command_failed} -> {:error, :invalid_segment}
       {:error, reason} when is_atom(reason) -> {:error, reason}
-      _other -> {:error, :invalid_media}
+      _other -> {:error, :invalid_segment}
     end
   end
 
-  defp audio_codec(data) do
-    streams = Map.get(data, "streams", [])
-
-    case Enum.find(streams, &(&1["codec_type"] == "audio")) do
-      nil -> {:error, :unsupported_codec}
-      stream -> codec_format(stream["codec_name"])
+  defp segment_shape(data) do
+    case Map.get(data, "streams") do
+      [stream] -> stream_shape(stream)
+      _other -> {:error, :unsupported_payload}
     end
   end
 
-  defp codec_format("mp3"), do: {:ok, :mp3}
-  defp codec_format("aac"), do: {:ok, :m4a}
-  defp codec_format(_codec), do: {:error, :unsupported_codec}
+  defp stream_shape(%{"codec_type" => "audio", "codec_name" => codec} = stream) do
+    with {:ok, rate} <- positive_integer(Map.get(stream, "sample_rate")),
+         {:ok, channels} <- positive_integer(Map.get(stream, "channels")) do
+      case codec do
+        "mp3" -> {:ok, %{codec: codec, sample_rate: rate, channels: channels}}
+        "aac" -> {:ok, %{codec: codec, sample_rate: rate, channels: channels}}
+        _other -> {:error, :unsupported_codec}
+      end
+    else
+      _other -> {:error, :unsupported_payload}
+    end
+  end
 
-  # The remux copies the acquired stream into the container of its codec. No
+  defp stream_shape(_stream), do: {:error, :unsupported_payload}
+
+  defp positive_integer(value) when is_integer(value) and value > 0, do: {:ok, value}
+
+  defp positive_integer(value) when is_binary(value) do
+    case Integer.parse(value) do
+      {number, ""} when number > 0 -> {:ok, number}
+      _other -> {:error, :unsupported_payload}
+    end
+  end
+
+  defp positive_integer(_value), do: {:error, :unsupported_payload}
+
+  # Every segment of one recording has to carry the same audio stream.
+  defp check_shape(_shape, nil), do: :ok
+  defp check_shape(shape, shape), do: :ok
+  defp check_shape(_shape, _expected), do: {:error, :inconsistent_segments}
+
+  defp decode_segment(context) do
+    path = context.scratches.segment.path
+
+    with {:ok, executable} <- executable(context.settings, :ffmpeg),
+         {:ok, result} <-
+           Runner.run(
+             executable,
+             decode_arguments(path),
+             runner_options(context.settings, context.budget)
+           ),
+         true <- clean_diagnostics?(result.stderr) do
+      :ok
+    else
+      false -> {:error, :invalid_segment}
+      {:error, :timeout} -> {:error, :timeout}
+      {:error, :command_failed} -> {:error, :invalid_segment}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  # The assembled recording stays inside the source limit. The limit is
+  # checked before a segment is appended, so the assembled file never grows
+  # past it.
+  defp assemble_segment(bytes, context) do
+    limit = context.settings.limits.max_source_bytes
+
+    if context.bytes + byte_size(bytes) > limit do
+      {:error, :source_too_large}
+    else
+      case IO.binwrite(context.scratches.assembled.file, bytes) do
+        :ok -> {:ok, %{context | bytes: context.bytes + byte_size(bytes)}}
+        _write_error -> {:error, :write_failed}
+      end
+    end
+  end
+
+  # The acquired recording is remuxed into the container of its codec. No
   # audio is re-encoded, so no lossy intermediate exists.
-  defp produce(plan, scratch, attempt, format, budget, settings) do
-    case check_deadline(budget) do
+  defp build_source(context) do
+    with :ok <- check_deadline(context.budget),
+         {:ok, format} <- source_format(context.shape) do
+      remux_and_verify(context, format)
+    else
+      {:error, reason} -> {:error, reason, context}
+    end
+  end
+
+  defp remux_and_verify(context, format) do
+    case remux(context, format) do
+      {:ok, output, context} ->
+        case verify_output(output, format, context) do
+          {:ok, duration} -> {:ok, %{context | duration: duration}}
+          {:error, reason} -> {:error, reason, context}
+        end
+
+      {:error, reason, context} ->
+        {:error, reason, context}
+    end
+  end
+
+  defp source_format(%{codec: "mp3"}), do: {:ok, :mp3}
+  defp source_format(%{codec: "aac"}), do: {:ok, :m4a}
+  defp source_format(_shape), do: {:error, :unsupported_payload}
+
+  # The output of the remux belongs to this acquisition: its path was absent
+  # before the remux, so a file that is there afterwards is the one this
+  # acquisition created. A path that was already occupied is refused and
+  # never becomes owned, so the file that was already there survives.
+  defp remux(context, format) do
+    scratch = context.scratches.assembled.path
+    output = Path.join(context.attempt.absolute_directory, "source." <> extension(format))
+
+    case absent_output(output) do
       :ok ->
-        case remux(scratch, attempt, format, budget, settings) do
-          {:ok, output} -> verify_source(plan, output, format, attempt, scratch, budget, settings)
-          {:error, reason} -> failed_attempt(attempt, scratch, format, reason, settings)
+        owned = %{context | format: format, output: output}
+
+        case run_remux(scratch, output, format, context) do
+          :ok -> {:ok, output, %{owned | output_created: owned_output?(output)}}
+          {:error, reason} -> {:error, reason, %{owned | output_created: owned_output?(output)}}
         end
 
       {:error, reason} ->
-        failed_attempt(attempt, scratch, format, reason, settings)
+        {:error, reason, context}
     end
   end
 
-  defp remux(scratch, attempt, format, budget, settings) do
-    output = Path.join(attempt.absolute_directory, "source." <> extension(format))
-
-    with :ok <- absent_output(output),
-         {:ok, executable} <- executable(settings, :ffmpeg),
+  defp run_remux(scratch, output, format, context) do
+    with {:ok, executable} <- executable(context.settings, :ffmpeg),
          {:ok, _result} <-
            Runner.run(
              executable,
-             remux_arguments(scratch, output, format),
-             runner_options(settings, budget)
+             remux_arguments(scratch, output, format, context.settings.limits.max_source_bytes),
+             runner_options(context.settings, context.budget)
            ),
-         :ok <- written_output(output) do
-      {:ok, output}
+         :ok <- written_output(output),
+         :ok <- bounded_output(output, context.settings.limits.max_source_bytes) do
+      :ok
     else
       {:error, :timeout} -> {:error, :timeout}
       {:error, :command_failed} -> {:error, :remux_failed}
@@ -382,36 +556,39 @@ defmodule SoundShelf.HLS do
     end
   end
 
-  # The finished source is decoded completely before it is accepted, and its
-  # decoded duration has to be plausible against the declared duration of the
-  # snapshot.
-  defp verify_source(plan, output, format, attempt, scratch, budget, settings) do
-    case check_deadline(budget) do
-      :ok ->
-        case verify_output(output, format, plan, budget, settings) do
-          {:ok, duration} ->
-            complete_source(attempt, scratch, format, duration, settings)
+  # The file at the output path is the one this acquisition created when the
+  # path was absent before the remux.
+  defp owned_output?(path) do
+    match?({:ok, %File.Stat{type: :regular}}, File.lstat(path))
+  end
 
-          {:error, reason} ->
-            failed_attempt(attempt, scratch, format, reason, settings)
-        end
-
-      {:error, reason} ->
-        failed_attempt(attempt, scratch, format, reason, settings)
+  # The remux writes through a file size cap of its own, so a source that
+  # would grow past the limit is cut short instead of filling the disk. A
+  # source that reached the cap is refused here, and a truncated source is
+  # refused by the decode and the duration check below.
+  defp bounded_output(path, limit) do
+    case File.stat(path) do
+      {:ok, %File.Stat{size: size}} when size >= limit -> {:error, :source_too_large}
+      {:ok, %File.Stat{size: size}} when size > 0 -> :ok
+      _missing_output -> {:error, :remux_failed}
     end
   end
 
-  defp verify_output(output, format, plan, budget, settings) do
-    with {:ok, executable} <- executable(settings, :ffmpeg),
+  # The finished source is decoded completely before it is accepted, and its
+  # decoded duration has to be plausible against the declared duration of the
+  # snapshot.
+  defp verify_output(output, format, context) do
+    with {:ok, executable} <- executable(context.settings, :ffmpeg),
          {:ok, result} <-
            Runner.run(
              executable,
              verify_arguments(output, format),
-             runner_options(settings, budget)
+             runner_options(context.settings, context.budget)
            ),
          true <- clean_diagnostics?(result.stderr),
-         {:ok, duration} <- decoded_duration(result.stderr) do
-      check_duration(duration, plan.total_duration)
+         {:ok, duration} <- decoded_duration(result.stderr),
+         {:ok, _duration} <- check_duration(duration, context.declared_duration) do
+      {:ok, duration}
     else
       false -> {:error, :decode_failed}
       {:error, :timeout} -> {:error, :timeout}
@@ -455,53 +632,84 @@ defmodule SoundShelf.HLS do
     end
   end
 
-  defp complete_source(attempt, scratch, format, duration, settings) do
-    remove_scratch(scratch, attempt)
-
-    case Storage.finish_source_attempt(attempt, format, storage_options(settings)) do
-      {:ok, reference} ->
-        Logger.info("hls_acquired event=hls_acquired id=#{attempt.audiobook_id} format=#{format} duration=#{duration}")
-
-        {:ok, reference}
-
-      {:error, reason} ->
-        discard_attempt(attempt, format, settings)
-        {:error, reason}
+  # The source is finished through the storage path, with the probe of the
+  # storage path bound to the time that is left.
+  defp finish_source(context) do
+    with :ok <- check_deadline(context.budget) do
+      Storage.finish_source_attempt(context.attempt, context.format, finish_options(context))
     end
   end
 
-  # A failed acquisition keeps its primary reason. The scratch and the failed
-  # source are removed, the reservation and every sibling attempt stay.
-  defp failed_attempt(attempt, scratch, format, reason, settings) do
-    remove_scratch(scratch, attempt)
-    discard_attempt(attempt, format, settings)
+  # The scratch is removed before the source is finished, so the attempt
+  # holds nothing but its source. A refused removal fails the acquisition
+  # instead of being ignored.
+  defp remove_scratches(context) do
+    remove_owned_scratches(context.scratches, context.attempt, context.settings)
+  end
+
+  defp remove_owned_scratches(scratches, attempt, settings) do
+    options = storage_options(settings)
+
+    Enum.reduce_while(
+      [scratches.segment, scratches.assembled],
+      :ok,
+      fn scratch, result ->
+        case Storage.discard_source_scratch(attempt, scratch, options) do
+          :ok -> {:cont, result}
+          {:error, reason} -> {:halt, {:error, reason}}
+        end
+      end
+    )
+  end
+
+  defp close_scratches(scratches) do
+    Enum.each([scratches.segment, scratches.assembled], &close_quietly(&1.file))
+  end
+
+  defp close_quietly(file) do
+    File.close(file)
+    :ok
+  rescue
+    _error -> :ok
+  end
+
+  # A failed acquisition keeps its primary reason. The scratch and the source
+  # this acquisition created are removed, the reservation and every sibling
+  # attempt stay. A file that this acquisition did not create is never
+  # removed.
+  defp failed_attempt(context, reason) do
+    case remove_owned_scratches(context.scratches, context.attempt, context.settings) do
+      :ok -> :ok
+      {:error, cleanup_reason} -> log_cleanup(context.attempt, cleanup_reason)
+    end
+
+    cleanup_attempt(context)
     {:error, reason}
   end
 
-  defp remove_scratch(scratch, attempt) do
-    case File.rm(scratch) do
+  # Only a source that this acquisition created is removed. Without one, the
+  # attempt directory is removed only when it holds no file at all, so a file
+  # that was already there survives.
+  defp cleanup_attempt(context) do
+    options = storage_options(context.settings)
+
+    result =
+      if context.output_created do
+        Storage.discard_source_attempt(context.attempt, context.format, options)
+      else
+        Storage.discard_empty_source_attempt(context.attempt, options)
+      end
+
+    case result do
       :ok -> :ok
-      {:error, :enoent} -> :ok
-      _remove_error -> log_cleanup(attempt, :scratch)
+      {:error, reason} -> log_cleanup(context.attempt, reason)
     end
   end
 
-  # The attempt is removed only when it holds no other file. The storage
-  # path knows which files it owns, so an unexpected file is left in place
-  # and the cleanup is reported as refused.
-  defp discard_attempt(attempt, format, settings) do
-    formats = if format, do: [format], else: [:mp3, :m4a]
-
-    result =
-      Enum.reduce_while(formats, :ok, fn candidate, _result ->
-        case Storage.discard_source_attempt(attempt, candidate, storage_options(settings)) do
-          :ok -> {:halt, :ok}
-          {:error, :unexpected_files} -> {:cont, {:error, :unexpected_files}}
-          {:error, reason} -> {:halt, {:error, reason}}
-        end
-      end)
-
-    case result do
+  # An attempt that never held a source of this acquisition is removed only
+  # when it is empty.
+  defp discard_empty_attempt(attempt, settings) do
+    case Storage.discard_empty_source_attempt(attempt, storage_options(settings)) do
       :ok -> :ok
       {:error, reason} -> log_cleanup(attempt, reason)
     end
@@ -525,14 +733,33 @@ defmodule SoundShelf.HLS do
       "-f",
       "mpegts",
       "-show_entries",
-      "stream=codec_type,codec_name",
+      "stream=codec_type,codec_name,sample_rate,channels",
       "-of",
       "json",
       path
     ]
   end
 
-  defp remux_arguments(scratch, output, format) do
+  defp decode_arguments(path) do
+    [
+      "-hide_banner",
+      "-nostdin",
+      "-v",
+      "error",
+      "-xerror",
+      "-protocol_whitelist",
+      "file",
+      "-f",
+      "mpegts",
+      "-i",
+      path,
+      "-f",
+      "null",
+      "-"
+    ]
+  end
+
+  defp remux_arguments(scratch, output, format, limit) do
     [
       "-hide_banner",
       "-nostdin",
@@ -555,6 +782,8 @@ defmodule SoundShelf.HLS do
         "0",
         "-c:a",
         "copy",
+        "-fs",
+        Integer.to_string(limit),
         "-f",
         muxer(format),
         output
@@ -636,6 +865,9 @@ defmodule SoundShelf.HLS do
     [
       budget: budget,
       max_body_bytes: max_body_bytes,
+      max_redirects: settings.max_redirects,
+      idle_timeout_ms: settings.idle_timeout_ms,
+      request_timeout_ms: settings.request_timeout_ms,
       dns_resolver: settings.dns_resolver,
       allowed_addresses: settings.allowed_addresses,
       trusted_certificates: settings.trusted_certificates
@@ -646,22 +878,43 @@ defmodule SoundShelf.HLS do
     Keyword.put(settings.storage_opts, :root, settings.root)
   end
 
+  # The probe of the storage path is bound to the absolute deadline of the
+  # acquisition and to the configured timeout of one invocation, so its two
+  # invocations cannot share a single timeout and the finishing of the source
+  # cannot outlive the acquisition. A tighter timeout of the probe itself
+  # wins over the configured one.
+  defp finish_options(context) do
+    options = storage_options(context.settings)
+    probe = Keyword.get(options, :probe, [])
+    deadline = context.budget.started_at + context.budget.overall_timeout_ms
+    configured = context.settings.limits.timeout
+    timeout = min(configured, Keyword.get(probe, :timeout, configured))
+
+    Keyword.put(
+      options,
+      :probe,
+      Keyword.merge(probe, timeout: timeout, absolute_deadline_ms: deadline)
+    )
+  end
+
   defp settings(opts) do
     with {:ok, root} <- storage_root(opts),
          {:ok, limits} <- limits(opts),
          {:ok, budget} <- budget_settings(opts),
+         {:ok, controls} <- transport_controls(opts),
          {:ok, executables} <- executables(opts) do
-      {:ok,
-       %{
-         root: root,
-         limits: limits,
-         budget: budget,
-         executables: executables,
-         dns_resolver: Keyword.get(opts, :dns_resolver, &Destination.system_resolver/2),
-         allowed_addresses: Keyword.get(opts, :allowed_addresses, []),
-         trusted_certificates: Keyword.get(opts, :trusted_certificates),
-         storage_opts: Keyword.get(opts, :storage_opts, [])
-       }}
+      settings = %{
+        root: root,
+        limits: limits,
+        budget: budget,
+        executables: executables,
+        dns_resolver: Keyword.get(opts, :dns_resolver, &Destination.system_resolver/2),
+        allowed_addresses: Keyword.get(opts, :allowed_addresses, []),
+        trusted_certificates: Keyword.get(opts, :trusted_certificates),
+        storage_opts: Keyword.get(opts, :storage_opts, [])
+      }
+
+      {:ok, Map.merge(settings, controls)}
     end
   end
 
@@ -684,6 +937,7 @@ defmodule SoundShelf.HLS do
   defp limits(opts) do
     with {:ok, manifest} <- positive_integer(opts, :max_manifest_bytes, @max_manifest_bytes),
          {:ok, segment} <- positive_integer(opts, :max_segment_bytes, @max_segment_bytes),
+         {:ok, source} <- positive_integer(opts, :max_source_bytes, @default_max_source_bytes),
          {:ok, timeout} <- positive_integer(opts, :timeout, @default_timeout),
          {:ok, output} <- positive_integer(opts, :output_limit, @default_output_limit),
          {:ok, diagnostic} <- positive_integer(opts, :diagnostic_limit, @default_diagnostic_limit) do
@@ -691,6 +945,7 @@ defmodule SoundShelf.HLS do
        %{
          max_manifest_bytes: manifest,
          max_segment_bytes: segment,
+         max_source_bytes: source,
          timeout: timeout,
          output_limit: output,
          diagnostic_limit: diagnostic
@@ -706,6 +961,17 @@ defmodule SoundShelf.HLS do
          {:ok, overall} <-
            positive_integer(budget, :overall_timeout_ms, @default_overall_timeout_ms) do
       {:ok, max_requests: requests, max_bytes: bytes, overall_timeout_ms: overall}
+    end
+  end
+
+  # The transport controls of a request are validated here, so a control that
+  # is not enforceable is refused instead of being ignored.
+  defp transport_controls(opts) do
+    with {:ok, idle} <- positive_integer(opts, :idle_timeout_ms, @default_idle_timeout_ms),
+         {:ok, request} <-
+           positive_integer(opts, :request_timeout_ms, @default_request_timeout_ms),
+         {:ok, redirects} <- positive_integer(opts, :max_redirects, @default_max_redirects) do
+      {:ok, %{idle_timeout_ms: idle, request_timeout_ms: request, max_redirects: redirects}}
     end
   end
 

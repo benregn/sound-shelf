@@ -223,8 +223,11 @@ errors; independent review and fix required findings before Task 4.
 
 ## Task 4 — Owned standalone producer and preparation handoff
 
-**Status:** implemented, awaiting review on `hls/standalone-producer`, stacked on reviewed/pushed
-`hls/media-manifest`. No durable/job/endpoint integration.
+**Status:** complete and **approved by the operator-requested Devin reviewer** on
+`hls/standalone-producer`. All six initial findings, three re-review findings, and the
+per-command timeout regression were fixed. Devin independently confirmed the final configured
+500 ms versus probe 5,000 ms case times out correctly. Full backend CI passed 358 tests.
+No durable/job/endpoint integration.
 **Acceptance:**
 - [x] Sequentially fetch/decrypt supported segments through Task 2, enforce shared budgets and
       assemble bounded local input; use restricted local FFmpeg stream copy into MP3 or AAC/M4A.
@@ -245,24 +248,25 @@ errors; independent review and fix required findings before Task 4.
   `SoundShelf.Storage.finish_source_attempt/3`; it creates no resource, job, endpoint,
   normalization or publication.
 - One shared transport budget covers the manifest, the key, every segment and every redirect hop;
-  the overall acquisition deadline also covers the local file work, the probe, the remux and the
-  verification, and every setting has to be a finite positive integer. The segments are fetched one
-  after another and appended to an owned scratch file, so a recording is never loaded into memory.
+  the overall acquisition deadline also covers the local file work, the probes, the remux, the
+  verification and the finishing of the source, and every setting has to be a finite positive
+  integer. The segments are fetched one after another and appended to an owned scratch file, so a
+  recording is never loaded into memory.
 - Encryption: only the one identity AES-128 key of the snapshot, exactly sixteen bytes, with the
   explicit IV of the snapshot. The decryption uses OTP crypto in CBC mode and checks the PKCS#7
   padding itself, so a wrong key or a malformed segment fails clearly instead of decrypting into
   plausible garbage.
-- The acquired recording is probed with the forced MPEG-TS demuxer, so the codec is a fact about
-  the bytes: MP3 becomes an MP3 source, AAC becomes an AAC/M4A source, anything else fails with
-  `:unsupported_codec`. The remux is a local stream copy into the `mp3` or `ipod` muxer with
-  `-protocol_whitelist file`, a forced demuxer, an argument array and a null stdin; no remote
-  manifest, key or segment reference ever reaches FFmpeg. The finished source is decoded
+- Every segment is probed with the forced MPEG-TS demuxer and decoded on its own, so the codec
+  is a fact about the bytes: MP3 becomes an MP3 source, AAC becomes an AAC/M4A source, anything
+  else fails with `:unsupported_codec`. The remux is a local stream copy into the `mp3` or `ipod`
+  muxer with `-protocol_whitelist file`, a forced demuxer, an argument array and a null stdin; no
+  remote manifest, key or segment reference ever reaches FFmpeg. The finished source is decoded
   completely and its decoded duration has to be plausible against the declared duration of the
   snapshot.
-- The scratch is one file inside the owned attempt directory. A failure removes the scratch and
+- The scratch files live inside the owned attempt directory. A failure removes the scratch and
   the failed source, keeps the reservation and every sibling attempt, and keeps the primary reason
   even when the cleanup itself is refused. A complete source is retained.
-- `backend/test/sound_shelf/hls/producer_test.exs`: 18 focused tests over a generated loopback TLS
+- `backend/test/sound_shelf/hls/producer_test.exs`: 33 focused tests over a generated loopback TLS
   server with a generated MPEG-TS recording: unencrypted MP3, encrypted AAC, the preparation
   handoff for both formats, and the refusals for an insecure URL, a live snapshot, a short key, a
   wrong key, a malformed padding, a missing segment, an unsupported codec, a wrong declared
@@ -272,10 +276,11 @@ errors; independent review and fix required findings before Task 4.
   and the completed media playlist builder. `backend/test/support/tls_fixture.ex`: the generated
   authority is now generated once, because two test files that asked for it at the same time
   replaced each other's trusted authority and made the server present a leaf the client did not
-  trust. `SoundShelf.Storage` was not changed.
-- Checks: `MIX_TEST_PARTITION=_hls mix ci` green (341 tests, credo --strict clean, no clones,
-  reach OK, warnings as errors), the focused HLS suite 124 tests. No new dependency, no version
-  change, no database setup, reset or seed outside the repository test alias.
+  trust.
+- Checks: `MIX_TEST_PARTITION=_hls mix ci` green (341 tests at the first implementation, credo
+  --strict clean, no clones, reach OK, warnings as errors), the focused HLS suite 124 tests. No
+  new dependency, no version change, no database setup, reset or seed outside the repository test
+  alias.
 
 **Bounded compatibility check of the authorized source (safe summary only):**
 The authorized recording was inspected once through the real public-HTTPS path with the ordinary
@@ -296,6 +301,116 @@ the temporary content was removed. The full standalone acquisition of that sourc
   transfers none of them and infers none. That is stated in the module, not waived silently.
 - The evidence above is a bounded compatibility check, not a full standalone acquisition of the
   authorized source, and it says nothing about publication, normalization or book completeness.
+
+**Review fixes (independent Codex review, all six required findings fixed):**
+1. Every segment is now checked on its own before it is assembled: it is written to an owned
+  scratch file, probed with the forced MPEG-TS demuxer and decoded completely. An empty segment,
+   a segment that is not a supported recording and a corrupt segment are refused with
+   `:invalid_segment`, `:malformed_segment` or `:unsupported_payload` instead of disappearing into
+   the assembled recording. The reviewer's own reproductions (an empty final segment, a garbage
+   final segment, a lost short final segment) now fail with `:invalid_segment`.
+2. The scratch is created and removed through two tiny canonical helpers of
+   `SoundShelf.Storage` (`create_source_scratch/3` and `discard_source_scratch/3`), so the
+   ownership policy of the storage path is reused instead of duplicated. A scratch is created
+   exclusively, and only a handle for a file the storage path created is ever removed: the file
+   identity is checked against the attempt boundary (root, owner marker, attempt directory,
+   ancestry, ownership, no symlink) before the removal, a changed file is refused, and a file that
+   was never created is never unlinked. The reviewer's reproduction (a pre-existing `input.ts`
+   inside the attempt directory) now keeps that file. The file descriptors are closed on every
+   path, and a refused scratch removal before the completion fails the acquisition instead of
+   being ignored.
+3. One overall deadline now covers the whole acquisition, including the local parse, the
+   decryption, the file work, the probes, the remux and the finishing of the source. The remaining
+   time is passed to every local invocation, including the probe of the storage path, and an
+   expired deadline is refused before a success is reported; the owned scratch and the failed
+   source are removed afterwards. The reviewer's reproduction (a probe that sleeps past a
+   1,500 ms budget) now fails with `:timeout` instead of succeeding.
+4. The payload shape is narrow and exact: exactly one audio stream with a supported codec, the
+   same codec, sample rate and channel count in every segment, and no second stream of any kind.
+   A recording with a second audio stream is refused with `:unsupported_payload` and a codec
+   change between the segments with `:inconsistent_segments`, so no stream is ever dropped
+   unnoticed. The module documentation now states that the metadata and the chapters are copied
+   from what the recording carries, that the flags are no guarantee about every recording, and
+   that the supported MPEG-TS shape carries none of them.
+5. The owned source is bounded by a validated finite `max_source_bytes` (one gibibyte by
+   default). The limit is checked before a segment is appended to the assembled recording, the
+   remux writes through a file size cap of its own, and a source that reached the cap is refused
+   with `:source_too_large`. A truncated source is refused by the decode and the duration check.
+6. The transport controls of a request are validated and forwarded by the producer: the idle
+   timeout, the request timeout and the redirect limit. They are covered with non-default values.
+   The generator of the TLS fixture also reports a failed generation as a failure now, instead of
+   wrapping it as a success.
+
+**Files of the review fixes:**
+- `backend/lib/sound_shelf/hls.ex`: the per-segment checks, the two owned scratch files, the
+  single deadline, the source limit and the forwarded transport controls.
+- `backend/lib/sound_shelf/storage.ex`: `create_source_scratch/3` and `discard_source_scratch/3`,
+  the canonical helpers for an owned scratch file.
+- `backend/test/sound_shelf/hls/producer_test.exs`: eleven added regressions for the six
+  findings.
+- `backend/test/support/media_fixtures.ex`: the two-stream MPEG-TS fixture.
+- `backend/test/support/tls_fixture.ex`: the reported generation failure.
+- The change is five code files and this document.
+
+**Checks after the review fixes:** `MIX_TEST_PARTITION=_hls mix ci` green (352 tests, credo
+--strict clean, no clones, reach OK, warnings as errors), the focused HLS suite 135 tests. The
+six reproductions of the reviewer now behave as required: an empty segment, a garbage segment
+and a lost short final segment are refused, a pre-existing file is kept, an acquisition that
+outlives its deadline fails, and a second stream is refused.
+
+**Second review fixes (fresh Devin re-review, three required findings fixed):**
+1. The ownership of the finished source is tracked exactly. The producer owns the output of the
+   remux only when the path was absent before the remux, so a source that was already there is
+   never removed: the remux refuses the occupied path and the cleanup leaves that file alone.
+   The cleanup no longer guesses between the two source names; it removes the source of the
+   format this acquisition created, and an attempt that never held one is removed only when it
+   is empty. The reviewer's reproduction (a pre-existing `source.mp3` inside the attempt
+   directory) now keeps that file.
+2. The descriptor of the first scratch is closed when the second scratch cannot be created, so a
+   refused scratch leaves no open descriptor behind. The whole acquisition is covered by the
+   closing block, so an exception cannot leak a descriptor either. The reviewer's reproduction
+   (a pre-existing `input.ts` inside the attempt directory) now leaves no open descriptor.
+3. One absolute deadline now covers the finishing of the source. `SoundShelf.Media.Probe` takes
+   an optional trusted `:absolute_deadline_ms` and recomputes the time that is left before each
+   of its two invocations, so the two invocations of one probe cannot share a single timeout.
+   Without that option the timeout of the caller is used for every invocation, as before, so
+   the current callers keep their semantics. The producer derives the deadline from the budget
+   and passes it to the probe of the storage path. The reviewer's reproduction (a probe that
+   sleeps past a 4,000 ms budget) now fails after 4,082 ms instead of 6,558 ms.
+
+**Files of the second review fixes:**
+- `backend/lib/sound_shelf/hls.ex`: the ownership state of the finished source, the descriptor
+  guarantee and the absolute deadline of the finishing probe.
+- `backend/lib/sound_shelf/storage.ex`: `discard_empty_source_attempt/2`, the canonical helper
+  for an attempt that holds no source of this acquisition.
+- `backend/lib/sound_shelf/media/probe.ex`: the optional `:absolute_deadline_ms` of the probe.
+- `backend/test/sound_shelf/hls/producer_test.exs`: three added regressions for the three
+  findings, and the cleanup test now refuses a source that this acquisition did not create.
+- `backend/test/sound_shelf/media/probe_test.exs`: two added tests for the deadline of the probe
+  and for the retained timeout semantics.
+
+**Checks after the second review fixes:** `MIX_TEST_PARTITION=_hls mix ci` green (357 tests,
+credo --strict clean, no clones, reach OK, warnings as errors). The eleven reproductions of the
+fresh review pass, including the three that failed before.
+
+**Timeout regression of the fresh re-review (fixed):**
+`finish_options/1` forwarded the absolute deadline of the acquisition to the probe of the storage
+path, but it dropped the configured timeout of one invocation, so the probe fell back to its own
+default and a slow finishing probe could succeed although the acquisition had a tighter
+per-invocation timeout. The producer now forwards the configured timeout of one invocation
+alongside the absolute deadline, and the effective timeout is the smaller of the configured
+timeout and a timeout of the probe itself, so neither a tighter nor a looser probe timeout can
+weaken the configured bound. The probe takes the smaller of that timeout and the time that is left
+for every invocation, so the deadline and the per-invocation timeout are honoured together. The
+regression covers the exact case of the reviewer: a configured timeout of 500 ms with a probe
+timeout of 5,000 ms, an overall budget of ten seconds and a finishing probe that needs a second
+per invocation now fails with `:timeout` instead of returning a source; the same test also proves
+that a tighter probe timeout of 200 ms is respected.
+
+**Checks after the timeout regression fix:** `MIX_TEST_PARTITION=_hls mix ci` green (358 tests,
+credo --strict clean, no clones, reach OK, warnings as errors), the focused producer, probe and
+storage suites 255 tests. The eleven reproductions of the fresh review still pass and the six
+reproductions of the first review stay refused.
 
 **Verify:** new producer + storage + media tests under `MIX_TEST_PARTITION=_hls`; compile
 warnings-as-errors; independent review/fixes.
