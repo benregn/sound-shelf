@@ -1,0 +1,49 @@
+backend/test/support/media_fixtures.ex
+  s_0fcb54239cbacc::t_b5489abbc0dd6b 69,102,131,168,316,342,375,436,473,510,540
+backend/lib/sound_shelf_web/components/core_components.ex
+  s_0fcb54239cbacc::t_04aa29098e9069 447
+backend/lib/sound_shelf/media/probe.ex
+  s_0fcb54239cbacc::t_255feb34c3067e 125,147,200,214,222,245
+backend/test/sound_shelf/media/probe_test.exs
+  s_0fcb54239cbacc::t_5340ce2be814ed 138-141
+  s_0fcb54239cbacc::t_4064b230ff3ab5 125,158,175,178,185,222,252,285,502,527,534
+backend/test/sound_shelf_web/live/audiobook_live/index_test.exs
+  s_0fcb54239cbacc::t_2d1ba40bc48e4a 63,68,73
+backend/test/support/data_case.ex
+  s_0fcb54239cbacc::t_812c6ddfad9593 52
+backend/lib/sound_shelf_web/live/audiobook_live/show.ex
+  s_0fcb54239cbacc::t_58910df7883931 88
+backend/test/sound_shelf_web/live/audiobook_live/show_test.exs
+  s_0fcb54239cbacc::t_f0cba56cbbf70c 103,117,135,156,171,198,211
+backend/test/sound_shelf/storage_test.exs
+  s_0fcb54239cbacc::t_5ace4f829e941f 297-298,372-373
+  s_0fcb54239cbacc::t_3007fa1d077c25 149,269,356,585,588,599,637
+  s_0fcb54239cbacc::t_5340ce2be814ed 484-486
+backend/lib/sound_shelf/storage.ex
+  s_0fcb54239cbacc::t_912408f21da884 737
+  s_0fcb54239cbacc::t_2036b89f427670 590,593,630,633,652,678,690,698,717,736,756,762,770,782,790,800,809,812,822,831,846,849
+  s_0fcb54239cbacc::t_79aa0f1361504d 64,85,201,214,236,239,269,283,320,340,467,480,517,528,535,546,556,567,578,604
+  s_0fcb54239cbacc::t_97470aa4777fad 45,49,185,205,242,310-311,449,475,477,499,502,505,508,520,656,659,872
+backend/test/sound_shelf/media/master_test.exs
+  s_0fcb54239cbacc::t_79509837c155e1 1625,1796-1797
+backend/test/sound_shelf/library/audiobook_test.exs
+  s_0fcb54239cbacc::t_5340ce2be814ed 334-335,410-412
+  s_0fcb54239cbacc::t_895c0ff7efc2bb 295,309,352,370,381,451,465,495,505
+  s_0fcb54239cbacc::t_b364a4857c2ee9 333
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "2157725b4d776be51c92b1add1b0d73e3b34e68c",
+  "prompts": {},
+  "sessions": {
+    "s_0fcb54239cbacc": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a18c55-775e-7079-bea5-b4b7a588b9bd",
+        "model": "gpt-6.1-terra"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
