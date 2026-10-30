@@ -20,18 +20,45 @@ than implementing a universal client/parser.
 
 ## Task 2 — Bounded public-HTTPS transport
 
-**Status:** in progress on `hls/bounded-https`, stacked on the reviewed/pushed `hls-fetcher-scope` documentation branch. Fresh MiniMax implementation and Codex review sessions; no later task starts before required review fixes.
+**Status:** implementation done on `hls/bounded-https` (stacked on the reviewed/pushed
+`hls-fetcher-scope` documentation branch); **awaiting independent Codex review**, not
+globally done. Fresh MiniMax implementation and Codex review sessions; no later task
+starts before required review fixes.
 **Scope:** a small synchronous transport using existing locked libraries, not a client framework.
 
 **Acceptance:**
-- [ ] Verify versioned library docs/source; implement actual address-pinned public-HTTPS
+- [x] Verify versioned library docs/source; implement actual address-pinned public-HTTPS
       connections with chain/hostname checks, public IPv4/IPv6/mapped policy and rejection of
       mixed DNS answers, URL credentials and unsafe schemes. No pooled re-resolution bypass.
-- [ ] Redirect targets are revalidated; shared finite request/byte/idle/absolute/overall budgets
+- [x] Redirect targets are revalidated; shared finite request/byte/idle/absolute/overall budgets
       in the plan are enforced during work. Results/errors/logs expose no URLs, tokens or paths.
       No unbounded response buffering, implicit retries or cookie/proxy forwarding.
-- [ ] Focused real-connection TLS and adversarial destination/redirect/limit tests pass;
+- [x] Focused real-connection TLS and adversarial destination/redirect/limit tests pass;
       distinguish policy tests from loopback capability tests and document unavailable evidence.
+
+**Implementation (2026-10-30, fresh MiniMax agent):**
+- `backend/lib/sound_shelf/hls/http.ex`: `SoundShelf.HLS.HTTP` (synchronous transport) plus its
+  `SoundShelf.HLS.HTTP.Budget` struct. One connection per request; URL policy; DNS answers
+  resolved once and checked (all public, no mixed set); connection pinned to the approved
+  address while TLS keeps the original hostname for SNI, chain and hostname verification; the
+  actual peer address is compared with the pinned address; redirects explicit, revalidated and
+  charged to the shared budget (requests, received bytes, 15 s idle, 60 s request, 4 h overall).
+  Mint 1.11 (already locked) is now a direct dependency; no new package and no version change.
+- `backend/lib/sound_shelf/hls/http/destination.ex`: URL and address policy (public IPv4/IPv6,
+  IPv4-mapped and other embedding forms refused; IP-literal hosts refused because TLS needs a
+  name).
+- `backend/test/support/tls_fixture.ex`: runtime-generated CA and leaf certificates and a
+  loopback TLS server. Nothing secret is committed.
+- `backend/test/sound_shelf/hls/http_test.exs`: 34 focused tests (policy, destination, redirect,
+  limits, TLS capability). The loopback capability tests use the explicit fixture override
+  (`allowed_addresses`/generated CA) and do not claim a public policy pass.
+- Checks: `MIX_TEST_PARTITION=_hls mix ci` green (251 tests, credo --strict clean, no clones,
+  reach OK). Focused public HTTPS check against the authorized manifest URL succeeded
+  (status 200, 1,663 bytes, one request); the manifest body and its signed references were
+  neither logged nor stored.
+- Known gap for the reviewer: URL ports are taken from the URL (no 443-only restriction); the
+  IPv6 peer comparison and a controlled mixed-DNS answer set are only covered by the injected
+  resolver, not by a controlled public DNS server.
 
 **Verify:** focused new transport tests with `MIX_TEST_PARTITION=_hls`; compile with warnings
 as errors; independent review and fix required findings before Task 3.
