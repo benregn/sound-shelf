@@ -34,18 +34,42 @@ defmodule SoundShelf.TLSFixture do
     * `:other` - a leaf for `other.test` signed by the trusted authority.
     * `:untrusted` - a leaf for `media.test` signed by a second, untrusted
       authority.
+
+  The generation happens once. Two test files that ask for the certificates
+  at the same time share one authority instead of replacing each other's
+  trusted authority, which would make a server present a leaf the client
+  does not trust.
   """
   @spec certificates() :: {:ok, map()} | {:error, term()}
   def certificates do
     case :persistent_term.get(@certificates_key, nil) do
-      nil ->
-        with {:ok, certificates} <- generate_certificates() do
-          :persistent_term.put(@certificates_key, certificates)
-          {:ok, certificates}
-        end
+      nil -> generate_once()
+      certificates -> {:ok, certificates}
+    end
+  end
 
-      certificates ->
-        {:ok, certificates}
+  # The named generator serializes the callers: the first one generates the
+  # certificates and every other one waits for the same authority.
+  defp generate_once do
+    case Agent.start(fn -> :pending end, name: __MODULE__) do
+      {:ok, pid} -> {:ok, generate(pid)}
+      {:error, {:already_started, pid}} -> {:ok, generate(pid)}
+    end
+  end
+
+  defp generate(pid) do
+    Agent.get_and_update(pid, fn state ->
+      case state do
+        :pending -> generate_now()
+        certificates -> {certificates, certificates}
+      end
+    end)
+  end
+
+  defp generate_now do
+    with {:ok, certificates} <- generate_certificates() do
+      :persistent_term.put(@certificates_key, certificates)
+      {certificates, certificates}
     end
   end
 

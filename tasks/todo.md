@@ -223,19 +223,79 @@ errors; independent review and fix required findings before Task 4.
 
 ## Task 4 — Owned standalone producer and preparation handoff
 
-**Status:** in progress on `hls/standalone-producer`, stacked on reviewed/pushed
-`hls/media-manifest`. Fresh implementation/review sessions; no durable/job/endpoint integration.
+**Status:** implemented, awaiting review on `hls/standalone-producer`, stacked on reviewed/pushed
+`hls/media-manifest`. No durable/job/endpoint integration.
 **Acceptance:**
-- [ ] Sequentially fetch/decrypt supported segments through Task 2, enforce shared budgets and
+- [x] Sequentially fetch/decrypt supported segments through Task 2, enforce shared budgets and
       assemble bounded local input; use restricted local FFmpeg stream copy into MP3 or AAC/M4A.
       Validate expected duration/complete decode; no lossy intermediate or accepted partial audio.
       Unsupported codec/payload/encryption fails clearly. No remote reference reaches FFmpeg.
-- [ ] Reuse reserve -> allocate -> finish -> neutral reference. Only minimal checked owned scratch
+- [x] Reuse reserve -> allocate -> finish -> neutral reference. Only minimal checked owned scratch
       support if necessary; clean partial scratch/source on failure, preserve primary error,
       reservation and sibling attempts, retain complete sources. No records/jobs/publication.
-- [ ] Real generated MP3/AAC (including AES-128) acquire successfully, one existing preparation
+- [x] Real generated MP3/AAC (including AES-128) acquire successfully, one existing preparation
       handoff smoke test per format passes, failure/cleanup/limit/isolation tests pass. Inspect
       metadata/chapters/artwork support or report a concrete blocker rather than silently waive it.
+
+**Implementation (fresh MiniMax session):**
+- `backend/lib/sound_shelf/hls.ex`: `SoundShelf.HLS.acquire/3` — a DB-free producer. It takes a
+  trusted reservation and a playlist URL, fetches exactly one bounded snapshot through the Task 2
+  transport, parses it with the Task 3 parser, and acquires the ordered segments of that one
+  snapshot. It returns the existing neutral source reference of
+  `SoundShelf.Storage.finish_source_attempt/3`; it creates no resource, job, endpoint,
+  normalization or publication.
+- One shared transport budget covers the manifest, the key, every segment and every redirect hop;
+  the overall acquisition deadline also covers the local file work, the probe, the remux and the
+  verification, and every setting has to be a finite positive integer. The segments are fetched one
+  after another and appended to an owned scratch file, so a recording is never loaded into memory.
+- Encryption: only the one identity AES-128 key of the snapshot, exactly sixteen bytes, with the
+  explicit IV of the snapshot. The decryption uses OTP crypto in CBC mode and checks the PKCS#7
+  padding itself, so a wrong key or a malformed segment fails clearly instead of decrypting into
+  plausible garbage.
+- The acquired recording is probed with the forced MPEG-TS demuxer, so the codec is a fact about
+  the bytes: MP3 becomes an MP3 source, AAC becomes an AAC/M4A source, anything else fails with
+  `:unsupported_codec`. The remux is a local stream copy into the `mp3` or `ipod` muxer with
+  `-protocol_whitelist file`, a forced demuxer, an argument array and a null stdin; no remote
+  manifest, key or segment reference ever reaches FFmpeg. The finished source is decoded
+  completely and its decoded duration has to be plausible against the declared duration of the
+  snapshot.
+- The scratch is one file inside the owned attempt directory. A failure removes the scratch and
+  the failed source, keeps the reservation and every sibling attempt, and keeps the primary reason
+  even when the cleanup itself is refused. A complete source is retained.
+- `backend/test/sound_shelf/hls/producer_test.exs`: 18 focused tests over a generated loopback TLS
+  server with a generated MPEG-TS recording: unencrypted MP3, encrypted AAC, the preparation
+  handoff for both formats, and the refusals for an insecure URL, a live snapshot, a short key, a
+  wrong key, a malformed padding, a missing segment, an unsupported codec, a wrong declared
+  duration, the segment limit, the shared request and byte budgets, an invalid setting, a refused
+  cleanup and a sibling attempt.
+- `backend/test/support/media_fixtures.ex`: the real MPEG-TS recording fixture, the AES-128 helper
+  and the completed media playlist builder. `backend/test/support/tls_fixture.ex`: the generated
+  authority is now generated once, because two test files that asked for it at the same time
+  replaced each other's trusted authority and made the server present a leaf the client did not
+  trust. `SoundShelf.Storage` was not changed.
+- Checks: `MIX_TEST_PARTITION=_hls mix ci` green (341 tests, credo --strict clean, no clones,
+  reach OK, warnings as errors), the focused HLS suite 124 tests. No new dependency, no version
+  change, no database setup, reset or seed outside the repository test alias.
+
+**Bounded compatibility check of the authorized source (safe summary only):**
+The authorized recording was inspected once through the real public-HTTPS path with the ordinary
+public AES key. The manifest is 1,663 bytes, a direct version-3 VOD media playlist with
+`EXT-X-ENDLIST`, five ordered MPEG-TS segments and 520.93 s of declared audio; the key is an
+identity AES-128 key of sixteen bytes with an explicit IV. The decrypted segments are MPEG-TS with
+AAC audio at 44,100 Hz mono; the concatenated recording is 520.75 s, the local stream copy into
+M4A is 521.06 s and decodes completely without diagnostics. The declared and the decoded duration
+differ by 0.13 s. No URL, key, IV, manifest or source content was stored, logged or committed, and
+the temporary content was removed. The full standalone acquisition of that source is Task 5.
+
+**Known gaps for the reviewer:**
+- The producer is not yet wired into a durable job, an acceptance action or an endpoint; that
+  integration stays a later task by design.
+- The plausible-duration bound is one second or one percent of the declared duration; the observed
+  difference of the authorized source is 0.13 s.
+- The supported MPEG-TS shape carries no chapters, no artwork and no usable tags, so the producer
+  transfers none of them and infers none. That is stated in the module, not waived silently.
+- The evidence above is a bounded compatibility check, not a full standalone acquisition of the
+  authorized source, and it says nothing about publication, normalization or book completeness.
 
 **Verify:** new producer + storage + media tests under `MIX_TEST_PARTITION=_hls`; compile
 warnings-as-errors; independent review/fixes.
