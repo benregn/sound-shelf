@@ -65,12 +65,12 @@ Submitted filenames supply only a validated `.mp3` or `.m4a` extension, case-ins
 
 `reference` is exactly the three-field reference of `Storage.stage_upload/3`: the reserved `audiobook_id`, the reserved `storage_directory` and the relative `source_path`. The action copies them into the record's identity, its directory and its retained source reference. Ordinary input cannot set the identity, the paths, the state, the activity, the master, the errors, the acquisition kind, or the staged reference itself.
 
-A rejected acceptance leaves nothing behind. After its transaction the action removes the known source and then the empty reservation. It never removes the source of a committed audiobook: a record with the same identity keeps it, and a lookup that cannot read the outcome keeps the files and reports an uncertain acceptance.
+A known rejection leaves nothing behind. After its transaction the action removes the known source and then the empty reservation. It never removes the source of a committed audiobook: a record with the same identity keeps it, and a lookup that cannot read the outcome keeps the files too. Only a known rejection is cleaned up. An unknown outcome, such as a database error that cannot say whether the record was written, keeps the staged source and stays uncertain.
 
-- `Ash.Error.Invalid` — nothing was committed. The staged files are gone, and the upload may be corrected and staged again.
+- `Ash.Error.Invalid` — a known rejection: nothing was committed. The staged files are gone, unless a committed audiobook owns them or the cleanup was refused and logged. The upload may be corrected and staged again.
 - `Ash.Error.Unknown` — the outcome could not be read. The staged files are kept, and the acceptance is never replayed blindly.
 
-A rejection that Ash finds before the transaction, such as a missing or malformed staged reference, never reaches that cleanup. The trusted caller then runs the one cleanup path:
+A rejection that Ash finds before the transaction, such as a missing or malformed staged reference, never reaches that cleanup. The trusted caller then runs the one cleanup path, and only for a known rejection. After an unknown outcome the caller runs no cleanup at all, so the staged files stay where they are:
 
 ```elixir
 :ok = AcceptStagedUpload.cleanup_rejected_source(reference)

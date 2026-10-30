@@ -12,9 +12,12 @@ defmodule SoundShelf.Library.Audiobook.Changes.AcceptStagedUpload do
 
   A rejected upload leaves its staged files behind, so the action cleans them
   up after its transaction: the known source is deleted first and the empty
-  reservation afterwards. The cleanup never touches a committed identity: a
-  record with the same identity keeps its source, and a lookup that cannot
-  read the outcome keeps the files and reports an uncertain acceptance.
+  reservation afterwards. Only a known rejection is cleaned up. An unknown
+  outcome, such as a database error that cannot say whether the record was
+  written, keeps the staged source and stays an uncertain acceptance. The
+  cleanup never touches a committed identity: a record with the same identity
+  keeps its source, and a lookup that cannot read the outcome keeps the files
+  too.
 
   `cleanup_rejected_source/2` is that same cleanup as a callable path. A
   rejection that Ash finds before the transaction, such as a missing or
@@ -130,23 +133,41 @@ defmodule SoundShelf.Library.Audiobook.Changes.AcceptStagedUpload do
   end
 
   defp reject(reference, root, error) do
-    case cleanup_rejected_source(reference, root: root) do
-      :ok -> {:error, rejection(error)}
-      {:error, :committed} -> {:error, rejection(error)}
-      {:error, :uncertain} -> {:error, uncertain(error)}
-      {:error, _reason} -> {:error, rejection(error)}
+    if known_rejection?(error) do
+      case cleanup_rejected_source(reference, root: root) do
+        :ok -> {:error, rejection(error)}
+        {:error, :committed} -> {:error, rejection(error)}
+        {:error, :uncertain} -> {:error, uncertain(error)}
+        {:error, _reason} -> {:error, rejection(error)}
+      end
+    else
+      {:error, uncertain(error)}
     end
   end
+
+  # Only a known rejection cleans up. An unknown outcome, such as a database
+  # error that cannot say whether the record was written, keeps the staged
+  # source and stays uncertain, so the caller never replays it blindly.
+  defp known_rejection?(%Ash.Error.Invalid{}), do: true
+
+  defp known_rejection?(%Ash.Changeset{errors: errors}),
+    do: errors != [] and Enum.all?(errors, &invalid_error?/1)
+
+  defp known_rejection?(_error), do: false
+
+  defp invalid_error?(%{class: :invalid}), do: true
+  defp invalid_error?(_error), do: false
 
   # A known rejection is invalid input: nothing was committed, so the caller
   # may correct the upload and try again. A rejected changeset carries its
   # own errors.
   defp rejection(%Ash.Error.Invalid{} = error), do: error
-  defp rejection(%Ash.Error.Framework{} = error), do: error
   defp rejection(error), do: Ash.Error.Invalid.exception(errors: error_errors(error))
 
   # The outcome of the acceptance could not be read, so the caller has to
   # treat the acceptance as uncertain.
+  defp uncertain(%Ash.Error.Unknown{} = error), do: error
+  defp uncertain(%Ash.Error.Framework{} = error), do: error
   defp uncertain(error), do: Ash.Error.Unknown.exception(errors: error_errors(error))
 
   defp error_errors(error), do: error |> Ash.Error.to_error_class() |> Map.get(:errors)
