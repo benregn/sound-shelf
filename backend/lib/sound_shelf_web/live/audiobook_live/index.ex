@@ -36,7 +36,7 @@ defmodule SoundShelfWeb.AudiobookLive.Index do
           <:item :let={audiobook}>
             <div class="min-w-0">
               <h2 class="text-base font-semibold break-words">
-                <a href={~p"/audiobooks/#{audiobook.id}"} class="link">{audiobook.title}</a>
+                <.link href={~p"/audiobooks/#{audiobook.id}"} class="link">{audiobook.title}</.link>
               </h2>
               <p class="text-sm break-words text-base-content/70">{audiobook.author}</p>
               <AudiobookComponents.saved_state state={audiobook.state} />
@@ -47,7 +47,7 @@ defmodule SoundShelfWeb.AudiobookLive.Index do
             <p :if={@url_state.current_page == 1}>No audiobooks yet.</p>
             <div :if={@url_state.current_page > 1}>
               <p>No audiobooks are on this page.</p>
-              <a href={~p"/audiobooks"} class="link">First page</a>
+              <.link href={~p"/audiobooks"} class="link">First page</.link>
             </div>
           </:empty>
 

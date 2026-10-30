@@ -78,9 +78,9 @@ defmodule SoundShelfWeb.CoreComponents do
           <p>{msg}</p>
         </div>
         <div class="flex-1" />
-        <button type="button" class="group self-start cursor-pointer" aria-label={gettext("close")}>
+        <.button type="button" class="group self-start cursor-pointer" aria-label={gettext("close")}>
           <.icon name="hero-x-mark" class="size-5 opacity-40 group-hover:opacity-70" />
-        </button>
+        </.button>
       </div>
     </div>
     """
@@ -95,7 +95,7 @@ defmodule SoundShelfWeb.CoreComponents do
       <.button phx-click="go" variant="primary">Send!</.button>
       <.button navigate={~p"/"}>Home</.button>
   """
-  attr :rest, :global, include: ~w(href navigate patch method download name value disabled)
+  attr :rest, :global, include: ~w(href navigate patch method download name value disabled type)
   attr :class, :any
   attr :variant, :string, values: ~w(primary)
   slot :inner_block, required: true
@@ -115,6 +115,8 @@ defmodule SoundShelfWeb.CoreComponents do
       </.link>
       """
     else
+      # This component is the primitive that must render the native button.
+      # credo:disable-for-lines:3 Rbtz.CredoChecks.Design.RawHtmlElementsInHeex
       ~H"""
       <button class={@class} {@rest}>
         {render_slot(@inner_block)}
@@ -198,6 +200,8 @@ defmodule SoundShelfWeb.CoreComponents do
   end
 
   def input(%{type: "hidden"} = assigns) do
+    # This component is the primitive that must render the native hidden input.
+    # credo:disable-for-lines:3 Rbtz.CredoChecks.Design.RawHtmlElementsInHeex
     ~H"""
     <input type="hidden" id={@id} name={@name} value={@value} {@rest} />
     """
