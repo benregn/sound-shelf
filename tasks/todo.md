@@ -420,7 +420,9 @@ warnings-as-errors; independent review/fixes.
 
 ## Task 5 — Standalone source evidence and documentation
 
-**Status:** pending Task 4 review.
+**Status:** in progress on `hls/standalone-evidence`, stacked on reviewed/pushed
+`hls/standalone-producer`. Fresh implementation and operator-requested Devin review sessions;
+no durable/job/endpoint or final task-file cleanup until approved.
 **Acceptance:**
 - [ ] Focused authorized-source acquisition/inspection records only safe feature, codec,
       duration/format and compatibility results. Never retain signed URLs, keys or raw source
