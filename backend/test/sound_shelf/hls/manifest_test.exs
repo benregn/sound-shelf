@@ -240,6 +240,73 @@ defmodule SoundShelf.HLS.ManifestTest do
       assert %Manifest.Encryption{method: :aes_128} = plan.encryption
       assert URI.to_string(plan.encryption.key_uri) == "https://keys.test/key?Token=abc"
     end
+
+    test "reads a key format version of one" do
+      body = """
+      #EXTM3U
+      #EXT-X-VERSION:3
+      #EXT-X-KEY:METHOD=AES-128,URI="https://keys.test/key",IV=0x00000000000000000000000000000001,KEYFORMAT="identity",KEYFORMATVERSIONS="1"
+      #EXTINF:10.0,
+      segment0.ts
+      #EXT-X-ENDLIST
+      """
+
+      assert {:ok, plan} = Manifest.parse(body, @effective_url)
+      assert %Manifest.Encryption{method: :aes_128} = plan.encryption
+    end
+  end
+
+  describe "a refused attribute list" do
+    test "refuses an attribute the acquisition does not know" do
+      body = """
+      #EXTM3U
+      #EXT-X-VERSION:3
+      #EXT-X-KEY:METHOD=AES-128,URI="https://keys.test/key",IV=0x00000000000000000000000000000001,SESSION="x"
+      #EXTINF:10.0,
+      segment0.ts
+      #EXT-X-ENDLIST
+      """
+
+      assert Manifest.parse(body, @effective_url) == {:error, :unsupported_attribute}
+    end
+
+    test "refuses a key format version it does not support" do
+      body = """
+      #EXTM3U
+      #EXT-X-VERSION:3
+      #EXT-X-KEY:METHOD=AES-128,URI="https://keys.test/key",IV=0x00000000000000000000000000000001,KEYFORMATVERSIONS="2"
+      #EXTINF:10.0,
+      segment0.ts
+      #EXT-X-ENDLIST
+      """
+
+      assert Manifest.parse(body, @effective_url) == {:error, :unsupported_key_format}
+    end
+
+    test "refuses a long list of unknown attributes without collecting them" do
+      attributes = for index <- 1..8_000, do: ~s(UNKNOWN#{index}="x")
+
+      value =
+        Enum.join(
+          [
+            "METHOD=AES-128",
+            ~s(URI="https://keys.test/key"),
+            "IV=0x00000000000000000000000000000001" | attributes
+          ],
+          ","
+        )
+
+      body = """
+      #EXTM3U
+      #EXT-X-VERSION:3
+      #EXT-X-KEY:#{value}
+      #EXTINF:10.0,
+      segment0.ts
+      #EXT-X-ENDLIST
+      """
+
+      assert Manifest.parse(body, @effective_url) == {:error, :unsupported_attribute}
+    end
   end
 
   describe "a refused snapshot" do
@@ -552,6 +619,49 @@ defmodule SoundShelf.HLS.ManifestTest do
       end
     end
 
+    test "refuses a duration that is out of the finite range" do
+      body = """
+      #EXTM3U
+      #EXT-X-VERSION:3
+      #EXTINF:#{String.duplicate("9", 400)},
+      segment0.ts
+      #EXT-X-ENDLIST
+      """
+
+      assert Manifest.parse(body, @effective_url) == {:error, :invalid_duration}
+    end
+
+    test "refuses a total duration that does not stay finite" do
+      duration = "1" <> String.duplicate("0", 308)
+
+      body = """
+      #EXTM3U
+      #EXT-X-VERSION:3
+      #EXTINF:#{duration},
+      segment0.ts
+      #EXTINF:#{duration},
+      segment1.ts
+      #EXT-X-ENDLIST
+      """
+
+      assert Manifest.parse(body, @effective_url) == {:error, :invalid_duration}
+    end
+
+    test "accepts a single finite duration at the edge of the range" do
+      duration = "1" <> String.duplicate("0", 308)
+
+      body = """
+      #EXTM3U
+      #EXT-X-VERSION:3
+      #EXTINF:#{duration},
+      segment0.ts
+      #EXT-X-ENDLIST
+      """
+
+      assert {:ok, plan} = Manifest.parse(body, @effective_url)
+      assert plan.total_duration == 1.0e308
+    end
+
     test "refuses a tag without a value" do
       for tag <- ["#EXTINF", "#EXT-X-KEY", "#EXT-X-VERSION"] do
         body = """
@@ -566,6 +676,46 @@ defmodule SoundShelf.HLS.ManifestTest do
         assert {:error, reason} = Manifest.parse(body, @effective_url)
         assert is_atom(reason)
       end
+    end
+
+    test "refuses a malformed header" do
+      body = """
+      #EXTM3U:garbage
+      #EXT-X-VERSION:3
+      #EXTINF:10.0,
+      segment0.ts
+      #EXT-X-ENDLIST
+      """
+
+      assert Manifest.parse(body, @effective_url) == {:error, :invalid_manifest}
+    end
+
+    test "refuses a malformed end list" do
+      for tag <- ["#EXT-X-ENDLIST:garbage", "#EXT-X-ENDLIST:"] do
+        body = """
+        #EXTM3U
+        #EXT-X-VERSION:3
+        #EXTINF:10.0,
+        segment0.ts
+        #{tag}
+        """
+
+        assert Manifest.parse(body, @effective_url) == {:error, :invalid_manifest},
+               "expected the tag #{inspect(tag)} to be refused"
+      end
+    end
+
+    test "refuses a descriptive tag that misses its value" do
+      body = """
+      #EXTM3U
+      #EXT-X-VERSION:3
+      #EXT-X-TARGETDURATION
+      #EXTINF:10.0,
+      segment0.ts
+      #EXT-X-ENDLIST
+      """
+
+      assert Manifest.parse(body, @effective_url) == {:error, :invalid_manifest}
     end
 
     test "refuses a segment without a duration" do

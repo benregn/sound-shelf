@@ -120,10 +120,10 @@ setup or seeds. **Size:** Medium (about 3–5 files).
 
 ## Task 3 — Narrow completed-media manifest
 
-**Status:** implementation done on `hls/media-manifest`, stacked on reviewed/pushed
-`hls/bounded-https`. **Awaiting the fresh Codex review; nothing committed or pushed by this
-session** (the supervisor owns git). Production acquisition remains Task 4 and is not part of
-this pure-parser slice.
+**Status:** complete and **Codex-approved** on `hls/media-manifest`. All four production
+findings and the follow-up regression-test correction were fixed before advancing. The reviewer
+independently reran 106 focused tests and confirmed that removing the ENDLIST guard makes a
+regression test fail. Full backend CI passed 323 tests. Production acquisition remains Task 4.
 **Acceptance:**
 - [x] Pure bounded parser accepts valid nonempty ended media snapshots with finite positive
       EXTINF durations and ordered references; relative references resolve against the effective
@@ -156,21 +156,65 @@ this pure-parser slice.
   are ignored.
 - The reasons are plain atoms and never carry a URL, a host, a token or a path, so they are
   safe to log. The plan itself holds signed URLs and is internal data only.
-- `backend/test/sound_shelf/hls/manifest_test.exs`: 46 focused tests with generated fixtures
+- `backend/test/sound_shelf/hls/manifest_test.exs`: 56 focused tests with generated fixtures
   (hostnames `media.test`, `cdn.test`, `keys.test`; no real URL, key or content): plain and
   encrypted playlists, relative/root-relative/absolute references, resolution against the
   effective URL after a redirect, case and query preservation, CRLF and byte order mark
   handling, quoted attributes with punctuation, spaces after attribute commas, and the
   refusal cases with their safe reasons.
-- Checks: `MIX_TEST_PARTITION=_hls mix ci` green (313 tests, credo --strict clean, no clones,
+- Checks: `MIX_TEST_PARTITION=_hls mix ci` green (323 tests, credo --strict clean, no clones,
   reach OK, warnings as errors); `mix format --check-formatted` clean. No new dependency, no
   production acquisition, decryption, storage, job or endpoint work, and no source fetching.
-- Known gaps for the reviewer: the module is about 460 lines, above the roughly 150–250 line
-  guidance, because of the documented rejection reasons, the three plan structs and the
-  quote-aware attribute parser; it stays a flat sequence of small functions without a
-  grammar, registry or dispatcher framework. Only version 3 is accepted (a missing or other
-  version is refused with `:unsupported_version`), and a `METHOD=NONE` key declaration is
-  refused as an unsupported method.
+- Known gaps for the reviewer: only version 3 is accepted (a missing or other version is
+  refused with `:unsupported_version`), and a `METHOD=NONE` key declaration is refused as an
+  unsupported method. The parser bounds the snapshot by its byte size; the shared request and
+  byte budgets of an acquisition are enforced by the transport in Task 4, so no artificial
+  segment count limit belongs here.
+
+**Codex review fixes (independent review, all four required findings fixed):**
+1. A valueless tag now has to carry exactly nothing: `#EXTM3U:garbage`, `#EXT-X-ENDLIST:garbage`
+   and `#EXT-X-ENDLIST:` are refused with `:invalid_manifest`, and a descriptive tag that needs
+   a value but has none (for example `#EXT-X-TARGETDURATION`) is refused as well. The tag reader
+   keeps the difference between "no value" and "an empty value" and the value checks are
+   explicit, so no tag without a value raises.
+2. The total duration is aggregated under a guard: adding two individually finite durations of
+   `1.0e308` raised an `ArithmeticError` before and is now refused with the safe atom
+   `:invalid_duration`. A single duration at the edge of the finite range is still accepted, and
+   a duration outside the range is refused as `:invalid_duration`.
+3. The `EXT-X-KEY` attribute list is checked against a tiny allowlist (`METHOD`, `URI`, `IV`,
+   `KEYFORMAT`, `KEYFORMATVERSIONS`) while the tag is read. An unknown attribute is refused with
+   the new safe atom `:unsupported_attribute` instead of being collected and ignored, and
+   `KEYFORMATVERSIONS` is only accepted for the first version of the identity key format
+   (`"1"`); any other version is refused with `:unsupported_key_format`. The accepted attribute
+   set is bounded to five names, so the quadratic accumulation is gone: a tag with 8,000 unknown
+   attributes is refused in about 2 ms instead of about 816 ms.
+4. The body is checked for its size, its encoding and its content before it is split into
+   lines, so an oversized snapshot never reaches the line reader any more (a 20 MiB body is
+   refused in well under a millisecond instead of after a full split).
+- Regression tests for all four findings were written first and failed (6 of 55) before the
+  fixes and pass afterwards.
+- Checks after the fixes: focused suite 105 passed (55 manifest, 50 HTTP),
+  `MIX_TEST_PARTITION=_hls mix ci` green (322 tests, credo --strict clean, no clones, reach OK,
+  warnings as errors), `mix format --check-formatted` clean. The earlier focused count in this
+  file was wrong (95 instead of 96); it is now the actual 105 after the added regression tests.
+  No test was removed.
+
+**Second review (re-review): all four production findings confirmed resolved, no new material
+code defect; one required regression-test correction:**
+5. The malformed-tag regression test put the malformed directive in front of the header, so the
+   malformed `EXT-X-ENDLIST` case was refused for an unrelated reason and did not cover the
+   value check. The test is now split: a malformed header (`#EXTM3U:garbage`) stays the first
+   line, and a malformed end list (`#EXT-X-ENDLIST:garbage`, `#EXT-X-ENDLIST:`) is the sole
+   closing directive after a valid header, version and segment.
+   Proof by mutation: removing the `EXT-X-ENDLIST` value check from the parser makes
+   `refuses a malformed end list` fail (55 of 56 pass), removing the header value check makes
+   `refuses a malformed header` fail (55 of 56 pass). The parser file was restored byte
+   identical after each mutation (sha1 `849c206609fe31a9ef1e8ba1524d0cd172ee0b53`). No
+   production change was needed for this correction.
+- Checks after the correction: focused suite 106 passed (56 manifest, 50 HTTP),
+  `MIX_TEST_PARTITION=_hls mix ci` green (323 tests, credo --strict clean, no clones, reach OK,
+  warnings as errors), `mix format --check-formatted` clean. The focused count in this file is
+  now the actual 106 (the earlier 95 was wrong). No test was removed.
 
 **Verify:** focused parser tests with `MIX_TEST_PARTITION=_hls`; compile with warnings as
 errors; independent review and fix required findings before Task 4.
