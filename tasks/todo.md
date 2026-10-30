@@ -1,6 +1,14 @@
 # Durable-upload implementation tasks
 
-All tasks below are **unstarted**. This is a plan, not implementation approval or runtime evidence. Read [plan.md](plan.md) for contracts, defaults, source ownership, scope limits and official references. Work sequentially on the core; do not delegate or implement from this planning session.
+Implementation is authorized by the operator's current request. Work sequentially with fresh Herdr implementation/review agents, one stacked branch per task; fix required review findings before advancing. Read [plan.md](plan.md) for contracts, defaults, source ownership, scope limits and official references. Its planning-only statements describe the original planning session, not this implementation authorization. Remote-cover/HLS approval gates still apply.
+
+## Implementation status
+
+- **U1 in progress** on `feat/upload-u1-lifecycle`, stacked on `plan/durable-local-upload` (`1caa6cc`). Fresh implementation: `upload-u1-impl` (MiniMax-M3.1-Flash:high). Review pending.
+- Remaining tasks/checkpoints are unstarted. Checkboxes mean verified and review-accepted, not merely coded.
+- Supervisor owns task status, branches, commits and pushes. Agents must not advance to another task or modify these status files.
+- No operator/dev database migration is authorized by test commands. Use only the isolated partition below; report existing-row concerns before applying constraints elsewhere.
+- Final stacked cleanup branch will remove `tasks/plan.md` and `tasks/todo.md` only after all work is completed; blocked follow-ups must not be erased.
 
 ## Commands and working rules
 
