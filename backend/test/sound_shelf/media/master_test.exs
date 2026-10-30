@@ -158,7 +158,9 @@ defmodule SoundShelf.Media.MasterTest do
     assert option(verification, "-i") == Path.join(storage_root, prepared.candidate_reference)
     assert List.last(verification) == "-"
 
-    assert log |> invocations() |> Enum.count(&Enum.any?(&1, fn arg -> arg == "libmp3lame" end)) ==
+    assert log
+           |> invocations()
+           |> Enum.count(fn args -> Enum.any?(args, &(&1 == "libmp3lame")) end) ==
              1
   end
 
@@ -375,7 +377,7 @@ defmodule SoundShelf.Media.MasterTest do
     assert option(verification, "-i") == Path.join(storage_root, prepared.candidate_reference)
     assert List.last(verification) == "-"
 
-    assert log |> invocations() |> Enum.count(&Enum.any?(&1, fn arg -> arg == "aac" end)) == 1
+    assert log |> invocations() |> Enum.count(fn args -> Enum.any?(args, &(&1 == "aac")) end) == 1
 
     # Both FFprobe invocations on the source and both on the candidate keep
     # their restrictions, in order: restricted detection, then forced demuxer.
@@ -1220,7 +1222,9 @@ defmodule SoundShelf.Media.MasterTest do
     other_path = Path.join(storage_root, other.storage_directory)
     assert other_path |> File.ls!() |> Enum.sort() == [".sound-shelf-owner", ".upload.mp3"]
 
-    assert log |> invocations() |> Enum.count(&Enum.any?(&1, fn arg -> arg == "libmp3lame" end)) ==
+    assert log
+           |> invocations()
+           |> Enum.count(fn args -> Enum.any?(args, &(&1 == "libmp3lame")) end) ==
              1
   end
 
