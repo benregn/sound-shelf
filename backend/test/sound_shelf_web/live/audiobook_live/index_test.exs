@@ -18,7 +18,8 @@ defmodule SoundShelfWeb.AudiobookLive.IndexTest do
       for n <- 1..3, do: generate(audiobook(title: "Saved Book #{n}"))
 
       conn
-      |> visit("/audiobooks")
+      |> get("/audiobooks")
+      |> PhoenixTest.Static.build()
       |> assert_has("h1", text: "Audiobooks")
       |> assert_has("p", text: "state saved on the server")
       |> assert_has(".cinder-list h2", text: "Saved Book 3", at: 1)
