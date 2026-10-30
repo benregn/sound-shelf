@@ -47,6 +47,21 @@ defmodule SoundShelf.Media do
   verification and the published-master verification compare exactly these
   tags, so a dropped supported tag fails both.
 
+  The supported source chapters are preserved explicitly as well. The encode
+  maps the source's chapters with an explicit `-map_chapters 0`, and the
+  candidate and the published master have to carry the same supported
+  chapters: the same count, the same order, the same titles and the same
+  times within a concrete tolerance. A chapter is supported when it carries
+  a title and describes an ordered, non-negative interval; the same rule
+  applies to the source and to the candidate. The MP3 encoder delays the
+  audio by 1105 samples and shifts the chapter times with it, so the MP3
+  tolerance follows the source's sample rate: 50 milliseconds at 44.1 kHz
+  and more at the lower supported rates. The AAC/M4A container kept the
+  chapter times unchanged, so it uses the 50 millisecond base tolerance. A
+  dropped supported chapter fails both verifications with
+  `:chapter_mismatch`. No chapter is derived from the audio and no chapter
+  is stored anywhere.
+
   Durations are compared as decoded audio, not as container durations. An MP3
   container can report the duration its encoder recorded, so a truncated file
   can claim the length of the recording it came from. The decoded candidate
@@ -89,6 +104,13 @@ defmodule SoundShelf.Media do
   @verified_true_peak_limit -1.0
   @duration_absolute_tolerance 0.25
   @duration_relative_tolerance 0.005
+  # The chapter times are compared with a concrete tolerance. The MP3
+  # encoder delays the audio by 1105 samples and shifts the chapter times
+  # with it, so the MP3 tolerance follows the source's sample rate. The
+  # AAC/M4A container kept the chapter times unchanged.
+  @chapter_time_tolerance 0.05
+  @mp3_encoder_delay_samples 1105
+  @chapter_rounding_margin 0.005
   @default_timeout 6 * 60 * 60 * 1_000
   @default_output_limit 262_144
   @default_diagnostic_limit 262_144
@@ -193,6 +215,7 @@ defmodule SoundShelf.Media do
     @type t :: %__MODULE__{
             attempt: map(),
             expected_tags: [{String.t(), String.t()}],
+            expected_chapters: [map()],
             codec: String.t(),
             demuxer: String.t(),
             sample_rate: pos_integer(),
@@ -204,6 +227,7 @@ defmodule SoundShelf.Media do
 
     defstruct attempt: nil,
               expected_tags: [],
+              expected_chapters: [],
               codec: nil,
               demuxer: nil,
               sample_rate: nil,
@@ -241,6 +265,13 @@ defmodule SoundShelf.Media do
   The expected tags are the entered title and author, the supplied optional
   series and source URL and the supported source tags the candidate
   preserves. A dropped supported source tag fails the verification.
+
+  The supported source chapters are preserved as well. The encode maps the
+  source's chapters explicitly, and the candidate has to carry the same
+  supported chapters: the same count, the same order, the same titles and
+  the same times within the concrete tolerance of the source's codec and
+  sample rate. A dropped supported chapter fails the verification with
+  `:chapter_mismatch`.
 
   The returned reference is the owned relative candidate reference. The
   absolute attempt path, raw diagnostics and any attempt detail stay private.
@@ -284,7 +315,8 @@ defmodule SoundShelf.Media do
   series and source URL and the supported source tags, exactly as the
   preparation builds them. A master that dropped a supported source tag
   fails here too, so a rerun cannot accept a master the preparation would
-  have refused.
+  have refused. The supported source chapters are compared the same way: a
+  master that dropped a supported chapter fails with `:chapter_mismatch`.
 
   The operation allocates no candidate and runs no encoder. It changes nothing
   on disk and returns safe observations or a safe reason.
@@ -308,7 +340,8 @@ defmodule SoundShelf.Media do
              verification_context(
                format,
                measurement.duration,
-               expected_tags(media.tags, metadata)
+               expected_tags(media.tags, metadata),
+               supported_chapters(media.chapters)
              ),
              opts
            ) do
@@ -333,7 +366,7 @@ defmodule SoundShelf.Media do
          {:ok, media} <- Probe.probe(source, probe_options(opts)),
          {:ok, format} <- supported_format(media),
          {:ok, measurement} <- measure(source, format, opts) do
-      encode_candidate(reference, source, format, measurement, metadata, media.tags, opts)
+      encode_candidate(reference, source, format, measurement, metadata, media, opts)
     end
   end
 
@@ -503,8 +536,9 @@ defmodule SoundShelf.Media do
     end
   end
 
-  defp encode_candidate(reference, source, format, measurement, metadata, source_tags, opts) do
-    expected_tags = expected_tags(source_tags, metadata)
+  defp encode_candidate(reference, source, format, measurement, metadata, media, opts) do
+    expected_tags = expected_tags(media.tags, metadata)
+    expected_chapters = supported_chapters(media.chapters)
 
     with {:ok, attempt} <- Storage.allocate_candidate_attempt(reference, storage_options(opts)) do
       case encode(source, format, measurement, attempt, expected_tags, opts) do
@@ -513,6 +547,7 @@ defmodule SoundShelf.Media do
            %Attempt{
              attempt: attempt,
              expected_tags: expected_tags,
+             expected_chapters: expected_chapters,
              codec: format.codec,
              demuxer: format.demuxer,
              sample_rate: format.sample_rate,
@@ -577,7 +612,8 @@ defmodule SoundShelf.Media do
           channels: attempt.channels
         },
         attempt.source_duration,
-        attempt.expected_tags
+        attempt.expected_tags,
+        attempt.expected_chapters
       )
 
     verify_media(attempt.attempt.candidate_path, context, opts)
@@ -593,6 +629,8 @@ defmodule SoundShelf.Media do
          :ok <- check_candidate_layout(media, context),
          :ok <- check_duration(observation.duration, context.source_duration, context),
          :ok <- check_tags(media.tags, context.expected_tags),
+         :ok <-
+           check_chapters(media.chapters, context.expected_chapters, context.chapter_tolerance),
          :ok <- check_loudness(observation.loudness),
          :ok <- check_true_peak(observation.true_peak) do
       {:ok, observation}
@@ -600,16 +638,18 @@ defmodule SoundShelf.Media do
   end
 
   # The expected baseline of the verification: the codec, container and audio
-  # layout of the source, its freshly measured decoded duration and the tags
-  # the candidate has to carry.
-  defp verification_context(format, source_duration, expected_tags) do
+  # layout of the source, its freshly measured decoded duration, the tags the
+  # candidate has to carry and the supported chapters it has to preserve.
+  defp verification_context(format, source_duration, expected_tags, expected_chapters) do
     %{
       codec: format.codec,
       demuxer: format.demuxer,
       sample_rate: format.sample_rate,
       channels: format.channels,
       source_duration: source_duration,
-      expected_tags: expected_tags
+      expected_tags: expected_tags,
+      expected_chapters: expected_chapters,
+      chapter_tolerance: chapter_tolerance(format)
     }
   end
 
@@ -764,6 +804,99 @@ defmodule SoundShelf.Media do
     end
   end
 
+  # The source chapters the candidate has to preserve. A chapter is supported
+  # when it carries a title and describes an ordered, non-negative interval.
+  # The same rule is applied to the source and to the candidate, so the
+  # comparison stays symmetric. The chapter's position relative to the length
+  # of the audio is not part of the contract: the container rounds the audio
+  # length and the encoder delays the audio, so that boundary cannot be
+  # compared reliably.
+  defp supported_chapters(chapters) do
+    Enum.flat_map(chapters, &chapter/1)
+  end
+
+  # One chapter of the probed media, or nothing when it carries no title or
+  # describes an implausible interval.
+  defp chapter(%{"start_time" => start, "end_time" => stop, "tags" => tags}) do
+    with {:ok, start} <- seconds(start),
+         {:ok, stop} <- seconds(stop),
+         {:ok, title} <- chapter_title(tags),
+         true <- start >= 0 and stop >= start do
+      [%{start: start, end: stop, title: title}]
+    else
+      _unsupported -> []
+    end
+  end
+
+  defp chapter(_chapter), do: []
+
+  defp seconds(value) when is_float(value), do: {:ok, value}
+
+  defp seconds(value) when is_integer(value), do: {:ok, value * 1.0}
+
+  defp seconds(value) when is_binary(value) do
+    case Float.parse(value) do
+      {number, ""} -> {:ok, number}
+      _other -> :error
+    end
+  end
+
+  defp seconds(_value), do: :error
+
+  defp chapter_title(tags) when is_map(tags) do
+    case Map.get(tags, "title") do
+      title when is_binary(title) ->
+        trimmed = String.trim(title)
+        if trimmed == "", do: :error, else: {:ok, trimmed}
+
+      _other ->
+        :error
+    end
+  end
+
+  defp chapter_title(_tags), do: :error
+
+  # The MP3 encoder delay shifts the chapter times of an MP3 candidate by
+  # 1105 samples, so that tolerance follows the source's sample rate. The
+  # AAC/M4A container kept the chapter times unchanged, so it only needs the
+  # base tolerance.
+  defp chapter_tolerance(%{codec: "mp3", sample_rate: rate}) do
+    max(@chapter_time_tolerance, @mp3_encoder_delay_samples / rate + @chapter_rounding_margin)
+  end
+
+  defp chapter_tolerance(_format), do: @chapter_time_tolerance
+
+  # The candidate and the published master have to carry the supported source
+  # chapters: the same count, the same order, the same titles and the same
+  # times within the concrete tolerance. A dropped supported chapter fails
+  # here, before the source may be cleaned up.
+  defp check_chapters(chapters, expected_chapters, tolerance) do
+    actual = Enum.flat_map(chapters, &chapter/1)
+
+    if chapter_match?(actual, expected_chapters, tolerance) do
+      :ok
+    else
+      {:error, :chapter_mismatch}
+    end
+  end
+
+  defp chapter_match?(actual, expected, tolerance)
+       when length(actual) == length(expected) do
+    actual
+    |> Enum.zip(expected)
+    |> Enum.all?(fn {chapter, expected_chapter} ->
+      chapter.title == expected_chapter.title and
+        within_tolerance?(chapter.start, expected_chapter.start, tolerance) and
+        within_tolerance?(chapter.end, expected_chapter.end, tolerance)
+    end)
+  end
+
+  defp chapter_match?(_actual, _expected, _tolerance), do: false
+
+  defp within_tolerance?(actual, expected, tolerance) do
+    abs(actual - expected) <= tolerance
+  end
+
   defp prepared(attempt, observation) do
     %Prepared{
       candidate_reference: attempt.attempt.candidate_reference,
@@ -856,6 +989,8 @@ defmodule SoundShelf.Media do
         "-map",
         "0:a:0",
         "-map_metadata",
+        "0",
+        "-map_chapters",
         "0",
         "-af",
         loudnorm_filter(encode_filter_options(measurement)),
