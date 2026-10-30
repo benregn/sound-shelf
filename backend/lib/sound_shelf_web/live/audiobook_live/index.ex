@@ -11,6 +11,22 @@ defmodule SoundShelfWeb.AudiobookLive.Index do
 
   alias SoundShelfWeb.AudiobookComponents
 
+  # `use Cinder.UrlSync` decodes the raw params in a mount hook that runs
+  # before this view's own `handle_params/3`, so structured sort input would
+  # reach Cinder's decoder before this view could guard it. Calling the same
+  # public functions directly runs both the state decode and the raw
+  # parameters handed to the collection through `safe_url_params/1`.
+  @impl Phoenix.LiveView
+  def handle_params(params, uri, socket) do
+    socket = params |> safe_url_params() |> Cinder.UrlSync.handle_params(uri, socket)
+    {:noreply, assign(socket, :page_title, "Audiobooks")}
+  end
+
+  @impl Phoenix.LiveView
+  def handle_info({:table_state_change, _table_id, encoded_state}, socket) do
+    {:noreply, Cinder.UrlSync.update_url(socket, encoded_state, get_in(socket.assigns, [:url_state, :uri]))}
+  end
+
   @impl Phoenix.LiveView
   def render(assigns) do
     ~H"""
@@ -59,22 +75,6 @@ defmodule SoundShelfWeb.AudiobookLive.Index do
       </nav>
     </Layouts.app>
     """
-  end
-
-  # `use Cinder.UrlSync` decodes the raw params in a mount hook that runs
-  # before this view's own `handle_params/3`, so structured sort input would
-  # reach Cinder's decoder before this view could guard it. Calling the same
-  # public functions directly runs both the state decode and the raw
-  # parameters handed to the collection through `safe_url_params/1`.
-  @impl Phoenix.LiveView
-  def handle_params(params, uri, socket) do
-    socket = params |> safe_url_params() |> Cinder.UrlSync.handle_params(uri, socket)
-    {:noreply, assign(socket, :page_title, "Audiobooks")}
-  end
-
-  @impl Phoenix.LiveView
-  def handle_info({:table_state_change, _table_id, encoded_state}, socket) do
-    {:noreply, Cinder.UrlSync.update_url(socket, encoded_state, get_in(socket.assigns, [:url_state, :uri]))}
   end
 
   # Cinder decodes `sort` from the URL as a plain string; Plug parses
