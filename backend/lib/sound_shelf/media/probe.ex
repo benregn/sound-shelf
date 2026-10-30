@@ -15,56 +15,6 @@ defmodule SoundShelf.Media.Probe do
   alias SoundShelf.Media.Runner
   alias SoundShelf.Media.UploadFormats
 
-  defmodule Stream do
-    @moduledoc "One normalized stream reported by a media probe."
-
-    @schema Zoi.struct(
-              __MODULE__,
-              %{
-                index: Zoi.non_negative(Zoi.integer()),
-                codec: Zoi.nullable(Zoi.string()),
-                type: Zoi.string(),
-                sample_rate: Zoi.nullable(Zoi.integer()),
-                channels: Zoi.nullable(Zoi.integer()),
-                tags: Zoi.map(Zoi.string(), Zoi.string())
-              },
-              coerce: true
-            )
-
-    @type t :: unquote(Zoi.type_spec(@schema))
-    @enforce_keys Zoi.Struct.enforce_keys(@schema)
-    defstruct Zoi.Struct.struct_fields(@schema)
-
-    def schema, do: @schema
-  end
-
-  defmodule Result do
-    @moduledoc "Validated, normalized results returned by `SoundShelf.Media.Probe`."
-
-    alias SoundShelf.Media.Probe.Stream
-
-    @json_object Zoi.map(Zoi.string(), Zoi.any())
-    @schema Zoi.struct(
-              __MODULE__,
-              %{
-                codec: Zoi.string(),
-                container: Zoi.string(),
-                duration: Zoi.positive(Zoi.float()),
-                streams: Zoi.array(Stream.schema()),
-                tags: Zoi.map(Zoi.string(), Zoi.string()),
-                chapters: Zoi.array(@json_object),
-                artwork: Zoi.array(@json_object)
-              },
-              coerce: true
-            )
-
-    @type t :: unquote(Zoi.type_spec(@schema))
-    @enforce_keys Zoi.Struct.enforce_keys(@schema)
-    defstruct Zoi.Struct.struct_fields(@schema)
-
-    def schema, do: @schema
-  end
-
   @tags Zoi.map(Zoi.string(), Zoi.string())
   @positive_float Zoi.intersection([Zoi.string(), Zoi.positive(Zoi.float(coerce: true))])
   @positive_integer Zoi.intersection([Zoi.string(), Zoi.positive(Zoi.integer(coerce: true))])
