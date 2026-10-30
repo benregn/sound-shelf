@@ -16,16 +16,16 @@ defmodule SoundShelf.Media.Probe do
   alias SoundShelf.Media.UploadFormats
 
   @tags Zoi.map(Zoi.string(), Zoi.string())
-  @positive_float Zoi.intersection([Zoi.string(), Zoi.positive(Zoi.float(coerce: true))])
-  @positive_integer Zoi.intersection([Zoi.string(), Zoi.positive(Zoi.integer(coerce: true))])
+  @positive_float Zoi.intersection([Zoi.string(), Zoi.float(coerce: true) |> Zoi.positive()])
+  @positive_integer Zoi.intersection([Zoi.string(), Zoi.integer(coerce: true) |> Zoi.positive()])
   @non_negative_float Zoi.intersection([
                         Zoi.string(),
-                        Zoi.non_negative(Zoi.float(coerce: true))
+                        Zoi.float(coerce: true) |> Zoi.non_negative()
                       ])
 
   @stream Zoi.map(
             %{
-              "index" => Zoi.non_negative(Zoi.integer()),
+              "index" => Zoi.integer() |> Zoi.non_negative(),
               "codec_type" => Zoi.string(),
               "codec_name" => Zoi.optional(Zoi.nullable(Zoi.string())),
               "sample_rate" => Zoi.optional(Zoi.nullable(@positive_integer)),

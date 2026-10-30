@@ -4,7 +4,7 @@ defmodule SoundShelf.Media.Probe.Stream do
   @schema Zoi.struct(
             __MODULE__,
             %{
-              index: Zoi.non_negative(Zoi.integer()),
+              index: Zoi.integer() |> Zoi.non_negative(),
               codec: Zoi.nullable(Zoi.string()),
               type: Zoi.string(),
               sample_rate: Zoi.nullable(Zoi.integer()),

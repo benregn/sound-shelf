@@ -265,7 +265,7 @@ defmodule SoundShelfWeb.AudiobookLive.IndexTest do
     test "a stale detail link gets the normal Not Found response", %{conn: conn} do
       book = generate(audiobook(title: "Vanished Book"))
 
-      session = visit(conn, "/audiobooks")
+      session = conn |> visit("/audiobooks")
 
       # Test-only adjustment: delete the row after the list rendered so the
       # ordinary link remains but the detail read finds no record.
