@@ -1,0 +1,27 @@
+tasks/hls-feasibility.md
+  s_4f657f8584f2a4::t_420911e36035a3 124
+  s_4f657f8584f2a4::t_bed61ef3daf1f0 126,145
+  s_4f657f8584f2a4::t_347d380bcfecba 1-123,125,127-144,146-242
+tasks/todo.md
+  s_4f657f8584f2a4::t_a49a6368bc2ce3 3,10-12,15-17,27-29
+tasks/plan.md
+  s_4f657f8584f2a4::t_56d910724a57ee 81-87,92
+  s_4f657f8584f2a4::t_88f78b374cc33e 3,25-26,58
+  s_4f657f8584f2a4::t_3ea3ff06b5a9d1 59
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b109cfb650ea69ce65e32f80056be87e48ab77b5",
+  "prompts": {},
+  "sessions": {
+    "s_4f657f8584f2a4": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a18dce-56c9-71b2-9513-e8ef4798b423",
+        "model": "MiniMax-M3.1-Flash"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
