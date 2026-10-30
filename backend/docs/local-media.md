@@ -48,6 +48,87 @@ Submitted filenames supply only a validated `.mp3` or `.m4a` extension, case-ins
 
 Only trusted application code may supply local paths, executable overrides or test callbacks. Do not pass client-selected technical options to these calls. Storage settings are listed in the [backend README](../README.md#storage-configuration); trusted callers and tests can override `root:` and `max_upload_bytes:` per call. Trusted tests may also inject a directory-sync callback (`sync_directory_fun:`) to exercise a late durability failure.
 
+## HLS acquisition
+
+`SoundShelf.HLS.acquire/3` acquires one completed HLS recording into an owned local source. It is a standalone, DB-free producer: it creates no resource, no job and no endpoint, it publishes nothing and it never marks anything ready. Its only durable effect is one owned source file beneath an existing reservation, reached through the same storage path as an upload.
+
+The caller supplies a trusted reservation and the playlist URL, and nothing else. There is no client-selected codec, container, file name, path or technical override; the remaining options are trusted application settings (the storage `root`, the finite transport budgets and limits, the local executables and the storage options).
+
+```elixir
+alias SoundShelf.HLS
+alias SoundShelf.Storage
+
+{:ok, reservation} =
+  Storage.reserve_audiobook(
+    %{author: "A. Writer", title: "The Long Book"},
+    root: storage_root
+  )
+
+{:ok, reference} = HLS.acquire(reservation, playlist_url, root: storage_root)
+```
+
+The result is the same neutral source reference the upload staging returns: the generated identity, the storage directory and the relative source path. It carries no absolute path.
+
+### Supported subset
+
+- **Playlist:** a version 3 media playlist with `EXT-X-ENDLIST`, finite positive `EXTINF` durations and ordered segment references, optionally with exactly one identity AES-128 key that has an explicit 16-byte IV. Relative references resolve against the effective URL the snapshot was fetched from.
+- **Refused instead of ignored:** master and variant playlists, alternate renditions, key rotation, an implicit or malformed IV, other key methods and key formats, initialization maps, byte ranges, discontinuities, live playlists and every unknown tag. The refusal reasons are plain atoms that carry no URL, host, key, token or path.
+- **Payload:** MPEG-TS with exactly one audio stream, MP3 or AAC. Every segment is probed and decoded on its own before it is assembled, and the codec, sample rate and channel count have to be identical in every segment. An empty, foreign or corrupt segment, a second stream of any kind and a codec change between segments are refused.
+- **Output:** MP3 becomes an MP3 source and AAC becomes AAC in M4A, by a local stream copy. No audio is re-encoded, so no lossy intermediate exists. The container and the codec are facts about the bytes, never a guess from a file name.
+
+### Transport policy and finite settings
+
+Every manifest, key, segment and redirect hop uses the bounded public-HTTPS transport: plain HTTPS without credentials, a DNS hostname, every resolved address public (a mixed answer set is refused), the connection pinned to the approved address while the certificate chain and the hostname stay verified, and no cookies, proxy fallback or pooled re-resolution. Redirects are explicit, revalidated and charged to the same budget.
+
+| Setting | Default limit |
+| --- | --- |
+| URL length | 2,048 bytes |
+| Playlist snapshot | 1 MiB |
+| Media segment | 32 MiB |
+| AES-128 key | exactly 16 bytes |
+| Redirect hops per chain | 3 |
+| Requests per acquisition | 20,000 |
+| Received bodies per acquisition | 1 GiB |
+| Owned source | 1 GiB |
+| Idle timeout | 15 s |
+| Request timeout | 60 s |
+| Overall acquisition deadline | 4 h |
+| Local invocation output / diagnostics | 1 MiB / 262,144 bytes |
+
+These are the defaults. Trusted application settings may change them, but every setting has to be a finite positive integer, and a setting that is not enforceable is refused instead of being ignored.
+
+One shared budget covers the playlist, the key, every segment and every redirect hop, and one absolute deadline covers the whole acquisition, including the local parse, the decryption, the file work, the probes, the remux and the finishing of the source. The remaining time is passed to every local invocation, and an expired deadline is refused before a success is reported.
+
+### Cleanup and retry
+
+The two scratch files of the attempt live inside the owned attempt directory and are created exclusively, so a file that was already there is never adopted and never removed. A failed acquisition removes the owned scratch and the source it created, keeps the reservation and every sibling attempt, and keeps its primary reason even when the cleanup itself is refused. A scratch that cannot be removed before the completion fails the acquisition instead of being ignored.
+
+A retry re-acquires the recording from the beginning: there is no segment resume, no partial reuse and no checkpoint. A successful acquisition retains its source.
+
+Nothing is published. The producer creates no resource, no job, no candidate, no master and no download, and it does not normalize the audio. The acquired source is an input for the separate preparation step below, and for the later durable track.
+
+### Metadata, chapters and artwork
+
+The producer copies the metadata and the chapters the acquired recording carries and it infers none. That is a copy of what the recording carries, not a guarantee about every recording: the supported MPEG-TS shape of the observed recording carries no chapters, no artwork and no usable tags, so this observed recording transfers none of them. The entered title and author are applied by the separate preparation step.
+
+### Observed result on the authorized recording
+
+The operator-authorized PubHub recording was acquired once through the real public-HTTPS path with the ordinary public key, into an isolated private storage root. The run used the production API and the existing storage path; no URL, key, IV, playlist body or source content was logged, stored in the repository or kept afterwards.
+
+| Observation | Value |
+| --- | --- |
+| Playlist | version 3 media playlist with `EXT-X-ENDLIST`, 5 ordered MPEG-TS segments, 520.935 s declared, 1,663 bytes |
+| Encryption | one identity AES-128 key of 16 bytes with an explicit IV |
+| Acquisition | completed; 7 HTTPS requests, 3,119,903 received bytes, no redirect hop |
+| Acquired source | AAC in MPEG-4/M4A, 44,100 Hz, mono, one audio stream, 521.056 s, 2,862,585 bytes |
+| Duration difference | 0.121 s against the declared duration of the playlist |
+| Chapters and artwork | none in the recording, none in the acquired source |
+| Metadata | only container tags (brand, encoder) and stream tags; no title, artist or album tags |
+
+An optional preparation handoff of that acquired source was also run once. It was **refused** with `:true_peak_too_high`: the source measures -20.99 LUFS integrated and -2.76 dBTP true peak, and the preparation encodes with a -2 dBTP target while verifying the candidate at or below -1 dBTP. The standalone acquisition is unaffected; the true-peak gate of the preparation path is a documented limit of that later boundary and is not weakened here.
+
+This is evidence for the standalone acquisition only. It is not a publication, a normalization result, a job, a browser or download path, and it is not proof that the recording contains an entire audiobook.
+
 ## Filesystem ownership and failures
 
 Directories are created as `0700`, files as `0600`. Non-sticky ancestors must be application/root-owned and not group/other-writable. Sticky ancestors are accepted only when root-owned. The storage root, book directory, owner marker and source require application ownership and private permissions. Symlinks are refused.
@@ -145,8 +226,8 @@ Generated M4A files carrying a real external data reference could not reach a te
 ### Budgets and boundaries
 
 - The measurement, the encode and the verification each get their own six-hour deadline, so the preparation budget is the sum of three, not a six-hour total. The probe passes keep their own shorter per-invocation deadline. Trusted callers can pass a shorter `timeout:` per call.
-- The candidate is private. There is no publication, master naming, download, job, HLS or browser path yet, and nothing here marks an audiobook ready.
+- The candidate is private. There is no publication, master naming, download, job or browser path yet, and nothing here marks an audiobook ready. The standalone HLS acquisition produces an owned source for this path, and it publishes nothing either.
 - Verification describes the supplied recording only. It is no claim that the source contains an entire book.
 - The installed FFmpeg 8.1.1 exits with status `0` when `-n` refuses to open an output file that already exists, printing a diagnostic but leaving the file untouched. Preparation relies on `-n` together with the candidate path starting absent inside an exclusively created attempt directory, so no stale file can reach that path here. Hostile same-UID processes and administrators remain outside the ownership model, and the runner still manages direct children rather than a guaranteed process tree.
 - No authorized representative local recording was supplied for this milestone. The results above come from generated signals, and no candidate was played by hand, so there is no manual playback evidence. No end-to-end import or download path was exercised either; verification here stops at the private candidate.
-- Checked with an isolated test partition on the tool versions above: the focused media/probe/storage suite passed 114 tests with seed 812347 and again with seed 764542. `mix compile --warnings-as-errors`, `mix assets.build`, and full `mix ci` also passed, including 217 tests and the format, strict Credo, zero-duplication, and architecture checks. These real-media runs covered both upload staging and producer-independent MP3/M4A source attempts; they did not exercise HLS acquisition or durable jobs.
+- Checked with an isolated test partition on the tool versions above: the focused media/probe/storage suite passed 114 tests with seed 812347 and again with seed 764542. `mix compile --warnings-as-errors`, `mix assets.build`, and full `mix ci` also passed, including 217 tests and the format, strict Credo, zero-duplication, and architecture checks. These real-media runs covered both upload staging and producer-independent MP3/M4A source attempts; they did not exercise durable jobs. The standalone HLS acquisition was exercised separately against the authorized recording, as recorded in [HLS acquisition](#hls-acquisition); the generated HLS tests cover the producer against a local fixture and never contact a public source.
