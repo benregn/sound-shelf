@@ -102,6 +102,8 @@
             {Credo.Check.Consistency.SpaceAroundOperators, []},
             {Credo.Check.Consistency.SpaceInParentheses, []},
             {Credo.Check.Consistency.TabsOrSpaces, []},
+            {Credo.Check.Consistency.MultiAliasImportRequireUse, []},
+            {Credo.Check.Consistency.UnusedVariableNames, [force: :meaningful]},
 
             #
             ## Design Checks
@@ -109,6 +111,7 @@
             # You can customize the priority of any check
             # Priority values are: `low, normal, high, higher`
             #
+            {Credo.Check.Design.SkipTestWithoutComment, []},
             {Credo.Check.Design.AliasUsage, [priority: :low, if_nested_deeper_than: 2, if_called_more_often_than: 2]},
             {Credo.Check.Design.TagFIXME, []},
             # You can also customize the exit_status of each check.
@@ -120,12 +123,21 @@
             #
             ## Readability Checks
             #
+            {Credo.Check.Readability.BlockPipe, []},
+            {Credo.Check.Readability.ImplTrue, []},
+            {Credo.Check.Readability.MultiAlias, []},
+            {Credo.Check.Readability.NestedFunctionCalls, []},
+            {Credo.Check.Readability.OneArityFunctionInPipe, []},
+            {Credo.Check.Readability.SeparateAliasRequire, []},
+            {Credo.Check.Readability.SingleFunctionToBlockPipe, []},
+            {Credo.Check.Readability.SinglePipe, []},
+            {Credo.Check.Readability.StrictModuleLayout, []},
+            {Credo.Check.Readability.WithCustomTaggedTuple, []},
             {Credo.Check.Readability.AliasOrder, []},
             {Credo.Check.Readability.FunctionNames, []},
             {Credo.Check.Readability.LargeNumbers, []},
             {Credo.Check.Readability.MaxLineLength, [priority: :low, max_length: 120]},
             {Credo.Check.Readability.ModuleAttributeNames, []},
-            {Credo.Check.Readability.ModuleDoc, []},
             {Credo.Check.Readability.ModuleNames, []},
             {Credo.Check.Readability.ParenthesesInCondition, []},
             {Credo.Check.Readability.ParenthesesOnZeroArityDefs, []},
@@ -145,6 +157,14 @@
             #
             ## Refactoring Opportunities
             #
+            {Credo.Check.Refactor.DoubleBooleanNegation, []},
+            {Credo.Check.Refactor.FilterReject, []},
+            {Credo.Check.Refactor.IoPuts, []},
+            {Credo.Check.Refactor.MapMap, []},
+            {Credo.Check.Refactor.NegatedIsNil, []},
+            {Credo.Check.Refactor.PassAsyncInTestCases, []},
+            {Credo.Check.Refactor.PipeChainStart, []},
+            {Credo.Check.Refactor.RejectFilter, []},
             {Credo.Check.Refactor.Apply, []},
             {Credo.Check.Refactor.CondStatements, []},
             {Credo.Check.Refactor.CyclomaticComplexity, []},
@@ -160,11 +180,14 @@
             {Credo.Check.Refactor.RedundantWithClauseResult, []},
             {Credo.Check.Refactor.RejectReject, []},
             {Credo.Check.Refactor.UnlessWithElse, []},
+            {Credo.Check.Refactor.UtcNowTruncate, []},
             {Credo.Check.Refactor.WithClauses, []},
 
             #
             ## Warnings
             #
+            {Credo.Check.Warning.MapGetUnsafePass, []},
+            {Credo.Check.Warning.MixEnv, []},
             {Credo.Check.Warning.ApplicationConfigInModuleAttribute, []},
             {Credo.Check.Warning.BoolOperationOnSameValues, []},
             {Credo.Check.Warning.Dbg, []},
@@ -188,50 +211,29 @@
             {Credo.Check.Warning.UnusedStringOperation, []},
             {Credo.Check.Warning.UnusedTupleOperation, []},
             {Credo.Check.Warning.WrongTestFilename, []}
-          ] ++ Enum.map(ExSlop.recommended_checks(), &{&1, []}),
+          ] ++
+            Enum.map(ExSlop.recommended_checks(), &{&1, []}) ++
+            Rbtz.CredoChecks.all_replacing([
+              {Rbtz.CredoChecks.Design.PreferLogsterInLib, false},
+              {Rbtz.CredoChecks.Design.CnInClassList, false}
+            ]),
         disabled: [
-          #
-          # Checks scheduled for next check update (opt-in for now)
-          {Credo.Check.Refactor.UtcNowTruncate, []},
-
+          {Credo.Check.Readability.ModuleDoc, []},
           #
           # Controversial and experimental checks (opt-in, just move the check to `:enabled`
           #   and be sure to use `mix credo --strict` to see low priority checks)
           #
-          {Credo.Check.Consistency.MultiAliasImportRequireUse, []},
-          {Credo.Check.Consistency.UnusedVariableNames, []},
           {Credo.Check.Design.DuplicatedCode, []},
-          {Credo.Check.Design.SkipTestWithoutComment, []},
           {Credo.Check.Readability.AliasAs, []},
-          {Credo.Check.Readability.BlockPipe, []},
-          {Credo.Check.Readability.ImplTrue, []},
-          {Credo.Check.Readability.MultiAlias, []},
-          {Credo.Check.Readability.NestedFunctionCalls, []},
-          {Credo.Check.Readability.OneArityFunctionInPipe, []},
           {Credo.Check.Readability.OnePipePerLine, []},
-          {Credo.Check.Readability.SeparateAliasRequire, []},
-          {Credo.Check.Readability.SingleFunctionToBlockPipe, []},
-          {Credo.Check.Readability.SinglePipe, []},
           {Credo.Check.Readability.Specs, []},
-          {Credo.Check.Readability.StrictModuleLayout, []},
-          {Credo.Check.Readability.WithCustomTaggedTuple, []},
           {Credo.Check.Refactor.ABCSize, []},
           {Credo.Check.Refactor.AppendSingleItem, []},
           {Credo.Check.Refactor.CondInsteadOfIfElse, []},
-          {Credo.Check.Refactor.DoubleBooleanNegation, []},
-          {Credo.Check.Refactor.FilterReject, []},
-          {Credo.Check.Refactor.IoPuts, []},
-          {Credo.Check.Refactor.MapMap, []},
           {Credo.Check.Refactor.ModuleDependencies, []},
-          {Credo.Check.Refactor.NegatedIsNil, []},
-          {Credo.Check.Refactor.PassAsyncInTestCases, []},
-          {Credo.Check.Refactor.PipeChainStart, []},
-          {Credo.Check.Refactor.RejectFilter, []},
           {Credo.Check.Refactor.VariableRebinding, []},
           {Credo.Check.Warning.LazyLogging, []},
           {Credo.Check.Warning.LeakyEnvironment, []},
-          {Credo.Check.Warning.MapGetUnsafePass, []},
-          {Credo.Check.Warning.MixEnv, []},
           {Credo.Check.Warning.UnsafeToAtom, []}
           # {Credo.Check.Warning.UnusedOperation, [{MyMagicModule, [:fun1, :fun2]}]}
 
