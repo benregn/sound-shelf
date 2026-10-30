@@ -247,9 +247,11 @@ defmodule SoundShelf.Storage do
     value
     |> String.graphemes()
     |> Enum.reduce_while(<<>>, fn grapheme, acc ->
-      if byte_size(acc) + byte_size(grapheme) <= max_bytes,
-        do: {:cont, acc <> grapheme},
-        else: {:halt, acc}
+      if byte_size(acc) + byte_size(grapheme) <= max_bytes do
+        {:cont, acc <> grapheme}
+      else
+        {:halt, acc}
+      end
     end)
   end
 

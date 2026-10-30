@@ -65,8 +65,9 @@ defmodule SoundShelf.Media.Runner do
 
     case :exec.run_link([executable | args], exec_opts) do
       {:ok, child, os_pid} ->
-        if observer = opts[:observer],
-          do: send(observer, {:media_process_started, self(), child, os_pid})
+        if observer = opts[:observer] do
+          send(observer, {:media_process_started, self(), child, os_pid})
+        end
 
         deadline = System.monotonic_time(:millisecond) + Keyword.get(opts, :timeout, 30_000)
 
