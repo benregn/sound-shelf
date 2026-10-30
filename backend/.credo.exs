@@ -162,7 +162,7 @@
             {Credo.Check.Refactor.MapMap, []},
             {Credo.Check.Refactor.NegatedIsNil, []},
             {Credo.Check.Refactor.PassAsyncInTestCases, []},
-            {Credo.Check.Refactor.PipeChainStart, [excluded_functions: ["Zoi.float", "Zoi.integer"]]},
+            {Credo.Check.Refactor.PipeChainStart, []},
             {Credo.Check.Refactor.RejectFilter, []},
             {Credo.Check.Refactor.Apply, []},
             {Credo.Check.Refactor.CondStatements, []},
