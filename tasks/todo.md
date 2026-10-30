@@ -16,7 +16,7 @@ than implementing a universal client/parser.
 - [x] Removed spike scratch/generated files and throwaway reproduction script. Historical
       committed reproduction remains recoverable from `a2339e9`; no experimental code is reused.
 - [x] Spec/plan/tasks direction update approved by Codex, committed and pushed **before implementation**.
-      Branch: `docs/hls-fetcher-scope`, on `spike/hls-ffmpeg-feasibility`.
+      Branch: `hls-fetcher-scope`, on `spike/hls-ffmpeg-feasibility` (the remote already has a `docs` branch, so a `docs/...` branch name cannot be pushed).
 
 ## Task 2 — Bounded public-HTTPS transport
 
