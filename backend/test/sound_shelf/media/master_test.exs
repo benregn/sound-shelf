@@ -1,13 +1,13 @@
 defmodule SoundShelf.Media.MasterTest do
   use ExUnit.Case, async: true
 
+  import Bitwise, only: [band: 2]
+  import ExUnit.CaptureLog
+
   alias SoundShelf.Media
   alias SoundShelf.Media.Runner
   alias SoundShelf.MediaFixtures
   alias SoundShelf.Storage
-
-  import Bitwise, only: [band: 2]
-  import ExUnit.CaptureLog
 
   @moduletag :tmp_dir
 

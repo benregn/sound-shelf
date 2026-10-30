@@ -10,6 +10,11 @@ defmodule SoundShelf.Media.Probe do
   Paths must already belong to the caller's storage boundary (T2).
   """
 
+  alias SoundShelf.Media.Probe.Result
+  alias SoundShelf.Media.Probe.Stream
+  alias SoundShelf.Media.Runner
+  alias SoundShelf.Media.UploadFormats
+
   defmodule Stream do
     @moduledoc "One normalized stream reported by a media probe."
 
@@ -59,11 +64,6 @@ defmodule SoundShelf.Media.Probe do
 
     def schema, do: @schema
   end
-
-  alias SoundShelf.Media.Probe.Result
-  alias SoundShelf.Media.Probe.Stream
-  alias SoundShelf.Media.Runner
-  alias SoundShelf.Media.UploadFormats
 
   @tags Zoi.map(Zoi.string(), Zoi.string())
   @positive_float Zoi.intersection([Zoi.string(), Zoi.positive(Zoi.float(coerce: true))])
