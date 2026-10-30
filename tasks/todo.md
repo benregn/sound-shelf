@@ -120,7 +120,9 @@ setup or seeds. **Size:** Medium (about 3–5 files).
 
 ## Task 3 — Narrow completed-media manifest
 
-**Status:** pending Task 2 review.
+**Status:** in progress on `hls/media-manifest`, stacked on reviewed/pushed
+`hls/bounded-https`. Fresh implementation/review sessions; production acquisition remains
+Task 4, not part of this pure-parser slice.
 **Acceptance:**
 - [ ] Pure bounded parser accepts valid nonempty ended media snapshots with finite positive
       EXTINF durations and ordered references; relative references resolve against the effective
