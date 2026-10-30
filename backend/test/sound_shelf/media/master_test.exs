@@ -2222,6 +2222,110 @@ defmodule SoundShelf.Media.MasterTest do
     assert File.regular?(resolved)
   end
 
+  test "fails the candidate verification when the supported attached picture was replaced", %{
+    tmp_dir: root
+  } do
+    storage_root = Path.join(root, "storage")
+    title = "The Long Book"
+
+    for {extension, codec, demuxer} <- [{"mp3", "libmp3lame", "mp3"}, {"m4a", "aac", "mov"}] do
+      log = Path.join(root, "replaced-#{extension}.log")
+      replacement = MediaFixtures.replacement_jpeg(root, "replacement-#{extension}.jpg")
+      replaced = Path.join(root, "replaced-candidate.#{extension}")
+
+      source = MediaFixtures.decorated(root, extension, codec, measurable: true)
+      source_bytes = File.read!(source)
+      reference = stage!(storage_root, source, "book.#{extension}", title)
+
+      # The control replaces the picture with a different picture of the same
+      # codec and changes nothing else.
+      {executable, encoded} =
+        candidate_wrapper(root, log, replace_artwork(replacement, replaced), extension)
+
+      assert {:error, :artwork_mismatch} =
+               Media.prepare_source(reference, %{title: title, author: "A. Writer"},
+                 root: storage_root,
+                 executable: executable
+               )
+
+      # The picture was there, so the payload was measured and compared.
+      assert stages(log) == [:artwork, :measurement, :encode, :verification, :artwork]
+
+      # The replaced candidate still carries a picture of the same codec, but
+      # with a different payload.
+      picture = attached_picture(replaced, demuxer)
+      assert picture["codec_name"] == "mjpeg"
+      assert picture["disposition"]["attached_pic"] == 1
+
+      source_digest = artwork_digest(source, demuxer)
+      replaced_digest = artwork_digest(replaced, demuxer)
+      assert replaced_digest != source_digest
+
+      # Its audio, its tags and its chapters are the ones of the real
+      # candidate, so only the picture changed.
+      tags = format_tags(replaced, demuxer)
+      assert tags["title"] == title
+      assert tags["artist"] == "A. Writer"
+      assert tags["genre"] == "Science Fiction"
+
+      replaced_chapters = replaced |> chapters(demuxer) |> Enum.map(& &1.title)
+      encoded_chapters = encoded |> chapters(demuxer) |> Enum.map(& &1.title)
+      assert replaced_chapters == encoded_chapters
+
+      # The source is still there, byte for byte, and the failed candidate is
+      # gone.
+      assert {:ok, resolved} = Storage.resolve_source(reference, root: storage_root)
+      assert File.read!(resolved) == source_bytes
+
+      book_path = Path.join(storage_root, reference.storage_directory)
+      assert_only_source(book_path, reference)
+    end
+  end
+
+  test "fails the shared published-master verification when the supported attached picture was replaced",
+       %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+    title = "The Long Book"
+    metadata = %{title: title, author: "A. Writer"}
+
+    for {extension, codec, demuxer} <- [{"mp3", "libmp3lame", "mp3"}, {"m4a", "aac", "mov"}] do
+      replacement = MediaFixtures.replacement_jpeg(root, "replacement-#{extension}.jpg")
+      source = MediaFixtures.decorated(root, extension, codec, measurable: true)
+      reference = stage!(storage_root, source, "book.#{extension}", title)
+
+      assert {:ok, prepared} = Media.prepare_source(reference, metadata, root: storage_root)
+
+      master_path = publish_master!(storage_root, reference, title, prepared)
+      master = Path.join(storage_root, master_path)
+
+      # The published master carries the source's picture.
+      source_digest = artwork_digest(source, demuxer)
+      assert artwork_digest(master, demuxer) == source_digest
+
+      # The master gets a different picture of the same codec and keeps its
+      # audio, its tags and its chapters.
+      replace_artwork!(master, replacement)
+      replaced_bytes = File.read!(master)
+
+      picture = attached_picture(master, demuxer)
+      assert picture["codec_name"] == "mjpeg"
+      assert picture["disposition"]["attached_pic"] == 1
+      assert artwork_digest(master, demuxer) != source_digest
+
+      tags = format_tags(master, demuxer)
+      assert tags["title"] == title
+      assert tags["artist"] == "A. Writer"
+
+      assert {:error, :artwork_mismatch} =
+               Media.verify_published_master(reference, metadata, root: storage_root)
+
+      # The verification changed nothing and the source is still there.
+      assert File.read!(master) == replaced_bytes
+      assert {:ok, resolved} = Storage.resolve_source(reference, root: storage_root)
+      assert File.regular?(resolved)
+    end
+  end
+
   test "warns about an unsupported attached picture and keeps the verified audio usable", %{
     tmp_dir: root
   } do
@@ -2819,6 +2923,76 @@ defmodule SoundShelf.Media.MasterTest do
     contents = File.read!(stripped)
     File.write!(path, contents)
     File.rm!(stripped)
+  end
+
+  # A control that replaces the attached picture of the encoded candidate with
+  # a different picture of the same codec and changes nothing else: the
+  # audio, the tags and the chapters are copied. The replaced file is copied
+  # aside, so the test can inspect what the control did.
+  defp replace_artwork(replacement, replaced) do
+    """
+    case "$input" in
+      *.m4a) demuxer=mov; muxer=ipod ;;
+      *) demuxer=mp3; muxer=mp3 ;;
+    esac
+    swapped="$input.swapped"
+    '#{System.find_executable("ffmpeg")}' -nostdin -v error -y -copyts -protocol_whitelist file -f "$demuxer" -i "$input" -protocol_whitelist file -f image2 -i '#{replacement}' -map 0:a:0 -map 1:v:0 -c copy -map_metadata 0 -map_chapters 0 -disposition:v:0 attached_pic -f "$muxer" "$swapped"
+    mv "$swapped" "$input"
+    cp "$input" '#{replaced}'
+    """
+  end
+
+  # Replaces the attached picture of a real file with a different picture of
+  # the same codec and keeps its audio, its tags and its chapters.
+  defp replace_artwork!(path, replacement) do
+    demuxer = if Path.extname(path) == ".m4a", do: "mov", else: "mp3"
+    muxer = if demuxer == "mov", do: "ipod", else: "mp3"
+    swapped = path <> ".swapped"
+    ffmpeg = System.find_executable("ffmpeg")
+
+    {_output, 0} =
+      System.cmd(
+        ffmpeg,
+        [
+          "-nostdin",
+          "-v",
+          "error",
+          "-y",
+          "-copyts",
+          "-protocol_whitelist",
+          "file",
+          "-f",
+          demuxer,
+          "-i",
+          path,
+          "-protocol_whitelist",
+          "file",
+          "-f",
+          "image2",
+          "-i",
+          replacement,
+          "-map",
+          "0:a:0",
+          "-map",
+          "1:v:0",
+          "-c",
+          "copy",
+          "-map_metadata",
+          "0",
+          "-map_chapters",
+          "0",
+          "-disposition:v:0",
+          "attached_pic",
+          "-f",
+          muxer,
+          swapped
+        ],
+        stderr_to_stdout: true
+      )
+
+    contents = File.read!(swapped)
+    File.write!(path, contents)
+    File.rm!(swapped)
   end
 
   defp option(args, name) do
