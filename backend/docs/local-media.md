@@ -185,7 +185,49 @@ prepared.candidate_reference
 
 The candidate stays inside the source reservation's directory: the entered title and author only become the candidate's tags, and never move it.
 
-`metadata` carries exactly the entered `title` and `author`. Both must be non-blank and at most 512 characters, and they become the candidate's title and artist tags. Any other metadata shape is rejected with `:invalid_metadata` instead of being silently ignored, because optional metadata, chapters and artwork are not implemented yet.
+`metadata` carries the entered `title` and `author` and may carry the library's own optional `series` and `source_url`. The entered title and author are required; every supplied value must be non-blank and at most 512 characters. Any other metadata shape is rejected with `:invalid_metadata` instead of being silently ignored, because chapters and artwork are not implemented yet.
+
+### Preserved and supplied metadata
+
+The candidate's tags are an exact contract. The mapping is:
+
+| Supplied value | Candidate tag |
+| --- | --- |
+| `title` | `title` |
+| `author` | `artist` |
+| `series` | `album` |
+| `source_url` | `comment` |
+
+A source URL is metadata only. It is stored in the comment tag and is never a fetch target.
+
+```elixir
+{:ok, prepared} =
+  Media.prepare_source(
+    reference,
+    %{
+      title: "The Long Book",
+      author: "A. Writer",
+      series: "The Long Series",
+      source_url: "https://example.invalid/the-long-book"
+    },
+    root: storage_root
+  )
+```
+
+The supported source tags are preserved explicitly: `album`, `comment`, `date`, `genre` and `composer`. Each one was proven to survive in both the MP3 and the AAC/M4A container, so a tag that does not survive in both is not part of the contract. The rules are:
+
+- The entered title and author always win over the source's own title and artist.
+- A supplied series wins over the source's album, and a supplied source URL wins over the source's comment.
+- Every other supported source tag is carried over unchanged.
+- A tag neither the source nor the caller supplies is absent from the contract, so the candidate must not carry it either.
+
+The candidate verification and the published-master verification compare exactly these tags. A dropped supported source tag fails both with `:metadata_mismatch`, so a rerun cannot accept a master the preparation would have refused.
+
+Tags outside the supported set are not part of the contract. They are neither promised to survive nor promised to be stripped: FFmpeg copies some of them by default, and their survival differs between the containers. For example, `publisher` survives in MP3 and is dropped in M4A, which is exactly why it is not in the supported set.
+
+Chapters and attached artwork are not part of this contract yet. FFmpeg's default copy keeps the source's chapters in the candidate, but no chapter is verified and the MP3 container reported a slightly different chapter end time on the decorated fixture. The attached picture of a decorated source is not mapped into the candidate.
+
+Checked with an isolated test partition: the focused media and probe suite passed 84 tests, the focused media, probe and storage suite passed 135 tests and the full suite 256, with `mix compile --warnings-as-errors`, `mix format --check-formatted`, strict Credo, zero-duplication and architecture checks green. The evidence comes from generated decorated MP3 and M4A fixtures only; no real recording was used.
 
 ### The before-verification callback
 
@@ -218,6 +260,7 @@ The candidate is encoded into an exclusively created attempt directory beneath t
 - Verified duration: the decoded candidate duration within `max(0.25 seconds, 0.5 % of the decoded source)` of the decoded source duration; for AAC the bound is `max(0.25 seconds, 0.5 % of the decoded source, 2048 / source sample rate)`, allowing two AAC frames of priming and padding — an allowance that matters only at the lowest rates. Durations are compared as decoded audio, because a container can advertise the duration of the recording it came from.
 - Verified container and codec: MP3 audio in an MP3 container, or AAC audio in an approved MPEG-4/M4A container. The candidate must also decode completely, without diagnostic output.
 - Every FFmpeg input pass (measurement, encode and verification) restricts protocols to `file` and forces the source's demuxer before `-i`. MOV inputs additionally pass `-enable_drefs 0` and `-use_absolute_path 0` before `-i`.
+- The measurement and the verification map the source's one audio stream explicitly (`-map 0:a:0`), like the encode. With an automatic stream selection an attached picture is selected as well, and the reported output timestamp then describes the picture instead of the decoded audio, which made a decorated source fail the duration comparison.
 
 ### Result and failures
 
@@ -248,6 +291,10 @@ The same run produced these failures: a silent source returned `:unmeasurable_au
 Generated M4A sources exercised the same failure gates: a silent AAC source returned `:unmeasurable_audio`, a failed encode `:command_failed` and an encode that ran past its own deadline `:timeout`. Each retained the source and removed only the owned attempt; a refused attempt cleanup kept the primary error and logged `candidate_cleanup_failed` with `reason=unexpected_files`, leaving the unexpected file in place. A real encoded candidate replaced just before verification reached its intended gate: a corrupt one failed `:decode_failed`, a shortened but decodable one `:duration_mismatch`, one carrying other tags `:metadata_mismatch`, and one with a different sample rate or channel count `:invalid_candidate_media`.
 
 Generated M4A files carrying a real external data reference could not reach a test-owned FIFO sentinel at any pass: substituted after valid staging and probing, the alias input failed `:unmeasurable_audio` at measurement, produced a candidate that failed `:decode_failed` when substituted at the encode, and failed `:unmeasurable_audio` again when substituted at verification — each without opening the FIFO. Positive controls confirmed the same alias reaches the sentinel when the MOV restrictions are deliberately absent. A playlist disguised as `.m4a` failed at measurement without contacting a test-owned loopback listener, and reached it only when run unrestricted. These deliberately unrestricted controls act only on generated fixtures and test-owned sentinels and listeners, never on real uploads or remote endpoints. Probing also rejects a raw ADTS AAC stream renamed `.m4a`; that is the checked case, not a broader claim about other AAC containers.
+
+The decorated fixtures, which carry a title, a comment, an album, a genre, a date, a composer, one chapter and an attached picture, were prepared as MP3 and M4A sources with a measurable twelve-second signal. The candidates carried the entered title and artist, the source's `album`, `comment`, `genre`, `date` and `composer`, and the same container, sample rate, channel count and normalized loudness as before. With a supplied series and source URL, the candidates carried the supplied album and comment instead of the source's own ones, and kept the other supported tags. Each preparation ran one measurement, one encode and one verification pass, and the source stayed in place.
+
+Two controls proved the shared tag comparison instead of only the entered values: a candidate replaced by a real recording that carries the entered title and artist but none of the supported source tags failed with `:metadata_mismatch`, and the same replacement published as the master failed the published-master verification with `:metadata_mismatch` while the master stayed untouched.
 
 ### Budgets and boundaries
 
@@ -298,10 +345,10 @@ verified.master_reference
 
 The reference is the same owned source reference the preparation uses. The master's relative path comes from the book's immutable title and the source codec, so the operation verifies exactly the file the publication step created; the file itself is resolved through `Storage.resolve_master/2`, which refuses a missing, foreign or symlinked master with `:master_missing`, `:not_owned` or `:unsafe_file`.
 
-The retained source is probed and measured again, so the decoded duration and the audio layout come from the source that is still on disk rather than from an earlier run. The master then passes the same strict gate the prepared candidate passes: a complete decode without diagnostic output, the source's codec and container, the source's sample rate and channel count, the entered title and author, the normalized loudness and true peak, and the decoded duration within the same tolerance. A corrupt master fails with `:decode_failed`, a shortened but decodable master with `:duration_mismatch`, and a master carrying other tags with `:metadata_mismatch`. A failed verification leaves the master and the source untouched.
+The retained source is probed and measured again, so the decoded duration and the audio layout come from the source that is still on disk rather than from an earlier run. The master then passes the same strict gate the prepared candidate passes: a complete decode without diagnostic output, the source's codec and container, the source's sample rate and channel count, the expected tags, the normalized loudness and true peak, and the decoded duration within the same tolerance. A corrupt master fails with `:decode_failed`, a shortened but decodable master with `:duration_mismatch`, and a master carrying other tags with `:metadata_mismatch`. A failed verification leaves the master and the source untouched.
 
-`metadata` carries exactly the entered `title` and `author`, like the preparation. The trusted per-call `before_verification` callback runs immediately before the real check here as well, so a worker can record its activity at the same moment in both paths.
+`metadata` carries the entered `title` and `author` and may carry the library's own optional `series` and `source_url`, like the preparation. The expected tags are the same ones the preparation builds: the entered title and author, the supplied optional values and the supported source tags. A master that dropped a supported source tag fails here with `:metadata_mismatch`, so a rerun cannot accept a master the preparation would have refused. The trusted per-call `before_verification` callback runs immediately before the real check here as well, so a worker can record its activity at the same moment in both paths.
 
-Observed on generated fixtures only: a published MP3 and a published M4A master were each verified again against their retained source with two FFmpeg passes (one measurement of the source, one full decode of the master), no encoder invocation and no candidate attempt directory. No real input was cleaned up, and no download, job or browser path was exercised.
+Observed on generated fixtures only: a published MP3 and a published M4A master were each verified again against their retained source with two FFmpeg passes (one measurement of the source, one full decode of the master), no encoder invocation and no candidate attempt directory. A published master of a decorated source whose supported tags survived was verified the same way, and a master whose supported tags were replaced by a recording without them failed with `:metadata_mismatch` and stayed untouched. No real input was cleaned up, and no download, job or browser path was exercised.
 
-Checked with an isolated test partition: the focused media, probe and storage suite passed 129 tests and the full suite 250, with `mix compile --warnings-as-errors`, `mix format --check-formatted`, strict Credo, zero-duplication and architecture checks green.
+Checked with an isolated test partition: the focused media, probe and storage suite passed 135 tests and the full suite 256, with `mix compile --warnings-as-errors`, `mix format --check-formatted`, strict Credo, zero-duplication and architecture checks green. The published-master cases used generated decorated candidates only; no real input was cleaned up, and no download, job or browser path was exercised.

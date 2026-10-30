@@ -1607,6 +1607,239 @@ defmodule SoundShelf.Media.MasterTest do
     assert_only_source(book_path, reference)
   end
 
+  test "preserves the supported source tags in the candidate and lets the entered title and author win",
+       %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+    title = "The Long Book"
+
+    for {extension, codec, demuxer} <- [{"mp3", "libmp3lame", "mp3"}, {"m4a", "aac", "mov"}] do
+      log = Path.join(root, "preserved-#{extension}.log")
+      source = MediaFixtures.decorated(root, extension, codec, measurable: true)
+      source_bytes = File.read!(source)
+      reference = stage!(storage_root, source, "book.#{extension}", title)
+
+      assert {:ok, prepared} =
+               Media.prepare_source(
+                 reference,
+                 %{title: title, author: "A. Writer"},
+                 root: storage_root,
+                 executable: capture_executable(root, log)
+               )
+
+      candidate = Path.join(storage_root, prepared.candidate_reference)
+      tags = format_tags(candidate, demuxer)
+
+      # The entered title and author win over the source's own tags.
+      assert tags["title"] == title
+      assert tags["artist"] == "A. Writer"
+
+      # Every supported source tag survives, so a concrete source tag is
+      # proven to reach the candidate instead of only the entered ones.
+      assert tags["album"] == "Series One"
+      assert tags["comment"] == "RIFFdataWAVE"
+      assert tags["genre"] == "Science Fiction"
+      assert tags["date"] == "2024-05-06"
+      assert tags["composer"] == "A. Composer"
+
+      # The container, the layout and the normalization still hold.
+      facts = probe_facts(candidate, demuxer)
+      codec_name = if demuxer == "mov", do: "aac", else: "mp3"
+      audio = Enum.find(facts["streams"], &Map.has_key?(&1, "sample_rate"))
+
+      assert audio["codec_name"] == codec_name
+      assert audio["sample_rate"] == "44100"
+      assert audio["channels"] == 1
+
+      assert prepared.sample_rate == 44_100
+      assert prepared.channels == 1
+      assert_in_delta prepared.loudness, -16.0, 1.0
+      assert prepared.true_peak <= -1.0
+
+      {loudness, true_peak} = loudness_facts(candidate, demuxer)
+      assert_in_delta loudness, -16.0, 1.0
+      assert true_peak <= -1.0
+
+      # One measurement, one encode and one verification. The encode is the
+      # only invocation that names an encoder.
+      assert stages(log) == [:measurement, :encode, :verification]
+
+      assert log |> invocations() |> Enum.count(&("-c:a" in &1)) == 1
+
+      # The source is still there, byte for byte.
+      assert {:ok, resolved} = Storage.resolve_source(reference, root: storage_root)
+      assert File.regular?(resolved)
+      assert File.read!(resolved) == source_bytes
+    end
+  end
+
+  test "supplied series and source URL win over the source album and comment", %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+    title = "The Long Book"
+
+    for {extension, codec, demuxer} <- [{"mp3", "libmp3lame", "mp3"}, {"m4a", "aac", "mov"}] do
+      source = MediaFixtures.decorated(root, extension, codec, measurable: true)
+      reference = stage!(storage_root, source, "book.#{extension}", title)
+
+      assert {:ok, prepared} =
+               Media.prepare_source(
+                 reference,
+                 %{
+                   title: title,
+                   author: "A. Writer",
+                   series: "Second Series",
+                   source_url: "https://example.invalid/book"
+                 },
+                 root: storage_root
+               )
+
+      tags = format_tags(Path.join(storage_root, prepared.candidate_reference), demuxer)
+
+      # The supplied values win over the source's album and comment.
+      assert tags["album"] == "Second Series"
+      assert tags["comment"] == "https://example.invalid/book"
+
+      # The entered values still win, and the other supported source tags
+      # still survive.
+      assert tags["title"] == title
+      assert tags["artist"] == "A. Writer"
+      assert tags["genre"] == "Science Fiction"
+      assert tags["date"] == "2024-05-06"
+      assert tags["composer"] == "A. Composer"
+
+      assert {:ok, resolved} = Storage.resolve_source(reference, root: storage_root)
+      assert File.regular?(resolved)
+    end
+  end
+
+  test "rejects blank, unbounded and unknown supplied metadata", %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+    reference = stage!(storage_root, MediaFixtures.mono_mp3(root), "book.mp3")
+
+    for metadata <- [
+          %{title: "The Long Book", author: "A. Writer", series: "  "},
+          %{title: "The Long Book", author: "A. Writer", source_url: ""},
+          %{title: "The Long Book", author: "A. Writer", series: String.duplicate("x", 513)},
+          %{title: "The Long Book", author: "A. Writer", source_url: 42},
+          %{title: "The Long Book", author: "A. Writer", series: "A Series", genre: "Fantasy"}
+        ] do
+      assert {:error, :invalid_metadata} =
+               Media.prepare_source(reference, metadata, root: storage_root)
+
+      assert {:error, :invalid_metadata} =
+               Media.verify_published_master(reference, metadata, root: storage_root)
+    end
+
+    book_path = Path.join(storage_root, reference.storage_directory)
+    assert_only_source(book_path, reference)
+  end
+
+  test "fails the candidate verification when a supported source tag was dropped", %{
+    tmp_dir: root
+  } do
+    storage_root = Path.join(root, "storage")
+    log = Path.join(root, "invocations.log")
+    title = "The Long Book"
+
+    reference =
+      stage!(
+        storage_root,
+        MediaFixtures.decorated(root, "mp3", "libmp3lame", measurable: true),
+        "book.mp3",
+        title
+      )
+
+    # The replacement carries the entered title and author, but none of the
+    # supported source tags.
+    stripped = MediaFixtures.normalized_mp3(root, "stripped.mp3", title, "A. Writer")
+    {executable, encoded} = candidate_wrapper(root, log, replace_candidate(stripped))
+
+    assert {:error, :metadata_mismatch} =
+             Media.prepare_source(reference, %{title: title, author: "A. Writer"},
+               root: storage_root,
+               executable: executable
+             )
+
+    # The real encode produced the candidate and only the verification stage
+    # changed it, so the tag comparison is what rejected it.
+    assert stages(log) == [:measurement, :encode, :verification]
+    assert_real_candidate(encoded, title, "A. Writer")
+    assert format_tags(encoded)["genre"] == "Science Fiction"
+
+    stripped_tags = format_tags(stripped)
+    refute Map.has_key?(stripped_tags, "genre")
+
+    book_path = Path.join(storage_root, reference.storage_directory)
+    assert_only_source(book_path, reference)
+  end
+
+  test "verifies a published master whose supported source tags survived", %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+    title = "The Long Book"
+    metadata = %{title: title, author: "A. Writer"}
+
+    for {extension, codec, demuxer} <- [{"mp3", "libmp3lame", "mp3"}, {"m4a", "aac", "mov"}] do
+      log = Path.join(root, "verify-#{extension}.log")
+      source = MediaFixtures.decorated(root, extension, codec, measurable: true)
+      reference = stage!(storage_root, source, "book.#{extension}", title)
+
+      assert {:ok, prepared} = Media.prepare_source(reference, metadata, root: storage_root)
+
+      master_path = publish_master!(storage_root, reference, title, prepared)
+      master = Path.join(storage_root, master_path)
+
+      assert {:ok, verified} =
+               Media.verify_published_master(reference, metadata,
+                 root: storage_root,
+                 executable: capture_executable(root, log)
+               )
+
+      assert verified.master_reference ==
+               reference.storage_directory <> "/The Long Book." <> extension
+
+      # The rerun measured the source and decoded the master. It never
+      # encoded and never allocated a candidate.
+      assert stages(log) == [:measurement, :verification]
+      refute log |> invocations() |> Enum.any?(&("-c:a" in &1))
+
+      tags = format_tags(master, demuxer)
+      assert tags["title"] == title
+      assert tags["artist"] == "A. Writer"
+      assert tags["album"] == "Series One"
+      assert tags["comment"] == "RIFFdataWAVE"
+      assert tags["genre"] == "Science Fiction"
+      assert tags["date"] == "2024-05-06"
+      assert tags["composer"] == "A. Composer"
+    end
+  end
+
+  test "fails the shared published-master verification when a supported source tag was dropped",
+       %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+    title = "The Long Book"
+    metadata = %{title: title, author: "A. Writer"}
+    source = MediaFixtures.decorated(root, "mp3", "libmp3lame", measurable: true)
+    reference = stage!(storage_root, source, "book.mp3", title)
+
+    assert {:ok, prepared} = Media.prepare_source(reference, metadata, root: storage_root)
+
+    master_path = publish_master!(storage_root, reference, title, prepared)
+    master = Path.join(storage_root, master_path)
+
+    # The published master carried the supported source tags.
+    assert format_tags(master)["genre"] == "Science Fiction"
+
+    stripped = MediaFixtures.normalized_mp3(root, "stripped.mp3", title, "A. Writer")
+    File.write!(master, File.read!(stripped))
+
+    assert {:error, :metadata_mismatch} =
+             Media.verify_published_master(reference, metadata, root: storage_root)
+
+    assert File.read!(master) == File.read!(stripped)
+
+    assert {:ok, resolved} = Storage.resolve_source(reference, root: storage_root)
+    assert File.regular?(resolved)
+  end
+
   # Publishes the prepared candidate as the book's master and removes the
   # candidate link, so the book holds only the source and the master.
   defp publish_master!(storage_root, reference, title, prepared) do
@@ -2060,6 +2293,19 @@ defmodule SoundShelf.Media.MasterTest do
       )
 
     Jason.decode!(output)
+  end
+
+  defp format_tags(path, demuxer \\ "mp3") do
+    {output, 0} =
+      System.cmd(
+        "ffprobe",
+        ["-v", "error"] ++
+          input_restrictions(demuxer) ++
+          ["-show_entries", "format_tags", "-of", "json", path],
+        stderr_to_stdout: true
+      )
+
+    Jason.decode!(output)["format"]["tags"] || %{}
   end
 
   defp loudness_facts(path, demuxer \\ "mp3") do
