@@ -1,0 +1,216 @@
+defmodule SoundShelf.Library.UploadAcceptanceTest do
+  @moduledoc """
+  The trusted acceptance of a staged upload.
+
+  A staged upload is accepted with the private reference of its reservation.
+  The record then owns the reserved identity, the reserved directory and the
+  staged source, and a rejected acceptance leaves nothing behind.
+  """
+
+  # The controlled database failure renames a table, so this file cannot run
+  # beside other tests.
+  use SoundShelf.DataCase, async: false
+
+  import ExUnit.CaptureLog
+
+  alias SoundShelf.Library
+  alias SoundShelf.Library.Audiobook.Changes.AcceptStagedUpload
+  alias SoundShelf.MediaFixtures
+  alias SoundShelf.Storage
+
+  @moduletag :tmp_dir
+
+  setup %{tmp_dir: tmp_dir} do
+    # The storage module creates its own private root.
+    %{storage_root: Path.join(tmp_dir, "storage")}
+  end
+
+  test "accepts a staged upload after the original upload is removed", %{
+    tmp_dir: tmp_dir,
+    storage_root: storage_root
+  } do
+    reference = stage_upload(tmp_dir, storage_root, "mp3")
+
+    assert {:ok, audiobook} =
+             Library.accept_upload(
+               %{title: "The Long Book", author: "A. Writer"},
+               private_arguments: %{staged_source: reference, storage_root: storage_root}
+             )
+
+    assert audiobook.id == reference.audiobook_id
+    assert audiobook.storage_directory == reference.storage_directory
+    assert audiobook.upload_path == reference.source_path
+    assert audiobook.state == :processing
+    assert audiobook.acquisition_kind == :upload
+
+    # the staged source is kept for the worker that runs the import
+    assert {:ok, _source} = Storage.resolve_source(reference, root: storage_root)
+
+    # acceptance enqueues no job yet
+    assert Repo.aggregate(Oban.Job, :count) == 0
+  end
+
+  test "rejects privileged input and removes the staged source", %{
+    tmp_dir: tmp_dir,
+    storage_root: storage_root
+  } do
+    reference = stage_upload(tmp_dir, storage_root, "mp3")
+
+    assert {:error, error} =
+             Library.accept_upload(
+               %{title: "The Long Book", author: "A. Writer", state: :ready},
+               private_arguments: %{staged_source: reference, storage_root: storage_root}
+             )
+
+    assert %Ash.Error.Invalid{} = error
+    assert Library.list_audiobooks!().results == []
+
+    # the rejected acceptance cleaned the staged source itself
+    assert {:error, :invalid_reference} = Storage.resolve_source(reference, root: storage_root)
+    refute reservation?(storage_root, reference)
+  end
+
+  test "removes the staged source through the caller path when the action never ran", %{
+    tmp_dir: tmp_dir,
+    storage_root: storage_root
+  } do
+    reference = stage_upload(tmp_dir, storage_root, "mp3")
+
+    # A rejection that Ash finds before the transaction never reaches the
+    # action's own cleanup, so the trusted caller runs the one cleanup path.
+    assert {:error, error} =
+             Library.accept_upload(%{title: "The Long Book", author: "A. Writer"})
+
+    assert %Ash.Error.Invalid{} = error
+    assert Library.list_audiobooks!().results == []
+    assert {:ok, _source} = Storage.resolve_source(reference, root: storage_root)
+
+    assert :ok = AcceptStagedUpload.cleanup_rejected_source(reference, root: storage_root)
+
+    assert {:error, :invalid_reference} = Storage.resolve_source(reference, root: storage_root)
+    refute reservation?(storage_root, reference)
+  end
+
+  test "rolls the record back and removes the staged source of a failed insert", %{
+    tmp_dir: tmp_dir,
+    storage_root: storage_root
+  } do
+    reference = stage_upload(tmp_dir, storage_root, "mp3")
+
+    # A controlled database failure: the record cannot be written.
+    Repo.query!("ALTER TABLE audiobooks ADD CONSTRAINT rejected_uploads CHECK (title <> 'The Long Book')")
+
+    assert {:error, error} =
+             Library.accept_upload(
+               %{title: "The Long Book", author: "A. Writer"},
+               private_arguments: %{staged_source: reference, storage_root: storage_root}
+             )
+
+    assert %Ash.Error.Invalid{} = error
+    assert Library.list_audiobooks!().results == []
+
+    # the known rejection cleaned the staged source and its empty reservation
+    assert {:error, :invalid_reference} = Storage.resolve_source(reference, root: storage_root)
+    refute reservation?(storage_root, reference)
+  end
+
+  test "keeps the source of a duplicate accepted identity", %{
+    tmp_dir: tmp_dir,
+    storage_root: storage_root
+  } do
+    reference = stage_upload(tmp_dir, storage_root, "mp3")
+
+    assert {:ok, audiobook} =
+             Library.accept_upload(
+               %{title: "The Long Book", author: "A. Writer"},
+               private_arguments: %{staged_source: reference, storage_root: storage_root}
+             )
+
+    assert {:error, error} =
+             Library.accept_upload(
+               %{title: "The Long Book", author: "A. Writer"},
+               private_arguments: %{staged_source: reference, storage_root: storage_root}
+             )
+
+    assert %Ash.Error.Invalid{} = error
+
+    # the committed identity keeps its source
+    assert {:ok, _source} = Storage.resolve_source(reference, root: storage_root)
+    assert Library.get_audiobook!(audiobook.id).id == audiobook.id
+    assert Library.list_audiobooks!().results |> length() == 1
+  end
+
+  test "logs a refused cleanup and keeps the reservation", %{
+    tmp_dir: tmp_dir,
+    storage_root: storage_root
+  } do
+    reference = stage_upload(tmp_dir, storage_root, "mp3")
+
+    # an unexpected file keeps the reservation from being empty
+    stray = Path.join([storage_root, reference.storage_directory, "stray.txt"])
+    File.write!(stray, "stray")
+
+    log =
+      capture_log(fn ->
+        assert {:error, :not_owned} =
+                 AcceptStagedUpload.cleanup_rejected_source(reference, root: storage_root)
+      end)
+
+    assert log =~ "upload_acceptance_cleanup_refused"
+    assert log =~ reference.audiobook_id
+    refute log =~ "stray"
+    assert File.exists?(stray)
+  end
+
+  test "keeps the staged source and reports an uncertain acceptance when the outcome cannot be read",
+       %{
+         tmp_dir: tmp_dir,
+         storage_root: storage_root
+       } do
+    reference = stage_upload(tmp_dir, storage_root, "mp3")
+
+    # the record cannot be written or read, so the outcome is unknown
+    Repo.query!("ALTER TABLE audiobooks RENAME TO audiobooks_unreadable")
+
+    assert {:error, error} =
+             Library.accept_upload(
+               %{title: "The Long Book", author: "A. Writer"},
+               private_arguments: %{staged_source: reference, storage_root: storage_root}
+             )
+
+    assert %Ash.Error.Unknown{} = error
+
+    # the staged source is kept, so the acceptance is never replayed blindly
+    assert {:ok, _source} = Storage.resolve_source(reference, root: storage_root)
+
+    Repo.query!("ALTER TABLE audiobooks_unreadable RENAME TO audiobooks")
+  end
+
+  defp reservation?(storage_root, reference) do
+    storage_root |> Path.join(reference.storage_directory) |> File.exists?()
+  end
+
+  # A real staged upload: the durable copy stays, the original upload is gone.
+  defp stage_upload(tmp_dir, storage_root, extension) do
+    fixture_root = Path.join(tmp_dir, "fixtures")
+    File.mkdir_p!(fixture_root)
+
+    original = MediaFixtures.audio(fixture_root, extension, codec(extension))
+    upload = Path.join(tmp_dir, "upload.#{extension}")
+    File.cp!(original, upload)
+
+    assert {:ok, reference} =
+             Storage.stage_upload(
+               %{path: upload, filename: "book.#{extension}"},
+               %{author: "A. Writer", title: "The Long Book"},
+               root: storage_root
+             )
+
+    File.rm!(upload)
+
+    reference
+  end
+
+  defp codec("mp3"), do: "libmp3lame"
+  defp codec("m4a"), do: "aac"
+end

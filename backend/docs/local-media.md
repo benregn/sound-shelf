@@ -46,6 +46,42 @@ Resolution accepts only that exact generated-directory/fixed-basename shape and 
 
 Submitted filenames supply only a validated `.mp3` or `.m4a` extension, case-insensitively. The copied source survives removal of the original upload and the staging caller's exit. Preparation is a separate explicit step, described in [Verified source preparation](#verified-source-preparation).
 
+### Trusted acceptance
+
+`SoundShelf.Library.accept_upload/2` accepts one staged upload. Only the approved metadata is ordinary input; the identity of the staged reservation is a private argument:
+
+```elixir
+{:ok, audiobook} =
+  Library.accept_upload(
+    %{
+      title: "Book",
+      author: "A. Writer",
+      series: "A Series",
+      source_url: "https://example.com/books/book"
+    },
+    private_arguments: %{staged_source: reference}
+  )
+```
+
+`reference` is exactly the three-field reference of `Storage.stage_upload/3`: the reserved `audiobook_id`, the reserved `storage_directory` and the relative `source_path`. The action copies them into the record's identity, its directory and its retained source reference. Ordinary input cannot set the identity, the paths, the state, the activity, the master, the errors, the acquisition kind, or the staged reference itself.
+
+A rejected acceptance leaves nothing behind. After its transaction the action removes the known source and then the empty reservation. It never removes the source of a committed audiobook: a record with the same identity keeps it, and a lookup that cannot read the outcome keeps the files and reports an uncertain acceptance.
+
+- `Ash.Error.Invalid` — nothing was committed. The staged files are gone, and the upload may be corrected and staged again.
+- `Ash.Error.Unknown` — the outcome could not be read. The staged files are kept, and the acceptance is never replayed blindly.
+
+A rejection that Ash finds before the transaction, such as a missing or malformed staged reference, never reaches that cleanup. The trusted caller then runs the one cleanup path:
+
+```elixir
+:ok = AcceptStagedUpload.cleanup_rejected_source(reference)
+{:error, :committed} = AcceptStagedUpload.cleanup_rejected_source(reference)
+{:error, :uncertain} = AcceptStagedUpload.cleanup_rejected_source(reference)
+```
+
+The path returns `:ok` when the staged files are gone, `{:error, :committed}` when a committed audiobook owns the source, `{:error, :uncertain}` when the outcome could not be read, and `{:error, reason}` when the cleanup was refused. A refused cleanup is logged with a generated identity and an allowlisted reason.
+
+Acceptance enqueues no job and starts no processing. The staged source stays on disk until a later milestone runs the import worker.
+
 Only trusted application code may supply local paths, executable overrides or test callbacks. Do not pass client-selected technical options to these calls. Storage settings are listed in the [backend README](../README.md#storage-configuration); trusted callers and tests can override `root:` and `max_upload_bytes:` per call. Trusted tests may also inject a directory-sync callback (`sync_directory_fun:`) to exercise a late durability failure.
 
 ## HLS acquisition
