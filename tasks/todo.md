@@ -5,7 +5,7 @@ Implementation is authorized by the operator's current request. Work sequentiall
 ## Implementation status
 
 - **U1 complete / review accepted**, `feat/upload-u1-lifecycle`, draft PR #33, stacked on `plan/durable-local-upload` (`1caa6cc`). Fresh MiniMax implementation and Codex review; reviewer independently passed 75 focused / 235 full tests, isolated `mix ci`, compile and migration check. Ready-guard mutation caused 5 failures, restored cleanly. Snapshot preserves original attributes/identities/six checks; isolated DB has ten validated checks. Read-only dev inspection: zero rows, no U1 migration applied. Populated legacy migration remains untested; do not migrate operator data without inspection.
-- **U2 next**: checked deterministic non-clobbering master publication/resolution, one branch stacked on U1.
+- **U2 in progress** on `feat/upload-u2-publication`, stacked on U1 (`825e9f1`). Fresh implementation `upload-u2-impl` (MiniMax-M3.1-Flash:high); review pending. Checked deterministic non-clobbering master publication/resolution only.
 - Remaining tasks/checkpoints are unstarted. Checkboxes mean verified and review-accepted, not merely coded.
 - Supervisor owns task status, branches, commits and pushes. Agents must not advance to another task or modify these status files.
 - No operator/dev database migration is authorized by test commands. Use only the isolated partition below; report existing-row concerns before applying constraints elsewhere.
