@@ -5,6 +5,12 @@ defmodule SoundShelf.Library.Audiobook do
   Approved metadata (title, author, series and the details page URL) is set
   once, when the upload is accepted. Later actions never change it.
 
+  The accepted upload owns the identity of a staged reservation. The trusted
+  caller stages the file with `SoundShelf.Storage.stage_upload/3` and passes
+  the returned reference as the private `staged_source` argument. The action
+  copies the reserved identity, the reserved directory and the staged source
+  path into the record, so no ordinary input can choose them.
+
   The lifecycle state belongs to this resource. Only `mark_ready`,
   `mark_failed` and `retry` move it, and each transition is checked against
   the persisted state, so a caller holding a stale record cannot move an
@@ -37,6 +43,7 @@ defmodule SoundShelf.Library.Audiobook do
     data_layer: AshPostgres.DataLayer,
     extensions: [AshStateMachine]
 
+  alias SoundShelf.Library.Audiobook.Changes.AcceptStagedUpload
   alias SoundShelf.Library.Audiobook.Validations.MustBeProcessing
   alias SoundShelf.Library.Audiobook.Validations.MustBeReady
 
@@ -121,9 +128,32 @@ defmodule SoundShelf.Library.Audiobook do
     create :accept_upload do
       description "Accepts an approved upload and starts processing it."
 
-      accept [:title, :author, :series, :source_url, :upload_path, :storage_directory]
+      accept [:title, :author, :series, :source_url]
 
-      validate present(:upload_path)
+      argument :staged_source, :map do
+        allow_nil? false
+        public? false
+
+        description """
+        The staged reservation of the upload, exactly as
+        `SoundShelf.Storage.stage_upload/3` returned it: the reserved
+        `audiobook_id`, the reserved `storage_directory` and the relative
+        `source_path` of the staged source. The action copies these into the
+        record's identity, its directory and its retained source reference.
+        """
+      end
+
+      argument :storage_root, :string do
+        allow_nil? true
+        public? false
+
+        description """
+        The storage root the rejection cleanup uses. Production leaves it
+        unset and uses the configured root.
+        """
+      end
+
+      change {AcceptStagedUpload, []}
     end
 
     read :read do

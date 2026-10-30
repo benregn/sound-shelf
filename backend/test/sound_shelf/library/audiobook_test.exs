@@ -10,15 +10,18 @@ defmodule SoundShelf.Library.AudiobookTest do
 
   describe "accept_upload/1" do
     test "stores an approved upload as a processing audiobook" do
+      reference = staged_reference()
+
       assert {:ok, audiobook} =
-               Library.accept_upload(%{
-                 title: "The Long Book",
-                 author: "A. Writer",
-                 series: "A Series",
-                 source_url: "https://example.com/books/the-long-book",
-                 upload_path: "A. Writer/The Long Book/source.m4a",
-                 storage_directory: "A. Writer/The Long Book"
-               })
+               Library.accept_upload(
+                 %{
+                   title: "The Long Book",
+                   author: "A. Writer",
+                   series: "A Series",
+                   source_url: "https://example.com/books/the-long-book"
+                 },
+                 private_arguments: %{staged_source: reference}
+               )
 
       assert audiobook.title == "The Long Book"
       assert audiobook.author == "A. Writer"
@@ -28,135 +31,141 @@ defmodule SoundShelf.Library.AudiobookTest do
       assert audiobook.state == :processing
       assert audiobook.activity == nil
       assert audiobook.master_path == nil
-      assert audiobook.upload_path == "A. Writer/The Long Book/source.m4a"
-      assert audiobook.storage_directory == "A. Writer/The Long Book"
+      assert audiobook.id == reference.audiobook_id
+      assert audiobook.storage_directory == reference.storage_directory
+      assert audiobook.upload_path == reference.source_path
       assert %DateTime{} = audiobook.inserted_at
       assert %DateTime{} = audiobook.updated_at
     end
 
     test "leaves optional metadata empty" do
       assert {:ok, audiobook} =
-               Library.accept_upload(%{
-                 title: "The Long Book",
-                 author: "A. Writer",
-                 upload_path: "A. Writer/The Long Book/source.m4a",
-                 storage_directory: "A. Writer/The Long Book"
-               })
+               Library.accept_upload(
+                 %{title: "The Long Book", author: "A. Writer"},
+                 private_arguments: %{staged_source: staged_reference()}
+               )
 
       assert audiobook.series == nil
       assert audiobook.source_url == nil
     end
 
-    test "requires a title, an author, a source and a storage directory" do
+    test "requires a title and an author" do
       assert {:error, error} =
-               Library.accept_upload(%{
-                 upload_path: "A. Writer/The Long Book/source.m4a",
-                 storage_directory: "A. Writer/The Long Book"
-               })
+               Library.accept_upload(
+                 %{},
+                 private_arguments: %{staged_source: staged_reference()}
+               )
 
       assert %Ash.Error.Invalid{} = error
       assert invalid_inputs(error) == [:title, :author]
     end
 
-    test "requires the upload to name a source" do
+    test "keeps the authoritative metadata validation" do
+      assert {:error, error} =
+               Library.accept_upload(
+                 %{title: String.duplicate("x", 513), author: "A. Writer"},
+                 private_arguments: %{staged_source: staged_reference()}
+               )
+
+      assert %Ash.Error.Invalid{} = error
+      assert invalid_inputs(error) == [:title]
+    end
+
+    test "requires the staged source" do
+      assert {:error, error} =
+               Library.accept_upload(%{title: "The Long Book", author: "A. Writer"})
+
+      assert %Ash.Error.Invalid{} = error
+      assert invalid_inputs(error) == [:staged_source]
+    end
+
+    test "does not accept an ordinary identity, path, state, activity, master, error or kind" do
+      assert {:error, error} =
+               Library.accept_upload(
+                 %{
+                   title: "The Long Book",
+                   author: "A. Writer",
+                   id: Ash.UUIDv7.generate(),
+                   upload_path: "A. Writer/The Long Book/source.m4a",
+                   storage_directory: "A. Writer/The Long Book",
+                   state: :ready,
+                   activity: :preparing,
+                   master_path: @master_path,
+                   last_error: "boom",
+                   cover_error: "boom",
+                   acquisition_kind: :hls
+                 },
+                 private_arguments: %{staged_source: staged_reference()}
+               )
+
+      assert %Ash.Error.Invalid{} = error
+
+      assert error |> invalid_inputs() |> Enum.sort() ==
+               [
+                 :acquisition_kind,
+                 :activity,
+                 :cover_error,
+                 :id,
+                 :last_error,
+                 :master_path,
+                 :state,
+                 :storage_directory,
+                 :upload_path
+               ]
+    end
+
+    test "does not accept the staged source as ordinary input" do
       assert {:error, error} =
                Library.accept_upload(%{
                  title: "The Long Book",
                  author: "A. Writer",
-                 storage_directory: "A. Writer/The Long Book"
+                 staged_source: staged_reference()
                })
+
+      assert %Ash.Error.Invalid{} = error
+      assert invalid_inputs(error) == [:staged_source]
+    end
+
+    test "rejects a staged source that is not exactly shaped" do
+      for reference <- [
+            # an extra value
+            staged_reference(%{extra: "boom"}),
+            # a missing value
+            Map.delete(staged_reference(), :source_path),
+            # a value that is not a string
+            staged_reference(%{storage_directory: 42}),
+            # an identity that is not a reserved one
+            staged_reference(%{audiobook_id: "not-an-identity"}),
+            # a source outside the reserved directory
+            staged_reference(%{source_path: "A. Writer/Another Book/source.mp3"})
+          ] do
+        assert {:error, error} =
+                 Library.accept_upload(
+                   %{title: "The Long Book", author: "A. Writer"},
+                   private_arguments: %{staged_source: reference}
+                 )
+
+        assert %Ash.Error.Invalid{} = error
+        assert invalid_inputs(error) == [:staged_source]
+      end
+    end
+
+    test "rejects a source path that is not canonical" do
+      reference = staged_reference()
+
+      assert {:error, error} =
+               Library.accept_upload(
+                 %{title: "The Long Book", author: "A. Writer"},
+                 private_arguments: %{
+                   staged_source: %{
+                     reference
+                     | source_path: reference.storage_directory <> "/./source.mp3"
+                   }
+                 }
+               )
 
       assert %Ash.Error.Invalid{} = error
       assert invalid_inputs(error) == [:upload_path]
-    end
-
-    test "rejects paths that leave the storage root" do
-      for path <- [
-            "/A. Writer/The Long Book",
-            "A. Writer/../../etc/passwd",
-            "A. Writer/..",
-            "..",
-            "A. Writer\\The Long Book"
-          ] do
-        assert {:error, error} =
-                 Library.accept_upload(%{
-                   title: "The Long Book",
-                   author: "A. Writer",
-                   upload_path: path,
-                   storage_directory: "A. Writer/The Long Book"
-                 })
-
-        assert %Ash.Error.Invalid{} = error
-        assert invalid_inputs(error) == [:upload_path]
-      end
-    end
-
-    test "rejects a storage directory that leaves the storage root" do
-      assert {:error, error} =
-               Library.accept_upload(%{
-                 title: "The Long Book",
-                 author: "A. Writer",
-                 upload_path: "A. Writer/The Long Book/source.m4a",
-                 storage_directory: "/A. Writer/The Long Book"
-               })
-
-      assert %Ash.Error.Invalid{} = error
-      assert invalid_inputs(error) == [:storage_directory]
-    end
-
-    test "rejects paths that are not canonical" do
-      for path <- [
-            "A. Writer/./The Long Book",
-            "A. Writer//The Long Book",
-            "./A. Writer/The Long Book",
-            "A. Writer/The Long Book/."
-          ] do
-        assert {:error, error} =
-                 Library.accept_upload(%{
-                   title: "The Long Book",
-                   author: "A. Writer",
-                   upload_path: "A. Writer/The Long Book/source.m4a",
-                   storage_directory: path
-                 })
-
-        assert %Ash.Error.Invalid{} = error
-        assert invalid_inputs(error) == [:storage_directory]
-      end
-    end
-
-    test "rejects a source reference that is not canonical" do
-      for path <- [
-            "A. Writer/./source.m4a",
-            "A. Writer//source.m4a",
-            "./A. Writer/source.m4a"
-          ] do
-        assert {:error, error} =
-                 Library.accept_upload(%{
-                   title: "The Long Book",
-                   author: "A. Writer",
-                   upload_path: path,
-                   storage_directory: "A. Writer/The Long Book"
-                 })
-
-        assert %Ash.Error.Invalid{} = error
-        assert invalid_inputs(error) == [:upload_path]
-      end
-    end
-
-    test "does not accept state, approved metadata or a master reference" do
-      assert {:error, error} =
-               Library.accept_upload(%{
-                 title: "The Long Book",
-                 author: "A. Writer",
-                 upload_path: "A. Writer/The Long Book/source.m4a",
-                 storage_directory: "A. Writer/The Long Book",
-                 state: :ready,
-                 master_path: @master_path,
-                 acquisition_kind: :hls
-               })
-
-      assert %Ash.Error.Invalid{} = error
-      assert error |> invalid_inputs() |> Enum.sort() == [:acquisition_kind, :master_path, :state]
     end
   end
 
@@ -702,12 +711,18 @@ defmodule SoundShelf.Library.AudiobookTest do
       audiobook = generate(audiobook())
 
       assert {:error, error} =
-               Library.accept_upload(%{
-                 title: "Another Book",
-                 author: "A. Writer",
-                 upload_path: "A. Writer/Another Book/source.m4a",
-                 storage_directory: audiobook.storage_directory
-               })
+               Library.accept_upload(
+                 %{title: "Another Book", author: "A. Writer"},
+                 private_arguments: %{
+                   staged_source:
+                     staged_reference(%{
+                       storage_directory: audiobook.storage_directory,
+                       source_path:
+                         audiobook.storage_directory <>
+                           "/.source-#{Ash.UUIDv7.generate()}/source.mp3"
+                     })
+                 }
+               )
 
       assert %Ash.Error.Invalid{} = error
     end
@@ -855,6 +870,20 @@ defmodule SoundShelf.Library.AudiobookTest do
   end
 
   defp reload(audiobook), do: Library.get_audiobook!(audiobook.id)
+
+  # A staged reference has the shape of a staged source, but names no file.
+  defp staged_reference(overrides \\ %{}) do
+    directory = "A. Writer/The Long Book #{System.unique_integer([:positive])}"
+
+    Map.merge(
+      %{
+        audiobook_id: Ash.UUIDv7.generate(),
+        storage_directory: directory,
+        source_path: "#{directory}/.source-#{Ash.UUIDv7.generate()}/source.mp3"
+      },
+      overrides
+    )
+  end
 
   defp known_values(attribute) do
     Audiobook
