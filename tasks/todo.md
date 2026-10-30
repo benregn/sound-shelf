@@ -1,0 +1,340 @@
+# Durable-upload implementation tasks
+
+All tasks below are **unstarted**. This is a plan, not implementation approval or runtime evidence. Read [plan.md](plan.md) for contracts, defaults, source ownership, scope limits and official references. Work sequentially on the core; do not delegate or implement from this planning session.
+
+## Commands and working rules
+
+Run proposed implementation checks from `backend/` with `MIX_TEST_PARTITION=_upload_cEWbsB` (unique DB `sound_shelf_test_upload_cEWbsB`). The existing `mix test` alias runs `ash.setup`; do not use `mix setup`, reset/drop databases, or change local services as a shortcut. Planning has run none of these commands.
+
+For every implementation task: add the smallest failing test, implement, run its focused command, review the diff, and retain existing quality gates. Read installed dependency APIs before using them; no dependencies need adding. Async media tests retain per-call roots/options and generated fixtures. Database/worker tests use SQL Sandbox and Oban `testing: :manual`; explicitly allow child processes when necessary. Keep real-queue tests exclusive and narrowly scoped, with messages/controlled release rather than sleeps. Generated migration/snapshot companions are listed but not counted as independent hand-authored primary files when estimating scope.
+
+At checkpoints also run `mix compile --warnings-as-errors`. At the browser-core checkpoint run `mix assets.build` and `MIX_TEST_PARTITION=_upload_cEWbsB mix ci`. Do not claim a manual-mode drain proves actual queue concurrency, or that PhoenixTest executes browser JavaScript.
+
+## U1 — Keep durable source through ready and expose guarded internal updates
+
+**Dependencies:** none. **Scope:** medium, ~5 primary files plus generated snapshot.
+
+**Likely files:** `lib/sound_shelf/library/audiobook.ex`, `lib/sound_shelf/library.ex`, `test/sound_shelf/library/audiobook_test.exs`, `test/sound_shelf/library/audiobook_database_test.exs`, one forward `priv/repo/migrations/*_durable_upload_lifecycle.exs`; generated `priv/resource_snapshots/repo/audiobooks/*.json`.
+
+- [ ] Change `mark_ready` to retain `upload_path`, set the trusted master reference, clear activity and previous audio error. Add private atomic `clear_upload_source` (persisted ready-only) and `record_attempt_error` (persisted processing-only, safe bounded error, clear activity), exposed only through internal domain code interfaces.
+- [ ] Tests prove ready can retain or clear its upload reference, processing/failed cannot clear it, stale activity/error/lifecycle calls cannot downgrade ready, and metadata/directory remain immutable. Update the existing test that incorrectly expects `mark_ready` to clear the source; preserve its transition coverage.
+- [ ] Generate/review a forward migration for upload-path canonicality and state/acquisition-kind/activity allowed-value checks; preserve the six existing checks and unique references. Keep acquisition kind upload-only. Preserve existing rows, with no enqueue, owner adoption or file movement; inspect pre-existing data before applying checks to an operator DB.
+
+**Verification:** `MIX_TEST_PARTITION=_upload_cEWbsB mix test test/sound_shelf/library/audiobook_test.exs test/sound_shelf/library/audiobook_database_test.exs`. Review generated SQL/snapshot; exercise forward migration through this isolated test setup, not by editing old migration files. If a new ready-only atomic validator cannot be expressed with built-ins, split that tiny validator addition rather than disabling atomic action requirements.
+
+## U2 — Publish and resolve one owned master without clobbering
+
+**Dependencies:** U1 contracts. **Scope:** small, 2 primary files.
+
+**Likely files:** `lib/sound_shelf/storage.ex`, `test/sound_shelf/storage_test.exs`.
+
+- [ ] Add narrowly named technical helpers for deterministic sanitized master naming, owned candidate/master resolution, exclusive hard-link publication and cleanup of the known successful candidate attempt. Reuse existing ownership/name/cleanup code rather than a new catalogue or arbitrary path API. The original title determines basename; reserved directory/collision suffix remains unchanged.
+- [ ] Validate book marker/identity, ancestry, generated candidate shape, codec-derived extension, regular owned file, private permissions, and checked chmod/file-sync/close/directory-sync. `File.ln` must fail on an existing destination; never fall back to overwriting rename or copy-to-public-name. Return a distinguishable existing-master outcome for caller verification. Keep a linked master after a late sync error for a future verified rerun.
+- [ ] Focused tests cover MP3/M4A final names, readable Unicode/sanitized title, stable collision directory, absent/existing destination, late publication failure, and representative cross-book/traversal/symlink refusal. Cleanup touches only the known candidate/link and empty attempt, preserving source/marker/unexpected files.
+
+**Verification:** `MIX_TEST_PARTITION=_upload_cEWbsB mix test test/sound_shelf/storage_test.exs`. Check hard-link support on the intended local filesystem during implementation; unsupported filesystems return a safe failure. Existing Storage safety tests remain the broader boundary coverage.
+
+## U3 — Reuse full media verification on a previously published master
+
+**Dependencies:** U2. **Scope:** small, 2–3 primary files.
+
+**Likely files:** `lib/sound_shelf/media.ex`, `test/sound_shelf/media/master_test.exs`; extend `test/support/media_fixtures.ex` only if a missing fixture is necessary.
+
+- [ ] Expose one narrow published-master verification operation that resolves the owned master/source, uses a freshly measured retained-source duration/layout baseline, and shares the current strict decode, codec/container/layout, title/author, loudness/peak and decoded-duration checks. No allocation/encode, relaxed gate or serialized verification catalogue. Continue restricting all media reads to the existing local protocols/demuxers and finite budgets.
+- [ ] Add one trusted per-call before-verification callback to `prepare_source` so the worker can invoke `record_activity(:verifying)` immediately before the real check. A failed callback cleans the candidate and retains input. Do not turn callbacks into a stage registry or accept them from clients/job args.
+- [ ] Real fixtures prove a valid published MP3/M4A is reusable with zero encoder invocations; a corrupt, shortened or wrongly tagged existing master fails a shared verification gate and remains untouched. Keep current preparation success/failure tests and retain their input-preservation assertions.
+
+**Verification:** `MIX_TEST_PARTITION=_upload_cEWbsB mix test test/sound_shelf/media/master_test.exs test/sound_shelf/media/probe_test.exs test/sound_shelf/storage_test.exs`. Reuse existing invocation capture/fixtures rather than building another test runner.
+
+### Checkpoint A — Publication/reuse boundary
+
+- [ ] Existing staging/preparation still pass; no shared-boundary rebuild or format expansion.
+- [ ] Prepared candidates are private, only verified candidates reach a non-clobbering published name, and rerun verification does not encode.
+- [ ] U1–U3 tests and compile pass as private generated-fixture foundations, not authorization for destructive real-input cleanup or a usable upload release. Proceed to P1–P3b before job integration.
+
+## Existing-input preservation prerequisite inside M1
+
+Execute these small existing tasks now, before U4–U6b. U1–U3 can prove private plain-audio preparation/publication on generated fixtures, but do not enable successful real-upload source deletion or a usable-upload release. No retain-originals-until-later mode or retention model is selected; that alternative would require explicit operator approval.
+
+### P1 — Embed optional approved metadata and preserve supported tags
+
+**Dependencies:** Checkpoint A. **Scope:** small/medium, 3–4 files: `media.ex`, `media/master_test.exs`, `docs/local-media.md`; extend `support/media_fixtures.ex` only as needed.
+
+- [ ] Extend the exact metadata contract for optional series/source-details tags; confirm proposed series→album/source URL→comment mapping before worker cleanup is enabled. Explicitly preserve supported existing tags while entered title/author and supplied values win. Verify a concrete source tag not overridden by approved input, rather than only checking entered tags. Keep library metadata immutable; no new tag tables/editing.
+- [ ] Reuse `MediaFixtures.decorated` with a measurable-audio variant/option that preserves existing short-fixture defaults. Generated MP3/M4A tests compare supported source tags to the prepared candidate, exercise supplied optional metadata and title/author precedence, and retain source-compatible container/layout, normalization and one lossy audio encode.
+- [ ] Extend the U3 rerun verifier with the same supported-tag checks and document tested mappings. Do not claim all current global tags are stripped: FFmpeg may preserve some by default, and no experiment has been run for this plan. Worker metadata handoff/integration is tested in U6 after these technical prerequisites.
+
+**Verification:** `MIX_TEST_PARTITION=_upload_cEWbsB mix test test/sound_shelf/media/master_test.exs test/sound_shelf/media/probe_test.exs`.
+
+### P2 — Preserve and verify available chapters
+
+**Dependencies:** P1. **Scope:** small, 3–4 files: `media.ex`, `media/master_test.exs`, `support/media_fixtures.ex`, `docs/local-media.md`.
+
+- [ ] Explicit chapter mapping preserves supported existing chapter times/titles. Use P1's measurable decorated MP3/M4A fixtures and compare source and candidate chapters, plausible order/duration and supported titles. No chapter table or segment-derived chapters.
+- [ ] Extend the shared published-master rerun verifier to check the same supported chapter preservation; a supported chapter-loss mismatch must fail before ready/source cleanup. Verify decoded audio, source-compatible container, title/author precedence and normalization still pass without another lossy audio encode.
+- [ ] Document observed support, not universal chapter portability. If a concrete required preservation case cannot be supported, flag that policy question before automatic original deletion, not after a warning-only usable release.
+
+**Verification:** `MIX_TEST_PARTITION=_upload_cEWbsB mix test test/sound_shelf/media/master_test.exs test/sound_shelf/media/probe_test.exs`.
+
+### P3a — Persist a separate practical artwork warning
+
+**Dependencies:** P2. **Scope:** medium, ~5 primary files plus snapshot: `audiobook.ex`, `library.ex`, forward migration, `audiobook_test.exs`, `audiobook_database_test.exs`.
+
+- [ ] Add only minimal nullable `cover_error` and a trusted warning action whose guard permits recording best-effort existing-artwork outcome while processing; ready clears only audio error, not cover warning. No cover-file resource, remote cover URL or ready whole-import retry.
+- [ ] Update database/action tests that currently assert no artwork fields; keep source/lifecycle guards and immutable approved metadata. Test that an artwork warning can remain separate from ready audio success.
+- [ ] Generate/review forward migration/snapshot and run isolated library tests. This is the small existing-artwork warning prerequisite, not a new retention/state model.
+
+**Verification:** `MIX_TEST_PARTITION=_upload_cEWbsB mix test test/sound_shelf/library/audiobook_test.exs test/sound_shelf/library/audiobook_database_test.exs`.
+
+### P3b — Preserve and verify practical existing attached artwork
+
+**Dependencies:** P3a. **Scope:** small/medium, 3–4 files: `media.ex`, `media/master_test.exs`, `docs/local-media.md`; extend `support/media_fixtures.ex` only if required.
+
+- [ ] Explicitly map practical supported attached image streams into the candidate and copy the supported image without another audio encode. Current `encode_arguments` maps only `0:a:0`, so relying on that code cannot preserve attached artwork. Use the existing generated JPEG/decorated MP3/M4A fixture path, not a universal image/codec matrix.
+- [ ] Candidate and shared published-master verification compare supported artwork presence/disposition and fixture identity (e.g. matching extracted copied-image payload), alongside P1/P2 tag/chapter checks, title/author precedence, source-compatible audio/container, normalization and exactly one lossy audio encode. A missing/mismatched supported image is verification failure: keep source, do not mark ready or clean it. Include one deliberately dropped-image regression case.
+- [ ] A genuine practical unsupported-artwork case returns a separate safe warning with usable verified audio, under the spec's best-effort artwork policy; U6 persists it through P3a without whole-audio retry. Distinguish this from unimplemented ordinary supported-image preservation. If a new preservation policy is needed, stop for the operator rather than silently adopting source deletion or an originals-retention alternative.
+
+**Verification:** `MIX_TEST_PARTITION=_upload_cEWbsB mix test test/sound_shelf/media/master_test.exs test/sound_shelf/media/probe_test.exs`. No claim of observed artwork/chapter/tag survival is made until implementation runs these checks.
+
+### Checkpoint P — Preservation before any successful original cleanup
+
+- [ ] P1 → P2 → P3a → P3b pass for generated decorated MP3/M4A with supported source tags, chapters and attached artwork; shared candidate/rerun verification enforces those same supported expectations.
+- [ ] Only after this prerequisite may U6 implement automatic original cleanup, U6b make imports runnable and U12 expose real-upload approval. U6 must additionally prove the final published master passes preservation checks while the original still exists, then prove successful checked original deletion.
+- [ ] Focused media/library tests and compile pass. Keep title/author precedence, compatible container/layout, normalization, one lossy audio encode and practical unsupported-artwork warnings. No retention flag, cleanup subsystem or remote cover fetch is required.
+
+## U4 — Initialize the already-installed Oban dependency
+
+**Dependencies:** Checkpoint P. **Scope:** medium, 5 primary files.
+
+**Likely files:** one `priv/repo/migrations/*_add_oban.exs`, `config/config.exs`, `config/test.exs`, `lib/sound_shelf/application.ex`, `test/sound_shelf/library/oban_config_test.exs`.
+
+- [ ] Add the version-appropriate Oban migration on `SoundShelf.Repo` and supervise Oban after Repo. Configure one `imports: 1` consumer and ordinary scheduler/backoff facilities. No dependency/lockfile change or Pro/distributed-lock dependency.
+- [ ] Configure tests as manual (not inline), standard bounded rescue for long jobs (proposed Lifeline 24 hours, not one-hour default), and document the single-consuming-node assumption. Do not add app-level recovery/cleanup polling or unrelated scheduled jobs.
+- [ ] Config/migration tests prove expected queue/repo/test settings and actual Oban tables. A no-media job insertion smoke test stays unexecuted until explicitly drained.
+
+**Verification:** `MIX_TEST_PARTITION=_upload_cEWbsB mix test test/sound_shelf/library/oban_config_test.exs`; `mix compile --warnings-as-errors`. Check the installed 2.24.2 migration/service API, not obsolete plural/plugin snippets.
+
+## U5 — Accept the trusted staged reservation identity
+
+**Dependencies:** U4. **Scope:** medium, 5 primary files.
+
+**Likely files:** `lib/sound_shelf/library/audiobook.ex`, new `lib/sound_shelf/library/audiobook/changes/accept_staged_upload.ex`, `test/support/generator.ex`, `test/sound_shelf/library/audiobook_test.exs`, new `test/sound_shelf/library/upload_acceptance_test.exs`.
+
+- [ ] Tighten regular `accept_upload` to approved ordinary metadata plus a private exact-shaped staged reference. Copy Storage's UUIDv7/directory/source into ID/`storage_directory`/existing `upload_path`; reject ordinary ID/path/state/activity/master/error/kind inputs. Metadata validation precedes caller staging, and authoritative Ash validation still applies at acceptance. Adapt the real-action Ash generator to private synthetic references; do not require FFmpeg for read-only library fixtures.
+- [ ] Keep this foundation unexposed to new HTTP/UI callers until U6b. It changes the trusted source contract but does not enqueue an undefined worker; U6 implements the real worker before U6b enables durable acceptance. Do not add a placeholder worker or framework just to satisfy compilation.
+- [ ] Attach outside-transaction rejection cleanup using existing checked source/reservation deletion. No cleanup on committed/existing accepted identity; unknown DB outcome/read failure retains source and returns uncertain acceptance. Test successful trusted staging+record creation after original upload removal, privileged/invalid input rejection, record rollback, duplicate accepted ID preservation and refused cleanup logging. Atomic job-insertion coverage follows in U6b.
+
+**Verification:** `MIX_TEST_PARTITION=_upload_cEWbsB mix test test/sound_shelf/library/upload_acceptance_test.exs test/sound_shelf/library/audiobook_test.exs test/sound_shelf/library/generator_test.exs test/sound_shelf_web/live/audiobook_live`. Use controlled transaction failures, not production toggles or disabled checks. If pre-validation errors bypass an Ash cleanup hook in this version, keep one explicit trusted caller cleanup path for those errors and prove it; do not hide this behind a service framework.
+
+## U6 — Run a complete upload in one worker
+
+**Dependencies:** U5, U2–U3 and Checkpoint P (P1/P2/P3a/P3b); preservation must already be implemented. **Scope:** small/medium, 2–3 primary files.
+
+**Likely files:** new `lib/sound_shelf/library/import_worker.ex`, new `test/sound_shelf/library/import_worker_test.exs`; extend existing fixture support only if required.
+
+- [ ] Implement the linear worker described in plan.md: reload by ID; ready duplicate → checked master resolution/pending cleanup only (retain source if master is unavailable); failed → no processing; processing → preservation-verify/reuse existing expected master first, else prepare existing upload source with P1–P3, verify supported source content, publish, `mark_ready`, then checked best-effort cleanup. Metadata/directory/identity do not change. Set finite configurable whole-worker timeout (proposed 20 hours) without passing settings or source paths in job args.
+- [ ] Pass saved optional metadata into preparation/rerun checks; feed actual activity and P3b practical artwork warnings through short Ash actions. Keep source on any pre-ready failure, including supported-content verification or ready-update failure. After preservation verification → publication → ready, checked source/candidate cleanup and source-clear failures warn and return job success, never another audio encode. Confirm owned-already-absent before clearing the reference.
+- [ ] Real worker tests use the measurable decorated/generated MP3/M4A fixtures: at a narrow trusted cleanup test seam (never job args), inspect the final master while the original still exists and assert supported existing tag/chapter/attached-image identity survives, title/author precedence, compatible container/layout, normalization/decode and one lossy audio encode; only then assert checked deletion and reference clearing. Repeat final-master preservation on the after-publication/failed-ready-update rerun with no new encode. A deliberately stripped supported image/chapter/tag fails verification and retains source. Keep focused plain-audio, request-independent input, invalid existing master, cleanup/clear-failure ready+success and ready-rerun-after-deletion cases. A practical unsupported-artwork warning is separate from audio success and does not trigger another encode.
+
+**Verification:** `MIX_TEST_PARTITION=_upload_cEWbsB mix test test/sound_shelf/library/import_worker_test.exs test/sound_shelf/library/upload_acceptance_test.exs`. Use existing per-call technical test seams; no generic processing coordinator/service or mocked-only media success proof.
+
+## U6b — Make acceptance transactionally runnable
+
+**Dependencies:** U6. **Scope:** small/medium, 3–4 primary files.
+
+**Likely files:** `lib/sound_shelf/library/audiobook.ex`, `lib/sound_shelf/library/audiobook/changes/accept_staged_upload.ex`, `test/sound_shelf/library/upload_acceptance_test.exs`; adjust `import_worker_test.exs` only for real acceptance/job integration.
+
+- [ ] Install action-owned `after_action` enqueueing with the same Repo/transaction, args only `audiobook_id`, worker defaults of three total attempts, and active-ID uniqueness/conflict detection. Explicitly keep creation transactional; do not enqueue after transaction or use a generic service wrapper.
+- [ ] Tests prove record and runnable job commit together, job-insertion failure rolls the record back, record failure creates no job, and a worker sees a committed source/record rather than half an acceptance. Known rejection uses U5 cleanup; uncertainty preserves source and is never automatically replayed.
+- [ ] Add a real staged MP3/M4A acceptance-to-worker integration assertion. No new UI is exposed until this durable boundary passes; synthetic read-only fixtures can leave jobs unexecuted in manual test mode.
+
+**Verification:** `MIX_TEST_PARTITION=_upload_cEWbsB mix test test/sound_shelf/library/upload_acceptance_test.exs test/sound_shelf/library/import_worker_test.exs test/sound_shelf/library/generator_test.exs test/sound_shelf_web/live/audiobook_live`.
+
+### Checkpoint B — First working durable domain upload
+
+- [ ] Checkpoint P passed before the worker/transactional acceptance was enabled. A trusted decorated/generated local file can stage → commit row/job → run → preservation-verified owned ready master → checked source cleanup; no browser is needed after acceptance.
+- [ ] A committed master can survive a failed ready update and be preservation-validated/reused on rerun before deletion, with no new encode. Missing supported artwork/tags/chapters cannot be treated as a completed master; no overwrite/adoption of arbitrary output.
+- [ ] Compile/focused tests pass. Stop here to simplify before adding UI or optional media features.
+
+## U7 — Persist actual automatic-retry/exhaustion outcomes
+
+**Dependencies:** Checkpoint B. **Scope:** small, 3–4 primary files.
+
+**Likely files:** new `lib/sound_shelf/library/import_job_events.ex`, `lib/sound_shelf/application.ex`, new `test/sound_shelf/library/import_job_events_test.exs`; adjust `import_worker.ex` only to sanitize ordinary unexpected errors.
+
+- [ ] Attach one synchronous handler for this worker/queue's Oban exception events. After recorded retryable failure call processing-only `record_attempt_error`; after terminal `:discard` call guarded `mark_failed`. Distinguish telemetry `:discard` from persisted job `discarded`; handle ordinary Oban timeout/exception exhaustion as well as safe error tuples. No scans, timer or extra resource.
+- [ ] Persist/render only fixed allowlisted safe error codes/messages; raw exception/command output/path/metadata never becomes a diagnostic. Persistence failure logs a bounded warning and leaves a documented operator-attention case. Late callbacks cannot downgrade ready.
+- [ ] Controlled real engine/helper tests exercise initial + two automatic failures, processing/retry-wait before exhaustion, failed after exhaustion, successful later attempt, and final timeout/exception mapping. Assert `max_attempts == 3`; do not claim `perform_job` alone proves persisted scheduling/events. A failure during post-ready cleanup remains a successful job and emits no audio-failure lifecycle update.
+
+**Verification:** `MIX_TEST_PARTITION=_upload_cEWbsB mix test test/sound_shelf/library/import_job_events_test.exs test/sound_shelf/library/import_worker_test.exs`. Consult installed drain/telemetry behavior; force only test-owned scheduled timestamps if needed rather than waiting through production backoff.
+
+## U8 — Guard manual retry and enqueue it atomically
+
+**Dependencies:** U7. **Scope:** small/medium, 3–4 primary files.
+
+**Likely files:** `lib/sound_shelf/library/audiobook.ex`, existing `changes/accept_staged_upload.ex` or a small `changes/enqueue_import.ex` extracted only for genuine shared enqueue logic, `test/sound_shelf/library/upload_retry_test.exs`; update `audiobook_test.exs` for job assertions if needed.
+
+- [ ] Attach an atomic-compatible `after_action` enqueue hook to failed → processing retry. Reuse the state machine's persisted-state guard and the same job args/queue/attempt defaults. Do not disable atomicity or expose raw Oban job retry to clients.
+- [ ] Active-job conflict, including `conflict?`, rolls state/error changes back. A successful deliberate retry gets a fresh three-attempt job, preserves source/book/directory/metadata, and clears prior audio error/activity. Only failed items can retry.
+- [ ] Tests cover retry success, job-insertion rollback, active-job conflict, two concurrent callers with one accepted transition/job, stale ready/processing rejection, and completing a retained-source retry. Use proper Sandbox allowances; include persisted DB state/job assertions rather than only comparing stale structs.
+
+**Verification:** `MIX_TEST_PARTITION=_upload_cEWbsB mix test test/sound_shelf/library/upload_retry_test.exs test/sound_shelf/library/audiobook_test.exs`.
+
+## U9 — Read execution truth without a new job model
+
+**Dependencies:** U8. **Scope:** medium, 4–5 primary files.
+
+**Likely files:** `lib/sound_shelf/library/audiobook.ex`, `lib/sound_shelf/library.ex`, new `lib/sound_shelf/library/audiobook/actions/execution_status.ex`, new `test/sound_shelf/library/execution_status_test.exs`, new `test/sound_shelf/library/import_queue_test.exs`.
+
+- [ ] Add one typed read-only generic action querying Oban jobs by audiobook ID/worker/queue and returning transient queued/running/retry-wait/not-running status with safe activity/error information. Terminal resource state wins, active work wins over historical jobs, missing/pruned history is tolerated. No persisted queue states or activity-as-liveness shortcut.
+- [ ] Status tests cover queued, executing+activity, scheduled automatic retry, terminal states, stale activity with no active job and pruned job history. Do not expose raw job args/errors or a job FK/catalogue.
+- [ ] One narrowly isolated real-queue test accepts two test uploads, uses controlled messages to hold/release the first execution, and proves only one preparation runs and the second remains queued. Then both complete. Use one named queue consumer at limit one, Sandbox access and explicit cleanup; a manual sequential drain/config assertion alone is not this proof.
+
+**Verification:** `MIX_TEST_PARTITION=_upload_cEWbsB mix test test/sound_shelf/library/execution_status_test.exs test/sound_shelf/library/import_queue_test.exs`.
+
+### Checkpoint C — Failure/retry truth
+
+- [ ] Three automatic attempts, transactional manual retry, serial execution and stale-activity presentation are proved by focused DB/job tests.
+- [ ] Source survives failures; ready never becomes an audio failure because cleanup fails.
+- [ ] Compile passes; identify any remaining rare-crash limitation for the operator runbook instead of adding a recovery subsystem.
+
+## U10 — Resolve a ready master through an Ash access operation
+
+**Dependencies:** Checkpoint C. **Scope:** medium, 4 primary files.
+
+**Likely files:** `lib/sound_shelf/library/audiobook.ex`, `lib/sound_shelf/library.ex`, new `lib/sound_shelf/library/audiobook/actions/master_download.ex`, new `test/sound_shelf/library/master_download_test.exs`.
+
+- [ ] Add a small typed action taking only audiobook ID, reading the record, distinguishing not-found/non-ready/unavailable, and calling Storage's checked owned-master resolution. It performs no write or long decode; return technical absolute file information only to trusted server code, never an exposed JSON response.
+- [ ] Tests prove ready resolves the same owned master that was published; malformed/unknown ID, processing/failed, missing/unreadable file, foreign marker and symlink master cannot resolve to a successful download. Leftover source or a practical existing-artwork warning does not make ready unusable.
+- [ ] There is no client-selected path, filename/root override, query-based file access, or static storage mount. Centralize access behavior so the view never reimplements filesystem handling.
+
+**Verification:** `MIX_TEST_PARTITION=_upload_cEWbsB mix test test/sound_shelf/library/master_download_test.exs`.
+
+## U11 — Serve ID-only downloads
+
+**Dependencies:** U10. **Scope:** small, 3 primary files.
+
+**Likely files:** new `lib/sound_shelf_web/controllers/audiobook_download_controller.ex`, `lib/sound_shelf_web/router.ex`, new `test/sound_shelf_web/controllers/audiobook_download_controller_test.exs`.
+
+- [ ] Add `GET /audiobooks/:id/download` in the existing protected browser pipeline. The thin controller consumes U10 and uses Phoenix file download, safe bounded attachment filename and the backend allowlist's correct media type.
+- [ ] Response tests assert correct MP3/M4A bytes/headers; unknown or malformed ID 404, non-ready 409, missing/unreadable ready file actionable 503 (no successful empty/partial response). A hostile `path` query cannot alter the selected file, and neither errors nor headers leak absolute paths/raw diagnostics.
+- [ ] Keep existing library/detail routes, secure headers, CSRF/session setup and not-found behavior. No custom HTTP upload API, accounts or reverse-proxy changes.
+
+**Verification:** `MIX_TEST_PARTITION=_upload_cEWbsB mix test test/sound_shelf_web/controllers/audiobook_download_controller_test.exs`; `mix compile --warnings-as-errors`.
+
+### Checkpoint D — Exportable durable master
+
+- [ ] Domain upload → job → verified published master → ID download works with real generated fixtures.
+- [ ] Download remains usable with cleanup leftovers; requests cannot select paths or unfinished candidates.
+- [ ] Existing-input preservation Checkpoint P and final-master-before-original-deletion evidence are required. Full UI, HLS API and remote supplied covers are not required.
+
+## U12 — Explicit single-file upload approval
+
+**Dependencies:** Checkpoint D, including Checkpoint P and U6 final-master-before-original-deletion evidence. **Scope:** medium, 4 primary files.
+
+**Likely files:** new `lib/sound_shelf_web/live/import_live/new.ex`, `lib/sound_shelf_web/router.ex`, `lib/sound_shelf_web/live/audiobook_live/index.ex`, new `test/sound_shelf_web/live/import_live/new_test.exs`.
+
+- [ ] Add `/imports/new` and library navigation, using existing components/Ash validations and one LiveView upload. Require title/author, allow series/source-details metadata, derive guidance/extensions from `UploadFormats.all`, max one entry and configured byte cap. Do not expose remote cover or playlist controls yet. Supported existing metadata/chapters/practical attached artwork must already be preserved and verified before source cleanup; document tested mappings and genuine practical limitations rather than using a warning to waive that prerequisite.
+- [ ] Only explicit submission consumes/stages via U5/U6b's trusted boundary, then calls `Library.accept_upload` with private reference; temporary Phoenix path never enters form params/job args. Disable and server-guard submission during acceptance, navigate only on committed acceptance, retain editable metadata/field errors on rejection, explain file reselection, and link uncertain acceptance to library without replay.
+- [ ] PhoenixTest covers selecting/transferring without enqueue, accepted MP3/M4A, missing/oversize/mismatched/unsupported file, invalid metadata/privileged input, pending/rejected/uncertain outcomes and escaped accessible errors. Keep CSRF/LiveView origin protections and test their rejection boundary without globally disabling endpoint checks.
+
+**Verification:** `MIX_TEST_PARTITION=_upload_cEWbsB mix test test/sound_shelf_web/live/import_live/new_test.exs test/sound_shelf_web/live/audiobook_live/index_test.exs`; `mix assets.build`. Real-browser acceptance-pending/JS behavior is verified in U14, not claimed by PhoenixTest.
+
+## U13 — Minimal live detail, retry and download controls
+
+**Dependencies:** U12, U8–U11. **Scope:** small/medium, 3–4 primary files.
+
+**Likely files:** `lib/sound_shelf_web/live/audiobook_live/show.ex`, `lib/sound_shelf_web/components/audiobook_components.ex`, `test/sound_shelf_web/live/audiobook_live/show_test.exs`; update list component usage only if needed to preserve saved-state copy.
+
+- [ ] Detail re-reads book + U9 status on connected 2-second polling while processing; reconnect reconstructs from backend truth and ready/failed stops polling. Show queued/preparing/verifying/retry-wait/attention labels honestly, fixed safe actionable audio errors, no percentages/ETA. Uploads do not fake an HLS acquiring stage.
+- [ ] Show P3a's existing-artwork warning separately from audio state; it never hides ready download or offers whole-audio retry. Failed-only retry calls domain action once while pending and displays concurrent/conflict errors; ready-only download links to U11. No post-acceptance metadata edit, ready retry, file resolution or duplicated lifecycle logic in the view. Keep library list saved-state/paginated; broader list live refresh is L1 follow-up.
+- [ ] PhoenixTest covers live ready/failed transitions, stale activity/no job, reconnect, retry conflict/double activation, separate practical artwork warning and download visibility. Preserve prior escaping, long-content styles and not-found/error classification tests; update only the old deliberately read-only copy/assertions that are now superseded. Use accessible labeled buttons and status announcements.
+
+**Verification:** `MIX_TEST_PARTITION=_upload_cEWbsB mix test test/sound_shelf_web/live/audiobook_live test/sound_shelf_web/live/import_live/new_test.exs`; `mix assets.build`.
+
+## U14 — Verify and document the small browser core
+
+**Dependencies:** U13. **Scope:** small, 2–3 primary files, plus secret-free evidence artifacts if useful.
+
+**Likely files:** `docs/local-media.md`, `README.md`; optionally a focused `test/sound_shelf/library/upload_flow_test.exs` only if an end-to-end assertion is not already covered.
+
+- [ ] Run full checks in the unique partition. In a real browser, upload explicitly, close/reopen during execution, observe backend completion/live status, exercise ordinary failure/manual retry and download/play a finished master. Check keyboard/error focus, narrow+desktop layout, console and network failures. Use only generated or operator-authorized local recordings; no private URL/content. If a representative real recording is unavailable, record the missing listening/metadata/chapter evidence rather than claiming spec completion.
+- [ ] Document actual commands/versions/results, upload/job timeouts and limits, one-node queue policy, retained-source/cleanup semantics, and exact current supported behavior. Include the short targeted hard-crash procedure from plan.md: pause/inspect, confirm no worker/subprocess remains, standard Oban handling, guarded Ash failure/retry, never forge ready or remove unknown files. A source-clear failure needs checked deletion/absence before an internal clear action, not an encode.
+- [ ] Record M1 complete only when prerequisite P1–P3b, final-master preservation-before-original-deletion evidence and tests/browser evidence pass; explicitly leave remote supplied covers M3/HLS/L1 open. Do not edit specs, `docs/system-design.md`, extension, deployment or shared quality gates to make a partial capability appear complete.
+
+**Verification:** `mix compile --warnings-as-errors`; `mix assets.build`; `MIX_TEST_PARTITION=_upload_cEWbsB mix ci`. Real-browser Chrome DevTools verification and authorized listening/download inspection are separate evidence. Review these results and the diff with the operator/supervisor before implementation completion/merge; this plan itself authorizes no commit.
+
+### Checkpoint E — Usable durable-upload core
+
+- [ ] Upload → independent serial worker → preservation-verified owned master → detail/download is usable; supported existing tags/chapters/artwork survive before the successful original is deleted.
+- [ ] Normal failure, bounded automatic/manual retry, published-master rerun and cleanup-failure behavior have focused evidence.
+- [ ] P1–P3b are completed prerequisites, not post-cleanup follow-ups. Remote supplied-cover M3 and HLS/live-list gaps remain visible, not silently counted as full B1–B10/W1–W7 completion.
+
+## Required later milestones, after the preservation-aware working core
+
+Remote supplied covers, HLS and remaining live-library work stay outside M1. P1/P2/P3 above are already prerequisites inside M1, not deferred requirements. Each later slice stays at roughly ≤5 primary files; do not expand the worker into a framework.
+
+### C1 — Add the minimal supplied-cover persistence contract
+
+**Dependencies:** Checkpoint E (which already includes P3b). **Scope:** medium, ~5 files plus snapshot: `audiobook.ex`, `library.ex`, forward migration, `audiobook_test.exs`, `audiobook_database_test.exs`.
+
+- [ ] Add immutable optional cover URL (bounded length), relative cover path and private cover-result action; reuse `cover_error`. No remote fetch in transaction and no separate table.
+- [ ] Migration/action tests enforce private result paths, immutable approved URL, ready-warning semantics, and source-specific constraints remaining upload-only until HLS integration.
+- [ ] Run isolated library tests. Do not expose UI input before C2–C3 work.
+
+**Verification:** `MIX_TEST_PARTITION=_upload_cEWbsB mix test test/sound_shelf/library`.
+
+### C2 — Fetch and store bounded safe cover content
+
+**Dependencies:** C1 plus operator approval of a concrete safe remote-cover fetch approach; no HLS transport is assumed available or approved. **Scope:** small/medium, ≤5 files: a small cover fetch module/test, `storage.ex`/`storage_test.exs`, `docs/local-media.md`.
+
+- [ ] Enforce actual-connection public HTTPS, chain+hostname verification on every redirect/connection, bounded body/deadline/redirects and image validation. Proposed finite JPEG/PNG defaults are in plan.md; confirm them with fixtures. A top-level DNS check plus unrestricted client is insufficient.
+- [ ] Tests use deterministic transport/resolver doubles and test-owned fixtures for blocked private/mixed/mapped/rebinding/redirect/TLS cases; no contact with private services. Store validated cover under checked owned adjacent storage, not a general download cache.
+- [ ] First review the concrete fetch design and its mandatory-safeguard evidence with the operator; absent approval or a proved safeguard, STOP. HLS is FFmpeg-first feasibility with its own operator STOP gate, not an approved custom fetcher/parser/Mint fallback or promised shared transport. No fallback is selected here. After approval, return safe cover result/warning independent of audio success with only the necessary small implementation; no universal fetch framework or safety waiver.
+
+**Verification:** `MIX_TEST_PARTITION=_upload_cEWbsB mix test test/sound_shelf/media/cover_test.exs test/sound_shelf/storage_test.exs` (adjust path to actual minimal cover module).
+
+### C3 — Embed supplied covers without another audio encode
+
+**Dependencies:** C2. **Scope:** medium, ≤5 files: `media.ex`, `import_worker.ex`, corresponding media/worker tests, `docs/local-media.md`.
+
+- [ ] Successfully embedded supplied image replaces existing artwork; use the same encode or stream-copy remux. Verify final candidate after remux and before publication; no second lossy encode, no new stage jobs.
+- [ ] Download/embed failure retains usable verified audio, existing artwork where practical, and any valid downloaded image. Persist separate warning/cover reference and return audio job success; retry does not refetch/re-encode a published ready master.
+- [ ] Tests prove replacement, bounded failure fallback, retained cover, audio decode/tags/chapters/normalization, one encode and published-master reuse. Record observed limits rather than claim all image/container permutations.
+
+**Verification:** `MIX_TEST_PARTITION=_upload_cEWbsB mix test test/sound_shelf/media/master_test.exs test/sound_shelf/library/import_worker_test.exs`.
+
+### C4 — Expose cover input/warnings after support exists
+
+**Dependencies:** C3. **Scope:** small/medium, ≤5 files: upload form/detail, their PhoenixTest files, shared audiobook component if needed.
+
+- [ ] Add cover URL field before approval and extend M1's existing separate artwork-warning presentation for supplied-cover results/available artwork after processing. A warning never changes ready/download or offers whole-audio retry.
+- [ ] PhoenixTest/browser checks cover failed image input/fetch/embed with usable audio and accessible separate warning. Preserve CSRF/escaping and file-selection semantics.
+- [ ] Run focused web tests, assets, full isolated `mix ci` and a real-browser cover journey; only now assess B5/W6 cover completion.
+
+**Verification:** `MIX_TEST_PARTITION=_upload_cEWbsB mix test test/sound_shelf_web/live/import_live/new_test.exs test/sound_shelf_web/live/audiobook_live/show_test.exs`; `mix assets.build`; `MIX_TEST_PARTITION=_upload_cEWbsB mix ci`; real-browser cover journey.
+
+### H1–H3 — Coordinated HLS persistence/worker/exposure (not standalone acquisition work)
+
+**Dependencies:** durable-upload Checkpoint E (including P1–P3b), the HLS FFmpeg-first feasibility operator go, **and** subsequently authorized standalone acquisition verified. No custom fetcher/parser/Mint fallback is selected. Shared Storage/Media edits remain coordinated; no DB work belongs to the standalone producer.
+
+- [ ] **H1:** agree actual producer result, then add playlist/acquisition kind and source-specific retention constraints through this track's resource/actions/migration/tests (~5 primary files plus snapshot). Add transactional HLS acceptance with only approved input; no speculative earlier schema. Neutralize `upload_path` to a shared source field only here if that is the smallest concrete schema. Subdivide acceptance hook changes if over five files. Verify atomic record/job acceptance and unchanged upload behavior with focused library tests.
+- [ ] **H2:** branch the existing worker on source kind, acquiring a completed owned recording only when needed, then call the same preparation/publication. Verify existing master **before** reacquisition. HLS input/source replacement and partial-acquisition cleanup differ from retained-upload retry; define them from the actual producer, not an invented checkpoint model. Keep producer DB-free, persistent source/activity updates in Ash, and split resource/worker tests into separate ≤5-file tasks as needed. Run focused acquisition/worker and upload regression suites.
+- [ ] **H3:** only after H1/H2, expose protected HLS API/web approval and later installed-extension integration, with approved B8/B9 and real completed-recording/browser evidence. Write a fresh bounded task list against landed interfaces; no cookies/scraping, unrestricted fetching or origin/TLS weakening. Endpoint work is not part of M1 or assigned to the standalone producer.
+
+### L1 — Remaining live-library integration, without redesign
+
+**Dependencies:** Checkpoint E; C4/H3 for their respective UI features. **Scope:** small/medium per slice, index/component/backend bounded status read and adjacent tests (≤5 primary files each).
+
+- [ ] Add simple live Cinder page refresh and bounded execution labels across the current visible list, preserving newest-first pagination and URL input guards. Do not issue unbounded per-row job queries; add one bounded status read if needed, not a catalogue.
+- [ ] Extend cover/HLS/status journeys and accessibility/browser evidence once those providers exist; do not rebuild completed read-only pages, search, filters or a recovery dashboard.
+- [ ] Run list/detail PhoenixTest, assets and isolated `mix ci`; verify live list updates/reconnect in a real browser. Only then assess remaining W1/W3/W4/W6 coverage.
+
+**Verification for L1:** `MIX_TEST_PARTITION=_upload_cEWbsB mix test test/sound_shelf_web/live/audiobook_live`; `mix assets.build`; `MIX_TEST_PARTITION=_upload_cEWbsB mix ci`; real-browser list/reconnect check. H1–H3 require a fresh concrete breakdown after the producer interface lands, not speculative production modules now.
+
+## Questions/assumptions to take to the supervisor, not an absent-operator inbox
+
+- [ ] Confirm single queue-consuming node and hard-link-capable local disk; proposed 20-hour job/24-hour rescue budgets are not yet tested against representative long recordings.
+- [ ] Confirm whether real old Audiobook rows exist before migration; no automatic ownership adoption/re-enqueue is planned.
+- [ ] Confirm optional tag mapping during P1 before worker cleanup/UI exposure and arrange an authorized representative local recording for U14 evidence. Supported-content fixture preservation is a prerequisite now, not a later follow-up; if a genuine new preservation policy is needed, report it before destructive cleanup. No private signed URLs/content or unapproved originals-retention mode are needed for this plan.
+- [ ] Keep the HLS feasibility operator STOP gate and remote-cover design approval distinct. No custom fetcher/parser/Mint fallback or reusable HLS transport is assumed selected.
