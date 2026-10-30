@@ -3,7 +3,7 @@ defmodule SoundShelfWeb.PageControllerTest do
 
   test "GET /", %{conn: conn} do
     conn = get(conn, ~p"/")
-    assert html_response(conn, 200) =~ "Peace of mind from prototype to production"
+    assert html_response(conn, :ok) =~ "Peace of mind from prototype to production"
   end
 
   test "loads the theme initializer before the page body", %{conn: conn} do
