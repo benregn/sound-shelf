@@ -25,8 +25,10 @@ defmodule SoundShelf.Storage do
   @default_limit 1_073_741_824
   @copy_chunk_bytes 65_536
   @attempt_prefix ".attempt-"
+  @source_prefix ".source-"
   @attempt_attempts 5
   @attempt_name ~r/^\.attempt-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+  @source_name ~r/^\.source-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
   @doc "Reserves a private audiobook directory before a source format is known."
   def reserve_audiobook(metadata, opts \\ [])
@@ -58,6 +60,92 @@ defmodule SoundShelf.Storage do
       discard_empty_book(book_path, identity, directory, stat_fun)
     else
       _invalid_result -> {:error, :not_owned}
+    end
+  end
+
+  @doc "Allocates a private source-attempt directory beneath an owned reservation."
+  def allocate_source_attempt(reservation, opts \\ []) do
+    stat_fun = stat_fun(opts)
+
+    with {:ok, root} <- storage_root(opts),
+         {:ok, identity, directory} <- reservation_parts(reservation),
+         :ok <- validate_root(root, stat_fun),
+         book_path = Path.join(root, directory),
+         :ok <- validate_owned_book(book_path, identity, directory, stat_fun),
+         {:ok, name, attempt_path} <- create_source_directory(book_path, 0),
+         :ok <- sync_source_allocation(attempt_path, book_path) do
+      {:ok,
+       %{
+         audiobook_id: identity,
+         storage_directory: directory,
+         source_directory: directory <> "/" <> name,
+         absolute_directory: attempt_path
+       }}
+    end
+  end
+
+  @doc "Validates and completes a fixed-name MP3 or M4A source attempt."
+  def finish_source_attempt(attempt, format, opts \\ []) do
+    stat_fun = stat_fun(opts)
+
+    with {:ok, extension} <- source_extension(format),
+         {:ok, root} <- storage_root(opts),
+         {:ok, identity, directory, name} <- source_attempt_parts(attempt),
+         :ok <- validate_root(root, stat_fun),
+         book_path = Path.join(root, directory),
+         :ok <- validate_owned_book(book_path, identity, directory, stat_fun),
+         attempt_path = Path.join(root, directory <> "/" <> name),
+         :ok <- verify_private_directory(attempt_path, stat_fun),
+         source = Path.join(attempt_path, "source." <> extension),
+         :ok <- trusted_regular_file(source, stat_fun),
+         :ok <- File.chmod(source, 0o600),
+         :ok <- regular_private_file(source, stat_fun),
+         {:ok, media} <- Probe.probe(source, Keyword.get(opts, :probe, [])),
+         :ok <- validate_source_media(media, format),
+         :ok <- sync_file(source),
+         :ok <- sync_directory(attempt_path) do
+      {:ok,
+       %{
+         audiobook_id: identity,
+         storage_directory: directory,
+         source_path: directory <> "/" <> name <> "/source." <> extension
+       }}
+    end
+  end
+
+  @doc "Resolves and revalidates an owned local source under the supplied root."
+  def resolve_source(reference, opts \\ []) do
+    stat_fun = stat_fun(opts)
+
+    with {:ok, root} <- storage_root(opts),
+         {:ok, identity, directory, name, extension} <- source_reference_parts(reference),
+         :ok <- validate_root(root, stat_fun),
+         book_path = Path.join(root, directory),
+         :ok <- validate_owned_book(book_path, identity, directory, stat_fun),
+         attempt_path = Path.join(root, directory <> "/" <> name),
+         :ok <- verify_private_directory(attempt_path, stat_fun),
+         source = Path.join(attempt_path, "source." <> extension),
+         :ok <- regular_private_file(source, stat_fun) do
+      {:ok, source}
+    else
+      _invalid_result -> {:error, :invalid_reference}
+    end
+  end
+
+  @doc "Removes only the declared source and its now-empty attempt directory."
+  def discard_source_attempt(attempt, format, opts \\ []) do
+    stat_fun = stat_fun(opts)
+
+    with {:ok, extension} <- source_extension(format),
+         {:ok, root} <- storage_root(opts),
+         {:ok, identity, directory, name} <- source_cleanup_parts(attempt, extension),
+         :ok <- validate_root(root, stat_fun),
+         book_path = Path.join(root, directory),
+         :ok <- validate_owned_book(book_path, identity, directory, stat_fun),
+         attempt_path = Path.join(root, directory <> "/" <> name),
+         :ok <- verify_attempt_directory(attempt_path, stat_fun),
+         :ok <- remove_known_file(Path.join(attempt_path, "source." <> extension), stat_fun) do
+      remove_attempt_directory(attempt_path, book_path)
     end
   end
 
@@ -168,7 +256,7 @@ defmodule SoundShelf.Storage do
          attempt_path = Path.join(root, directory <> "/" <> name),
          :ok <- verify_attempt_directory(attempt_path, stat_fun),
          :ok <-
-           remove_candidate(Path.join(attempt_path, candidate_basename(extension)), stat_fun) do
+           remove_known_file(Path.join(attempt_path, candidate_basename(extension)), stat_fun) do
       remove_attempt_directory(attempt_path, book_path)
     end
   end
@@ -700,6 +788,65 @@ defmodule SoundShelf.Storage do
 
   defp reservation_parts(_reference), do: {:error, :invalid_reference}
 
+  defp source_attempt_parts(%{source_directory: source_directory} = attempt)
+       when is_binary(source_directory) do
+    with {:ok, identity, directory} <- reservation_parts(attempt),
+         {:ok, name} <- generated_source_name(directory, source_directory) do
+      {:ok, identity, directory, name}
+    end
+  end
+
+  defp source_attempt_parts(_attempt), do: {:error, :invalid_reference}
+
+  defp source_reference_parts(%{source_path: source_path} = reference)
+       when is_binary(source_path) do
+    with {:ok, identity, directory} <- reservation_parts(reference),
+         [relative_directory, basename] <-
+           String.split(String.replace_prefix(source_path, directory <> "/", ""), "/"),
+         true <- String.starts_with?(source_path, directory <> "/"),
+         {:ok, name} <- generated_source_name(directory, directory <> "/" <> relative_directory),
+         extension when extension in ["mp3", "m4a"] <- source_basename_extension(basename) do
+      {:ok, identity, directory, name, extension}
+    else
+      _invalid_result -> {:error, :invalid_reference}
+    end
+  end
+
+  defp source_reference_parts(_reference), do: {:error, :invalid_reference}
+
+  defp generated_source_name(directory, source_directory) do
+    with name when is_binary(name) <-
+           String.replace_prefix(source_directory, directory <> "/", ""),
+         true <- name != source_directory,
+         true <- Regex.match?(@source_name, name) do
+      {:ok, name}
+    else
+      _invalid_result -> {:error, :invalid_reference}
+    end
+  end
+
+  defp source_cleanup_parts(%{source_path: _source_path} = reference, extension) do
+    with {:ok, identity, directory, name, ^extension} <- source_reference_parts(reference) do
+      {:ok, identity, directory, name}
+    else
+      _invalid_result -> {:error, :invalid_reference}
+    end
+  end
+
+  defp source_cleanup_parts(attempt, _extension), do: source_attempt_parts(attempt)
+
+  defp source_extension(:mp3), do: {:ok, "mp3"}
+  defp source_extension(:m4a), do: {:ok, "m4a"}
+  defp source_extension(_format), do: {:error, :invalid_format}
+
+  defp source_basename_extension("source.mp3"), do: "mp3"
+  defp source_basename_extension("source.m4a"), do: "m4a"
+  defp source_basename_extension(_basename), do: nil
+
+  defp validate_source_media(%{codec: "mp3", container: "mp3"}, :mp3), do: :ok
+  defp validate_source_media(%{codec: "aac", container: "mov"}, :m4a), do: :ok
+  defp validate_source_media(_media, _format), do: {:error, :invalid_media}
+
   defp uuid_v7?(identity),
     do: match?({:ok, _uuid}, Ecto.UUID.dump(identity)) and String.at(identity, 14) == "7"
 
@@ -772,6 +919,39 @@ defmodule SoundShelf.Storage do
       :ok
     else
       _cleanup_error -> {:error, :cleanup_failed}
+    end
+  end
+
+  defp create_source_directory(_book_path, attempt) when attempt >= @attempt_attempts,
+    do: {:error, :source_allocation_failed}
+
+  defp create_source_directory(book_path, attempt) do
+    name = @source_prefix <> Ash.UUIDv7.generate()
+    path = Path.join(book_path, name)
+
+    case File.mkdir(path) do
+      :ok ->
+        case File.chmod(path, 0o700) do
+          :ok -> {:ok, name, path}
+          _chmod_error -> {:error, :source_allocation_failed}
+        end
+
+      {:error, :eexist} ->
+        create_source_directory(book_path, attempt + 1)
+
+      _mkdir_error ->
+        {:error, :source_allocation_failed}
+    end
+  end
+
+  defp sync_source_allocation(attempt_path, book_path) do
+    case sync_directory(book_path) do
+      :ok ->
+        :ok
+
+      _sync_error ->
+        _cleanup_result = File.rmdir(attempt_path)
+        {:error, :source_allocation_failed}
     end
   end
 
@@ -852,15 +1032,15 @@ defmodule SoundShelf.Storage do
 
   # The private attempt directory protects the candidate, so removal needs an
   # owned regular file rather than a private mode of its own.
-  defp remove_candidate(path, stat_fun) do
+  defp remove_known_file(path, stat_fun) do
     case stat_fun.(path) do
       {:error, :enoent} -> :ok
-      {:ok, %File.Stat{type: :regular}} -> remove_owned_candidate(path, stat_fun)
+      {:ok, %File.Stat{type: :regular}} -> remove_owned_file(path, stat_fun)
       _invalid_stat -> {:error, :cleanup_failed}
     end
   end
 
-  defp remove_owned_candidate(path, stat_fun) do
+  defp remove_owned_file(path, stat_fun) do
     case trusted_regular_file(path, stat_fun) do
       :ok ->
         case File.rm(path) do
