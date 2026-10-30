@@ -420,9 +420,11 @@ warnings-as-errors; independent review/fixes.
 
 ## Task 5 — Standalone source evidence and documentation
 
-**Status:** implemented on `hls/standalone-evidence`, stacked on reviewed/pushed
-`hls/standalone-producer`. Awaiting the operator-requested Devin review; no durable/job/endpoint
-work and no final task-file cleanup until it is approved.
+**Status:** complete and **approved by the operator-requested Devin reviewer** on
+`hls/standalone-evidence`. Devin verified the committed documentation including its optional
+clarifications and reported no remaining blockers. Full standalone acquisition evidence,
+focused tests, assets build and 358-test backend CI are recorded below. Task 6 may now remove
+this plan's temporary task documents on a final stacked branch.
 **Acceptance:**
 - [x] Focused authorized-source acquisition/inspection records only safe feature, codec,
       duration/format and compatibility results. Never retain signed URLs, keys or raw source
