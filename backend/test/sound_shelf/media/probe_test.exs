@@ -169,10 +169,10 @@ defmodule SoundShelf.Media.ProbeTest do
   end
 
   test "extensions and MIME are not proof of codec or container", %{tmp_dir: root} do
-    mp3 = Path.join(root, "tone.mp3")
-    generate(mp3, "libmp3lame")
+    source = Path.join(root, "tone.mp3")
+    generate(source, "libmp3lame")
     disguised = Path.join(root, "tone.m4a")
-    File.cp!(mp3, disguised)
+    File.cp!(source, disguised)
     assert {:error, _reason} = Probe.probe(disguised)
     assert {:error, :unsupported_format} = root |> Path.join("tone.wav") |> Probe.probe()
     File.write!(disguised, "not audio")

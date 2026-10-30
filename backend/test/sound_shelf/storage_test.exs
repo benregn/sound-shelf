@@ -973,17 +973,17 @@ defmodule SoundShelf.StorageTest do
 
     assert File.read!(attempt.candidate_path) == "candidate bytes"
 
-    stray_mp3 = Path.join(attempt_path, "candidate.mp3")
-    File.write!(stray_mp3, "unrelated candidate name")
+    stray_candidate = Path.join(attempt_path, "candidate.mp3")
+    File.write!(stray_candidate, "unrelated candidate name")
 
     assert {:error, :unexpected_files} =
              Storage.discard_candidate_attempt(attempt, root: storage_root)
 
     refute File.exists?(attempt.candidate_path)
-    assert File.read!(stray_mp3) == "unrelated candidate name"
+    assert File.read!(stray_candidate) == "unrelated candidate name"
     assert File.dir?(attempt_path)
 
-    File.rm!(stray_mp3)
+    File.rm!(stray_candidate)
     assert :ok = Storage.discard_candidate_attempt(attempt, root: storage_root)
 
     refute File.exists?(attempt_path)
