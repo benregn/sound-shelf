@@ -14,6 +14,12 @@ defmodule SoundShelf.Library.Audiobook do
   also reads the stored state, so a stale worker cannot write activity on an
   audiobook that already finished or failed.
 
+  The uploaded source is kept until the audiobook is ready. `mark_ready` keeps
+  the source reference, so a finished import can still be checked against it.
+  The separate, ready-only `clear_upload_source` clears it once the file is
+  gone. `record_attempt_error` stores the bounded error of an attempt that
+  will be retried, while the audiobook is still processing.
+
   File references are relative to the configured storage roots. The resource
   never touches the filesystem. Verifying a file belongs to the storage and
   media modules, and their results reach this resource only through the
@@ -26,6 +32,7 @@ defmodule SoundShelf.Library.Audiobook do
     extensions: [AshStateMachine]
 
   alias SoundShelf.Library.Audiobook.Validations.MustBeProcessing
+  alias SoundShelf.Library.Audiobook.Validations.MustBeReady
 
   # A canonical relative path: not absolute, no parent directory segment, no
   # current directory segment, no empty segment, no backslashes.
@@ -34,6 +41,7 @@ defmodule SoundShelf.Library.Audiobook do
   @relative_path_check "COLUMN <> '' AND COLUMN !~ '^/' AND COLUMN !~ '//' AND COLUMN !~ '(^|/)[.](/|$)' AND COLUMN !~ '(^|/)[.][.](/|$)' AND position(chr(92) in COLUMN) = 0 AND COLUMN !~ '/$'"
   @storage_directory_check String.replace(@relative_path_check, "COLUMN", "storage_directory")
   @master_path_check String.replace(@relative_path_check, "COLUMN", "master_path")
+  @upload_path_check String.replace(@relative_path_check, "COLUMN", "upload_path")
 
   postgres do
     repo SoundShelf.Repo
@@ -69,6 +77,26 @@ defmodule SoundShelf.Library.Audiobook do
                        "audiobooks_master_path_published",
                        check: "state <> 'ready' OR master_path IS NOT NULL",
                        message: "must be set when the audiobook is ready"
+
+      check_constraint :upload_path,
+                       "audiobooks_upload_path_relative",
+                       check: @upload_path_check,
+                       message: "must be a relative path"
+
+      check_constraint :state,
+                       "audiobooks_state_known",
+                       check: "state IN ('processing', 'ready', 'failed')",
+                       message: "must be a known state"
+
+      check_constraint :acquisition_kind,
+                       "audiobooks_acquisition_kind_known",
+                       check: "acquisition_kind IN ('upload')",
+                       message: "must be a known acquisition kind"
+
+      check_constraint :activity,
+                       "audiobooks_activity_known",
+                       check: "activity IS NULL OR activity IN ('acquiring', 'preparing', 'verifying')",
+                       message: "must be a known activity"
     end
   end
 
@@ -136,8 +164,8 @@ defmodule SoundShelf.Library.Audiobook do
       end
 
       change set_attribute(:master_path, arg(:master_path))
-      change set_attribute(:upload_path, nil)
       change set_attribute(:activity, nil)
+      change set_attribute(:last_error, nil)
       change transition_state(:ready)
     end
 
@@ -160,6 +188,33 @@ defmodule SoundShelf.Library.Audiobook do
       change set_attribute(:last_error, nil)
       change set_attribute(:activity, nil)
       change transition_state(:processing)
+    end
+
+    update :clear_upload_source do
+      description "Clears the retained source reference of a ready audiobook."
+
+      public? false
+
+      validate {MustBeReady, []}
+
+      change set_attribute(:upload_path, nil)
+    end
+
+    update :record_attempt_error do
+      description "Records the error of an attempt that will be retried."
+
+      public? false
+
+      argument :last_error, :string do
+        allow_nil? false
+        public? false
+        constraints max_length: 4096
+      end
+
+      validate {MustBeProcessing, []}
+
+      change set_attribute(:last_error, arg(:last_error))
+      change set_attribute(:activity, nil)
     end
   end
 

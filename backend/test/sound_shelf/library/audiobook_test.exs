@@ -161,7 +161,7 @@ defmodule SoundShelf.Library.AudiobookTest do
   end
 
   describe "lifecycle" do
-    test "mark_ready publishes a master and clears the source reference" do
+    test "mark_ready publishes a master and keeps the source reference" do
       audiobook = generate(audiobook())
 
       assert {:ok, preparing} =
@@ -172,12 +172,28 @@ defmodule SoundShelf.Library.AudiobookTest do
 
       assert ready.state == :ready
       assert ready.master_path == @master_path
-      assert ready.upload_path == nil
+      assert ready.upload_path == audiobook.upload_path
       assert ready.activity == nil
 
       reloaded = reload(ready)
       assert reloaded.state == :ready
       assert reloaded.activity == nil
+      assert reloaded.upload_path == audiobook.upload_path
+    end
+
+    test "mark_ready clears the error of an earlier attempt" do
+      audiobook = generate(audiobook())
+
+      assert {:ok, attempted} =
+               Library.record_attempt_error(audiobook, %{}, private_arguments: %{last_error: "boom"})
+
+      assert attempted.last_error == "boom"
+
+      assert {:ok, ready} =
+               Library.mark_ready(attempted, %{}, private_arguments: %{master_path: @master_path})
+
+      assert ready.last_error == nil
+      assert reload(ready).last_error == nil
     end
 
     test "mark_ready refuses a master reference that is not canonical" do
@@ -256,12 +272,15 @@ defmodule SoundShelf.Library.AudiobookTest do
     test "no lifecycle action accepts metadata or a master reference" do
       audiobook = generate(audiobook())
 
-      for action <- [:record_activity, :mark_failed, :retry] do
+      for action <- [:record_activity, :mark_failed, :retry, :record_attempt_error] do
         assert {:error, error} = apply(Library, action, [audiobook, %{title: "Another title"}])
         assert %Ash.Error.Invalid{} = error
       end
 
       assert {:error, error} = Library.mark_ready(audiobook, %{master_path: @master_path})
+      assert %Ash.Error.Invalid{} = error
+
+      assert {:error, error} = Library.clear_upload_source(audiobook, %{upload_path: "other.m4a"})
       assert %Ash.Error.Invalid{} = error
     end
 
@@ -323,6 +342,173 @@ defmodule SoundShelf.Library.AudiobookTest do
                Library.record_activity(audiobook, %{}, private_arguments: %{activity: :sleeping})
 
       assert %Ash.Error.Invalid{} = error
+    end
+  end
+
+  describe "the retained source reference" do
+    test "a ready audiobook can clear its source reference" do
+      audiobook = generate(audiobook())
+
+      assert {:ok, ready} =
+               Library.mark_ready(audiobook, %{}, private_arguments: %{master_path: @master_path})
+
+      assert ready.upload_path == audiobook.upload_path
+
+      assert {:ok, cleared} = Library.clear_upload_source(ready)
+
+      assert cleared.state == :ready
+      assert cleared.upload_path == nil
+      assert cleared.master_path == @master_path
+      assert reload(cleared).upload_path == nil
+    end
+
+    test "a processing audiobook cannot clear its source reference" do
+      audiobook = generate(audiobook())
+
+      assert {:error, error} = Library.clear_upload_source(audiobook)
+
+      assert %Ash.Error.Invalid{} = error
+      assert invalid_inputs(error) == [:state]
+      assert reload(audiobook).upload_path == audiobook.upload_path
+    end
+
+    test "a failed audiobook cannot clear its source reference" do
+      audiobook = generate(audiobook())
+
+      assert {:ok, failed} =
+               Library.mark_failed(audiobook, %{}, private_arguments: %{last_error: "boom"})
+
+      assert {:error, error} = Library.clear_upload_source(failed)
+
+      assert %Ash.Error.Invalid{} = error
+      assert invalid_inputs(error) == [:state]
+      assert reload(failed).upload_path == audiobook.upload_path
+    end
+
+    test "a stale ready record cannot clear the source reference of a processing audiobook" do
+      audiobook = generate(audiobook())
+
+      assert {:ok, ready} =
+               Library.mark_ready(audiobook, %{}, private_arguments: %{master_path: @master_path})
+
+      # Test-only adjustment: the stored row is processing again, so only the
+      # persisted state can refuse the stale ready record.
+      Repo.query!("UPDATE audiobooks SET state = 'processing' WHERE id = $1", [
+        Ecto.UUID.dump!(ready.id)
+      ])
+
+      assert {:error, error} = Library.clear_upload_source(ready)
+
+      assert %Ash.Error.Invalid{} = error
+      assert invalid_inputs(error) == [:state]
+      assert reload(ready).upload_path == audiobook.upload_path
+    end
+
+    test "clearing the source reference keeps the approved metadata and the directory" do
+      audiobook = generate(audiobook())
+
+      assert {:ok, ready} =
+               Library.mark_ready(audiobook, %{}, private_arguments: %{master_path: @master_path})
+
+      assert {:ok, cleared} = Library.clear_upload_source(ready)
+
+      assert cleared.title == audiobook.title
+      assert cleared.author == audiobook.author
+      assert cleared.series == audiobook.series
+      assert cleared.source_url == audiobook.source_url
+      assert cleared.storage_directory == audiobook.storage_directory
+      assert cleared.acquisition_kind == :upload
+    end
+  end
+
+  describe "a recorded attempt error" do
+    test "records the error and clears the activity while processing" do
+      audiobook = generate(audiobook())
+
+      assert {:ok, preparing} =
+               Library.record_activity(audiobook, %{}, private_arguments: %{activity: :preparing})
+
+      assert {:ok, book} =
+               Library.record_attempt_error(preparing, %{}, private_arguments: %{last_error: "boom"})
+
+      assert book.state == :processing
+      assert book.last_error == "boom"
+      assert book.activity == nil
+      assert book.upload_path == audiobook.upload_path
+
+      reloaded = reload(book)
+      assert reloaded.last_error == "boom"
+      assert reloaded.activity == nil
+    end
+
+    test "keeps the approved metadata and the directory" do
+      audiobook = generate(audiobook())
+
+      assert {:ok, book} =
+               Library.record_attempt_error(audiobook, %{}, private_arguments: %{last_error: "boom"})
+
+      assert book.title == audiobook.title
+      assert book.author == audiobook.author
+      assert book.series == audiobook.series
+      assert book.source_url == audiobook.source_url
+      assert book.storage_directory == audiobook.storage_directory
+      assert book.master_path == nil
+    end
+
+    test "is refused for a failed audiobook" do
+      audiobook = generate(audiobook())
+
+      assert {:ok, failed} =
+               Library.mark_failed(audiobook, %{}, private_arguments: %{last_error: "boom"})
+
+      assert {:error, error} =
+               Library.record_attempt_error(failed, %{}, private_arguments: %{last_error: "again"})
+
+      assert %Ash.Error.Invalid{} = error
+      assert invalid_inputs(error) == [:state]
+      assert reload(failed).state == :failed
+      assert reload(failed).last_error == "boom"
+    end
+
+    test "cannot downgrade a ready audiobook" do
+      audiobook = generate(audiobook())
+      stale = audiobook
+
+      assert {:ok, _ready} =
+               Library.mark_ready(audiobook, %{}, private_arguments: %{master_path: @master_path})
+
+      assert {:error, error} =
+               Library.record_attempt_error(stale, %{}, private_arguments: %{last_error: "late failure"})
+
+      assert %Ash.Error.Invalid{} = error
+      assert invalid_inputs(error) == [:state]
+
+      reloaded = reload(stale)
+      assert reloaded.state == :ready
+      assert reloaded.last_error == nil
+    end
+
+    test "does not accept the error as ordinary input" do
+      audiobook = generate(audiobook())
+
+      assert {:error, error} = Library.record_attempt_error(audiobook, %{last_error: "boom"})
+
+      assert %Ash.Error.Invalid{} = error
+      assert reload(audiobook).last_error == nil
+    end
+
+    test "refuses an unbounded error" do
+      audiobook = generate(audiobook())
+
+      assert {:error, error} =
+               Library.record_attempt_error(audiobook, %{},
+                 private_arguments: %{
+                   last_error: String.duplicate("x", 4097)
+                 }
+               )
+
+      assert %Ash.Error.Invalid{} = error
+      assert reload(audiobook).last_error == nil
     end
   end
 
@@ -527,7 +713,9 @@ defmodule SoundShelf.Library.AudiobookTest do
                :record_activity,
                :mark_ready,
                :mark_failed,
-               :retry
+               :retry,
+               :clear_upload_source,
+               :record_attempt_error
              ]
 
       assert Enum.all?(actions, &(&1.type in [:create, :read, :update]))
