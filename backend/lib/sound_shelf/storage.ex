@@ -66,13 +66,14 @@ defmodule SoundShelf.Storage do
   @doc "Allocates a private source-attempt directory beneath an owned reservation."
   def allocate_source_attempt(reservation, opts \\ []) do
     stat_fun = stat_fun(opts)
+    chmod_fun = Keyword.get(opts, :source_chmod_fun, &File.chmod/2)
 
     with {:ok, root} <- storage_root(opts),
          {:ok, identity, directory} <- reservation_parts(reservation),
          :ok <- validate_root(root, stat_fun),
          book_path = Path.join(root, directory),
          :ok <- validate_owned_book(book_path, identity, directory, stat_fun),
-         {:ok, name, attempt_path} <- create_source_directory(book_path, 0),
+         {:ok, name, attempt_path} <- create_source_directory(book_path, 0, chmod_fun),
          :ok <- sync_source_allocation(attempt_path, book_path) do
       {:ok,
        %{
@@ -848,22 +849,27 @@ defmodule SoundShelf.Storage do
     end
   end
 
-  defp create_source_directory(_book_path, attempt) when attempt >= @attempt_attempts,
-    do: {:error, :source_allocation_failed}
+  defp create_source_directory(_book_path, attempt, _chmod_fun)
+       when attempt >= @attempt_attempts,
+       do: {:error, :source_allocation_failed}
 
-  defp create_source_directory(book_path, attempt) do
+  defp create_source_directory(book_path, attempt, chmod_fun) do
     name = @source_prefix <> Ash.UUIDv7.generate()
     path = Path.join(book_path, name)
 
     case File.mkdir(path) do
       :ok ->
-        case File.chmod(path, 0o700) do
-          :ok -> {:ok, name, path}
-          _chmod_error -> {:error, :source_allocation_failed}
+        case chmod_fun.(path, 0o700) do
+          :ok ->
+            {:ok, name, path}
+
+          _chmod_error ->
+            _cleanup_result = File.rmdir(path)
+            {:error, :source_allocation_failed}
         end
 
       {:error, :eexist} ->
-        create_source_directory(book_path, attempt + 1)
+        create_source_directory(book_path, attempt + 1, chmod_fun)
 
       _mkdir_error ->
         {:error, :source_allocation_failed}

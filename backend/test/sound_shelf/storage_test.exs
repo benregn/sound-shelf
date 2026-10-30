@@ -768,6 +768,33 @@ defmodule SoundShelf.StorageTest do
     end
   end
 
+  test "source allocation removes its new directory when hardening fails", %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+
+    assert {:ok, reservation} =
+             Storage.reserve_audiobook(%{author: "Author", title: "Book"}, root: storage_root)
+
+    parent = self()
+
+    chmod_fun = fn path, mode ->
+      send(parent, {:source_chmod, path, mode})
+      {:error, :eacces}
+    end
+
+    assert {:error, :source_allocation_failed} =
+             Storage.allocate_source_attempt(reservation,
+               root: storage_root,
+               source_chmod_fun: chmod_fun
+             )
+
+    assert_receive {:source_chmod, attempt_path, 0o700}
+    refute File.exists?(attempt_path)
+
+    book_path = Path.join(storage_root, reservation.storage_directory)
+    assert File.ls!(book_path) == [".sound-shelf-owner"]
+    assert :ok = Storage.discard_reservation(reservation, root: storage_root)
+  end
+
   test "source completion refuses absent, malformed, mismatched and symlink outputs", %{
     tmp_dir: root
   } do
