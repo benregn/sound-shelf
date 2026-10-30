@@ -308,6 +308,120 @@ defmodule SoundShelf.MediaFixtures do
     )
   end
 
+  @doc """
+  A real MPEG-TS recording split into ordered HLS-like segments.
+
+  `codec` is `:mp3` or `:aac`. Every segment is a real MPEG-TS file with its
+  own timestamps, and its measured duration is returned with it, so a
+  generated playlist can declare plausible durations.
+
+  Every segment is returned as a map with its `:reference`, its `:body` and
+  its `:duration`.
+  """
+  def mpegts_segments(root, name, codec, segment_seconds) do
+    pattern = Path.join(root, "#{name}_%03d.ts")
+
+    {_output, 0} =
+      System.cmd(
+        "ffmpeg",
+        [
+          "-nostdin",
+          "-v",
+          "error",
+          "-f",
+          "lavfi",
+          "-i",
+          "aevalsrc=exprs=0.15*sin(440*2*PI*t):d=12:s=44100",
+          "-c:a",
+          mpegts_encoder(codec),
+          "-b:a",
+          "128k",
+          "-f",
+          "segment",
+          "-segment_time",
+          Integer.to_string(segment_seconds),
+          "-segment_format",
+          "mpegts",
+          pattern
+        ],
+        stderr_to_stdout: true
+      )
+
+    root
+    |> Path.join("#{name}_*.ts")
+    |> Path.wildcard()
+    |> Enum.sort()
+    |> Enum.map(&mpegts_segment(&1))
+  end
+
+  @doc """
+  Encrypts bytes with AES-128 in CBC mode.
+
+  The padding is PKCS#7 unless `:none` is given, which keeps the bytes as
+  they are, so a test can build a segment with a malformed padding.
+  """
+  def aes_128_cbc(bytes, key, iv, opts \\ []) do
+    padding = Keyword.get(opts, :padding, :pkcs_padding)
+    :crypto.crypto_one_time(:aes_128_cbc, key, iv, bytes, padding: padding)
+  end
+
+  @doc """
+  A completed version 3 media playlist body for the given segments.
+
+  `encryption` is either `nil` or `{reference, key, iv}` for one identity
+  AES-128 key with an explicit IV. The key itself is never part of the
+  playlist.
+  """
+  def media_playlist(segments, encryption \\ nil) do
+    header = ["#EXTM3U", "#EXT-X-VERSION:3"]
+
+    body =
+      Enum.flat_map(segments, fn segment ->
+        ["#EXTINF:#{segment.duration},", segment.reference]
+      end)
+
+    Enum.join(header ++ key_lines(encryption) ++ body ++ ["#EXT-X-ENDLIST"], "\n") <> "\n"
+  end
+
+  defp key_lines(nil), do: []
+
+  defp key_lines({reference, _key, iv}) do
+    [~s(#EXT-X-KEY:METHOD=AES-128,URI="#{reference}",IV=0x#{Base.encode16(iv, case: :lower)})]
+  end
+
+  defp mpegts_encoder(:mp3), do: "libmp3lame"
+  defp mpegts_encoder(:aac), do: "aac"
+  defp mpegts_encoder(:ac3), do: "ac3"
+
+  defp mpegts_segment(path) do
+    %{reference: Path.basename(path), body: File.read!(path), duration: mpegts_duration(path)}
+  end
+
+  defp mpegts_duration(path) do
+    {output, 0} =
+      System.cmd(
+        "ffprobe",
+        [
+          "-hide_banner",
+          "-v",
+          "error",
+          "-protocol_whitelist",
+          "file",
+          "-f",
+          "mpegts",
+          "-show_entries",
+          "format=duration",
+          "-of",
+          "csv=p=0",
+          path
+        ],
+        stderr_to_stdout: true
+      )
+
+    {duration, ""} = output |> String.trim() |> Float.parse()
+    duration
+  end
+
   def audio(root, extension, codec) do
     path = Path.join(root, "tone.#{extension}")
 
