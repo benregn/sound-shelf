@@ -36,7 +36,10 @@ defmodule SoundShelfWeb.Layouts do
     ~H"""
     <a
       href="#main"
-      class="fixed top-0 left-4 z-50 -translate-y-full rounded-b-box bg-base-100 px-4 py-2 transition-transform focus:translate-y-0 focus:outline-2 focus:outline-offset-2"
+      class={[
+        "fixed top-0 left-4 z-50 -translate-y-full rounded-b-box bg-base-100 px-4 py-2",
+        "transition-transform focus:translate-y-0 focus:outline-2 focus:outline-offset-2"
+      ]}
     >
       Skip to main content
     </a>
@@ -45,13 +48,19 @@ defmodule SoundShelfWeb.Layouts do
       <nav aria-label="Primary" class="flex min-w-0 flex-1 flex-wrap items-center gap-x-4">
         <a
           href="/"
-          class="text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+          class={[
+            "text-sm font-semibold focus-visible:outline-2",
+            "focus-visible:outline-offset-2 focus-visible:outline-primary"
+          ]}
         >
           SoundShelf
         </a>
         <a
           href={~p"/audiobooks"}
-          class="link focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+          class={[
+            "link focus-visible:outline-2 focus-visible:outline-offset-2",
+            "focus-visible:outline-primary"
+          ]}
         >
           Library
         </a>
@@ -130,9 +139,16 @@ defmodule SoundShelfWeb.Layouts do
     <div
       role="group"
       aria-label="Theme"
-      class="card relative flex flex-row items-center border-2 border-base-300 bg-base-300 rounded-full"
+      class={[
+        "card relative flex flex-row items-center border-2",
+        "border-base-300 bg-base-300 rounded-full"
+      ]}
     >
-      <div class="absolute w-1/3 h-full rounded-full border-1 border-base-200 bg-base-100 brightness-200 left-0 [[data-theme=light]_&]:left-1/3 [[data-theme=dark]_&]:left-2/3 [[data-theme-source=system]_&]:!left-0 transition-[left]" />
+      <div class={[
+        "absolute w-1/3 h-full rounded-full border-1 border-base-200 bg-base-100 brightness-200",
+        "left-0 [[data-theme=light]_&]:left-1/3 [[data-theme=dark]_&]:left-2/3",
+        "[[data-theme-source=system]_&]:!left-0 transition-[left]"
+      ]} />
 
       <button
         type="button"
