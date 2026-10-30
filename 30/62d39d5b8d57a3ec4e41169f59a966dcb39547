@@ -1,0 +1,19 @@
+backend/lib/sound_shelf_web/live/audiobook_live/index.ex
+  s_0fcb54239cbacc::t_2004644ec1b59c 14-29
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "3062d39d5b8d57a3ec4e41169f59a966dcb39547",
+  "prompts": {},
+  "sessions": {
+    "s_0fcb54239cbacc": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a18c55-775e-7079-bea5-b4b7a588b9bd",
+        "model": "gpt-6.1-terra"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
