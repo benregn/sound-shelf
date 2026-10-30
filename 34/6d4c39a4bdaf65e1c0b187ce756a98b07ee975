@@ -1,0 +1,19 @@
+backend/test/sound_shelf_web/live/audiobook_live/index_test.exs
+  s_357fad55460e00::t_d5579f03d7b334 21-22
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "346d4c39a4bdaf65e1c0b187ce756a98b07ee975",
+  "prompts": {},
+  "sessions": {
+    "s_357fad55460e00": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "metal-quotation",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}

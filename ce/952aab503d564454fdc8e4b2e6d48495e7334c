@@ -1,0 +1,28 @@
+backend/test/sound_shelf_web/live/audiobook_live/index_test.exs
+  s_b8ad6d852622ca::t_1b49b68e7d9899 20-28
+  s_b8ad6d852622ca::t_4bb907fcf5dbb8 51-56
+  s_b8ad6d852622ca::t_23ba9ea6d079a1 141-146
+  s_b8ad6d852622ca::t_122db1c3afb421 75-92
+  s_b8ad6d852622ca::t_8e7327b1ba6d3e 158,160-163
+  s_b8ad6d852622ca::t_db0c08c0d47cb8 170-174
+  s_b8ad6d852622ca::t_455db14314a3f3 245-252
+  s_b8ad6d852622ca::t_f67f0f59faab39 34-38
+backend/lib/sound_shelf_web/components/audiobook_components.ex
+  s_b8ad6d852622ca::t_5997eba3cfbafb 31-33
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ce952aab503d564454fdc8e4b2e6d48495e7334c",
+  "prompts": {},
+  "sessions": {
+    "s_b8ad6d852622ca": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "geode-station",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
