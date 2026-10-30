@@ -42,10 +42,10 @@ defmodule SoundShelf.StorageTest do
       refute Path.type(reference.storage_directory) == :absolute
 
       assert {:ok, resolved} = Storage.resolve_upload(reference, root: storage_root)
-      assert File.stat!(resolved).mode |> Bitwise.band(0o077) == 0
+      assert Bitwise.band(File.stat!(resolved).mode, 0o077) == 0
 
       marker = resolved |> Path.dirname() |> Path.join(".sound-shelf-owner")
-      assert File.stat!(marker).mode |> Bitwise.band(0o077) == 0
+      assert Bitwise.band(File.stat!(marker).mode, 0o077) == 0
 
       assert {:ok, media} = Probe.probe(resolved)
       assert media.codec == codec
@@ -591,8 +591,7 @@ defmodule SoundShelf.StorageTest do
                root: storage_root
              )
 
-    marker =
-      Path.join(storage_root, reference.storage_directory) |> Path.join(".sound-shelf-owner")
+    marker = Path.join([storage_root, reference.storage_directory, ".sound-shelf-owner"])
 
     File.rm!(marker)
     File.write!(marker, "not the owner")
@@ -812,7 +811,7 @@ defmodule SoundShelf.StorageTest do
 
       assert Path.dirname(attempt_path) == book_path
       assert File.dir?(attempt_path)
-      assert File.stat!(attempt_path).mode |> Bitwise.band(0o077) == 0
+      assert Bitwise.band(File.stat!(attempt_path).mode, 0o077) == 0
       assert attempt.audiobook_id == reference.audiobook_id
       assert attempt.storage_directory == reference.storage_directory
       assert attempt.upload_path == reference.upload_path
