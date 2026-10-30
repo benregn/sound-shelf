@@ -17,30 +17,25 @@ defmodule SoundShelfWeb.AudiobookLive.IndexTest do
     test "shows the newest audiobooks in the first response", %{conn: conn} do
       for n <- 1..3, do: generate(audiobook(title: "Saved Book #{n}"))
 
-      html =
-        conn
-        |> get("/audiobooks")
-        |> html_response(200)
-
-      assert html =~ "Audiobooks"
-      assert html =~ "state saved on the server"
-      assert html =~ "Saved Book 3"
-      assert html =~ "Saved Book 1"
-      assert html =~ "A. Writer"
-      assert html =~ "Processing (saved state)"
-      refute html =~ "No audiobooks yet"
+      conn
+      |> visit("/audiobooks")
+      |> assert_has("h1", text: "Audiobooks")
+      |> assert_has("p", text: "state saved on the server")
+      |> assert_has(".cinder-list h2", text: "Saved Book 3", at: 1)
+      |> assert_has(".cinder-list h2", text: "Saved Book 1", at: 3)
+      |> assert_has(".cinder-list", text: "A. Writer")
+      |> assert_has(".cinder-list p", text: "Processing", exact: true)
+      |> refute_has(".cinder-list", text: "No audiobooks yet")
     end
 
     test "lists audiobooks without filter, search, sort or selection controls", %{conn: conn} do
       generate(audiobook(title: "The Long Book"))
 
-      session =
-        conn
-        |> visit("/audiobooks")
-        |> assert_has(".cinder-list h2", text: "The Long Book")
-
-      refute_has(session, "input")
-      refute_has(session, "[data-key='controls_class']")
+      conn
+      |> visit("/audiobooks")
+      |> assert_has(".cinder-list h2", text: "The Long Book")
+      |> refute_has("input")
+      |> refute_has("[data-key='controls_class']")
     end
 
     test "orders audiobooks with equal timestamps by id, newest first", %{conn: conn} do
@@ -53,14 +48,12 @@ defmodule SoundShelfWeb.AudiobookLive.IndexTest do
 
       expected = books |> Enum.sort_by(& &1.id, :desc) |> Enum.map(& &1.title)
 
-      session =
-        conn
-        |> visit("/audiobooks")
-        |> assert_has(".cinder-list h2", text: Enum.at(expected, 0), at: 1)
-        |> assert_has(".cinder-list h2", text: Enum.at(expected, 1), at: 2)
-        |> assert_has(".cinder-list h2", text: Enum.at(expected, 2), at: 3)
-
-      refute_has(session, "[data-key='pagination_info_class']")
+      conn
+      |> visit("/audiobooks")
+      |> assert_has(".cinder-list h2", text: Enum.at(expected, 0), at: 1)
+      |> assert_has(".cinder-list h2", text: Enum.at(expected, 1), at: 2)
+      |> assert_has(".cinder-list h2", text: Enum.at(expected, 2), at: 3)
+      |> refute_has("[data-key='pagination_info_class']")
     end
 
     test "shows each saved state without claiming execution status", %{conn: conn} do
@@ -79,26 +72,24 @@ defmodule SoundShelfWeb.AudiobookLive.IndexTest do
       assert {:ok, _} =
                Library.mark_failed(failed, %{}, private_arguments: %{last_error: "ffmpeg failed"})
 
-      session =
-        conn
-        |> visit("/audiobooks")
-        |> assert_has(".cinder-list h2", text: "Processing One")
-        |> assert_has(".cinder-list h2", text: "Ready One")
-        |> assert_has(".cinder-list h2", text: "Failed One")
-        |> assert_has(".cinder-list", text: "Processing (saved state)")
-        |> assert_has(".cinder-list", text: "Execution status is unavailable.")
-        |> assert_has(".cinder-list", text: "Ready (saved state)")
-        |> assert_has(".cinder-list", text: "File access and actions are not part of this view.")
-        |> assert_has(".cinder-list", text: "Failed (saved state)")
-
-      refute_has(session, ".cinder-list", text: "verifying")
-      refute_has(session, ".cinder-list", text: "ffmpeg failed")
-      refute_has(session, ".cinder-list", text: "Queued")
-      refute_has(session, ".cinder-list", text: "Retrying")
-      refute_has(session, ".cinder-list", text: "Stranded")
-      refute_has(session, "button", text: "Retry")
-      refute_has(session, "button", text: "Import")
-      refute_has(session, "a", text: "Download")
+      conn
+      |> visit("/audiobooks")
+      |> assert_has(".cinder-list h2", text: "Processing One")
+      |> assert_has(".cinder-list h2", text: "Ready One")
+      |> assert_has(".cinder-list h2", text: "Failed One")
+      |> assert_has(".cinder-list p", text: "Processing", exact: true)
+      |> assert_has(".cinder-list", text: "Execution status is unavailable.")
+      |> assert_has(".cinder-list p", text: "Ready", exact: true)
+      |> assert_has(".cinder-list", text: "File access and actions are not part of this view.")
+      |> assert_has(".cinder-list p", text: "Failed", exact: true)
+      |> refute_has(".cinder-list", text: "verifying")
+      |> refute_has(".cinder-list", text: "ffmpeg failed")
+      |> refute_has(".cinder-list", text: "Queued")
+      |> refute_has(".cinder-list", text: "Retrying")
+      |> refute_has(".cinder-list", text: "Stranded")
+      |> refute_has("button", text: "Retry")
+      |> refute_has("button", text: "Import")
+      |> refute_has("a", text: "Download")
     end
   end
 
@@ -147,14 +138,12 @@ defmodule SoundShelfWeb.AudiobookLive.IndexTest do
 
   describe "empty and out-of-range pages" do
     test "says the library is empty when no audiobooks are saved", %{conn: conn} do
-      session =
-        conn
-        |> visit("/audiobooks")
-        |> assert_has(".cinder-list", text: "No audiobooks yet")
-
-      refute_has(session, ".cinder-list", text: "No audiobooks are on this page")
-      refute_has(session, "a", text: "First page")
-      refute_has(session, "[data-key='pagination_info_class']")
+      conn
+      |> visit("/audiobooks")
+      |> assert_has(".cinder-list", text: "No audiobooks yet")
+      |> refute_has(".cinder-list", text: "No audiobooks are on this page")
+      |> refute_has("a", text: "First page")
+      |> refute_has("[data-key='pagination_info_class']")
     end
 
     test "says no audiobooks are on an out-of-range page and links to the first page", %{
@@ -166,28 +155,23 @@ defmodule SoundShelfWeb.AudiobookLive.IndexTest do
         conn
         |> visit("/audiobooks?page=2")
         |> assert_has(".cinder-list", text: "No audiobooks are on this page")
+        |> refute_has(".cinder-list", text: "No audiobooks yet")
 
-      refute_has(session, ".cinder-list", text: "No audiobooks yet")
-
-      session =
-        session
-        |> click_link("First page")
-        |> assert_has(".cinder-list h2", text: "Lonely Book")
-
-      refute_has(session, ".cinder-list", text: "No audiobooks are on this page")
+      session
+      |> click_link("First page")
+      |> assert_has(".cinder-list h2", text: "Lonely Book")
+      |> refute_has(".cinder-list", text: "No audiobooks are on this page")
     end
 
     test "treats malformed page input as the first page", %{conn: conn} do
       for n <- 1..21, do: generate(audiobook(title: "Guarded Book #{n}"))
 
       for page <- ["abc", "0", "-1", "1.5", "999999999999999999999"] do
-        session =
-          conn
-          |> visit("/audiobooks?page=#{page}")
-          |> assert_has("[data-key='pagination_info_class']", text: "Page 1")
-          |> assert_has(".cinder-list h2", count: 20)
-
-        refute_has(session, ".cinder-list", text: "No audiobooks are on this page")
+        conn
+        |> visit("/audiobooks?page=#{page}")
+        |> assert_has("[data-key='pagination_info_class']", text: "Page 1")
+        |> assert_has(".cinder-list h2", count: 20)
+        |> refute_has(".cinder-list", text: "No audiobooks are on this page")
       end
     end
 
@@ -258,16 +242,14 @@ defmodule SoundShelfWeb.AudiobookLive.IndexTest do
       # the collection's error state, not a worker or empty data, is shown.
       Repo.query!("ALTER TABLE audiobooks RENAME COLUMN title TO title_unreadable")
 
-      session =
-        conn
-        |> visit("/audiobooks")
-        |> assert_has(".cinder-list", text: "The saved library could not be read.")
-
-      refute_has(session, ".cinder-list", text: "Unreachable Book")
-      refute_has(session, ".cinder-list", text: "No audiobooks yet")
-      refute_has(session, ".cinder-list", text: "No audiobooks are on this page")
-      refute_has(session, ".cinder-list", text: "does not exist")
-      refute_has(session, ".cinder-list", text: "Postgrex")
+      conn
+      |> visit("/audiobooks")
+      |> assert_has(".cinder-list", text: "The saved library could not be read.")
+      |> refute_has(".cinder-list", text: "Unreachable Book")
+      |> refute_has(".cinder-list", text: "No audiobooks yet")
+      |> refute_has(".cinder-list", text: "No audiobooks are on this page")
+      |> refute_has(".cinder-list", text: "does not exist")
+      |> refute_has(".cinder-list", text: "Postgrex")
     end
   end
 

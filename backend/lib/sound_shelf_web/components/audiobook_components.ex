@@ -28,9 +28,9 @@ defmodule SoundShelfWeb.AudiobookComponents do
     """
   end
 
-  defp label(:processing), do: "Processing (saved state)"
-  defp label(:ready), do: "Ready (saved state)"
-  defp label(:failed), do: "Failed (saved state)"
+  defp label(:processing), do: "Processing"
+  defp label(:ready), do: "Ready"
+  defp label(:failed), do: "Failed"
 
   defp note(:processing) do
     "Execution status is unavailable. This state does not mean a worker is running."
