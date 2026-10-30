@@ -14,6 +14,10 @@ config :sound_shelf, SoundShelf.Repo,
   pool: Ecto.Adapters.SQL.Sandbox,
   pool_size: System.schedulers_online() * 2
 
+# Oban runs in manual mode during tests: jobs are inserted but never picked up, so an inserted
+# job stays unexecuted until a test explicitly drains it.
+config :sound_shelf, Oban, testing: :manual
+
 # We don't run a server during test. If one is required,
 # you can enable the server option below.
 config :sound_shelf, SoundShelfWeb.Endpoint,
