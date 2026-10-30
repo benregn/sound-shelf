@@ -1,5 +1,5 @@
 defmodule SoundShelfWeb.AudiobookLive.ShowTest do
-  use SoundShelfWeb.ConnCase
+  use SoundShelfWeb.ConnCase, async: true
 
   import PhoenixTest
   import SoundShelf.Generator

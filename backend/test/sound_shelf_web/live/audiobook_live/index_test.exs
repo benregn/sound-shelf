@@ -1,5 +1,6 @@
 defmodule SoundShelfWeb.AudiobookLive.IndexTest do
-  use SoundShelfWeb.ConnCase
+  # Some tests alter the database schema to exercise query failures.
+  use SoundShelfWeb.ConnCase, async: false
 
   import PhoenixTest
   import SoundShelf.Generator
