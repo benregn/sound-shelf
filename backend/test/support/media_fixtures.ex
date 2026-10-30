@@ -524,16 +524,22 @@ defmodule SoundShelf.MediaFixtures do
   signal that is long enough to measure loudness, so the file can also be
   used as a preparation source. The measurable variant gets its own file
   name, so both variants can exist in one directory.
+
+  With `chapters: :multiple` the file carries three ordered chapters
+  instead of one, so a chapter count and order have something to compare.
+  The default keeps its single chapter.
+
+  With `rate:` the measurable audio uses that sample rate, so a low rate
+  can be exercised. The default keeps its 44,100 Hz.
   """
   def decorated(root, extension, codec, opts \\ []) do
     measurable = Keyword.get(opts, :measurable, false)
-    name = if measurable, do: "decorated-measurable", else: "decorated"
+    chapters = Keyword.get(opts, :chapters, :single)
+    rate = Keyword.get(opts, :rate, 44_100)
+    name = decorated_name(measurable, chapters, rate)
     metadata = Path.join(root, "chapters-#{name}-#{extension}.txt")
 
-    File.write!(
-      metadata,
-      ";FFMETADATA1\ntitle=Tagged tone\ncomment=RIFFdataWAVE\nalbum=Series One\ngenre=Science Fiction\ndate=2024-05-06\ncomposer=A. Composer\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=1000\ntitle=Opening\n"
-    )
+    File.write!(metadata, decorated_metadata(chapters, measurable))
 
     path = Path.join(root, "#{name}.#{extension}")
 
@@ -549,7 +555,7 @@ defmodule SoundShelf.MediaFixtures do
           "-f",
           "lavfi",
           "-i",
-          decorated_audio(measurable),
+          decorated_audio(measurable, rate),
           "-f",
           "lavfi",
           "-i",
@@ -580,13 +586,76 @@ defmodule SoundShelf.MediaFixtures do
     path
   end
 
-  # The measurable audio is the same varying-level signal the plain audio
-  # fixtures use, so its loudness can be measured.
-  defp decorated_audio(true) do
-    "aevalsrc=exprs=0.15*sin(440*2*PI*t)*(0.6+0.4*sin(2*PI*t/4)):d=12:s=44100"
+  # Each variant keeps its own file name, so several decorated fixtures can
+  # exist in one directory.
+  defp decorated_name(measurable, chapters, rate) do
+    [base(chapters, measurable), suffix(rate)] |> Enum.reject(&(&1 == "")) |> Enum.join("-")
   end
 
-  defp decorated_audio(false), do: "sine=duration=1"
+  defp base(:single, true), do: "decorated-measurable"
+  defp base(:single, false), do: "decorated"
+  defp base(:multiple, true), do: "decorated-chapters-measurable"
+  defp base(:multiple, false), do: "decorated-chapters"
+
+  defp suffix(44_100), do: ""
+  defp suffix(rate), do: "#{rate}"
+
+  # The default keeps its single short chapter. The multiple variant gives
+  # the chapter count and order something to compare, and its intervals fit
+  # the audio of its own variant.
+  defp decorated_metadata(:single, _measurable) do
+    """
+    ;FFMETADATA1
+    title=Tagged tone
+    comment=RIFFdataWAVE
+    album=Series One
+    genre=Science Fiction
+    date=2024-05-06
+    composer=A. Composer
+    [CHAPTER]
+    TIMEBASE=1/1000
+    START=0
+    END=1000
+    title=Opening
+    """
+  end
+
+  defp decorated_metadata(:multiple, measurable) do
+    {second, third, last} = if measurable, do: {4_000, 8_000, 12_000}, else: {400, 800, 1_000}
+
+    """
+    ;FFMETADATA1
+    title=Tagged tone
+    comment=RIFFdataWAVE
+    album=Series One
+    genre=Science Fiction
+    date=2024-05-06
+    composer=A. Composer
+    [CHAPTER]
+    TIMEBASE=1/1000
+    START=0
+    END=#{second}
+    title=Opening
+    [CHAPTER]
+    TIMEBASE=1/1000
+    START=#{second}
+    END=#{third}
+    title=Middle
+    [CHAPTER]
+    TIMEBASE=1/1000
+    START=#{third}
+    END=#{last}
+    title=Closing
+    """
+  end
+
+  # The measurable audio is the same varying-level signal the plain audio
+  # fixtures use, so its loudness can be measured.
+  defp decorated_audio(true, rate) do
+    "aevalsrc=exprs=0.15*sin(440*2*PI*t)*(0.6+0.4*sin(2*PI*t/4)):d=12:s=#{rate}"
+  end
+
+  defp decorated_audio(false, _rate), do: "sine=duration=1"
 
   # Replace the self-contained MOV data reference with a real QuickTime alias.
   # moov is after mdat, so increasing its size doesn't invalidate sample offsets.
