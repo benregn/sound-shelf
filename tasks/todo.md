@@ -6,7 +6,8 @@ Implementation is authorized by the operator's current request. Work sequentiall
 
 - **U1 complete / review accepted**, `feat/upload-u1-lifecycle`, draft PR #33, stacked on `plan/durable-local-upload` (`1caa6cc`). Fresh MiniMax implementation and Codex review; reviewer independently passed 75 focused / 235 full tests, isolated `mix ci`, compile and migration check. Ready-guard mutation caused 5 failures, restored cleanly. Snapshot preserves original attributes/identities/six checks; isolated DB has ten validated checks. Read-only dev inspection: zero rows, no U1 migration applied. Populated legacy migration remains untested; do not migrate operator data without inspection.
 - **U2 complete / review accepted**, `feat/upload-u2-publication`, draft PR #34, stacked on U1 (`825e9f1`). Fresh MiniMax implementation and Codex review: independent 51 storage tests, compile/format green; basename mutation caused 7 failures, restored byte-for-byte. Implementation also passed 242 full tests / isolated `mix ci`; APFS hard-link inode/link-count proof. Required documentation correction fixed at `244f1a2` and re-reviewed APPROVE; no remaining blockers.
-- **U3 implemented; review in progress** on `feat/upload-u3-master-verification`, stacked on accepted U2 (`678014f`), draft PR #36. Fresh MiniMax implementation and Codex review `upload-u3-review`. Implementation reports 129 focused / 250 full tests and isolated `mix ci`, compile/format green; callback ordering/cleanup mutation checks caught failures and were restored. Review acceptance pending.
+- **U3 complete / review accepted**, `feat/upload-u3-master-verification`, draft PR #36, stacked on U2 (`678014f`). Fresh MiniMax implementation and Codex reviewer independently passed 129 focused / 250 full tests, isolated `mix ci` and compile; callback-guard mutation failed 3 tests, restored byte-for-byte. No required findings. **Checkpoint A passed** for generated private technical foundations only; no real-upload cleanup or usable-release claim.
+- **P1 next**: optional approved metadata and supported tag preservation, stacked on U3.
 - **P1 tag mapping approved by operator**: title→title, author→artist, series→album, source URL→comment (form fields → embedded audio fields). Explicit approval received during U3 review. Source URL remains metadata only, never a fetch target; supported other source tags are preserved.
 - Remaining tasks/checkpoints are unstarted. Checkboxes mean verified and review-accepted, not merely coded.
 - Supervisor owns task status, branches, commits and pushes. Agents must not advance to another task or modify these status files.
@@ -51,17 +52,17 @@ At checkpoints also run `mix compile --warnings-as-errors`. At the browser-core 
 
 **Likely files:** `lib/sound_shelf/media.ex`, `test/sound_shelf/media/master_test.exs`; extend `test/support/media_fixtures.ex` only if a missing fixture is necessary.
 
-- [ ] Expose one narrow published-master verification operation that resolves the owned master/source, uses a freshly measured retained-source duration/layout baseline, and shares the current strict decode, codec/container/layout, title/author, loudness/peak and decoded-duration checks. No allocation/encode, relaxed gate or serialized verification catalogue. Continue restricting all media reads to the existing local protocols/demuxers and finite budgets.
-- [ ] Add one trusted per-call before-verification callback to `prepare_source` so the worker can invoke `record_activity(:verifying)` immediately before the real check. A failed callback cleans the candidate and retains input. Do not turn callbacks into a stage registry or accept them from clients/job args.
-- [ ] Real fixtures prove a valid published MP3/M4A is reusable with zero encoder invocations; a corrupt, shortened or wrongly tagged existing master fails a shared verification gate and remains untouched. Keep current preparation success/failure tests and retain their input-preservation assertions.
+- [x] Expose one narrow published-master verification operation that resolves the owned master/source, uses a freshly measured retained-source duration/layout baseline, and shares the current strict decode, codec/container/layout, title/author, loudness/peak and decoded-duration checks. No allocation/encode, relaxed gate or serialized verification catalogue. Continue restricting all media reads to the existing local protocols/demuxers and finite budgets.
+- [x] Add one trusted per-call before-verification callback to `prepare_source` so the worker can invoke `record_activity(:verifying)` immediately before the real check. A failed callback cleans the candidate and retains input. Do not turn callbacks into a stage registry or accept them from clients/job args.
+- [x] Real fixtures prove a valid published MP3/M4A is reusable with zero encoder invocations; a corrupt, shortened or wrongly tagged existing master fails a shared verification gate and remains untouched. Keep current preparation success/failure tests and retain their input-preservation assertions.
 
 **Verification:** `MIX_TEST_PARTITION=_upload_cEWbsB mix test test/sound_shelf/media/master_test.exs test/sound_shelf/media/probe_test.exs test/sound_shelf/storage_test.exs`. Reuse existing invocation capture/fixtures rather than building another test runner.
 
 ### Checkpoint A — Publication/reuse boundary
 
-- [ ] Existing staging/preparation still pass; no shared-boundary rebuild or format expansion.
-- [ ] Prepared candidates are private, only verified candidates reach a non-clobbering published name, and rerun verification does not encode.
-- [ ] U1–U3 tests and compile pass as private generated-fixture foundations, not authorization for destructive real-input cleanup or a usable upload release. Proceed to P1–P3b before job integration.
+- [x] Existing staging/preparation still pass; no shared-boundary rebuild or format expansion.
+- [x] Prepared candidates are private, only verified candidates reach a non-clobbering published name, and rerun verification does not encode.
+- [x] U1–U3 tests and compile pass as private generated-fixture foundations, not authorization for destructive real-input cleanup or a usable upload release. Proceed to P1–P3b before job integration.
 
 ## Existing-input preservation prerequisite inside M1
 
