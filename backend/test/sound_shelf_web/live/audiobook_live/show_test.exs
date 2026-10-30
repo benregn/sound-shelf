@@ -246,7 +246,7 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
   describe "missing audiobooks" do
     test "a malformed id gets the existing Not Found response", %{conn: conn} do
       {404, _headers, body} =
-        assert_error_sent(404, fn -> get(conn, "/audiobooks/not-a-uuid") end)
+        assert_error_sent(404, fn -> get(conn, ~p"/audiobooks/not-a-uuid") end)
 
       assert body =~ "Not Found"
     end
