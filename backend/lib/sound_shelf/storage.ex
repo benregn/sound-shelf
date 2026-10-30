@@ -28,6 +28,39 @@ defmodule SoundShelf.Storage do
   @attempt_attempts 5
   @attempt_name ~r/^\.attempt-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
+  @doc "Reserves a private audiobook directory before a source format is known."
+  def reserve_audiobook(metadata, opts \\ [])
+
+  def reserve_audiobook(%{author: author, title: title}, opts) do
+    stat_fun = stat_fun(opts)
+
+    with {:ok, root, _limit} <- options(opts),
+         {:ok, author, title} <- labels(author, title, ""),
+         :ok <- ensure_root(root, stat_fun),
+         {:ok, reserved} <- reserve(root, author, title, "", stat_fun) do
+      {:ok, Map.take(reserved.reference, [:audiobook_id, :storage_directory])}
+    else
+      {:error, reason} -> {:error, safe_reason(reason)}
+      _unexpected_result -> {:error, :staging_failed}
+    end
+  end
+
+  def reserve_audiobook(_metadata, _opts), do: {:error, :invalid_metadata_labels}
+
+  @doc "Discards only an owned, otherwise-empty reservation."
+  def discard_reservation(reservation, opts \\ []) do
+    stat_fun = stat_fun(opts)
+
+    with {:ok, root} <- storage_root(opts),
+         {:ok, identity, directory} <- reservation_parts(reservation),
+         :ok <- validate_root(root, stat_fun),
+         book_path = Path.join(root, directory) do
+      discard_empty_book(book_path, identity, directory, stat_fun)
+    else
+      _invalid_result -> {:error, :not_owned}
+    end
+  end
+
   def stage_upload(upload, metadata, opts \\ [])
 
   def stage_upload(%{path: input, filename: filename}, %{author: author, title: title}, opts) do
@@ -56,7 +89,7 @@ defmodule SoundShelf.Storage do
          {:ok, identity, directory, upload_path, _extension} <- reference_parts(reference),
          :ok <- validate_root(root, stat_fun),
          book_path = Path.join(root, directory),
-         :ok <- validate_owned_book(book_path, identity, directory, upload_path, stat_fun),
+         :ok <- validate_owned_book(book_path, identity, directory, stat_fun),
          source = Path.join(root, upload_path),
          :ok <- regular_private_file(source, stat_fun) do
       {:ok, source}
@@ -73,13 +106,9 @@ defmodule SoundShelf.Storage do
          {:ok, identity, directory, upload_path, _extension} <- reference_parts(reference),
          :ok <- validate_root(root, stat_fun),
          book_path = Path.join(root, directory),
-         :ok <- validate_owned_book(book_path, identity, directory, upload_path, stat_fun),
-         :ok <- remove_owned_source(Path.join(root, upload_path), stat_fun),
-         :ok <- only_owner_marker?(book_path),
-         :ok <- remove_marker(book_path, identity, directory, upload_path, stat_fun),
-         :ok <- File.rmdir(book_path),
-         :ok <- sync_directory(Path.dirname(book_path)) do
-      :ok
+         :ok <- validate_owned_book(book_path, identity, directory, stat_fun),
+         :ok <- remove_owned_source(Path.join(root, upload_path), stat_fun) do
+      discard_empty_book(book_path, identity, directory, stat_fun)
     else
       {:error, :enoent} -> :ok
       _invalid_result -> {:error, :not_owned}
@@ -104,7 +133,7 @@ defmodule SoundShelf.Storage do
          {:ok, identity, directory, upload_path, extension} <- reference_parts(reference),
          :ok <- validate_root(root, stat_fun),
          book_path = Path.join(root, directory),
-         :ok <- validate_owned_book(book_path, identity, directory, upload_path, stat_fun),
+         :ok <- validate_owned_book(book_path, identity, directory, stat_fun),
          basename = candidate_basename(extension),
          {:ok, name, attempt_path} <- open_attempt(book_path, basename, stat_fun) do
       {:ok,
@@ -131,11 +160,11 @@ defmodule SoundShelf.Storage do
     stat_fun = stat_fun(opts)
 
     with {:ok, root} <- storage_root(opts),
-         {:ok, identity, directory, upload_path, extension} <- reference_parts(attempt),
+         {:ok, identity, directory, _upload_path, extension} <- reference_parts(attempt),
          {:ok, name} <- attempt_name(directory, attempt),
          :ok <- validate_root(root, stat_fun),
          book_path = Path.join(root, directory),
-         :ok <- validate_owned_book(book_path, identity, directory, upload_path, stat_fun),
+         :ok <- validate_owned_book(book_path, identity, directory, stat_fun),
          attempt_path = Path.join(root, directory <> "/" <> name),
          :ok <- verify_attempt_directory(attempt_path, stat_fun),
          :ok <-
@@ -388,7 +417,7 @@ defmodule SoundShelf.Storage do
 
         with :ok <- File.chmod(book_path, 0o700),
              :ok <- sync_directory(author_path),
-             :ok <- write_marker(book_path, id, directory, upload_path),
+             :ok <- write_marker(book_path, id, directory),
              :ok <- sync_directory(book_path) do
           {:ok,
            %{
@@ -609,15 +638,14 @@ defmodule SoundShelf.Storage do
     end
   end
 
-  defp write_marker(book_path, identity, directory, upload_path) do
+  defp write_marker(book_path, identity, directory) do
     marker = Path.join(book_path, @owner_file)
 
     contents =
       Jason.encode!(%{
-        version: 1,
+        version: 2,
         audiobook_id: identity,
-        storage_directory: directory,
-        upload_path: upload_path
+        storage_directory: directory
       })
 
     case File.open(marker, [:write, :binary, :exclusive]) do
@@ -639,16 +667,15 @@ defmodule SoundShelf.Storage do
     end
   end
 
-  defp reference_parts(%{
-         audiobook_id: identity,
-         storage_directory: directory,
-         upload_path: upload_path
-       })
-       when is_binary(identity) and is_binary(directory) and is_binary(upload_path) do
-    with true <- uuid_v7?(identity),
-         [author, book] <- String.split(directory, "/"),
-         true <- author not in ["", ".", ".."] and book not in ["", ".", ".."],
-         true <- byte_size(directory) <= @max_relative_bytes,
+  defp reference_parts(
+         %{
+           audiobook_id: _identity,
+           storage_directory: _directory,
+           upload_path: upload_path
+         } = reference
+       )
+       when is_binary(upload_path) do
+    with {:ok, identity, directory} <- reservation_parts(reference),
          true <- upload_path in [directory <> "/.upload.mp3", directory <> "/.upload.m4a"] do
       extension = Path.extname(upload_path)
       {:ok, identity, directory, upload_path, extension}
@@ -659,10 +686,24 @@ defmodule SoundShelf.Storage do
 
   defp reference_parts(_reference), do: {:error, :invalid_reference}
 
+  defp reservation_parts(%{audiobook_id: identity, storage_directory: directory})
+       when is_binary(identity) and is_binary(directory) do
+    with true <- uuid_v7?(identity),
+         [author, book] <- String.split(directory, "/"),
+         true <- author not in ["", ".", ".."] and book not in ["", ".", ".."],
+         true <- byte_size(directory) <= @max_relative_bytes do
+      {:ok, identity, directory}
+    else
+      _invalid_result -> {:error, :invalid_reference}
+    end
+  end
+
+  defp reservation_parts(_reference), do: {:error, :invalid_reference}
+
   defp uuid_v7?(identity),
     do: match?({:ok, _uuid}, Ecto.UUID.dump(identity)) and String.at(identity, 14) == "7"
 
-  defp validate_owned_book(book_path, identity, directory, upload_path, stat_fun) do
+  defp validate_owned_book(book_path, identity, directory, stat_fun) do
     marker_path = Path.join(book_path, @owner_file)
 
     with :ok <- safe_path_components(book_path, stat_fun),
@@ -674,10 +715,9 @@ defmodule SoundShelf.Storage do
          {:ok, marker} <- Jason.decode(contents),
          true <-
            marker == %{
-             "version" => 1,
+             "version" => 2,
              "audiobook_id" => identity,
-             "storage_directory" => directory,
-             "upload_path" => upload_path
+             "storage_directory" => directory
            } do
       :ok
     else
@@ -705,19 +745,30 @@ defmodule SoundShelf.Storage do
     end
   end
 
-  defp remove_marker(book_path, identity, directory, upload_path, stat_fun) do
-    case validate_owned_book(book_path, identity, directory, upload_path, stat_fun) do
+  defp remove_marker(book_path, identity, directory, stat_fun) do
+    case validate_owned_book(book_path, identity, directory, stat_fun) do
       :ok -> book_path |> Path.join(@owner_file) |> File.rm()
       error -> error
     end
   end
 
-  defp cleanup_created_book(book_path, identity, directory, upload_path, stat_fun) do
-    with :ok <- validate_owned_book(book_path, identity, directory, upload_path, stat_fun),
-         :ok <- remove_owned_source(Path.join(book_path, Path.basename(upload_path)), stat_fun),
+  defp discard_empty_book(book_path, identity, directory, stat_fun) do
+    with :ok <- validate_owned_book(book_path, identity, directory, stat_fun),
          :ok <- only_owner_marker?(book_path),
-         :ok <- remove_marker(book_path, identity, directory, upload_path, stat_fun),
-         :ok <- File.rmdir(book_path) do
+         :ok <- remove_marker(book_path, identity, directory, stat_fun),
+         :ok <- File.rmdir(book_path),
+         :ok <- sync_directory(Path.dirname(book_path)) do
+      :ok
+    else
+      {:error, :enoent} -> :ok
+      _invalid_result -> {:error, :not_owned}
+    end
+  end
+
+  defp cleanup_created_book(book_path, identity, directory, upload_path, stat_fun) do
+    with :ok <- validate_owned_book(book_path, identity, directory, stat_fun),
+         :ok <- remove_owned_source(Path.join(book_path, Path.basename(upload_path)), stat_fun),
+         :ok <- discard_empty_book(book_path, identity, directory, stat_fun) do
       :ok
     else
       _cleanup_error -> {:error, :cleanup_failed}
