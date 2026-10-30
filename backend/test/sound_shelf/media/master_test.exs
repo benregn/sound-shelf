@@ -158,7 +158,8 @@ defmodule SoundShelf.Media.MasterTest do
     assert option(verification, "-i") == Path.join(storage_root, prepared.candidate_reference)
     assert List.last(verification) == "-"
 
-    assert Enum.count(invocations(log), &Enum.any?(&1, fn arg -> arg == "libmp3lame" end)) == 1
+    assert log |> invocations() |> Enum.count(&Enum.any?(&1, fn arg -> arg == "libmp3lame" end)) ==
+             1
   end
 
   test "bounds every invocation with a finite deadline and keeps the source", %{tmp_dir: root} do
@@ -177,7 +178,7 @@ defmodule SoundShelf.Media.MasterTest do
     assert File.exists?(source)
 
     book_path = Path.join(storage_root, reference.storage_directory)
-    assert Enum.sort(File.ls!(book_path)) == [".sound-shelf-owner", ".upload.mp3"]
+    assert book_path |> File.ls!() |> Enum.sort() == [".sound-shelf-owner", ".upload.mp3"]
   end
 
   test "keeps the source and removes the attempt when the encode fails", %{tmp_dir: root} do
@@ -197,7 +198,7 @@ defmodule SoundShelf.Media.MasterTest do
     assert File.exists?(source)
 
     book_path = Path.join(storage_root, reference.storage_directory)
-    assert Enum.sort(File.ls!(book_path)) == [".sound-shelf-owner", ".upload.mp3"]
+    assert book_path |> File.ls!() |> Enum.sort() == [".sound-shelf-owner", ".upload.mp3"]
   end
 
   test "keeps the primary error when the candidate cleanup is refused", %{tmp_dir: root} do
@@ -227,7 +228,7 @@ defmodule SoundShelf.Media.MasterTest do
     assert [attempt] =
              book_path |> File.ls!() |> Enum.filter(&String.starts_with?(&1, ".attempt-"))
 
-    assert File.ls!(Path.join(book_path, attempt)) == ["stray.txt"]
+    assert book_path |> Path.join(attempt) |> File.ls!() == ["stray.txt"]
   end
 
   test "prepares and verifies a normalized mono AAC candidate with the entered title and author",
@@ -263,7 +264,8 @@ defmodule SoundShelf.Media.MasterTest do
 
     path = Path.join(storage_root, prepared.candidate_reference)
     assert band(File.lstat!(path).mode, 0o777) == 0o600
-    assert band(File.lstat!(Path.dirname(path)).mode, 0o777) == 0o700
+    directory_stat = path |> Path.dirname() |> File.lstat!()
+    assert band(directory_stat.mode, 0o777) == 0o700
 
     facts = probe_facts(path, "mov")
 
@@ -309,7 +311,8 @@ defmodule SoundShelf.Media.MasterTest do
 
     path = Path.join(storage_root, prepared.candidate_reference)
     assert band(File.lstat!(path).mode, 0o777) == 0o600
-    assert band(File.lstat!(Path.dirname(path)).mode, 0o777) == 0o700
+    directory_stat = path |> Path.dirname() |> File.lstat!()
+    assert band(directory_stat.mode, 0o777) == 0o700
 
     facts = probe_facts(path, "mov")
 
@@ -372,7 +375,7 @@ defmodule SoundShelf.Media.MasterTest do
     assert option(verification, "-i") == Path.join(storage_root, prepared.candidate_reference)
     assert List.last(verification) == "-"
 
-    assert Enum.count(invocations(log), &Enum.any?(&1, fn arg -> arg == "aac" end)) == 1
+    assert log |> invocations() |> Enum.count(&Enum.any?(&1, fn arg -> arg == "aac" end)) == 1
 
     # Both FFprobe invocations on the source and both on the candidate keep
     # their restrictions, in order: restricted detection, then forced demuxer.
@@ -483,7 +486,7 @@ defmodule SoundShelf.Media.MasterTest do
              )
 
     book_path = Path.join(storage_root, reference.storage_directory)
-    assert Enum.sort(File.ls!(book_path)) == [".sound-shelf-owner", ".upload.m4a"]
+    assert book_path |> File.ls!() |> Enum.sort() == [".sound-shelf-owner", ".upload.m4a"]
   end
 
   test "keeps the AAC source and removes the attempt when the encode fails", %{tmp_dir: root} do
@@ -506,7 +509,7 @@ defmodule SoundShelf.Media.MasterTest do
     assert File.exists?(source)
 
     book_path = Path.join(storage_root, reference.storage_directory)
-    assert Enum.sort(File.ls!(book_path)) == [".sound-shelf-owner", ".upload.m4a"]
+    assert book_path |> File.ls!() |> Enum.sort() == [".sound-shelf-owner", ".upload.m4a"]
   end
 
   test "a timed-out AAC encode keeps the source and removes the attempt", %{tmp_dir: root} do
@@ -534,7 +537,7 @@ defmodule SoundShelf.Media.MasterTest do
     assert File.exists?(source)
 
     book_path = Path.join(storage_root, reference.storage_directory)
-    assert Enum.sort(File.ls!(book_path)) == [".sound-shelf-owner", ".upload.m4a"]
+    assert book_path |> File.ls!() |> Enum.sort() == [".sound-shelf-owner", ".upload.m4a"]
   end
 
   test "keeps the primary error when the AAC candidate cleanup is refused", %{tmp_dir: root} do
@@ -564,7 +567,7 @@ defmodule SoundShelf.Media.MasterTest do
     assert [attempt] =
              book_path |> File.ls!() |> Enum.filter(&String.starts_with?(&1, ".attempt-"))
 
-    assert File.ls!(Path.join(book_path, attempt)) == ["stray.txt"]
+    assert book_path |> Path.join(attempt) |> File.ls!() == ["stray.txt"]
   end
 
   test "rejects a corrupt AAC candidate that does not decode completely", %{tmp_dir: root} do
@@ -587,7 +590,7 @@ defmodule SoundShelf.Media.MasterTest do
     assert_real_candidate(encoded, "The Long Book", "A. Writer", "mov", 44_100, 1)
 
     book_path = Path.join(storage_root, reference.storage_directory)
-    assert Enum.sort(File.ls!(book_path)) == [".sound-shelf-owner", ".upload.m4a"]
+    assert book_path |> File.ls!() |> Enum.sort() == [".sound-shelf-owner", ".upload.m4a"]
   end
 
   test "rejects a shortened but decodable AAC candidate on duration", %{tmp_dir: root} do
@@ -618,7 +621,7 @@ defmodule SoundShelf.Media.MasterTest do
     assert_real_candidate(encoded, "The Long Book", "A. Writer", "mov", 44_100, 1)
 
     book_path = Path.join(storage_root, reference.storage_directory)
-    assert Enum.sort(File.ls!(book_path)) == [".sound-shelf-owner", ".upload.m4a"]
+    assert book_path |> File.ls!() |> Enum.sort() == [".sound-shelf-owner", ".upload.m4a"]
   end
 
   test "rejects an AAC candidate that does not carry the entered title and author", %{
@@ -645,7 +648,7 @@ defmodule SoundShelf.Media.MasterTest do
     assert_real_candidate(encoded, "The Long Book", "A. Writer", "mov", 44_100, 1)
 
     book_path = Path.join(storage_root, reference.storage_directory)
-    assert Enum.sort(File.ls!(book_path)) == [".sound-shelf-owner", ".upload.m4a"]
+    assert book_path |> File.ls!() |> Enum.sort() == [".sound-shelf-owner", ".upload.m4a"]
   end
 
   test "rejects an AAC candidate whose sample rate differs from the source", %{tmp_dir: root} do
@@ -672,7 +675,7 @@ defmodule SoundShelf.Media.MasterTest do
     assert_real_candidate(encoded, "The Long Book", "A. Writer", "mov", 44_100, 1)
 
     book_path = Path.join(storage_root, reference.storage_directory)
-    assert Enum.sort(File.ls!(book_path)) == [".sound-shelf-owner", ".upload.m4a"]
+    assert book_path |> File.ls!() |> Enum.sort() == [".sound-shelf-owner", ".upload.m4a"]
   end
 
   test "rejects an AAC candidate whose channel count differs from the source", %{tmp_dir: root} do
@@ -706,7 +709,7 @@ defmodule SoundShelf.Media.MasterTest do
     assert_real_candidate(encoded, "The Long Book", "A. Writer", "mov", 44_100, 1)
 
     book_path = Path.join(storage_root, reference.storage_directory)
-    assert Enum.sort(File.ls!(book_path)) == [".sound-shelf-owner", ".upload.m4a"]
+    assert book_path |> File.ls!() |> Enum.sort() == [".sound-shelf-owner", ".upload.m4a"]
   end
 
   test "a MOV external-reference source cannot reach the sentinel during the measurement pass",
@@ -738,7 +741,7 @@ defmodule SoundShelf.Media.MasterTest do
     assert File.exists?(staged)
 
     book_path = Path.join(storage_root, reference.storage_directory)
-    assert Enum.sort(File.ls!(book_path)) == [".sound-shelf-owner", ".upload.m4a"]
+    assert book_path |> File.ls!() |> Enum.sort() == [".sound-shelf-owner", ".upload.m4a"]
 
     # Positive control: the same external reference really reaches the
     # sentinel when the MOV restrictions are absent.
@@ -779,7 +782,7 @@ defmodule SoundShelf.Media.MasterTest do
     assert File.exists?(staged)
 
     book_path = Path.join(storage_root, reference.storage_directory)
-    assert Enum.sort(File.ls!(book_path)) == [".sound-shelf-owner", ".upload.m4a"]
+    assert book_path |> File.ls!() |> Enum.sort() == [".sound-shelf-owner", ".upload.m4a"]
 
     # Positive control: the same external reference really reaches the
     # sentinel when the MOV restrictions are absent.
@@ -819,7 +822,7 @@ defmodule SoundShelf.Media.MasterTest do
     assert File.exists?(staged)
 
     book_path = Path.join(storage_root, reference.storage_directory)
-    assert Enum.sort(File.ls!(book_path)) == [".sound-shelf-owner", ".upload.m4a"]
+    assert book_path |> File.ls!() |> Enum.sort() == [".sound-shelf-owner", ".upload.m4a"]
 
     # Positive control: the same external reference really reaches the
     # sentinel when the MOV restrictions are absent.
@@ -863,7 +866,7 @@ defmodule SoundShelf.Media.MasterTest do
     assert File.exists?(source)
 
     book_path = Path.join(storage_root, reference.storage_directory)
-    assert Enum.sort(File.ls!(book_path)) == [".sound-shelf-owner", ".upload.m4a"]
+    assert book_path |> File.ls!() |> Enum.sort() == [".sound-shelf-owner", ".upload.m4a"]
 
     # Positive control: the same playlist really reaches the listener when
     # the demuxer and protocol restrictions are absent.
@@ -876,8 +879,9 @@ defmodule SoundShelf.Media.MasterTest do
       end)
 
     assert {:error, :command_failed} =
-             Runner.run(
-               System.find_executable("ffprobe"),
+             "ffprobe"
+             |> System.find_executable()
+             |> Runner.run(
                [
                  "-v",
                  "error",
@@ -907,7 +911,7 @@ defmodule SoundShelf.Media.MasterTest do
              )
 
     book_path = Path.join(storage_root, reference.storage_directory)
-    assert Enum.sort(File.ls!(book_path)) == [".sound-shelf-owner", ".upload.mp3"]
+    assert book_path |> File.ls!() |> Enum.sort() == [".sound-shelf-owner", ".upload.mp3"]
   end
 
   test "rejects an invalid measurement report without touching the source", %{tmp_dir: root} do
@@ -926,7 +930,7 @@ defmodule SoundShelf.Media.MasterTest do
     assert File.exists?(source)
 
     book_path = Path.join(storage_root, reference.storage_directory)
-    assert Enum.sort(File.ls!(book_path)) == [".sound-shelf-owner", ".upload.mp3"]
+    assert book_path |> File.ls!() |> Enum.sort() == [".sound-shelf-owner", ".upload.mp3"]
   end
 
   test "rejects blank, missing and unbounded title and author", %{tmp_dir: root} do
@@ -960,7 +964,7 @@ defmodule SoundShelf.Media.MasterTest do
     end
 
     book_path = Path.join(storage_root, reference.storage_directory)
-    assert Enum.sort(File.ls!(book_path)) == [".sound-shelf-owner", ".upload.mp3"]
+    assert book_path |> File.ls!() |> Enum.sort() == [".sound-shelf-owner", ".upload.mp3"]
   end
 
   test "falls back to dynamic normalization when the linear constraints fail", %{tmp_dir: root} do
@@ -1008,7 +1012,7 @@ defmodule SoundShelf.Media.MasterTest do
     assert_real_candidate(encoded, "The Long Book", "A. Writer")
 
     book_path = Path.join(storage_root, reference.storage_directory)
-    assert Enum.sort(File.ls!(book_path)) == [".sound-shelf-owner", ".upload.mp3"]
+    assert book_path |> File.ls!() |> Enum.sort() == [".sound-shelf-owner", ".upload.mp3"]
   end
 
   test "rejects a shortened candidate that still decodes", %{tmp_dir: root} do
@@ -1039,7 +1043,7 @@ defmodule SoundShelf.Media.MasterTest do
     assert_real_candidate(encoded, "The Long Book", "A. Writer")
 
     book_path = Path.join(storage_root, reference.storage_directory)
-    assert Enum.sort(File.ls!(book_path)) == [".sound-shelf-owner", ".upload.mp3"]
+    assert book_path |> File.ls!() |> Enum.sort() == [".sound-shelf-owner", ".upload.mp3"]
   end
 
   test "rejects a silent candidate instead of reporting a verified loudness", %{tmp_dir: root} do
@@ -1062,7 +1066,7 @@ defmodule SoundShelf.Media.MasterTest do
     assert_real_candidate(encoded, "The Long Book", "A. Writer")
 
     book_path = Path.join(storage_root, reference.storage_directory)
-    assert Enum.sort(File.ls!(book_path)) == [".sound-shelf-owner", ".upload.mp3"]
+    assert book_path |> File.ls!() |> Enum.sort() == [".sound-shelf-owner", ".upload.mp3"]
   end
 
   test "rejects a candidate that does not carry the entered title and author", %{tmp_dir: root} do
@@ -1087,7 +1091,7 @@ defmodule SoundShelf.Media.MasterTest do
     assert_real_candidate(encoded, "The Long Book", "A. Writer")
 
     book_path = Path.join(storage_root, reference.storage_directory)
-    assert Enum.sort(File.ls!(book_path)) == [".sound-shelf-owner", ".upload.mp3"]
+    assert book_path |> File.ls!() |> Enum.sort() == [".sound-shelf-owner", ".upload.mp3"]
   end
 
   test "rejects a candidate whose loudness is outside the approved tolerance", %{tmp_dir: root} do
@@ -1110,7 +1114,7 @@ defmodule SoundShelf.Media.MasterTest do
     assert_real_candidate(encoded, "The Long Book", "A. Writer")
 
     book_path = Path.join(storage_root, reference.storage_directory)
-    assert Enum.sort(File.ls!(book_path)) == [".sound-shelf-owner", ".upload.mp3"]
+    assert book_path |> File.ls!() |> Enum.sort() == [".sound-shelf-owner", ".upload.mp3"]
   end
 
   test "rejects a candidate whose encoded true peak is above the approved limit", %{
@@ -1135,7 +1139,7 @@ defmodule SoundShelf.Media.MasterTest do
     assert_real_candidate(encoded, "The Long Book", "A. Writer")
 
     book_path = Path.join(storage_root, reference.storage_directory)
-    assert Enum.sort(File.ls!(book_path)) == [".sound-shelf-owner", ".upload.mp3"]
+    assert book_path |> File.ls!() |> Enum.sort() == [".sound-shelf-owner", ".upload.mp3"]
   end
 
   test "rejects a malformed verification report", %{tmp_dir: root} do
@@ -1157,7 +1161,7 @@ defmodule SoundShelf.Media.MasterTest do
     assert_real_candidate(encoded, "The Long Book", "A. Writer")
 
     book_path = Path.join(storage_root, reference.storage_directory)
-    assert Enum.sort(File.ls!(book_path)) == [".sound-shelf-owner", ".upload.mp3"]
+    assert book_path |> File.ls!() |> Enum.sort() == [".sound-shelf-owner", ".upload.mp3"]
   end
 
   test "rejects a non-finite verification observation", %{tmp_dir: root} do
@@ -1184,7 +1188,7 @@ defmodule SoundShelf.Media.MasterTest do
     assert_real_candidate(encoded, "The Long Book", "A. Writer")
 
     book_path = Path.join(storage_root, reference.storage_directory)
-    assert Enum.sort(File.ls!(book_path)) == [".sound-shelf-owner", ".upload.mp3"]
+    assert book_path |> File.ls!() |> Enum.sort() == [".sound-shelf-owner", ".upload.mp3"]
   end
 
   test "keeps the source, another book and a single encode when verification fails", %{
@@ -1211,12 +1215,13 @@ defmodule SoundShelf.Media.MasterTest do
     assert File.exists?(source)
 
     book_path = Path.join(storage_root, reference.storage_directory)
-    assert Enum.sort(File.ls!(book_path)) == [".sound-shelf-owner", ".upload.mp3"]
+    assert book_path |> File.ls!() |> Enum.sort() == [".sound-shelf-owner", ".upload.mp3"]
 
     other_path = Path.join(storage_root, other.storage_directory)
-    assert Enum.sort(File.ls!(other_path)) == [".sound-shelf-owner", ".upload.mp3"]
+    assert other_path |> File.ls!() |> Enum.sort() == [".sound-shelf-owner", ".upload.mp3"]
 
-    assert Enum.count(invocations(log), &Enum.any?(&1, fn arg -> arg == "libmp3lame" end)) == 1
+    assert log |> invocations() |> Enum.count(&Enum.any?(&1, fn arg -> arg == "libmp3lame" end)) ==
+             1
   end
 
   test "a verification timeout keeps the source and removes the attempt", %{tmp_dir: root} do
@@ -1243,7 +1248,7 @@ defmodule SoundShelf.Media.MasterTest do
     assert File.exists?(source)
 
     book_path = Path.join(storage_root, reference.storage_directory)
-    assert Enum.sort(File.ls!(book_path)) == [".sound-shelf-owner", ".upload.mp3"]
+    assert book_path |> File.ls!() |> Enum.sort() == [".sound-shelf-owner", ".upload.mp3"]
   end
 
   test "a disguised playlist candidate cannot read a sibling sentinel", %{tmp_dir: root} do
@@ -1276,7 +1281,7 @@ defmodule SoundShelf.Media.MasterTest do
     assert File.exists?(source)
 
     book_path = Path.join(storage_root, reference.storage_directory)
-    assert Enum.sort(File.ls!(book_path)) == [".sound-shelf-owner", ".upload.mp3"]
+    assert book_path |> File.ls!() |> Enum.sort() == [".sound-shelf-owner", ".upload.mp3"]
 
     # Positive control: the same playlist really does reach the sentinel when
     # the demuxer and the protocol restrictions are absent.
@@ -1311,7 +1316,7 @@ defmodule SoundShelf.Media.MasterTest do
     assert File.exists?(source)
 
     book_path = Path.join(storage_root, reference.storage_directory)
-    assert Enum.sort(File.ls!(book_path)) == [".sound-shelf-owner", ".upload.mp3"]
+    assert book_path |> File.ls!() |> Enum.sort() == [".sound-shelf-owner", ".upload.mp3"]
 
     # Positive control: the same playlist really does reach the sentinel when
     # the demuxer and the protocol restrictions are absent.
@@ -1348,7 +1353,7 @@ defmodule SoundShelf.Media.MasterTest do
     assert File.exists?(source)
 
     book_path = Path.join(storage_root, reference.storage_directory)
-    assert Enum.sort(File.ls!(book_path)) == [".sound-shelf-owner", ".upload.mp3"]
+    assert book_path |> File.ls!() |> Enum.sort() == [".sound-shelf-owner", ".upload.mp3"]
 
     # Positive control: the same playlist really does reach the sentinel when
     # the demuxer and the protocol restrictions are absent.
@@ -1642,8 +1647,9 @@ defmodule SoundShelf.Media.MasterTest do
   # blocks on it until the deadline ends the run.
   defp assert_sentinel_reachable(hostile) do
     assert {:error, :timeout} =
-             Runner.run(
-               System.find_executable("ffmpeg"),
+             "ffmpeg"
+             |> System.find_executable()
+             |> Runner.run(
                ["-v", "error", "-f", "concat", "-i", hostile, "-f", "null", "-"],
                timeout: 500
              )
@@ -1654,8 +1660,9 @@ defmodule SoundShelf.Media.MasterTest do
   # it until the deadline ends the probe.
   defp assert_external_reference_reaches(hostile) do
     assert {:error, :timeout} =
-             Runner.run(
-               System.find_executable("ffprobe"),
+             "ffprobe"
+             |> System.find_executable()
+             |> Runner.run(
                [
                  "-v",
                  "error",
@@ -1679,7 +1686,7 @@ defmodule SoundShelf.Media.MasterTest do
     input = Enum.find_index(args, &(&1 == "-i"))
 
     assert option(args, "-protocol_whitelist") == "file"
-    assert List.first(options(args, "-f")) == demuxer
+    assert args |> options("-f") |> List.first() == demuxer
 
     assert Enum.find_index(args, &(&1 == "-protocol_whitelist")) < input
     assert Enum.find_index(args, &(&1 == "-f")) < input
