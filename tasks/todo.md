@@ -223,7 +223,8 @@ errors; independent review and fix required findings before Task 4.
 
 ## Task 4 — Owned standalone producer and preparation handoff
 
-**Status:** pending Task 3 review.
+**Status:** in progress on `hls/standalone-producer`, stacked on reviewed/pushed
+`hls/media-manifest`. Fresh implementation/review sessions; no durable/job/endpoint integration.
 **Acceptance:**
 - [ ] Sequentially fetch/decrypt supported segments through Task 2, enforce shared budgets and
       assemble bounded local input; use restricted local FFmpeg stream copy into MP3 or AAC/M4A.
