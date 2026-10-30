@@ -1,0 +1,29 @@
+backend/lib/sound_shelf/media/probe.ex
+  s_0fcb54239cbacc::t_a19882331935cd 13-17
+backend/test/sound_shelf/media/master_test.exs
+  s_0fcb54239cbacc::t_1dad5244b9f72a 4-6
+backend/lib/sound_shelf/storage.ex
+  s_0fcb54239cbacc::t_f6205713975b28 20
+  s_0fcb54239cbacc::t_f6055fbcc03ee2 21
+backend/test/sound_shelf/storage_test.exs
+  s_0fcb54239cbacc::t_dc2dc175520b76 4-5
+backend/lib/sound_shelf/media.ex
+  s_0fcb54239cbacc::t_283b7ee154b8e8 54
+  s_0fcb54239cbacc::t_4617decc0ed973 55
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "3c070bfc1a5d1153dcec6a45d73ab0c93433322b",
+  "prompts": {},
+  "sessions": {
+    "s_0fcb54239cbacc": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a18c55-775e-7079-bea5-b4b7a588b9bd",
+        "model": "gpt-6.1-terra"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
