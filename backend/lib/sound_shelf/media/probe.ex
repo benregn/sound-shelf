@@ -60,7 +60,8 @@ defmodule SoundShelf.Media.Probe do
     def schema, do: @schema
   end
 
-  alias SoundShelf.Media.Probe.{Result, Stream}
+  alias SoundShelf.Media.Probe.Result
+  alias SoundShelf.Media.Probe.Stream
   alias SoundShelf.Media.Runner
   alias SoundShelf.Media.UploadFormats
 
