@@ -38,7 +38,7 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
   def render(assigns) do
     ~H"""
     <Layouts.app flash={@flash}>
-      <p><a href={~p"/audiobooks"} class="link">Back to library</a></p>
+      <p><.link href={~p"/audiobooks"} class="link">Back to library</.link></p>
 
       <h1 class="text-xl font-semibold break-words">{@audiobook.title}</h1>
       <p class="text-sm text-base-content/70">
