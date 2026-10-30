@@ -11,6 +11,8 @@ defmodule SoundShelfWeb.AudiobookLive.Index do
 
   alias SoundShelfWeb.AudiobookComponents
 
+  @page_title "Audiobooks"
+
   # `use Cinder.UrlSync` decodes the raw params in a mount hook that runs
   # before this view's own `handle_params/3`, so structured sort input would
   # reach Cinder's decoder before this view could guard it. Calling the same
@@ -19,7 +21,7 @@ defmodule SoundShelfWeb.AudiobookLive.Index do
   @impl Phoenix.LiveView
   def handle_params(params, uri, socket) do
     socket = params |> safe_url_params() |> Cinder.UrlSync.handle_params(uri, socket)
-    {:noreply, assign(socket, :page_title, "Audiobooks")}
+    {:noreply, assign(socket, :page_title, @page_title)}
   end
 
   @impl Phoenix.LiveView
