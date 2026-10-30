@@ -176,19 +176,15 @@ defmodule SoundShelf.Media do
   """
   @spec prepare_upload(map(), map(), keyword()) :: {:ok, Prepared.t()} | {:error, atom()}
   def prepare_upload(reference, metadata, opts \\ []) do
-    case prepare(reference, metadata, opts) do
-      {:ok, attempt} ->
-        case verify(attempt, opts) do
-          {:ok, observation} ->
-            {:ok, prepared(attempt, observation)}
+    with {:ok, attempt} <- prepare(reference, metadata, opts) do
+      case verify(attempt, opts) do
+        {:ok, observation} ->
+          {:ok, prepared(attempt, observation)}
 
-          {:error, reason} ->
-            discard(attempt.attempt, opts)
-            {:error, reason}
-        end
-
-      {:error, reason} ->
-        {:error, reason}
+        {:error, reason} ->
+          discard(attempt.attempt, opts)
+          {:error, reason}
+      end
     end
   end
 
@@ -318,31 +314,27 @@ defmodule SoundShelf.Media do
   end
 
   defp encode_candidate(reference, source, format, measurement, title, author, opts) do
-    case Storage.allocate_candidate_attempt(reference, storage_options(opts)) do
-      {:ok, attempt} ->
-        case encode(source, format, measurement, attempt, title, author, opts) do
-          {:ok, stats} ->
-            {:ok,
-             %Attempt{
-               attempt: attempt,
-               title: title,
-               author: author,
-               codec: format.codec,
-               demuxer: format.demuxer,
-               sample_rate: format.sample_rate,
-               channels: format.channels,
-               source_duration: measurement.duration,
-               source_loudness: measurement.values.input_i,
-               normalization_type: normalization_type(stats)
-             }}
+    with {:ok, attempt} <- Storage.allocate_candidate_attempt(reference, storage_options(opts)) do
+      case encode(source, format, measurement, attempt, title, author, opts) do
+        {:ok, stats} ->
+          {:ok,
+           %Attempt{
+             attempt: attempt,
+             title: title,
+             author: author,
+             codec: format.codec,
+             demuxer: format.demuxer,
+             sample_rate: format.sample_rate,
+             channels: format.channels,
+             source_duration: measurement.duration,
+             source_loudness: measurement.values.input_i,
+             normalization_type: normalization_type(stats)
+           }}
 
-          {:error, reason} ->
-            discard(attempt, opts)
-            {:error, reason}
-        end
-
-      {:error, reason} ->
-        {:error, reason}
+        {:error, reason} ->
+          discard(attempt, opts)
+          {:error, reason}
+      end
     end
   end
 
