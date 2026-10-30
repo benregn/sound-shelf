@@ -20,7 +20,7 @@ than implementing a universal client/parser.
 
 ## Task 2 — Bounded public-HTTPS transport
 
-**Status:** next; documentation preparation reviewed. Implementation starts only after its commit/push.
+**Status:** in progress on `hls/bounded-https`, stacked on the reviewed/pushed `hls-fetcher-scope` documentation branch. Fresh MiniMax implementation and Codex review sessions; no later task starts before required review fixes.
 **Scope:** a small synchronous transport using existing locked libraries, not a client framework.
 
 **Acceptance:**
