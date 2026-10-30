@@ -1,0 +1,21 @@
+backend/test/sound_shelf_web/live/audiobook_live/index_test.exs
+  s_7dbd213bdb9e17::t_bd6bd1f601b0ef 275
+backend/lib/sound_shelf_web/live/audiobook_live/show.ex
+  s_7dbd213bdb9e17::t_d4c914b64cab19 26-33
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c53de9fab0302e5d61976124eef019079b294e67",
+  "prompts": {},
+  "sessions": {
+    "s_7dbd213bdb9e17": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "private-prepared",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
