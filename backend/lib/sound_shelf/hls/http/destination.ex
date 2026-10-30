@@ -19,7 +19,6 @@ defmodule SoundShelf.HLS.HTTP.Destination do
   import Bitwise, only: [>>>: 2]
 
   @max_url_length 2_048
-  @dns_timeout_ms 5_000
   @hex_characters ~c"0123456789abcdefABCDEF"
 
   @type address :: :inet.ip_address()
@@ -51,21 +50,19 @@ defmodule SoundShelf.HLS.HTTP.Destination do
     {0xF0000000, 4}
   ]
 
-  # Unspecified, loopback and IPv4-compatible addresses, IPv4-mapped addresses,
-  # NAT64, discard-only, Teredo, documentation, 6to4, unique local, link-local
-  # and multicast prefixes.
-  @ipv6_non_public [
-    {0x00000000000000000000000000000000, 96},
-    {0x00000000000000000000FFFF00000000, 96},
-    {0x0064FF9B000000000000000000000000, 96},
-    {0x0064FF9B000100000000000000000000, 48},
-    {0x01000000000000000000000000000000, 64},
-    {0x20010000000000000000000000000000, 32},
+  # Only the global unicast space (2000::/3) can hold a publicly routable
+  # IPv6 address. Everything else is reserved, private or special use.
+  @ipv6_global_unicast [{0x20000000000000000000000000000000, 3}]
+
+  # Special-use ranges inside the global unicast space: IETF protocol
+  # assignments (which hold Teredo, documentation and benchmark addresses),
+  # 6to4, the AS112 anycast prefix and the documentation range.
+  @ipv6_special_use [
+    {0x20010000000000000000000000000000, 23},
     {0x20010DB8000000000000000000000000, 32},
     {0x20020000000000000000000000000000, 16},
-    {0xFC000000000000000000000000000000, 7},
-    {0xFE800000000000000000000000000000, 10},
-    {0xFF000000000000000000000000000000, 8}
+    {0x2620004F800000000000000000000000, 48},
+    {0x3FFF0000000000000000000000000000, 20}
   ]
 
   @doc """
@@ -137,9 +134,11 @@ defmodule SoundShelf.HLS.HTTP.Destination do
   @doc """
   Returns true when the address is globally routable.
 
-  Loopback, private, link-local, carrier-grade NAT, multicast, reserved,
-  documentation and IPv4-mapped (or otherwise IPv4-embedding) addresses are not
-  public and are refused.
+  IPv4 addresses have to be outside the special-use ranges of the IANA
+  registry. IPv6 addresses have to be in the global unicast space and outside
+  the special-use ranges inside it, so loopback, unspecified, unique local,
+  link-local, multicast, site-local, documentation, benchmark and every
+  address that embeds an IPv4 address are refused.
   """
   @spec public_address?(address()) :: boolean()
   def public_address?(address)
@@ -157,7 +156,7 @@ defmodule SoundShelf.HLS.HTTP.Destination do
       when is_integer(a) and is_integer(b) and is_integer(c) and is_integer(d) and
              is_integer(e) and is_integer(f) and is_integer(g) and is_integer(h) do
     if Enum.all?([a, b, c, d, e, f, g, h], &word?/1) do
-      not in_cidr?(ipv6_value(a, b, c, d, e, f, g, h), 128, @ipv6_non_public)
+      public_ipv6?(ipv6_value(a, b, c, d, e, f, g, h))
     else
       false
     end
@@ -165,32 +164,61 @@ defmodule SoundShelf.HLS.HTTP.Destination do
 
   def public_address?(_address), do: false
 
+  defp public_ipv6?(value) do
+    in_cidr?(value, 128, @ipv6_global_unicast) and
+      not in_cidr?(value, 128, @ipv6_special_use)
+  end
+
   defp byte?(value), do: is_integer(value) && value >= 0 && value <= 0xFF
   defp word?(value), do: is_integer(value) && value >= 0 && value <= 0xFFFF
 
   @doc """
   Resolves a hostname with the system resolver.
 
-  Every address of both families is collected so that a name answering with a
-  public IPv4 address and a private IPv6 address is seen as a mixed answer
-  set instead of a public one.
+  Both address families are looked up independently, so a name that only has
+  IPv6 answers is resolved as well. A family without any record is not an
+  error, but a family whose lookup failed makes the whole resolution
+  incomplete: it is refused, because the answers of that family could hold a
+  forbidden address.
   """
-  @spec system_resolver(String.t()) :: {:ok, [address()]} | {:error, :dns_failure}
-  def system_resolver(host) when is_binary(host) do
+  @spec system_resolver(String.t(), non_neg_integer()) :: {:ok, [address()]} | {:error, atom()}
+  def system_resolver(host, timeout_ms) when is_binary(host) do
     charlist = String.to_charlist(host)
 
-    case :inet.getaddrs(charlist, :inet, @dns_timeout_ms) do
-      {:ok, addresses} -> {:ok, addresses ++ ipv6_addresses(charlist)}
-      {:error, _reason} -> {:error, :dns_failure}
-    end
+    combine(
+      family_addresses(charlist, :inet, timeout_ms),
+      family_addresses(charlist, :inet6, timeout_ms)
+    )
   end
 
-  def system_resolver(_host), do: {:error, :dns_failure}
+  def system_resolver(_host, _timeout_ms), do: {:error, :dns_failure}
 
-  defp ipv6_addresses(charlist) do
-    case :inet.getaddrs(charlist, :inet6, @dns_timeout_ms) do
-      {:ok, addresses} -> addresses
-      {:error, _reason} -> []
+  @doc """
+  Combines the answers of both address families.
+
+  A family without records is skipped, a family whose lookup failed makes the
+  result incomplete and is refused.
+  """
+  @spec combine({:ok, [address()]} | {:error, atom()}, {:ok, [address()]} | {:error, atom()}) ::
+          {:ok, [address()]} | {:error, atom()}
+  def combine({:ok, ipv4_addresses}, {:ok, ipv6_addresses}),
+    do: {:ok, ipv4_addresses ++ ipv6_addresses}
+
+  def combine({:ok, addresses}, {:error, :no_records}), do: {:ok, addresses}
+
+  def combine({:error, :no_records}, {:ok, addresses}), do: {:ok, addresses}
+
+  def combine({:error, :no_records}, {:error, :no_records}), do: {:error, :dns_failure}
+
+  def combine({:error, :resolution_failed}, _other), do: {:error, :resolution_failed}
+
+  def combine(_other, {:error, :resolution_failed}), do: {:error, :resolution_failed}
+
+  defp family_addresses(charlist, family, timeout_ms) do
+    case :inet.getaddrs(charlist, family, timeout_ms) do
+      {:ok, addresses} -> {:ok, addresses}
+      {:error, :nxdomain} -> {:error, :no_records}
+      {:error, _reason} -> {:error, :resolution_failed}
     end
   end
 

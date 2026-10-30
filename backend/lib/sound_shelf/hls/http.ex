@@ -36,25 +36,21 @@ defmodule SoundShelf.HLS.HTTP do
     * the name is never resolved again, so a later DNS answer cannot move the
       connection to a forbidden address.
 
+  Name resolution, connection establishment and reading the response all run
+  inside the request deadline and the overall acquisition deadline. Work that
+  would start after a deadline has passed is refused.
+
   Redirects are followed explicitly: the target is validated like any other
   URL, the hop is charged to the shared budget and the chain is limited.
 
-  Results and errors carry safe reasons only. No URL, host, token, key or
-  filesystem path ever appears in a result, an error or a log line.
+  ## Results and diagnostics
 
-  ## Options
-
-    * `:budget` - required `SoundShelf.HLS.HTTP.Budget` shared by the whole
-      acquisition.
-    * `:max_body_bytes` - required per-response body cap.
-    * `:max_redirects` - redirect hops per chain, defaults to `3`.
-    * `:idle_timeout_ms` - time without data before a request fails, `15_000`.
-    * `:request_timeout_ms` - absolute time per request, `60_000`.
-    * `:trusted_certificates` - DER certificates to trust instead of the system
-      trust store. Used by the loopback test fixtures.
-    * `:allowed_addresses` - test fixture only: additional addresses that are
-      allowed besides the public ones. Never set this outside tests.
-    * `:dns_resolver` - test seam, a `fun/1` returning the addresses of a host.
+  A successful result carries the response body, the response headers and the
+  effective URL of the fetched snapshot. All three can carry secrets, such as
+  a signed token in a URL, so they are internal transport data and must never
+  be logged, returned to a client or shown in a user visible message. Only the
+  error reasons are safe to record: they are plain atoms and never contain a
+  URL, a host, a token, a key or a filesystem path.
   """
 
   alias SoundShelf.HLS.HTTP.Budget
@@ -74,6 +70,7 @@ defmodule SoundShelf.HLS.HTTP do
           | :url_credentials
           | :ip_literal_host
           | :dns_failure
+          | :dns_resolution_failed
           | :non_public_address
           | :mixed_dns_answers
           | :connection_failed
@@ -94,7 +91,8 @@ defmodule SoundShelf.HLS.HTTP do
   @type response :: %{
           status: non_neg_integer(),
           headers: [{String.t(), String.t()}],
-          body: binary()
+          body: binary(),
+          effective_url: URI.t()
         }
 
   @type result :: {:ok, response(), Budget.t()} | {:error, reason(), Budget.t()}
@@ -130,6 +128,9 @@ defmodule SoundShelf.HLS.HTTP do
 
   Redirect hops are followed explicitly and charged to the budget. The returned
   budget carries the requests and bytes used so far.
+
+  The successful response carries the body, the headers and the effective URL
+  of the fetched snapshot. They can hold secrets and are internal data.
   """
   @spec fetch(String.t(), keyword()) :: result()
   def fetch(url, opts) do
@@ -158,14 +159,14 @@ defmodule SoundShelf.HLS.HTTP do
       request_timeout_ms:
         positive_integer!(
           Keyword.get(opts, :request_timeout_ms, @default_request_timeout_ms),
-          :request_timeout_ms
+          :request_timeout
         ),
       trusted_certificates: Keyword.get(opts, :trusted_certificates),
       allowed_addresses: Keyword.get(opts, :allowed_addresses, []),
-      resolver: Keyword.get(opts, :dns_resolver, &Destination.system_resolver/1),
+      resolver: Keyword.get(opts, :dns_resolver, &Destination.system_resolver/2),
       request_deadline: 0,
       status: nil,
-      headers: [],
+      headers: nil,
       body: [],
       size: 0
     }
@@ -179,9 +180,8 @@ defmodule SoundShelf.HLS.HTTP do
          {:ok, context} <- charge_request(context),
          {:ok, uri} <- parse_url(url, context),
          {:ok, address} <- resolve_destination(uri.host, context),
-         {:ok, connection, peer} <- connect(address, uri, context, store),
-         :ok <- verify_peer(peer, address, context),
-         {:ok, response, context} <- perform_request(connection, uri, context) do
+         {:ok, connection} <- connect(address, uri, context, store),
+         {:ok, response, context} <- perform_request(connection, address, uri, context) do
       handle_response(response, uri, redirects_used, context)
     end
   end
@@ -202,15 +202,77 @@ defmodule SoundShelf.HLS.HTTP do
   end
 
   defp resolve_destination(host, context) do
-    case context.resolver.(host) do
-      {:ok, addresses} -> check_addresses(addresses, context)
-      {:error, reason} -> {:error, reason, context}
+    case run_resolver(host, context) do
+      {:ok, {:ok, addresses}} -> check_addresses(addresses, context)
+      {:ok, {:error, {:crashed, _error}}} -> {:error, :dns_resolution_failed, context}
+      {:ok, {:error, reason}} -> {:error, reason, context}
+      {:error, :expired} -> {:error, deadline_reason(context), context}
+      {:error, :crashed} -> {:error, :dns_resolution_failed, context}
+    end
+  end
+
+  # The resolver runs in a worker that is killed when the deadline passes, so
+  # a slow lookup can neither outlive the budget nor keep running afterwards.
+  defp run_resolver(host, context) do
+    timeout = remaining_ms(context)
+
+    if timeout <= 0 do
+      {:error, :expired}
+    else
+      parent = self()
+      reference = make_ref()
+
+      {pid, monitor} =
+        spawn_monitor(fn ->
+          result =
+            try do
+              context.resolver.(host, timeout)
+            rescue
+              error in [RuntimeError] -> {:error, {:crashed, error}}
+            end
+
+          send(parent, {reference, result})
+        end)
+
+      receive do
+        {^reference, result} ->
+          Process.demonitor(monitor, [:flush])
+          {:ok, result}
+
+        {:DOWN, ^monitor, :process, ^pid, _reason} ->
+          {:error, :crashed}
+      after
+        timeout ->
+          cancel_worker(pid, monitor, reference)
+          {:error, :expired}
+      end
+    end
+  end
+
+  # A worker that is killed can still have sent its result. Wait for the exit
+  # signal and drop the result, so that a cancelled lookup leaves nothing
+  # behind in the mailbox of the caller.
+  defp cancel_worker(pid, monitor, reference) do
+    Process.exit(pid, :kill)
+
+    receive do
+      {^reference, _result} -> cancel_worker(pid, monitor, reference)
+      {:DOWN, ^monitor, :process, ^pid, _reason} -> :ok
+    after
+      1_000 -> :ok
     end
   end
 
   defp check_addresses([], context), do: {:error, :dns_failure, context}
 
   defp check_addresses(addresses, context) do
+    case deadline_error(context) do
+      nil -> classify_addresses(addresses, context)
+      reason -> {:error, reason, context}
+    end
+  end
+
+  defp classify_addresses(addresses, context) do
     public = Enum.filter(addresses, &Destination.public_address?/1)
     others = addresses -- public
 
@@ -247,18 +309,12 @@ defmodule SoundShelf.HLS.HTTP do
       hostname: uri.host,
       mode: :passive,
       protocols: [:http1, :http2],
-      transport_opts: transport_options(context, store)
+      transport_opts: transport_options(address, context, store)
     ]
 
     case Mint.HTTP.connect(:https, address_to_string(address), uri.port || @https_port, options) do
-      {:ok, connection} ->
-        case peer_address(connection) do
-          {:ok, peer} -> {:ok, connection, peer}
-          {:error, reason} -> {:error, reason, context}
-        end
-
-      {:error, error} ->
-        {:error, map_connect_error(error), context}
+      {:ok, connection} -> {:ok, connection}
+      {:error, error} -> {:error, map_connect_error(error), context}
     end
   end
 
@@ -284,11 +340,21 @@ defmodule SoundShelf.HLS.HTTP do
     _error -> []
   end
 
-  defp transport_options(context, store) do
-    timeout = max(context.request_deadline - now_ms(), 1)
+  defp transport_options(address, context, store) do
+    timeout = max(remaining_ms(context), 1)
 
-    [verify: :verify_peer, depth: 4, timeout: timeout, cacerts: store]
+    [
+      verify: :verify_peer,
+      depth: 4,
+      timeout: timeout,
+      cacerts: store
+    ] ++ family_options(address)
   end
+
+  # The address family of the pinned address decides how the socket is opened,
+  # so an IPv6 address is never dialled over IPv4 or the other way round.
+  defp family_options({a, _b, _c, _d}) when is_integer(a), do: [inet6: false, inet4: true]
+  defp family_options(_address), do: [inet6: true, inet4: false]
 
   defp address_to_string({a, b, c, d}) when a in 0..255, do: "#{a}.#{b}.#{c}.#{d}"
 
@@ -307,31 +373,35 @@ defmodule SoundShelf.HLS.HTTP do
     end
   end
 
-  defp verify_peer(peer, address, context) do
-    if peer == address do
-      :ok
-    else
-      {:error, :peer_mismatch, context}
+  defp verify_peer(connection, address, context) do
+    case peer_address(connection) do
+      {:ok, peer} -> if peer == address, do: :ok, else: {:error, :peer_mismatch, context}
+      {:error, reason} -> {:error, reason, context}
     end
   end
 
-  defp perform_request(connection, uri, context) do
+  # Every path after the connection was opened closes it again, including a
+  # refused peer and an exception while the request is running.
+  defp perform_request(connection, address, uri, context) do
+    with :ok <- check_request_deadline(context),
+         :ok <- verify_peer(connection, address, context) do
+      send_request(connection, uri, context)
+    end
+  after
+    close(connection)
+  end
+
+  defp send_request(connection, uri, context) do
     headers = request_headers(connection)
 
     case Mint.HTTP.request(connection, "GET", Destination.request_target(uri), headers, nil) do
       {:ok, connection, _ref} ->
-        result =
-          read_response(connection, %{context | status: nil, headers: [], body: [], size: 0})
-
-        close(connection)
-
-        case result do
-          {:ok, _connection, context} -> {:ok, response(context), context}
+        case read_response(connection, %{context | status: nil, headers: nil, body: [], size: 0}) do
+          {:ok, _connection, context} -> {:ok, response(context, uri), context}
           {:error, reason, context} -> {:error, reason, context}
         end
 
       {:error, _connection, error} ->
-        close(connection)
         {:error, map_request_error(error), context}
     end
   end
@@ -353,6 +423,8 @@ defmodule SoundShelf.HLS.HTTP do
   defp close(connection) do
     {:ok, _closed} = Mint.HTTP.close(connection)
     :ok
+  rescue
+    _error -> :ok
   end
 
   defp read_response(connection, context) do
@@ -401,10 +473,22 @@ defmodule SoundShelf.HLS.HTTP do
     end)
   end
 
-  defp apply_response({:status, _ref, status}, context), do: {:ok, %{context | status: status}}
+  # A status event starts a new response. The headers of an earlier
+  # informational response (1xx) must not survive it, and the headers of the
+  # final response must not be replaced by its trailers.
+  defp apply_response({:status, _ref, status}, context) do
+    {:ok, %{context | status: status, headers: nil, body: [], size: 0}}
+  end
 
-  defp apply_response({:headers, _ref, headers}, context),
-    do: {:ok, %{context | headers: headers}}
+  # Trailers arrive as a second header event and must not replace the headers
+  # of the response itself.
+  defp apply_response({:headers, _ref, headers}, context) do
+    if context.headers == nil do
+      {:ok, %{context | headers: headers}}
+    else
+      {:ok, context}
+    end
+  end
 
   defp apply_response({:data, _ref, chunk}, context), do: add_body(chunk, context)
 
@@ -439,14 +523,22 @@ defmodule SoundShelf.HLS.HTTP do
   defp check_content_encoding(response, context) do
     case header(response, "content-encoding") do
       nil -> {:ok, response, context}
-      "identity" -> {:ok, response, context}
-      _encoding -> {:error, :unsupported_content_encoding, context}
+      encoding -> classify_content_encoding(encoding, response, context)
     end
   end
 
+  defp classify_content_encoding(encoding, response, context) do
+    if String.downcase(encoding) == "identity" do
+      {:ok, response, context}
+    else
+      {:error, :unsupported_content_encoding, context}
+    end
+  end
+
+  # Header values are returned unchanged: a redirect target keeps its case.
   defp header(response, name) do
     case Enum.find(response.headers, fn {header_name, _value} -> header_name == name end) do
-      {_name, value} -> String.downcase(value)
+      {_name, value} -> value
       nil -> nil
     end
   end
@@ -481,12 +573,20 @@ defmodule SoundShelf.HLS.HTTP do
     ArgumentError -> {:error, :invalid_redirect, context}
   end
 
-  defp response(context) do
+  defp response(context, uri) do
     %{
       status: context.status,
       headers: context.headers,
-      body: IO.iodata_to_binary(context.body)
+      body: IO.iodata_to_binary(context.body),
+      effective_url: uri
     }
+  end
+
+  defp check_request_deadline(context) do
+    case deadline_error(context) do
+      nil -> :ok
+      reason -> {:error, reason, context}
+    end
   end
 
   defp deadline_error(context) do
@@ -499,8 +599,16 @@ defmodule SoundShelf.HLS.HTTP do
     end
   end
 
+  defp deadline_reason(context), do: deadline_error(context) || :request_timeout
+
   defp overall_deadline(context) do
     context.budget.started_at + context.budget.overall_timeout_ms
+  end
+
+  defp remaining_ms(context) do
+    now = now_ms()
+
+    max(min(context.request_deadline - now, overall_deadline(context) - now), 0)
   end
 
   defp recv_timeout(context) do

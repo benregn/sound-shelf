@@ -54,14 +54,25 @@ defmodule SoundShelf.TLSFixture do
 
   The handler is called with the request and the TLS socket. The server closes
   the connection when the handler returns.
+
+  Options:
+
+    * `:certificate` - the leaf to present, defaults to `:media`.
+    * `:family` - `:inet` (default) or `:inet6` to listen on the IPv6 loopback.
+    * `:handshake` - set to `false` to accept the connection without ever
+      completing the TLS handshake.
   """
-  @spec start_server((request(), :ssl.sslsocket() -> :ok), atom()) ::
+  @spec start_server((request(), :ssl.sslsocket() -> :ok), keyword()) ::
           {:ok, %{port: :inet.port_number(), socket: :ssl.listen_socket(), hostname: String.t()}}
           | {:error, term()}
-  def start_server(handler, certificate \\ :media) do
+  def start_server(handler, opts \\ []) do
+    certificate = Keyword.get(opts, :certificate, :media)
+    family = Keyword.get(opts, :family, :inet)
+    handshake? = Keyword.get(opts, :handshake, true)
+
     with {:ok, certificates} <- certificates(),
-         {:ok, listen_socket} <- listen(certificates, certificate) do
-      spawn(fn -> accept_loop(listen_socket, handler) end)
+         {:ok, listen_socket} <- listen(certificates, certificate, family) do
+      spawn(fn -> accept_loop(listen_socket, handler, handshake?) end)
 
       {:ok,
        %{
@@ -110,36 +121,50 @@ defmodule SoundShelf.TLSFixture do
     :error, _reason -> :ok
   end
 
-  defp listen(certificates, certificate) do
+  defp listen(certificates, certificate, family) do
     leaf = Map.fetch!(certificates, certificate)
 
-    :ssl.listen(0,
-      certs_keys: [%{certfile: leaf.cert, keyfile: leaf.key}],
-      active: false,
-      reuseaddr: true
+    :ssl.listen(
+      0,
+      listen_options(family) ++
+        [
+          certs_keys: [%{certfile: leaf.cert, keyfile: leaf.key}],
+          active: false,
+          reuseaddr: true
+        ]
     )
   end
+
+  defp listen_options(:inet6), do: [:inet6, ip: {0, 0, 0, 0, 0, 0, 0, 1}]
+  defp listen_options(:inet), do: []
 
   defp listen_port(listen_socket) do
     {:ok, {_address, port}} = :ssl.sockname(listen_socket)
     port
   end
 
-  defp accept_loop(listen_socket, handler) do
+  defp accept_loop(listen_socket, handler, handshake?) do
     case :ssl.transport_accept(listen_socket, 1_000) do
       {:ok, socket} ->
-        spawn(fn -> serve(socket, handler) end)
-        accept_loop(listen_socket, handler)
+        spawn(fn -> serve(socket, handler, handshake?) end)
+        accept_loop(listen_socket, handler, handshake?)
 
       {:error, :timeout} ->
-        accept_loop(listen_socket, handler)
+        accept_loop(listen_socket, handler, handshake?)
 
       {:error, _reason} ->
         :ok
     end
   end
 
-  defp serve(socket, handler) do
+  defp serve(socket, handler, handshake?) do
+    case handshake? do
+      true -> handshake_and_handle(socket, handler)
+      false -> :ok
+    end
+  end
+
+  defp handshake_and_handle(socket, handler) do
     case :ssl.handshake(socket, 5_000) do
       {:ok, socket} -> handle_request(socket, handler)
       {:error, _reason} -> :ssl.close(socket)
