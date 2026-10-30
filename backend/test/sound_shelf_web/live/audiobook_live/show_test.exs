@@ -184,6 +184,8 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
       session
       |> unwrap(fn view ->
         html = Phoenix.LiveViewTest.render(view)
+        # Inspect the full response, including attributes, for leaked diagnostics.
+        # credo:disable-for-lines:3 Rbtz.CredoChecks.Refactor.RawHtmlMatchInLiveViewTests
         refute html =~ "s3kr3t-pw"
         refute html =~ "internal.example.com"
         refute html =~ "id_rsa"
