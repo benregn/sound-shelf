@@ -13,15 +13,6 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
   alias SoundShelf.Library
   alias SoundShelfWeb.AudiobookComponents
 
-  defmodule NotFoundError do
-    @moduledoc """
-    Raised when the requested audiobook does not exist or its id cannot be
-    parsed, so the endpoint answers with the shared 404 response.
-    """
-
-    defexception message: "audiobook not found", plug_status: 404
-  end
-
   @impl Phoenix.LiveView
   def mount(%{"id" => id}, _session, socket) do
     case Library.get_audiobook(id) do
@@ -32,7 +23,14 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
         # Only a missing record or an unparseable id is normalized to 404.
         # Other read failures keep their own status instead of looking like
         # a missing record.
-        if lookup_failure?(error), do: raise(NotFoundError), else: raise(error)
+        if lookup_failure?(error) do
+          raise(Ash.Error.Query.NotFound,
+            resource: SoundShelf.Library.Audiobook,
+            primary_key: %{id: id}
+          )
+        else
+          raise(error)
+        end
     end
   end
 

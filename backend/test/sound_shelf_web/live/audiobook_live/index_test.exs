@@ -272,7 +272,7 @@ defmodule SoundShelfWeb.AudiobookLive.IndexTest do
 
       # Following a plain href dispatches a real GET; the missing record
       # raises the view's 404 exception while the response is still sent.
-      assert_raise(SoundShelfWeb.AudiobookLive.Show.NotFoundError, fn ->
+      assert_raise(Ash.Error.Query.NotFound, fn ->
         click_link(session, "Vanished Book")
       end)
 
