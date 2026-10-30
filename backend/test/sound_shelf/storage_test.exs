@@ -1,11 +1,11 @@
 defmodule SoundShelf.StorageTest do
   use ExUnit.Case, async: true
 
+  import ExUnit.CaptureLog
+
   alias SoundShelf.Media.Probe
   alias SoundShelf.MediaFixtures
   alias SoundShelf.Storage
-
-  import ExUnit.CaptureLog
 
   @moduletag :tmp_dir
 

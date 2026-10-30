@@ -47,11 +47,11 @@ defmodule SoundShelf.Media do
   source contains an entire book.
   """
 
-  require Logger
-
   alias SoundShelf.Media.Probe
   alias SoundShelf.Media.Runner
   alias SoundShelf.Storage
+
+  require Logger
 
   @target_loudness -16.0
   @target_true_peak -2.0

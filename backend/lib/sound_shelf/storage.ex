@@ -14,10 +14,10 @@ defmodule SoundShelf.Storage do
   source is never removed here.
   """
 
-  require Logger
-
   alias SoundShelf.Media.Probe
   alias SoundShelf.Media.UploadFormats
+
+  require Logger
 
   @owner_file ".sound-shelf-owner"
   @max_component_bytes 180
