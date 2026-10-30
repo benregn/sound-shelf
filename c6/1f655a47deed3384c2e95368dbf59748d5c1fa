@@ -1,0 +1,28 @@
+backend/test/sound_shelf_web/live/audiobook_live/show_test.exs
+  s_46c1cf7ddef3b4::t_f1178daf19fd3f 161
+  s_46c1cf7ddef3b4::t_11ef4ec796ed02 101,108
+  s_46c1cf7ddef3b4::t_8c881d84a4ef27 25
+  s_46c1cf7ddef3b4::t_e834eb476939e2 223
+  s_46c1cf7ddef3b4::t_a414a6451af7a7 202
+  s_46c1cf7ddef3b4::t_5c7319d4144a2b 123
+  s_46c1cf7ddef3b4::t_7c1b0a142d0a94 177
+  s_46c1cf7ddef3b4::t_36343a6ca366ee 141
+backend/lib/sound_shelf_web/live/audiobook_live/show.ex
+  s_46c1cf7ddef3b4::t_9d5267e1f8ed21 81-85,88-94
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c61f655a47deed3384c2e95368dbf59748d5c1fa",
+  "prompts": {},
+  "sessions": {
+    "s_46c1cf7ddef3b4": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "pushy-colossus",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
