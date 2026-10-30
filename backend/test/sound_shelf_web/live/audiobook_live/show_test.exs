@@ -22,7 +22,7 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
       |> assert_has("h1", text: "The Long Book")
       |> assert_has("main", text: "A. Writer")
       |> assert_has("main", text: "state saved on the server")
-      |> assert_has("main", text: "Processing (saved state)")
+      |> assert_has("main p.font-medium", text: "Processing", exact: true)
       |> assert_has("main", text: "Execution status is unavailable.")
     end
 
@@ -98,14 +98,14 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
       session =
         conn
         |> visit("/audiobooks/#{book.id}")
-        |> assert_has("main", text: "Processing (saved state)")
+        |> assert_has("main p.font-medium", text: "Processing", exact: true)
 
       assert {:ok, _} =
                Library.mark_failed(book, %{}, private_arguments: %{last_error: "ffmpeg failed"})
 
       session
       |> reload_page()
-      |> assert_has("main", text: "Failed (saved state)")
+      |> assert_has("main p.font-medium", text: "Failed", exact: true)
       |> assert_has("main", text: "Audio preparation failed.")
     end
   end
@@ -120,7 +120,7 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
       session =
         conn
         |> visit("/audiobooks/#{book.id}")
-        |> assert_has("main", text: "Processing (saved state)")
+        |> assert_has("main p.font-medium", text: "Processing", exact: true)
         |> assert_has("main", text: "Execution status is unavailable.")
 
       refute_has(session, "main", text: "verifying")
@@ -138,7 +138,7 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
       session =
         conn
         |> visit("/audiobooks/#{book.id}")
-        |> assert_has("main", text: "Ready (saved state)")
+        |> assert_has("main p.font-medium", text: "Ready", exact: true)
         |> assert_has("main", text: "File access and actions are not part of this view.")
 
       refute_has(session, "main", text: book.storage_directory)
@@ -158,7 +158,7 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
 
       conn
       |> visit("/audiobooks/#{book.id}")
-      |> assert_has("main", text: "Failed (saved state)")
+      |> assert_has("main p.font-medium", text: "Failed", exact: true)
       |> assert_has("main", text: "Audio preparation failed.")
     end
 
@@ -174,7 +174,7 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
       session =
         conn
         |> visit("/audiobooks/#{book.id}")
-        |> assert_has("main", text: "Failed (saved state)")
+        |> assert_has("main p.font-medium", text: "Failed", exact: true)
         |> assert_has("main",
           text: "An audio error was recorded. Safe diagnostic details are not available in this view."
         )
@@ -199,7 +199,7 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
 
       conn
       |> visit("/audiobooks/#{book.id}")
-      |> assert_has("main", text: "Failed (saved state)")
+      |> assert_has("main p.font-medium", text: "Failed", exact: true)
       |> assert_has("main", text: "No diagnostic was recorded")
       |> refute_has("main", text: "An audio error was recorded.")
     end
@@ -220,7 +220,7 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
 
       conn
       |> visit("/audiobooks/#{book.id}")
-      |> assert_has("main", text: "Ready (saved state)")
+      |> assert_has("main p.font-medium", text: "Ready", exact: true)
       |> assert_has("main", text: "Audio preparation failed.")
       |> refute_has("main", text: "Failed")
     end
