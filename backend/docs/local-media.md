@@ -185,7 +185,7 @@ prepared.candidate_reference
 
 The candidate stays inside the source reservation's directory: the entered title and author only become the candidate's tags, and never move it.
 
-`metadata` carries the entered `title` and `author` and may carry the library's own optional `series` and `source_url`. The entered title and author are required; every supplied value must be non-blank and at most 512 characters. Any other metadata shape is rejected with `:invalid_metadata` instead of being silently ignored, because chapters and artwork are not implemented yet.
+`metadata` carries the entered `title` and `author` and may carry the library's own optional `series` and `source_url`. The entered title and author are required; every supplied value must be non-blank and at most 512 characters. Any other metadata shape is rejected with `:invalid_metadata` instead of being silently ignored. The chapters of the source are not entered metadata: they are preserved from the source itself (see [Preserved chapters](#preserved-chapters)). Attached artwork is not implemented yet.
 
 ### Preserved and supplied metadata
 
@@ -225,9 +225,50 @@ The candidate verification and the published-master verification compare exactly
 
 Tags outside the supported set are not part of the contract. They are neither promised to survive nor promised to be stripped: FFmpeg copies some of them by default, and their survival differs between the containers. For example, `publisher` survives in MP3 and is dropped in M4A, which is exactly why it is not in the supported set.
 
-Chapters and attached artwork are not part of this contract yet. FFmpeg's default copy keeps the source's chapters in the candidate, but no chapter is verified and the MP3 container reported a slightly different chapter end time on the decorated fixture. The attached picture of a decorated source is not mapped into the candidate.
+Attached artwork is not part of this contract yet. The attached picture of a decorated source is not mapped into the candidate.
 
-Checked with an isolated test partition: the focused media and probe suite passed 84 tests, the focused media, probe and storage suite passed 135 tests and the full suite 256, with `mix compile --warnings-as-errors`, `mix format --check-formatted`, strict Credo, zero-duplication and architecture checks green. The evidence comes from generated decorated MP3 and M4A fixtures only; no real recording was used.
+Checked with an isolated test partition: the focused media and probe suite passed 89 tests, the focused media, probe and storage suite passed 140 tests and the full suite 261, with `mix compile --warnings-as-errors`, `mix format --check-formatted`, strict Credo, zero-duplication and architecture checks green. The evidence comes from generated decorated MP3 and M4A fixtures only; no real recording was used.
+
+### Preserved chapters
+
+The source's chapters are preserved explicitly. The encode maps them with `-map_chapters 0`, so the candidate does not depend on the muxer's default chapter copy, and the same source chapters are the contract for the candidate verification and for the published-master verification.
+
+A chapter is **supported** when it carries a title and describes an ordered, non-negative interval (`start >= 0`, `end >= start`). The same rule is applied to the source and to the candidate, so the comparison stays symmetric. The position of a chapter relative to the length of the audio is deliberately not part of the contract: the container rounds the audio length and the encoder delays the audio, so that boundary cannot be compared reliably.
+
+The candidate and the published master have to carry the same supported chapters:
+
+- the same count,
+- the same order,
+- the same titles,
+- the same start and end times, each within the tolerance of the source's codec and sample rate.
+
+A dropped, added, reordered or renamed supported chapter fails both verifications with `:chapter_mismatch`, so a rerun cannot accept a master whose chapters the preparation would have refused. The source is kept on such a failure.
+
+The tolerance is concrete and measured, not a rounding convenience. The MP3 encoder delays the audio by 1105 samples and the MP3 chapter times shift with it, so the MP3 tolerance follows the source's sample rate: `max(50 ms, 1105 samples / rate + 5 ms)`. The AAC/M4A container kept the chapter times unchanged, so it uses the 50 ms base tolerance.
+
+Measured on generated sources with the same three chapters (`4.000`, `8.000` and `12.000` seconds):
+
+| Source | Candidate chapter times | Observed shift | Tolerance |
+| --- | --- | --- | --- |
+| MP3 mono, 8,000 Hz | 3.862 / 7.862 / 11.862 s | 138 ms | 143 ms |
+| MP3 mono, 22,050 Hz | 3.950 / 7.950 / 11.950 s | 50 ms | 55 ms |
+| MP3 mono, 44,100 Hz | 3.975 / 7.975 / 11.975 s | 25 ms | 50 ms |
+| MP3 mono, 48,000 Hz | 3.977 / 7.977 / 11.977 s | 23 ms | 50 ms |
+| AAC/M4A mono, 8,000 Hz | 4.000 / 8.000 / 12.000 s | 0 ms | 50 ms |
+| AAC/M4A mono, 44,100 Hz | 4.000 / 8.000 / 12.000 s | 0 ms | 50 ms |
+
+The observed shift is exactly 1105 samples divided by the sample rate in every MP3 case, which is why the tolerance follows the rate instead of using one fixed number: a fixed 50 ms tolerance would refuse a legitimate 8,000 Hz MP3.
+
+The test suite covers the 8,000 Hz MP3 row and the 44,100 Hz MP3 and M4A rows, using the decorated fixtures. The other rows were measured with the same FFmpeg encode and probe commands on generated sources with the same three chapters and without the attached picture.
+
+Observed support, not universal chapter portability:
+
+- The evidence comes from generated decorated MP3 and M4A fixtures with three ordered chapters only. The test suite covers MP3 at 8,000 Hz and 44,100 Hz and M4A at 44,100 Hz. A source with a different chapter count, with untitled chapters, with chapters that reach beyond the audio, or in another container is not covered by this evidence.
+- A chapter without a title is not part of the contract. It is neither required nor refused in the candidate.
+- The chapters are copied from the source as they are. No chapter is derived from the audio, no chapter is inferred from segments, and no chapter is stored in the database. There is no chapter table.
+- The contract is a preservation contract for these fixtures, not a promise that every chapter of every container survives every encoder.
+
+Checked with an isolated test partition: the focused media and probe suite passed 89 tests and the full suite 261, with `mix compile --warnings-as-errors`, `mix format --check-formatted`, strict Credo, zero-duplication and architecture checks green. The chapter evidence comes from generated decorated MP3 and M4A fixtures only; no real recording was used.
 
 ### The before-verification callback
 
@@ -259,6 +300,7 @@ The candidate is encoded into an exclusively created attempt directory beneath t
 - Verified encoded true peak: at or below `-1 dBTP`.
 - Verified duration: the decoded candidate duration within `max(0.25 seconds, 0.5 % of the decoded source)` of the decoded source duration; for AAC the bound is `max(0.25 seconds, 0.5 % of the decoded source, 2048 / source sample rate)`, allowing two AAC frames of priming and padding — an allowance that matters only at the lowest rates. Durations are compared as decoded audio, because a container can advertise the duration of the recording it came from.
 - Verified container and codec: MP3 audio in an MP3 container, or AAC audio in an approved MPEG-4/M4A container. The candidate must also decode completely, without diagnostic output.
+- Verified chapters: the supported source chapters, with the same count, order and titles and the same start and end times within the tolerance of the source's codec and sample rate (50 milliseconds for AAC/M4A and for MP3 at 44.1 kHz and above, `1105 samples / rate + 5 ms` for the lower MP3 rates). The encode maps them explicitly with `-map_chapters 0`.
 - Every FFmpeg input pass (measurement, encode and verification) restricts protocols to `file` and forces the source's demuxer before `-i`. MOV inputs additionally pass `-enable_drefs 0` and `-use_absolute_path 0` before `-i`.
 - The measurement and the verification map the source's one audio stream explicitly (`-map 0:a:0`), like the encode. With an automatic stream selection an attached picture is selected as well, and the reported output timestamp then describes the picture instead of the decoded audio, which made a decorated source fail the duration comparison.
 
@@ -266,7 +308,7 @@ The candidate is encoded into an exclusively created attempt directory beneath t
 
 `prepare_source/3` returns `{:ok, %SoundShelf.Media.Prepared{}}` with the owned relative candidate reference, the sample rate, the channel count, the decoded source and candidate durations, the measured candidate loudness and true peak, the measured source loudness, and the normalization mode (`:linear` or `:dynamic`). It carries no absolute path and no raw diagnostics.
 
-A failure returns a safe reason. Safe reasons include `:invalid_metadata`, `:invalid_reference`, `:unsupported_format` (a codec/container pair outside the approved MP3 and AAC/M4A pairs), `:unsupported_channels`, `:unsupported_sample_rate`, `:unmeasurable_audio` (silent or otherwise unmeasurable audio), `:invalid_measurement`, `:command_failed`, `:timeout`, `:candidate_missing`, `:decode_failed`, `:duration_mismatch`, `:metadata_mismatch`, `:loudness_out_of_range`, `:true_peak_too_high` or `:invalid_candidate_media`. This is not an exhaustive catalogue: safe executable, runner, probe and storage errors also propagate, for example `:executable_not_found`, `:candidate_allocation_failed`, `:output_limit`, `:runner_failed` and `:invalid_media`. Preparation retains the source on success and failure and cleans only failed candidates. Successful source deletion is an explicit later worker decision, never an automatic preparation side effect. A refused candidate cleanup keeps the primary error and logs the generated identity with the safe reason.
+A failure returns a safe reason. Safe reasons include `:invalid_metadata`, `:invalid_reference`, `:unsupported_format` (a codec/container pair outside the approved MP3 and AAC/M4A pairs), `:unsupported_channels`, `:unsupported_sample_rate`, `:unmeasurable_audio` (silent or otherwise unmeasurable audio), `:invalid_measurement`, `:command_failed`, `:timeout`, `:candidate_missing`, `:decode_failed`, `:duration_mismatch`, `:metadata_mismatch`, `:chapter_mismatch`, `:loudness_out_of_range`, `:true_peak_too_high` or `:invalid_candidate_media`. This is not an exhaustive catalogue: safe executable, runner, probe and storage errors also propagate, for example `:executable_not_found`, `:candidate_allocation_failed`, `:output_limit`, `:runner_failed` and `:invalid_media`. Preparation retains the source on success and failure and cleans only failed candidates. Successful source deletion is an explicit later worker decision, never an automatic preparation side effect. A refused candidate cleanup keeps the primary error and logs the generated identity with the safe reason.
 
 ### Observed results
 
@@ -295,6 +337,8 @@ Generated M4A files carrying a real external data reference could not reach a te
 The decorated fixtures, which carry a title, a comment, an album, a genre, a date, a composer, one chapter and an attached picture, were prepared as MP3 and M4A sources with a measurable twelve-second signal. The candidates carried the entered title and artist, the source's `album`, `comment`, `genre`, `date` and `composer`, and the same container, sample rate, channel count and normalized loudness as before. With a supplied series and source URL, the candidates carried the supplied album and comment instead of the source's own ones, and kept the other supported tags. Each preparation ran one measurement, one encode and one verification pass, and the source stayed in place.
 
 Two controls proved the shared tag comparison instead of only the entered values: a candidate replaced by a real recording that carries the entered title and artist but none of the supported source tags failed with `:metadata_mismatch`, and the same replacement published as the master failed the published-master verification with `:metadata_mismatch` while the master stayed untouched.
+
+Two more controls proved the shared chapter comparison: an encoded candidate whose chapters were dropped right before the verification failed with `:chapter_mismatch`, and a published master whose chapters were dropped failed the published-master verification with `:chapter_mismatch` while the master stayed untouched. In both cases the source was kept.
 
 ### Budgets and boundaries
 
@@ -345,10 +389,10 @@ verified.master_reference
 
 The reference is the same owned source reference the preparation uses. The master's relative path comes from the book's immutable title and the source codec, so the operation verifies exactly the file the publication step created; the file itself is resolved through `Storage.resolve_master/2`, which refuses a missing, foreign or symlinked master with `:master_missing`, `:not_owned` or `:unsafe_file`.
 
-The retained source is probed and measured again, so the decoded duration and the audio layout come from the source that is still on disk rather than from an earlier run. The master then passes the same strict gate the prepared candidate passes: a complete decode without diagnostic output, the source's codec and container, the source's sample rate and channel count, the expected tags, the normalized loudness and true peak, and the decoded duration within the same tolerance. A corrupt master fails with `:decode_failed`, a shortened but decodable master with `:duration_mismatch`, and a master carrying other tags with `:metadata_mismatch`. A failed verification leaves the master and the source untouched.
+The retained source is probed and measured again, so the decoded duration and the audio layout come from the source that is still on disk rather than from an earlier run. The master then passes the same strict gate the prepared candidate passes: a complete decode without diagnostic output, the source's codec and container, the source's sample rate and channel count, the expected tags, the supported source chapters, the normalized loudness and true peak, and the decoded duration within the same tolerance. A corrupt master fails with `:decode_failed`, a shortened but decodable master with `:duration_mismatch`, a master carrying other tags with `:metadata_mismatch`, and a master that lost a supported chapter with `:chapter_mismatch`. A failed verification leaves the master and the source untouched.
 
-`metadata` carries the entered `title` and `author` and may carry the library's own optional `series` and `source_url`, like the preparation. The expected tags are the same ones the preparation builds: the entered title and author, the supplied optional values and the supported source tags. A master that dropped a supported source tag fails here with `:metadata_mismatch`, so a rerun cannot accept a master the preparation would have refused. The trusted per-call `before_verification` callback runs immediately before the real check here as well, so a worker can record its activity at the same moment in both paths.
+`metadata` carries the entered `title` and `author` and may carry the library's own optional `series` and `source_url`, like the preparation. The expected tags are the same ones the preparation builds: the entered title and author, the supplied optional values and the supported source tags. A master that dropped a supported source tag fails here with `:metadata_mismatch`, so a rerun cannot accept a master the preparation would have refused. The supported source chapters are compared the same way, so a master that dropped a supported chapter fails here with `:chapter_mismatch`. The trusted per-call `before_verification` callback runs immediately before the real check here as well, so a worker can record its activity at the same moment in both paths.
 
-Observed on generated fixtures only: a published MP3 and a published M4A master were each verified again against their retained source with two FFmpeg passes (one measurement of the source, one full decode of the master), no encoder invocation and no candidate attempt directory. A published master of a decorated source whose supported tags survived was verified the same way, and a master whose supported tags were replaced by a recording without them failed with `:metadata_mismatch` and stayed untouched. No real input was cleaned up, and no download, job or browser path was exercised.
+Observed on generated fixtures only: a published MP3 and a published M4A master were each verified again against their retained source with two FFmpeg passes (one measurement of the source, one full decode of the master), no encoder invocation and no candidate attempt directory. A published master of a decorated source whose supported tags survived was verified the same way, and a master whose supported tags were replaced by a recording without them failed with `:metadata_mismatch` and stayed untouched. A published master of a decorated source whose three chapters survived was verified the same way, and a master whose chapters were dropped failed with `:chapter_mismatch` and stayed untouched. No real input was cleaned up, and no download, job or browser path was exercised.
 
-Checked with an isolated test partition: the focused media, probe and storage suite passed 135 tests and the full suite 256, with `mix compile --warnings-as-errors`, `mix format --check-formatted`, strict Credo, zero-duplication and architecture checks green. The published-master cases used generated decorated candidates only; no real input was cleaned up, and no download, job or browser path was exercised.
+Checked with an isolated test partition: the focused media, probe and storage suite passed 140 tests and the full suite 261, with `mix compile --warnings-as-errors`, `mix format --check-formatted`, strict Credo, zero-duplication and architecture checks green. The published-master cases used generated decorated candidates only; no real input was cleaned up, and no download, job or browser path was exercised.
