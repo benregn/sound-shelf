@@ -120,21 +120,60 @@ setup or seeds. **Size:** Medium (about 3–5 files).
 
 ## Task 3 — Narrow completed-media manifest
 
-**Status:** in progress on `hls/media-manifest`, stacked on reviewed/pushed
-`hls/bounded-https`. Fresh implementation/review sessions; production acquisition remains
-Task 4, not part of this pure-parser slice.
+**Status:** implementation done on `hls/media-manifest`, stacked on reviewed/pushed
+`hls/bounded-https`. **Awaiting the fresh Codex review; nothing committed or pushed by this
+session** (the supervisor owns git). Production acquisition remains Task 4 and is not part of
+this pure-parser slice.
 **Acceptance:**
-- [ ] Pure bounded parser accepts valid nonempty ended media snapshots with finite positive
+- [x] Pure bounded parser accepts valid nonempty ended media snapshots with finite positive
       EXTINF durations and ordered references; relative references resolve against the effective
       fetched URL. It never downloads or refetches a different snapshot.
-- [ ] Supports ordinary unencrypted MPEG-TS and the observed one identity AES-128 key with
+- [x] Supports ordinary unencrypted MPEG-TS and the observed one identity AES-128 key with
       explicit IV. Clearly rejects live, malformed, master/alternate, key rotation, implicit IV,
       map, byte-range, discontinuity and other unsupported acquisition-affecting features.
-- [ ] Generated fixtures cover supported shape, encryption declarations and ordinary rejection;
+- [x] Generated fixtures cover supported shape, encryption declarations and ordinary rejection;
       no signed source URL, key or private content committed. Deterministic variant selection
       remains out of scope because masters are rejected.
 
-**Verify:** focused parser tests; compile warnings-as-errors; independent review/fixes.
+**Implementation (2026-10-30, fresh MiniMax agent):**
+- `backend/lib/sound_shelf/hls/manifest.ex`: `SoundShelf.HLS.Manifest` with
+  `parse/2` — a pure parser over exactly one fetched snapshot. It takes the playlist body and
+  the transport's effective URL (`URI.t()`), and returns
+  `{:ok, %SoundShelf.HLS.Manifest.Plan{}}` or `{:error, reason}`.
+  The plan holds the ordered segments (`%Segment{uri: URI.t(), duration: float()}`), the
+  declared total duration, the version and the optional single key
+  (`%Encryption{method: :aes_128, key_uri: URI.t(), iv: binary()}`).
+- Supported shape: a version 3 media playlist with `EXT-X-ENDLIST`, finite positive `EXTINF`
+  durations and ordered segment references; optionally one identity `AES-128` key with an
+  explicit 16-byte IV. Relative segment and key references resolve against the effective URL
+  and keep their case and query. Every resolved URL is checked with the existing
+  `SoundShelf.HLS.HTTP.Destination` policy; the parser resolves no name and opens no
+  connection.
+- Refused instead of ignored: live (no `ENDLIST`), empty, malformed, master/variants,
+  alternate renditions, key rotation or a key after the first segment, implicit or malformed
+  IV, other key methods (for example `SAMPLE-AES`), other key formats, initialization maps,
+  byte ranges, discontinuities and every unknown tag. Comments and descriptive standard tags
+  are ignored.
+- The reasons are plain atoms and never carry a URL, a host, a token or a path, so they are
+  safe to log. The plan itself holds signed URLs and is internal data only.
+- `backend/test/sound_shelf/hls/manifest_test.exs`: 46 focused tests with generated fixtures
+  (hostnames `media.test`, `cdn.test`, `keys.test`; no real URL, key or content): plain and
+  encrypted playlists, relative/root-relative/absolute references, resolution against the
+  effective URL after a redirect, case and query preservation, CRLF and byte order mark
+  handling, quoted attributes with punctuation, spaces after attribute commas, and the
+  refusal cases with their safe reasons.
+- Checks: `MIX_TEST_PARTITION=_hls mix ci` green (313 tests, credo --strict clean, no clones,
+  reach OK, warnings as errors); `mix format --check-formatted` clean. No new dependency, no
+  production acquisition, decryption, storage, job or endpoint work, and no source fetching.
+- Known gaps for the reviewer: the module is about 460 lines, above the roughly 150–250 line
+  guidance, because of the documented rejection reasons, the three plan structs and the
+  quote-aware attribute parser; it stays a flat sequence of small functions without a
+  grammar, registry or dispatcher framework. Only version 3 is accepted (a missing or other
+  version is refused with `:unsupported_version`), and a `METHOD=NONE` key declaration is
+  refused as an unsupported method.
+
+**Verify:** focused parser tests with `MIX_TEST_PARTITION=_hls`; compile with warnings as
+errors; independent review and fix required findings before Task 4.
 **Likely files:** `backend/lib/sound_shelf/hls/manifest.ex`, focused manifest tests.
 **Dependencies:** Task 2. **Size:** Small (about 2 files).
 
