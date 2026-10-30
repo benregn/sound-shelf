@@ -1,6 +1,4 @@
 defmodule SoundShelf.MediaFixtures do
-  @moduledoc false
-
   @doc "A real mono MP3 with a varying level, long enough to measure loudness."
   def mono_mp3(root, name \\ "mono.mp3") do
     generate_mp3(

@@ -123,8 +123,6 @@ defmodule SoundShelf.Media do
   # The attempt context stays private. It carries the absolute candidate path
   # and the storage attempt map, and never leaves this module.
   defmodule Attempt do
-    @moduledoc false
-
     @type t :: %__MODULE__{
             attempt: map(),
             title: String.t(),
