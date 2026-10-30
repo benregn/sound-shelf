@@ -531,12 +531,17 @@ defmodule SoundShelf.MediaFixtures do
 
   With `rate:` the measurable audio uses that sample rate, so a low rate
   can be exercised. The default keeps its 44,100 Hz.
+
+  With `image: :png` the attached picture is encoded as a PNG instead of a
+  JPEG, so a source with an unsupported attached picture can be generated.
+  The default keeps its JPEG picture.
   """
   def decorated(root, extension, codec, opts \\ []) do
     measurable = Keyword.get(opts, :measurable, false)
     chapters = Keyword.get(opts, :chapters, :single)
     rate = Keyword.get(opts, :rate, 44_100)
-    name = decorated_name(measurable, chapters, rate)
+    image = Keyword.get(opts, :image, :jpeg)
+    name = decorated_name(measurable, chapters, rate, image)
     metadata = Path.join(root, "chapters-#{name}-#{extension}.txt")
 
     File.write!(metadata, decorated_metadata(chapters, measurable))
@@ -575,7 +580,7 @@ defmodule SoundShelf.MediaFixtures do
           "-c:a",
           codec,
           "-c:v",
-          "mjpeg",
+          image_codec(image),
           "-disposition:v",
           "attached_pic"
         ] ++
@@ -588,8 +593,10 @@ defmodule SoundShelf.MediaFixtures do
 
   # Each variant keeps its own file name, so several decorated fixtures can
   # exist in one directory.
-  defp decorated_name(measurable, chapters, rate) do
-    [base(chapters, measurable), suffix(rate)] |> Enum.reject(&(&1 == "")) |> Enum.join("-")
+  defp decorated_name(measurable, chapters, rate, image) do
+    [base(chapters, measurable), suffix(rate), image_suffix(image)]
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.join("-")
   end
 
   defp base(:single, true), do: "decorated-measurable"
@@ -599,6 +606,12 @@ defmodule SoundShelf.MediaFixtures do
 
   defp suffix(44_100), do: ""
   defp suffix(rate), do: "#{rate}"
+
+  defp image_suffix(:jpeg), do: ""
+  defp image_suffix(:png), do: "png"
+
+  defp image_codec(:jpeg), do: "mjpeg"
+  defp image_codec(:png), do: "png"
 
   # The default keeps its single short chapter. The multiple variant gives
   # the chapter count and order something to compare, and its intervals fit
