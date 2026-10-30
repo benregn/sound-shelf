@@ -1,25 +1,50 @@
 # Local media
 
-## Staging API
+## Reservations and local sources
 
-`SoundShelf.Storage.stage_upload/3` copies a trusted server-side upload into a private reservation and probes the copy before returning a relative reference. It creates no audiobook or job, and it performs no normalization: preparation and verification are a separate explicit step, described in [Verified upload preparation](#verified-upload-preparation). There is no upload HTTP endpoint at this boundary.
+`SoundShelf.Storage.reserve_audiobook/2` creates a private book directory and a version-2 owner marker before a source or codec exists. It returns only a generated UUIDv7 `audiobook_id` and relative `storage_directory`. Creating a reservation creates no audiobook or job and starts no processing. Author/title labels become sanitized components capped at 180 UTF-8 bytes, allowing space for collision suffixes. Existing reservations are not adopted or overwritten; retries are bounded to 100 names.
+
+A trusted local producer allocates a source attempt, writes one completed recording to its fixed output name without overwriting, and finishes the attempt as MP3 or M4A:
 
 ```elixir
 alias SoundShelf.Storage
 
+{:ok, reservation} =
+  Storage.reserve_audiobook(
+    %{author: "A. Writer", title: "Book"},
+    root: storage_root
+  )
+
+{:ok, attempt} = Storage.allocate_source_attempt(reservation, root: storage_root)
+output = Path.join(attempt.absolute_directory, "source.m4a")
+# The trusted producer creates `output` exclusively and completes the recording.
+
+{:ok, reference} = Storage.finish_source_attempt(attempt, :m4a, root: storage_root)
+{:ok, absolute_source_path} = Storage.resolve_source(reference, root: storage_root)
+```
+
+The attempt handle carries the relative `source_directory` and an `absolute_directory` for the trusted writer. Completion accepts only `:mp3` or `:m4a`, checks the owned regular file, hardens its permissions, probes the actual codec/container pair, and syncs the file and directory. The completed reference contains only `audiobook_id`, `storage_directory`, and relative `source_path`:
+
+```text
+A. Writer/Book/.source-<uuid v7>/source.m4a
+```
+
+Resolution accepts only that exact generated-directory/fixed-basename shape and revalidates the owner, ancestry, private directory, and private regular file. Masters, candidates, markers, arbitrary paths, and symlinks are not source references. Absolute writer paths and raw diagnostics do not appear in the completed reference.
+
+### Upload staging
+
+`SoundShelf.Storage.stage_upload/3` uses the same reserve → allocate → finish path for a trusted server-side upload. It validates the submitted filename, streams the input with a byte cap, probes the durable copy, and returns the same three-field source reference. There is no upload HTTP endpoint at this boundary.
+
+```elixir
 {:ok, reference} =
   Storage.stage_upload(
     %{path: trusted_upload_path, filename: "book.mp3"},
     %{author: "A. Writer", title: "Book"},
     root: storage_root
   )
-
-{:ok, source_path} = Storage.resolve_upload(reference, root: storage_root)
 ```
 
-The reference contains a generated UUIDv7 `audiobook_id`, relative `storage_directory`, and relative `upload_path`. Resolution rechecks the owner marker and source. The copy survives removal of the original upload and the staging caller's exit.
-
-Submitted filenames supply only a validated `.mp3` or `.m4a` extension, case-insensitively. Author/title labels become sanitized components capped at 180 UTF-8 bytes, allowing space for collision suffixes. Existing reservations are not adopted or overwritten; retries are bounded to 100 names.
+Submitted filenames supply only a validated `.mp3` or `.m4a` extension, case-insensitively. The copied source survives removal of the original upload and the staging caller's exit. Preparation is a separate explicit step, described in [Verified source preparation](#verified-source-preparation).
 
 Only trusted application code may supply local paths, executable overrides or test callbacks. Do not pass client-selected technical options to these calls. Storage settings are listed in the [backend README](../README.md#storage-configuration); trusted callers and tests can override `root:` and `max_upload_bytes:` per call. Trusted tests may also inject a directory-sync callback (`sync_directory_fun:`) to exercise a late durability failure.
 
@@ -29,7 +54,7 @@ Directories are created as `0700`, files as `0600`. Non-sticky ancestors must be
 
 Success requires copy, sync, close and directory-sync checks to pass. Oversized and empty inputs return `:upload_too_large` and `:empty_upload`. A primary copy/validation error survives later close or cleanup failures. A close failure after successful copying cannot return success. A directory-sync failure after a successful copy and probe returns `:sync_failed` and never a staged reference; the primary error survives a refused cleanup. Sync checks depend on the local filesystem; they do not provide a universal power-loss guarantee.
 
-`Storage.discard_upload/2` is only for a reservation known not to have been accepted. Cleanup rechecks ownership and removes only the owned source/marker and an empty book directory. It leaves siblings and unexpected files alone. Failed cleanup retains ownership evidence where needed and logs a generated identity and allowlisted reason without raw paths or diagnostics.
+Source and reservation cleanup are separate operations. `Storage.discard_source_attempt/3` accepts an attempt handle or completed reference plus its declared format. It removes only that fixed source and the now-empty source directory; it also works for a partial or already-absent source. Unexpected files, other attempts, candidates, and the book marker are preserved. `Storage.discard_reservation/2` is only for a reservation known not to have been accepted and removes only its valid marker and otherwise-empty book directory. It refuses sources, candidates, unexpected contents, and version-1 markers without deleting or adopting them. Failed upload staging first attempts targeted source cleanup and then empty-reservation cleanup, while preserving the primary error. Cleanup logs contain only a generated identity and allowlisted reason, never raw paths or diagnostics.
 
 Name-based filesystem checks have check/use gaps. Hostile same-UID processes and administrators are outside this ownership model.
 
@@ -49,17 +74,17 @@ The runner invokes trusted executables with argument arrays, no shell interpolat
 
 Descendant termination is not guaranteed. In erlexec 2.5.0, leader exit can discard group escalation state, so a TERM-resistant descendant may survive a returned timeout. Do not execute uploaded programs. The runner and media-parser restrictions are not a process-tree or OS sandbox.
 
-The preparation passes use their own deadline per invocation; see [Verified upload preparation](#verified-upload-preparation).
+The preparation passes use their own deadline per invocation; see [Verified source preparation](#verified-source-preparation).
 
-## Verified upload preparation
+## Verified source preparation
 
-`SoundShelf.Media.prepare_upload/3` turns an owned staged MP3 or AAC/M4A upload into a private, normalized and verified candidate. It resolves the staged source through `Storage.resolve_upload/2`, probes it, measures its loudness, encodes it once and verifies the encoded file. It creates no audiobook, no job and no publication, and it never marks anything ready. The source's freshly validated probe chooses the format; a caller cannot select a conversion.
+`SoundShelf.Media.prepare_source/3` turns an owned local MP3 or AAC/M4A source into a private, normalized and verified candidate. Uploaded and non-upload producers use the same reference and preparation path. It resolves the source through `Storage.resolve_source/2`, probes it, measures its loudness, encodes it once and verifies the encoded file. It creates no audiobook, no job and no publication, and it never marks anything ready. The source's freshly validated probe chooses the format; a caller cannot select a conversion.
 
 ```elixir
 alias SoundShelf.Media
 
 {:ok, prepared} =
-  Media.prepare_upload(
+  Media.prepare_source(
     reference,
     %{title: "The Long Book", author: "A. Writer"},
     root: storage_root
@@ -70,7 +95,7 @@ prepared.candidate_reference
 # or ".../candidate.m4a" for an AAC/M4A source
 ```
 
-The candidate stays inside the staged reservation's directory: the entered title and author only become the candidate's tags, and never move it.
+The candidate stays inside the source reservation's directory: the entered title and author only become the candidate's tags, and never move it.
 
 `metadata` carries exactly the entered `title` and `author`. Both must be non-blank and at most 512 characters, and they become the candidate's title and artist tags. Any other metadata shape is rejected with `:invalid_metadata` instead of being silently ignored, because optional metadata, chapters and artwork are not implemented yet.
 
@@ -89,9 +114,9 @@ The candidate is encoded into an exclusively created attempt directory beneath t
 
 ### Result and failures
 
-`prepare_upload/3` returns `{:ok, %SoundShelf.Media.Prepared{}}` with the owned relative candidate reference, the sample rate, the channel count, the decoded source and candidate durations, the measured candidate loudness and true peak, the measured source loudness, and the normalization mode (`:linear` or `:dynamic`). It carries no absolute path and no raw diagnostics.
+`prepare_source/3` returns `{:ok, %SoundShelf.Media.Prepared{}}` with the owned relative candidate reference, the sample rate, the channel count, the decoded source and candidate durations, the measured candidate loudness and true peak, the measured source loudness, and the normalization mode (`:linear` or `:dynamic`). It carries no absolute path and no raw diagnostics.
 
-A failure returns a safe reason. Safe reasons include `:invalid_metadata`, `:invalid_reference`, `:unsupported_format` (a codec/container pair outside the approved MP3 and AAC/M4A pairs), `:unsupported_channels`, `:unsupported_sample_rate`, `:unmeasurable_audio` (silent or otherwise unmeasurable audio), `:invalid_measurement`, `:command_failed`, `:timeout`, `:candidate_missing`, `:decode_failed`, `:duration_mismatch`, `:metadata_mismatch`, `:loudness_out_of_range`, `:true_peak_too_high` or `:invalid_candidate_media`. This is not an exhaustive catalogue: safe executable, runner, probe and storage errors also propagate, for example `:executable_not_found`, `:candidate_allocation_failed`, `:output_limit`, `:runner_failed` and `:invalid_media`. A failure keeps the staged source and removes only this attempt's files. A refused cleanup keeps the primary error and logs the generated identity with the safe reason.
+A failure returns a safe reason. Safe reasons include `:invalid_metadata`, `:invalid_reference`, `:unsupported_format` (a codec/container pair outside the approved MP3 and AAC/M4A pairs), `:unsupported_channels`, `:unsupported_sample_rate`, `:unmeasurable_audio` (silent or otherwise unmeasurable audio), `:invalid_measurement`, `:command_failed`, `:timeout`, `:candidate_missing`, `:decode_failed`, `:duration_mismatch`, `:metadata_mismatch`, `:loudness_out_of_range`, `:true_peak_too_high` or `:invalid_candidate_media`. This is not an exhaustive catalogue: safe executable, runner, probe and storage errors also propagate, for example `:executable_not_found`, `:candidate_allocation_failed`, `:output_limit`, `:runner_failed` and `:invalid_media`. Preparation retains the source on success and failure and cleans only failed candidates. Successful source deletion is an explicit later worker decision, never an automatic preparation side effect. A refused candidate cleanup keeps the primary error and logs the generated identity with the safe reason.
 
 ### Observed results
 
@@ -109,11 +134,11 @@ Each preparation ran exactly three FFmpeg invocations, in order: one measurement
 
 For these generated signals the progress-derived decoded-duration observations reported identical 12.1 s values for source and candidate. Independent restricted decodes counted the decoded samples: the non-frame-aligned 44,100 Hz mono source and candidate each decoded to 529,408 samples (the nominal 12-second signal is 529,200, so the AAC sources already carry encoder framing), and the 8,000 Hz source and candidate each decoded to 96,256 samples (nominal 96,000). The two-frame allowance of 2,048 samples therefore bounded the comparison without being exercised on these fixtures. On FFmpeg 8.1.1 the loudnorm progress timestamps quantize upward to the next 0.1 s, which is why sample-derived durations of 12.00 s and 12.03 s still report 12.1 s; that rounding is an observation on these fixtures, not a promised bias for arbitrary inputs, and the progress reports are not exact sample-derived durations. The generated AAC sources were encoded with the same native `aac` encoder the candidate path uses, so they do not exercise third-party M4A encoders.
 
-The staged sources were still present and byte-identical after preparation.
+The sources were still present and byte-identical after preparation.
 
 The same run produced these failures: a silent source returned `:unmeasurable_audio`, a blank title returned `:invalid_metadata`, and a one-millisecond deadline returned `:timeout`. The backend test suite covers the remaining gates with real FFmpeg runs: a corrupt candidate fails with `:decode_failed`, a shortened but decodable candidate with `:duration_mismatch`, a candidate with other tags with `:metadata_mismatch`, an unnormalized candidate with `:loudness_out_of_range`, and a candidate above the peak limit with `:true_peak_too_high`.
 
-Generated M4A sources exercised the same failure gates: a silent AAC source returned `:unmeasurable_audio`, a failed encode `:command_failed` and an encode that ran past its own deadline `:timeout`. Each retained the staged source and removed only the owned attempt; a refused attempt cleanup kept the primary error and logged `candidate_cleanup_failed` with `reason=unexpected_files`, leaving the unexpected file in place. A real encoded candidate replaced just before verification reached its intended gate: a corrupt one failed `:decode_failed`, a shortened but decodable one `:duration_mismatch`, one carrying other tags `:metadata_mismatch`, and one with a different sample rate or channel count `:invalid_candidate_media`.
+Generated M4A sources exercised the same failure gates: a silent AAC source returned `:unmeasurable_audio`, a failed encode `:command_failed` and an encode that ran past its own deadline `:timeout`. Each retained the source and removed only the owned attempt; a refused attempt cleanup kept the primary error and logged `candidate_cleanup_failed` with `reason=unexpected_files`, leaving the unexpected file in place. A real encoded candidate replaced just before verification reached its intended gate: a corrupt one failed `:decode_failed`, a shortened but decodable one `:duration_mismatch`, one carrying other tags `:metadata_mismatch`, and one with a different sample rate or channel count `:invalid_candidate_media`.
 
 Generated M4A files carrying a real external data reference could not reach a test-owned FIFO sentinel at any pass: substituted after valid staging and probing, the alias input failed `:unmeasurable_audio` at measurement, produced a candidate that failed `:decode_failed` when substituted at the encode, and failed `:unmeasurable_audio` again when substituted at verification — each without opening the FIFO. Positive controls confirmed the same alias reaches the sentinel when the MOV restrictions are deliberately absent. A playlist disguised as `.m4a` failed at measurement without contacting a test-owned loopback listener, and reached it only when run unrestricted. These deliberately unrestricted controls act only on generated fixtures and test-owned sentinels and listeners, never on real uploads or remote endpoints. Probing also rejects a raw ADTS AAC stream renamed `.m4a`; that is the checked case, not a broader claim about other AAC containers.
 
