@@ -1,0 +1,27 @@
+tasks/todo.md
+  s_88e651a422fc59::t_9de3a3886d53e6 1-17,19-22,24-108
+  s_88e651a422fc59::t_4e657c2c5e86da 18,23
+tasks/hls-feasibility.md
+  s_88e651a422fc59::t_b5158ff4084f5e 3-9,73,92
+SPEC-audiobook-backend.md
+  s_88e651a422fc59::t_7c522b7a2e9f74 147
+  s_88e651a422fc59::t_8258dc86f8c9ec 109-111
+tasks/plan.md
+  s_88e651a422fc59::t_a55cac7bec1403 1-89
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "73abd284a5c840c48cb05cfceb11eed73d40ff45",
+  "prompts": {},
+  "sessions": {
+    "s_88e651a422fc59": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a18dcd-77e1-7312-ac4b-7bc4ac52a4ea",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
