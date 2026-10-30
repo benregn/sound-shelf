@@ -1,0 +1,19 @@
+backend/lib/sound_shelf_web/controllers/page_html.ex
+  s_0fcb54239cbacc::t_99eade0c8812af 7-9
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "e05c22fb8ea3aa35fc1b435313ece393aa1b0a07",
+  "prompts": {},
+  "sessions": {
+    "s_0fcb54239cbacc": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a18c55-775e-7079-bea5-b4b7a588b9bd",
+        "model": "gpt-6.1-terra"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
