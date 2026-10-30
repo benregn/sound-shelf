@@ -1522,4 +1522,318 @@ defmodule SoundShelf.StorageTest do
     assert {:ok, ^sibling_source} = Storage.resolve_source(sibling, root: storage_root)
     assert storage_root |> Path.join(reference.source_path) |> File.regular?()
   end
+
+  test "publishes an MP3 and an M4A candidate under deterministic sanitized master names", %{
+    tmp_dir: root
+  } do
+    title = "Zwölf Gesänge / Teil 1"
+
+    for {extension, encoder} <- [{"mp3", "libmp3lame"}, {"m4a", "aac"}] do
+      storage_root = Path.join(root, "storage-#{extension}")
+      input = MediaFixtures.audio(root, extension, encoder)
+
+      assert {:ok, reference} =
+               Storage.stage_upload(
+                 %{path: input, filename: "book.#{extension}"},
+                 %{author: "A. Writer", title: title},
+                 root: storage_root,
+                 max_upload_bytes: 1_000_000
+               )
+
+      assert reference.storage_directory == "A. Writer/Zwölf Gesänge Teil 1"
+
+      assert {:ok, attempt} = Storage.allocate_candidate_attempt(reference, root: storage_root)
+      File.write!(attempt.candidate_path, "candidate bytes")
+
+      assert {:ok, %{master_path: master_path}} =
+               Storage.publish_master(attempt, title, root: storage_root)
+
+      assert master_path ==
+               "A. Writer/Zwölf Gesänge Teil 1/Zwölf Gesänge Teil 1." <> extension
+
+      assert {:ok, ^master_path} = Storage.expected_master_path(reference, title)
+
+      master = Path.join(storage_root, master_path)
+
+      assert File.read!(master) == "candidate bytes"
+      assert File.stat!(master).mode |> Bitwise.band(0o777) == 0o600
+      assert File.stat!(master).inode == File.stat!(attempt.candidate_path).inode
+      assert File.stat!(master).links == 2
+    end
+  end
+
+  test "keeps the reserved collision directory unchanged and names each master after its title",
+       %{
+         tmp_dir: root
+       } do
+    storage_root = Path.join(root, "storage")
+    input = MediaFixtures.audio(root, "mp3", "libmp3lame")
+
+    for expected_directory <- ["A. Writer/Book", "A. Writer/Book (1)"] do
+      assert {:ok, reference} =
+               Storage.stage_upload(
+                 %{path: input, filename: "book.mp3"},
+                 %{author: "A. Writer", title: "Book"},
+                 root: storage_root,
+                 max_upload_bytes: 1_000_000
+               )
+
+      assert reference.storage_directory == expected_directory
+
+      assert {:ok, attempt} = Storage.allocate_candidate_attempt(reference, root: storage_root)
+      File.write!(attempt.candidate_path, "candidate bytes")
+
+      assert {:ok, %{master_path: master_path}} =
+               Storage.publish_master(attempt, "Book", root: storage_root)
+
+      assert master_path == expected_directory <> "/Book.mp3"
+      assert storage_root |> Path.join(expected_directory) |> File.dir?()
+    end
+  end
+
+  test "refuses to overwrite an existing master and keeps the rejected candidate", %{
+    tmp_dir: root
+  } do
+    storage_root = Path.join(root, "storage")
+    input = MediaFixtures.audio(root, "mp3", "libmp3lame")
+
+    assert {:ok, reference} =
+             Storage.stage_upload(
+               %{path: input, filename: "book.mp3"},
+               %{author: "A. Writer", title: "Book"},
+               root: storage_root,
+               max_upload_bytes: 1_000_000
+             )
+
+    assert {:ok, first} = Storage.allocate_candidate_attempt(reference, root: storage_root)
+    File.write!(first.candidate_path, "first candidate")
+
+    assert {:ok, %{master_path: master_path}} =
+             Storage.publish_master(first, "Book", root: storage_root)
+
+    master = Path.join(storage_root, master_path)
+
+    assert {:ok, second} = Storage.allocate_candidate_attempt(reference, root: storage_root)
+    File.write!(second.candidate_path, "second candidate")
+
+    assert {:error, :master_exists} =
+             Storage.publish_master(second, "Book", root: storage_root)
+
+    assert File.read!(master) == "first candidate"
+    assert File.read!(second.candidate_path) == "second candidate"
+  end
+
+  test "keeps the linked master after a late directory sync failure", %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+    input = MediaFixtures.audio(root, "mp3", "libmp3lame")
+
+    assert {:ok, reference} =
+             Storage.stage_upload(
+               %{path: input, filename: "book.mp3"},
+               %{author: "A. Writer", title: "Book"},
+               root: storage_root,
+               max_upload_bytes: 1_000_000
+             )
+
+    assert {:ok, attempt} = Storage.allocate_candidate_attempt(reference, root: storage_root)
+    File.write!(attempt.candidate_path, "candidate bytes")
+
+    book_path = Path.join(storage_root, reference.storage_directory)
+
+    sync_fun = fn path ->
+      if path == book_path, do: {:error, :sync_failed}, else: :ok
+    end
+
+    assert {:error, :sync_failed} =
+             Storage.publish_master(attempt, "Book",
+               root: storage_root,
+               sync_directory_fun: sync_fun
+             )
+
+    master = Path.join(book_path, "Book.mp3")
+
+    assert File.read!(master) == "candidate bytes"
+    assert File.stat!(master).inode == File.stat!(attempt.candidate_path).inode
+  end
+
+  test "refuses a foreign book, a traversing candidate and a symlinked candidate", %{
+    tmp_dir: root
+  } do
+    storage_root = Path.join(root, "storage")
+    input = MediaFixtures.audio(root, "mp3", "libmp3lame")
+
+    assert {:ok, reference} =
+             Storage.stage_upload(
+               %{path: input, filename: "book.mp3"},
+               %{author: "A. Writer", title: "Book"},
+               root: storage_root,
+               max_upload_bytes: 1_000_000
+             )
+
+    assert {:ok, other} =
+             Storage.stage_upload(
+               %{path: input, filename: "other.mp3"},
+               %{author: "A. Writer", title: "Other"},
+               root: storage_root,
+               max_upload_bytes: 1_000_000
+             )
+
+    assert {:ok, attempt} = Storage.allocate_candidate_attempt(reference, root: storage_root)
+    File.write!(attempt.candidate_path, "candidate bytes")
+    attempt_name = Path.basename(attempt.attempt_directory)
+
+    assert {:error, :not_owned} =
+             Storage.publish_master(%{attempt | audiobook_id: other.audiobook_id}, "Book", root: storage_root)
+
+    assert {:error, :invalid_reference} =
+             Storage.publish_master(
+               %{
+                 attempt
+                 | candidate_reference: reference.storage_directory <> "/../Other/candidate.mp3"
+               },
+               "Book",
+               root: storage_root
+             )
+
+    assert {:error, :invalid_reference} =
+             Storage.publish_master(
+               %{
+                 attempt
+                 | candidate_reference: other.storage_directory <> "/" <> attempt_name <> "/candidate.mp3"
+               },
+               "Book",
+               root: storage_root
+             )
+
+    outside = Path.join(root, "outside")
+    File.write!(outside, "preserve outside")
+    File.rm!(attempt.candidate_path)
+    :ok = File.ln_s(outside, attempt.candidate_path)
+
+    assert {:error, :unsafe_file} =
+             Storage.publish_master(attempt, "Book", root: storage_root)
+
+    assert File.read!(outside) == "preserve outside"
+    refute storage_root |> Path.join(reference.storage_directory <> "/Book.mp3") |> File.exists?()
+  end
+
+  test "resolves an owned master and refuses a missing, foreign or symlinked master", %{
+    tmp_dir: root
+  } do
+    storage_root = Path.join(root, "storage")
+    input = MediaFixtures.audio(root, "mp3", "libmp3lame")
+
+    assert {:ok, reference} =
+             Storage.stage_upload(
+               %{path: input, filename: "book.mp3"},
+               %{author: "A. Writer", title: "Book"},
+               root: storage_root,
+               max_upload_bytes: 1_000_000
+             )
+
+    assert {:ok, other} =
+             Storage.stage_upload(
+               %{path: input, filename: "other.mp3"},
+               %{author: "A. Writer", title: "Other"},
+               root: storage_root,
+               max_upload_bytes: 1_000_000
+             )
+
+    assert {:ok, attempt} = Storage.allocate_candidate_attempt(reference, root: storage_root)
+    File.write!(attempt.candidate_path, "candidate bytes")
+
+    assert {:ok, %{master_path: master_path}} =
+             Storage.publish_master(attempt, "Book", root: storage_root)
+
+    master = Path.join(storage_root, master_path)
+
+    owned = %{
+      audiobook_id: reference.audiobook_id,
+      storage_directory: reference.storage_directory,
+      master_path: master_path
+    }
+
+    assert {:ok, ^master} =
+             Storage.resolve_master(%{owned | master_path: master_path}, root: storage_root)
+
+    assert {:error, :master_missing} =
+             Storage.resolve_master(
+               %{owned | master_path: reference.storage_directory <> "/Other.mp3"},
+               root: storage_root
+             )
+
+    assert {:error, :invalid_reference} =
+             Storage.resolve_master(
+               %{owned | master_path: other.storage_directory <> "/Other.mp3"},
+               root: storage_root
+             )
+
+    assert {:error, :not_owned} =
+             Storage.resolve_master(
+               %{owned | audiobook_id: other.audiobook_id, master_path: master_path},
+               root: storage_root
+             )
+
+    outside = Path.join(root, "outside")
+    File.write!(outside, "preserve outside")
+    File.rm!(master)
+    :ok = File.ln_s(outside, master)
+
+    assert {:error, :unsafe_file} =
+             Storage.resolve_master(%{owned | master_path: master_path}, root: storage_root)
+
+    assert File.read!(outside) == "preserve outside"
+  end
+
+  test "cleans only the published candidate link and keeps the master, source and marker", %{
+    tmp_dir: root
+  } do
+    storage_root = Path.join(root, "storage")
+    input = MediaFixtures.audio(root, "mp3", "libmp3lame")
+
+    assert {:ok, reference} =
+             Storage.stage_upload(
+               %{path: input, filename: "book.mp3"},
+               %{author: "A. Writer", title: "Book"},
+               root: storage_root,
+               max_upload_bytes: 1_000_000
+             )
+
+    assert {:ok, attempt} = Storage.allocate_candidate_attempt(reference, root: storage_root)
+    File.write!(attempt.candidate_path, "candidate bytes")
+
+    assert {:ok, %{master_path: master_path}} =
+             Storage.publish_master(attempt, "Book", root: storage_root)
+
+    master = Path.join(storage_root, master_path)
+    source = Path.join(storage_root, reference.source_path)
+    marker = Path.join([storage_root, reference.storage_directory, ".sound-shelf-owner"])
+
+    assert :ok = Storage.discard_candidate_attempt(attempt, root: storage_root)
+
+    refute File.exists?(attempt.candidate_path)
+    refute storage_root |> Path.join(attempt.attempt_directory) |> File.exists?()
+    assert File.read!(master) == "candidate bytes"
+    assert File.regular?(source)
+    assert File.regular?(marker)
+
+    assert {:ok, other_attempt} =
+             Storage.allocate_candidate_attempt(reference, root: storage_root)
+
+    File.write!(other_attempt.candidate_path, "second candidate")
+
+    unexpected =
+      other_attempt.candidate_path |> Path.dirname() |> Path.join("unexpected")
+
+    File.write!(unexpected, "preserve unexpected")
+
+    assert {:error, :unexpected_files} =
+             Storage.discard_candidate_attempt(other_attempt, root: storage_root)
+
+    refute File.exists?(other_attempt.candidate_path)
+    assert File.read!(unexpected) == "preserve unexpected"
+    assert File.read!(master) == "candidate bytes"
+    assert File.regular?(source)
+    assert File.regular?(marker)
+  end
 end

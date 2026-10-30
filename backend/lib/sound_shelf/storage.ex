@@ -12,6 +12,13 @@ defmodule SoundShelf.Storage do
   that starts absent, so an encoder can refuse to overwrite. Ordinary cleanup
   removes only that candidate and its empty attempt directory; the source is
   never removed here.
+
+  Publication turns one verified candidate into the book's master. The master
+  name is derived from the book's immutable title and the source codec, and it
+  stays inside the already reserved directory, so a rerun always looks for the
+  same name. The master is published with an exclusive hard link: an existing
+  master is never overwritten, and the published master and the candidate share
+  one inode.
   """
 
   alias SoundShelf.Media.Probe
@@ -26,6 +33,7 @@ defmodule SoundShelf.Storage do
   @copy_chunk_bytes 65_536
   @attempt_prefix ".attempt-"
   @source_prefix ".source-"
+  @max_name_bytes 255
   @attempt_attempts 5
   @attempt_name ~r/^\.attempt-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
   @source_name ~r/^\.source-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
@@ -226,6 +234,87 @@ defmodule SoundShelf.Storage do
          :ok <-
            remove_known_file(Path.join(attempt_path, candidate_basename(extension)), stat_fun) do
       remove_attempt_directory(attempt_path, book_path)
+    end
+  end
+
+  @doc """
+  Returns the book's deterministic master path for its title and source codec.
+
+  The path is relative to the storage root and stays inside the already
+  reserved directory. It does not depend on the master existing, so a rerun
+  can look for the expected master before anything was published.
+  """
+  @spec expected_master_path(map(), String.t()) :: {:ok, String.t()} | {:error, atom()}
+  def expected_master_path(reference, title) do
+    with {:ok, _identity, directory, _name, extension} <- source_reference_parts(reference),
+         {:ok, master} <- master_basename(title, extension) do
+      {:ok, directory <> "/" <> master}
+    else
+      _invalid_result -> {:error, :invalid_reference}
+    end
+  end
+
+  @doc """
+  Publishes a verified candidate as the book's owned master.
+
+  The reference carries the owned identity, the reserved directory, the source
+  reference and the relative candidate reference. The absolute candidate path
+  is never taken from the caller.
+
+  The candidate is validated as an owned, private regular file in a generated
+  attempt directory before it is linked, and the published file and its
+  directory are synced afterwards. The master name comes from the book's
+  immutable title and the source codec, so the same name is derived on every
+  attempt.
+
+  The publication is an exclusive hard link, so an existing master is never
+  overwritten and the master and the candidate share one inode. An existing
+  master returns `{:error, :master_exists}`, which the caller verifies and
+  reuses instead of publishing again. A failed sync keeps the linked master,
+  so a later attempt can verify it.
+
+  The candidate link is removed by the ordinary targeted cleanup, never here.
+  """
+  @spec publish_master(map(), String.t(), keyword()) :: {:ok, map()} | {:error, atom()}
+  def publish_master(reference, title, opts \\ []) do
+    stat_fun = stat_fun(opts)
+    sync_fun = Keyword.get(opts, :sync_directory_fun, &sync_directory/1)
+
+    with {:ok, root} <- storage_root(opts),
+         {:ok, identity, directory, extension} <- publication_parts(reference),
+         {:ok, name} <- candidate_attempt_name(directory, extension, reference),
+         :ok <- validate_root(root, stat_fun) do
+      link_master(root, identity, directory, extension, name, title, stat_fun, sync_fun)
+    else
+      {:error, reason} -> {:error, publication_reason(reason)}
+    end
+  end
+
+  @doc """
+  Resolves the book's owned master file.
+
+  The reference carries the owned identity, the reserved directory and the
+  stored relative master path. The master must be a private, owned regular
+  file inside the reserved directory. A missing master, a foreign directory
+  and a symlink are refused with distinct safe reasons.
+  """
+  @spec resolve_master(map(), keyword()) :: {:ok, String.t()} | {:error, atom()}
+  def resolve_master(reference, opts \\ []) do
+    stat_fun = stat_fun(opts)
+
+    result =
+      with {:ok, root} <- storage_root(opts),
+           {:ok, identity, directory} <- reservation_parts(reference),
+           {:ok, master} <- master_reference_parts(reference, directory),
+           :ok <- validate_root(root, stat_fun),
+           book_path = Path.join(root, directory),
+           :ok <- validate_owned_book(book_path, identity, directory, stat_fun) do
+        resolve_master_file(Path.join(book_path, master), stat_fun)
+      end
+
+    case result do
+      {:error, reason} -> {:error, master_reason(reason)}
+      _resolved -> result
     end
   end
 
@@ -953,6 +1042,154 @@ defmodule SoundShelf.Storage do
       _invalid_result -> {:error, :invalid_reference}
     end
   end
+
+  # The publication needs the owned identity, the reserved directory and the
+  # source codec, which decides the master extension.
+  defp publication_parts(reference) do
+    case source_reference_parts(reference) do
+      {:ok, identity, directory, _name, extension} -> {:ok, identity, directory, extension}
+      _invalid_result -> {:error, :invalid_reference}
+    end
+  end
+
+  # Only the generated candidate shape inside the reserved directory is
+  # published. The absolute candidate path is never taken from the caller.
+  defp candidate_attempt_name(directory, extension, reference) do
+    with true <- is_map(reference),
+         candidate_reference when is_binary(candidate_reference) <-
+           Map.get(reference, :candidate_reference),
+         true <- String.starts_with?(candidate_reference, directory <> "/"),
+         [name, basename] <-
+           candidate_reference
+           |> String.replace_prefix(directory <> "/", "")
+           |> String.split("/"),
+         true <- Regex.match?(@attempt_name, name),
+         true <- basename == candidate_basename(extension) do
+      {:ok, name}
+    else
+      _invalid_result -> {:error, :invalid_reference}
+    end
+  end
+
+  # The master name is the sanitized title and the source codec extension, so
+  # the same title always names the same master.
+  defp master_basename(title, extension) do
+    with {:ok, sanitized} <- sanitize_component(title),
+         name = sanitized <> "." <> extension,
+         true <- byte_size(name) <= @max_name_bytes do
+      {:ok, name}
+    else
+      _invalid_result -> {:error, :invalid_metadata_labels}
+    end
+  end
+
+  defp link_master(root, identity, directory, extension, name, title, stat_fun, sync_fun) do
+    book_path = Path.join(root, directory)
+    attempt_path = Path.join(root, directory <> "/" <> name)
+    candidate = Path.join(attempt_path, candidate_basename(extension))
+
+    with :ok <- validate_owned_book(book_path, identity, directory, stat_fun),
+         :ok <- verify_private_directory(attempt_path, stat_fun),
+         :ok <- trusted_regular_file(candidate, stat_fun),
+         :ok <- File.chmod(candidate, 0o600),
+         :ok <- regular_private_file(candidate, stat_fun),
+         :ok <- sync_file(candidate),
+         {:ok, master} <- master_basename(title, extension),
+         master_path = Path.join(book_path, master),
+         :ok <- publish_link(candidate, master_path),
+         :ok <- File.chmod(master_path, 0o600),
+         :ok <- sync_file(master_path),
+         :ok <- sync_directory_check(sync_fun, book_path) do
+      {:ok, %{master_path: directory <> "/" <> master}}
+    else
+      {:error, reason} -> {:error, publication_reason(reason)}
+      _unexpected_result -> {:error, :publication_failed}
+    end
+  end
+
+  # The hard link is the only publication primitive: it creates the master
+  # name atomically and refuses an existing destination.
+  defp publish_link(candidate, master_path) do
+    case File.ln(candidate, master_path) do
+      :ok ->
+        :ok
+
+      {:error, :eexist} ->
+        {:error, :master_exists}
+
+      {:error, reason} when reason in [:exdev, :eperm, :emlink] ->
+        {:error, :publication_unsupported}
+
+      {:error, _reason} ->
+        {:error, :publication_failed}
+    end
+  end
+
+  defp publication_reason(reason)
+       when reason in [
+              :invalid_reference,
+              :not_owned,
+              :unsafe_directory,
+              :unsafe_file,
+              :unsafe_storage_root,
+              :invalid_metadata_labels,
+              :sync_failed,
+              :master_exists,
+              :publication_unsupported
+            ],
+       do: reason
+
+  defp publication_reason(_reason), do: :publication_failed
+
+  # The stored master path is only used inside the reserved directory, and its
+  # name has to look like a generated master name.
+  defp master_reference_parts(reference, directory) do
+    with true <- is_map(reference),
+         master_path when is_binary(master_path) <- Map.get(reference, :master_path),
+         true <- String.starts_with?(master_path, directory <> "/"),
+         basename <- String.replace_prefix(master_path, directory <> "/", ""),
+         true <- basename != master_path,
+         true <- master_basename?(basename) do
+      {:ok, basename}
+    else
+      _invalid_result -> {:error, :invalid_reference}
+    end
+  end
+
+  defp master_basename?(basename) do
+    with true <- String.valid?(basename),
+         true <- byte_size(basename) <= @max_name_bytes,
+         extension when extension in [".mp3", ".m4a"] <- Path.extname(basename),
+         stem = String.replace_suffix(basename, extension, ""),
+         {:ok, sanitized} <- sanitize_component(stem),
+         true <- sanitized == stem do
+      true
+    else
+      _invalid_result -> false
+    end
+  end
+
+  defp resolve_master_file(path, stat_fun) do
+    case stat_fun.(path) do
+      {:error, :enoent} ->
+        {:error, :master_missing}
+
+      {:ok, %File.Stat{type: :regular}} ->
+        case regular_private_file(path, stat_fun) do
+          :ok -> {:ok, path}
+          {:error, _reason} -> {:error, :unsafe_file}
+        end
+
+      _invalid_stat ->
+        {:error, :unsafe_file}
+    end
+  end
+
+  defp master_reason(:not_owned), do: :not_owned
+  defp master_reason(:unsafe_storage_root), do: :unsafe_storage_root
+  defp master_reason(:master_missing), do: :master_missing
+  defp master_reason(:unsafe_file), do: :unsafe_file
+  defp master_reason(_reason), do: :invalid_reference
 
   defp verify_attempt_directory(attempt_path, stat_fun) do
     case stat_fun.(attempt_path) do
