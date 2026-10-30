@@ -30,7 +30,22 @@ defmodule SoundShelf.Media do
   loudness and true peak. The candidate must keep the source's codec,
   container, sample rate and channel count, decode completely, measure
   within one LU of -16 LUFS, keep its encoded true peak at or below -1 dBTP,
-  decode to a plausible duration and carry the entered title and author.
+  decode to a plausible duration and carry the expected tags.
+
+  The metadata is an exact contract. The caller supplies the entered `title`
+  and `author` and may supply the library's own optional `series` and
+  `source_url`. The title becomes the title tag, the author the artist tag,
+  the series the album tag and the source URL the comment tag. A source URL
+  is metadata only: it is never a fetch target.
+
+  The supported source tags are preserved explicitly: `album`, `comment`,
+  `date`, `genre` and `composer`. Each one was proven to survive in both the
+  MP3 and the AAC/M4A container, so a tag that does not survive in both is
+  not part of the contract. The entered title and author always win, a
+  supplied series or source URL wins over the source's album or comment, and
+  every other supported source tag is carried over unchanged. The candidate
+  verification and the published-master verification compare exactly these
+  tags, so a dropped supported tag fails both.
 
   Durations are compared as decoded audio, not as container durations. An MP3
   container can report the duration its encoder recorded, so a truncated file
@@ -41,12 +56,14 @@ defmodule SoundShelf.Media do
 
   Every invocation uses a shell-free argument array, only the local `file`
   protocol, the forced source demuxer and a finite deadline of six hours per
-  invocation. MOV inputs additionally disable external data references and
-  absolute-path aliases before the input flag. The measurement, the encode
-  and the verification each get their own deadline, so the preparation budget
-  is the sum of the three, not a six-hour total. The source sample rate and
-  channel layout are kept explicitly; a source the encoder cannot represent
-  is rejected instead of being resampled.
+  invocation. The measurement and the verification map the source's one audio
+  stream explicitly, so an attached picture in the source cannot shorten the
+  decoded audio they measure. MOV inputs additionally disable external data
+  references and absolute-path aliases before the input flag. The measurement,
+  the encode and the verification each get their own deadline, so the
+  preparation budget is the sum of the three, not a six-hour total. The source
+  sample rate and channel layout are kept explicitly; a source the encoder
+  cannot represent is rejected instead of being resampled.
 
   A prepared candidate is still private. It is not a published master, and
   verification describes the supplied recording only: it is no proof that the
@@ -76,6 +93,15 @@ defmodule SoundShelf.Media do
   @default_output_limit 262_144
   @default_diagnostic_limit 262_144
   @max_label_length 512
+  # The metadata keys a caller may supply. `title` and `author` are required;
+  # `series` and `source_url` are the library's own optional field names. Any
+  # other key is rejected instead of being silently ignored.
+  @metadata_keys [:title, :author, :series, :source_url]
+  # The source tags the candidate preserves explicitly. Each one was proven
+  # to survive in both the MP3 and the AAC/M4A container.
+  @preserved_tags ["album", "comment", "date", "genre", "composer"]
+  # The order the tags are written in and compared in.
+  @tag_order ["title", "artist"] ++ @preserved_tags
   # The sample rates libmp3lame accepts for MPEG audio.
   @mp3_sample_rates [8_000, 11_025, 12_000, 16_000, 22_050, 24_000, 32_000, 44_100, 48_000]
   # The sample rates FFmpeg's native AAC encoder accepts.
@@ -166,8 +192,7 @@ defmodule SoundShelf.Media do
   defmodule Attempt do
     @type t :: %__MODULE__{
             attempt: map(),
-            title: String.t(),
-            author: String.t(),
+            expected_tags: [{String.t(), String.t()}],
             codec: String.t(),
             demuxer: String.t(),
             sample_rate: pos_integer(),
@@ -178,8 +203,7 @@ defmodule SoundShelf.Media do
           }
 
     defstruct attempt: nil,
-              title: nil,
-              author: nil,
+              expected_tags: [],
               codec: nil,
               demuxer: nil,
               sample_rate: nil,
@@ -191,7 +215,9 @@ defmodule SoundShelf.Media do
 
   # Prepares and verifies an owned candidate from a local source reference.
   # `metadata` carries the entered `title` and `author`, which become the
-  # candidate's title and artist tags. The remaining options are trusted
+  # candidate's title and artist tags, and may carry the library's own
+  # optional `series` and `source_url`, which become the album and comment
+  # tags. The remaining options are trusted
   # application settings: the storage `root`, the FFmpeg `executable`, the
   # `probe` options and the per-invocation `timeout`, `output_limit` and
   # `diagnostic_limit`.
@@ -209,8 +235,12 @@ defmodule SoundShelf.Media do
   for stereo. The candidate is encoded once and then verified: it must keep
   the source's codec, container, sample rate and channel count, decode
   completely, measure within one LU of -16 LUFS, keep its encoded true peak
-  at or below -1 dBTP, decode to a plausible duration and carry the entered
-  title and author.
+  at or below -1 dBTP, decode to a plausible duration and carry the expected
+  tags.
+
+  The expected tags are the entered title and author, the supplied optional
+  series and source URL and the supported source tags the candidate
+  preserves. A dropped supported source tag fails the verification.
 
   The returned reference is the owned relative candidate reference. The
   absolute attempt path, raw diagnostics and any attempt detail stay private.
@@ -247,8 +277,14 @@ defmodule SoundShelf.Media do
   and the audio layout come from the source that is still on disk. The master
   then passes the same strict checks the prepared candidate passes: a
   complete decode, the source's codec and container, the source's sample rate
-  and channel count, the entered title and author, the normalized loudness
-  and true peak, and the decoded duration.
+  and channel count, the expected tags, the normalized loudness and true
+  peak, and the decoded duration.
+
+  The expected tags are the entered title and author, the supplied optional
+  series and source URL and the supported source tags, exactly as the
+  preparation builds them. A master that dropped a supported source tag
+  fails here too, so a rerun cannot accept a master the preparation would
+  have refused.
 
   The operation allocates no candidate and runs no encoder. It changes nothing
   on disk and returns safe observations or a safe reason.
@@ -258,9 +294,10 @@ defmodule SoundShelf.Media do
   """
   @spec verify_published_master(map(), map(), keyword()) ::
           {:ok, Verified.t()} | {:error, atom()}
-  def verify_published_master(reference, metadata, opts \\ []) do
-    with {:ok, title, author} <- labels(metadata),
-         {:ok, master_path, master_reference} <- resolve_published_master(reference, title, opts),
+  def verify_published_master(reference, supplied, opts \\ []) do
+    with {:ok, metadata} <- metadata(supplied),
+         {:ok, master_path, master_reference} <-
+           resolve_published_master(reference, metadata.title, opts),
          {:ok, source} <- resolve(reference, opts),
          {:ok, media} <- Probe.probe(source, probe_options(opts)),
          {:ok, format} <- supported_format(media),
@@ -268,7 +305,11 @@ defmodule SoundShelf.Media do
          {:ok, observation} <-
            verify_media(
              master_path,
-             verification_context(format, measurement.duration, title, author),
+             verification_context(
+               format,
+               measurement.duration,
+               expected_tags(media.tags, metadata)
+             ),
              opts
            ) do
       {:ok,
@@ -286,27 +327,52 @@ defmodule SoundShelf.Media do
 
   # The shared orchestration. It resolves, probes, measures and encodes once,
   # and keeps the attempt context private for the verification step.
-  defp prepare(reference, metadata, opts) do
-    with {:ok, title, author} <- labels(metadata),
+  defp prepare(reference, supplied, opts) do
+    with {:ok, metadata} <- metadata(supplied),
          {:ok, source} <- resolve(reference, opts),
          {:ok, media} <- Probe.probe(source, probe_options(opts)),
          {:ok, format} <- supported_format(media),
          {:ok, measurement} <- measure(source, format, opts) do
-      encode_candidate(reference, source, format, measurement, title, author, opts)
+      encode_candidate(reference, source, format, measurement, metadata, media.tags, opts)
     end
   end
 
-  # Only the implemented `title` and `author` are accepted. Optional metadata
-  # that this increment does not implement is rejected instead of being
-  # silently ignored.
-  defp labels(%{title: title, author: author} = metadata) when map_size(metadata) == 2 do
-    with {:ok, title} <- label(title),
-         {:ok, author} <- label(author) do
-      {:ok, title, author}
+  # The metadata contract is exact. The entered `title` and `author` are
+  # required, the library's own `series` and `source_url` are optional, and
+  # any other key is rejected instead of being silently ignored.
+  defp metadata(%{} = supplied) do
+    case Map.keys(supplied) -- @metadata_keys do
+      [] -> build_metadata(supplied)
+      _unknown -> {:error, :invalid_metadata}
     end
   end
 
-  defp labels(_metadata), do: {:error, :invalid_metadata}
+  defp metadata(_supplied), do: {:error, :invalid_metadata}
+
+  defp build_metadata(supplied) do
+    with {:ok, title} <- required_label(supplied, :title),
+         {:ok, author} <- required_label(supplied, :author),
+         {:ok, series} <- optional_label(supplied, :series),
+         {:ok, source_url} <- optional_label(supplied, :source_url) do
+      {:ok, %{title: title, author: author, series: series, source_url: source_url}}
+    end
+  end
+
+  defp required_label(supplied, key) do
+    case Map.fetch(supplied, key) do
+      {:ok, value} -> label(value)
+      :error -> {:error, :invalid_metadata}
+    end
+  end
+
+  # An absent optional value and an explicit `nil` both mean "not supplied".
+  defp optional_label(supplied, key) do
+    case Map.fetch(supplied, key) do
+      {:ok, nil} -> {:ok, nil}
+      {:ok, value} -> label(value)
+      :error -> {:ok, nil}
+    end
+  end
 
   defp label(value) when is_binary(value) do
     trimmed = String.trim(value)
@@ -319,6 +385,34 @@ defmodule SoundShelf.Media do
   end
 
   defp label(_value), do: {:error, :invalid_metadata}
+
+  # The tags the candidate has to carry. The entered title and author always
+  # win. A supplied series overrides the source album and a supplied source
+  # URL overrides the source comment; every other supported source tag is
+  # preserved as it is. A tag neither the source nor the caller supplies is
+  # absent from the contract, so the candidate must not carry it either.
+  defp expected_tags(source_tags, metadata) do
+    Enum.flat_map(@tag_order, fn tag ->
+      case expected_tag(tag, source_tags, metadata) do
+        nil -> []
+        value -> [{tag, value}]
+      end
+    end)
+  end
+
+  defp expected_tag("title", _source_tags, metadata), do: metadata.title
+
+  defp expected_tag("artist", _source_tags, metadata), do: metadata.author
+
+  defp expected_tag("album", source_tags, metadata) do
+    metadata.series || source_tags["album"]
+  end
+
+  defp expected_tag("comment", source_tags, metadata) do
+    metadata.source_url || source_tags["comment"]
+  end
+
+  defp expected_tag(tag, source_tags, _metadata), do: source_tags[tag]
 
   defp resolve(reference, opts) do
     case Storage.resolve_source(reference, storage_options(opts)) do
@@ -409,15 +503,16 @@ defmodule SoundShelf.Media do
     end
   end
 
-  defp encode_candidate(reference, source, format, measurement, title, author, opts) do
+  defp encode_candidate(reference, source, format, measurement, metadata, source_tags, opts) do
+    expected_tags = expected_tags(source_tags, metadata)
+
     with {:ok, attempt} <- Storage.allocate_candidate_attempt(reference, storage_options(opts)) do
-      case encode(source, format, measurement, attempt, title, author, opts) do
+      case encode(source, format, measurement, attempt, expected_tags, opts) do
         {:ok, stats} ->
           {:ok,
            %Attempt{
              attempt: attempt,
-             title: title,
-             author: author,
+             expected_tags: expected_tags,
              codec: format.codec,
              demuxer: format.demuxer,
              sample_rate: format.sample_rate,
@@ -434,9 +529,15 @@ defmodule SoundShelf.Media do
     end
   end
 
-  defp encode(source, format, measurement, attempt, title, author, opts) do
+  defp encode(source, format, measurement, attempt, expected_tags, opts) do
     arguments =
-      encode_arguments(source, format, measurement.values, attempt.candidate_path, title, author)
+      encode_arguments(
+        source,
+        format,
+        measurement.values,
+        attempt.candidate_path,
+        expected_tags
+      )
 
     with {:ok, executable} <- executable(opts),
          {:ok, output} <- Runner.run(executable, arguments, runner_options(opts)),
@@ -476,8 +577,7 @@ defmodule SoundShelf.Media do
           channels: attempt.channels
         },
         attempt.source_duration,
-        attempt.title,
-        attempt.author
+        attempt.expected_tags
       )
 
     verify_media(attempt.attempt.candidate_path, context, opts)
@@ -492,7 +592,7 @@ defmodule SoundShelf.Media do
          :ok <- check_candidate_codec(media, context),
          :ok <- check_candidate_layout(media, context),
          :ok <- check_duration(observation.duration, context.source_duration, context),
-         :ok <- check_tags(media.tags, context.title, context.author),
+         :ok <- check_tags(media.tags, context.expected_tags),
          :ok <- check_loudness(observation.loudness),
          :ok <- check_true_peak(observation.true_peak) do
       {:ok, observation}
@@ -500,17 +600,16 @@ defmodule SoundShelf.Media do
   end
 
   # The expected baseline of the verification: the codec, container and audio
-  # layout of the source, its freshly measured decoded duration and the
-  # entered labels.
-  defp verification_context(format, source_duration, title, author) do
+  # layout of the source, its freshly measured decoded duration and the tags
+  # the candidate has to carry.
+  defp verification_context(format, source_duration, expected_tags) do
     %{
       codec: format.codec,
       demuxer: format.demuxer,
       sample_rate: format.sample_rate,
       channels: format.channels,
       source_duration: source_duration,
-      title: title,
-      author: author
+      expected_tags: expected_tags
     }
   end
 
@@ -652,8 +751,13 @@ defmodule SoundShelf.Media do
     max(@duration_absolute_tolerance, @duration_relative_tolerance * source)
   end
 
-  defp check_tags(tags, title, author) do
-    if tags["title"] == title and tags["artist"] == author do
+  # The candidate and the published master must carry exactly the expected
+  # tags: the entered title and author, the supplied optional values and every
+  # supported source tag. A dropped supported tag fails here.
+  defp check_tags(tags, expected_tags) do
+    expected = Map.new(expected_tags)
+
+    if Enum.all?(@tag_order, fn tag -> Map.get(tags, tag) == Map.get(expected, tag) end) do
       :ok
     else
       {:error, :metadata_mismatch}
@@ -688,6 +792,10 @@ defmodule SoundShelf.Media do
     end
   end
 
+  # The measurement and the verification map the source's one audio stream
+  # explicitly. An automatic stream selection would also select an attached
+  # picture, and the reported output timestamp would then describe the
+  # picture instead of the decoded audio.
   defp measurement_arguments(source, format) do
     [
       "-hide_banner",
@@ -701,6 +809,8 @@ defmodule SoundShelf.Media do
     ] ++
       input_arguments(format.demuxer, source) ++
       [
+        "-map",
+        "0:a:0",
         "-af",
         loudnorm_filter("print_format=json:stats_file=-"),
         "-f",
@@ -723,6 +833,8 @@ defmodule SoundShelf.Media do
     ] ++
       input_arguments(demuxer, path) ++
       [
+        "-map",
+        "0:a:0",
         "-af",
         loudnorm_filter("print_format=json:stats_file=-"),
         "-f",
@@ -731,7 +843,7 @@ defmodule SoundShelf.Media do
       ]
   end
 
-  defp encode_arguments(source, format, measurement, path, title, author) do
+  defp encode_arguments(source, format, measurement, path, expected_tags) do
     [
       "-hide_banner",
       "-nostdin",
@@ -743,6 +855,8 @@ defmodule SoundShelf.Media do
       [
         "-map",
         "0:a:0",
+        "-map_metadata",
+        "0",
         "-af",
         loudnorm_filter(encode_filter_options(measurement)),
         "-ar",
@@ -751,15 +865,21 @@ defmodule SoundShelf.Media do
         Integer.to_string(format.channels)
       ] ++
       encoder_arguments(format) ++
+      metadata_arguments(expected_tags) ++
       [
-        "-metadata",
-        "title=#{title}",
-        "-metadata",
-        "artist=#{author}",
         "-f",
         output_muxer(format.codec),
         path
       ]
+  end
+
+  # The candidate carries the entered title and author, the supplied optional
+  # values and the preserved source tags. Every one of them is written
+  # explicitly, so the result does not depend on the muxer copying them.
+  defp metadata_arguments(expected_tags) do
+    Enum.flat_map(expected_tags, fn {tag, value} ->
+      ["-metadata", "#{tag}=#{value}"]
+    end)
   end
 
   # Every input pass permits only local files and forces the source's one
