@@ -24,11 +24,11 @@ mix phx.server
 
 Visit `http://localhost:4000`.
 
-## Read-only library pages
+## Library and audiobook detail
 
-`/audiobooks` lists saved audiobooks newest-first in fixed 20-item pages; the shared read action caps any requested page at 50 items. `/audiobooks/:id` shows one record's saved metadata. Reopen or reload a page to re-read it; there is no live status feed.
+`/audiobooks` lists saved audiobooks newest-first in fixed 20-item pages; the shared read action caps any requested page at 50 items. `/audiobooks/:id` shows approved metadata and live import status, permits retry only for failed imports, and offers a download only for a ready master.
 
-Both pages present **saved state only**: `processing` does not mean a worker is running, recorded errors appear only as safe generic text rather than raw diagnostics, and neither page offers a download link yet.
+The library list presents saved state only; stale activity is not a live-worker claim. The detail page reads backend state and Oban execution status, subscribes to ID-only audiobook notifications, and reconciles processing items periodically. Recorded errors use bounded safe messages, and a ready detail offers its ID-only download link.
 
 ## Downloading a master
 
@@ -40,7 +40,7 @@ Both pages present **saved state only**: `processing` does not mean a worker is 
 
 Choosing a file accepts nothing: only an explicit submission stages the file into the private storage and starts the import. The page shows that the upload is being accepted while the file is staged, leaves the form once the acceptance is committed, keeps the metadata and asks for the file again when the upload is refused, and keeps the uploaded file and links to the library when the outcome of the acceptance is unknown.
 
-The temporary path of an upload never reaches the form parameters or the import job: the job carries the audiobook ID and nothing else.
+The temporary path of an upload never reaches the form parameters or the import job: the job carries the audiobook ID and nothing else. Acceptance commits the audiobook and runnable job together. The single `imports` consumer runs independently of the browser; closing the page does not stop it. This queue is configured for one consumer per application node, so run only one queue-consuming node.
 
 ## Checks and media prerequisites
 
