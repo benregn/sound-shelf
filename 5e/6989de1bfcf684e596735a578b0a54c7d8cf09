@@ -1,0 +1,60 @@
+backend/config/config.exs
+  s_fd6a5f99c515e2::t_8391be1090ced3 135-139
+backend/lib/sound_shelf_web/router.ex
+  s_fd6a5f99c515e2::t_8e2e8c7c71049e 24
+backend/lib/sound_shelf_web/live/audiobook_live/index.ex
+  s_fd6a5f99c515e2::t_2b9a27877b39b0 36-39
+backend/config/runtime.exs
+  s_fd6a5f99c515e2::t_ec143525c7f4ce 25-32
+backend/test/sound_shelf_web/live/audiobook_live/index_test.exs
+  s_fd6a5f99c515e2::t_21c6c04fd49d48 265-274
+backend/lib/sound_shelf_web/live/import_live/new.ex
+  s_fd6a5f99c515e2::t_ad75e9dcbd783c 243,251-258
+  s_fd6a5f99c515e2::t_82bbb766b2467e 507,509,512,514
+  s_fd6a5f99c515e2::t_782321c3732c33 126-127,129-130,132-133,137-138,145,391,398
+  s_fd6a5f99c515e2::t_eb84b63aae25a2 364,366,368,370,372,374,384,439,441,520
+  s_fd6a5f99c515e2::t_77680cb2ea047a 43-44,46-61,506
+  s_fd6a5f99c515e2::t_3b4d1549e2025b 403
+  s_fd6a5f99c515e2::t_b3e0684e66bc24 412,425-431,473-478
+  s_fd6a5f99c515e2::t_7ed254c25c281b 39,45,71-95,142,146-161,169-181,190
+  s_fd6a5f99c515e2::t_df2c19dc781cc2 395-397
+  s_fd6a5f99c515e2::t_1a427de1ca7c9d 377-379
+  s_fd6a5f99c515e2::t_92916b077a1823 1-38,40-42,62-70,96-125,128,131,134-136,139-141,143-144,162-168,182-189,191-242,244-250,259-363,365,367,369,371,373,375-376,380-383,385-390,392-394,399-402,404-411,413-424,432-438,440,442-472,479-505,508,510-511,513,515-519,521-525
+backend/test/sound_shelf_web/live/import_live/new_test.exs
+  s_fd6a5f99c515e2::t_c68a829d225a9d 222-223,255,257,317-318,322-323,375-390
+  s_fd6a5f99c515e2::t_7ddc45aecec0c0 340-342
+  s_fd6a5f99c515e2::t_fcf2d9dbf44eb4 339,343-370
+  s_fd6a5f99c515e2::t_b3e0684e66bc24 36,177-179
+  s_fd6a5f99c515e2::t_2a0734af9624fb 319-321
+  s_fd6a5f99c515e2::t_be8b5511f2129a 44-47,75-76,80-82,109-110,284-288
+  s_fd6a5f99c515e2::t_c818e975723890 256,299-302,306,314,394-397
+  s_fd6a5f99c515e2::t_b09cfb37cf83e7 1-35,37-43,48-74,77-79,83-108,111-176,180-221,224-254,258-283,289-298,303-305,307-313,315-316,324-338,371-374,391-393,398-399
+backend/README.md
+  s_fd6a5f99c515e2::t_99a6ddffc503d3 37-44,68
+tasks/todo.md
+  s_596b9f2eea75ff::t_7d679c35081cc7 24
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "5e6989de1bfcf684e596735a578b0a54c7d8cf09",
+  "prompts": {},
+  "sessions": {
+    "s_596b9f2eea75ff": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a18dce-10c3-721b-968c-eeb904fe2bde",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_fd6a5f99c515e2": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a1908d-a442-732a-ad18-1768a189b054",
+        "model": "MiniMax-M3.1-Flash"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
