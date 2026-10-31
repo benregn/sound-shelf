@@ -20,7 +20,9 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
   it were the current one. The page then says with fixed wording that the
   status is unavailable. It does not claim that the import stopped and it
   does not change the state of the audiobook; a later successful read
-  clears the notice.
+  clears the notice. The page promises a re-read only where it really
+  polls, and a record whose status is unknown never claims that a
+  diagnostic is missing.
 
   The artwork warning is kept apart from the audio state. A missing cover
   never calls the audio a failure, never hides the download of a ready
@@ -121,7 +123,19 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
   defp perform_retry(socket) do
     result = Library.retry(socket.assigns.audiobook)
 
-    socket = refresh(socket)
+    socket =
+      case result do
+        {:ok, audiobook} ->
+          # The record the domain returned is authoritative: the page knows
+          # that the import runs, even when the follow-up read fails.
+          socket
+          |> assign(:audiobook, audiobook)
+          |> refresh()
+
+        {:error, _error} ->
+          refresh(socket)
+      end
+
     message = refusal(result, socket.assigns.audiobook.state)
 
     socket
@@ -240,6 +254,22 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
   defp processing?(%{assigns: %{audiobook: %{state: :processing}}}), do: true
   defp processing?(_socket), do: false
 
+  # The page reads the status again by itself only while it polls. A page
+  # that does not poll must not promise a re-read.
+  defp keeps_reading?(audiobook, poll_timer) do
+    audiobook.state == :processing and not is_nil(poll_timer)
+  end
+
+  # The notice of a status that could not be read. It promises a re-read
+  # only where the page really re-reads.
+  defp unavailable_notice(audiobook, poll_timer) do
+    if keeps_reading?(audiobook, poll_timer) do
+      "The import status could not be read just now. This page keeps trying."
+    else
+      "The import status could not be read just now. Reload the page to try again."
+    end
+  end
+
   # AshPhoenix maps Ash errors to plug statuses, so a wrapped `NotFound`
   # already classifies itself as 404; only the malformed-id special case
   # still needs matching by hand.
@@ -262,9 +292,10 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
   defp audio_error?(_audiobook, _status), do: false
 
   # A failure without a recorded diagnostic says so instead of showing an
-  # empty error.
+  # empty error. A status that could not be read is unknown, not empty: the
+  # page says that the status is unavailable instead.
   defp no_audio_error?(%{state: :failed}, %{last_error: error}) when is_binary(error), do: false
-  defp no_audio_error?(%{state: :failed}, _status), do: true
+  defp no_audio_error?(%{state: :failed}, %{status: _status}), do: true
   defp no_audio_error?(_audiobook, _status), do: false
 
   @impl Phoenix.LiveView
@@ -296,7 +327,7 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
       <div id="import-status" role="status" aria-live="polite" class="min-w-0">
         <div :if={@status_unavailable} class="text-sm text-base-content/70">
           <p class="font-medium">Status unavailable</p>
-          <p>The import status could not be read just now. This page keeps trying.</p>
+          <p>{unavailable_notice(@audiobook, @poll_timer)}</p>
         </div>
         <AudiobookComponents.live_status
           :if={not @status_unavailable}
