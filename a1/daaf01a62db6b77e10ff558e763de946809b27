@@ -1,0 +1,60 @@
+backend/lib/sound_shelf/hls/client.ex
+  s_28ddac2f2c0dba::t_1fce1de76293dd 230-231
+  s_28ddac2f2c0dba::t_4225027c682cbb 1-229,232-309
+SPEC-extension-import.md
+  s_28ddac2f2c0dba::t_90041104e0bcb3 34
+SPEC-audiobook-backend.md
+  s_28ddac2f2c0dba::t_9d462160b3a60f 130-132
+  s_28ddac2f2c0dba::t_2862cbb024822c 152,161
+  s_28ddac2f2c0dba::t_7add2ce576efb0 140
+  s_28ddac2f2c0dba::t_ea3591ee062b85 129
+  s_28ddac2f2c0dba::t_da5ca96cbb3478 109-110
+backend/test/sound_shelf/hls/producer_test.exs
+  s_28ddac2f2c0dba::t_58f0184b2aa1f6 37,55-57,74,111
+  s_28ddac2f2c0dba::t_23c9f70e1427de 119,139-140,160
+  s_28ddac2f2c0dba::t_359022b5d8cf7b 142-145,149-152,156-158,177-184,186
+  s_28ddac2f2c0dba::t_cf375b5b3fb2f6 127
+  s_28ddac2f2c0dba::t_4e96b37ed640df 219-220
+  s_28ddac2f2c0dba::t_10a647d3e968c6 121-124,126,128,130,132-133,135-136,162-164,166-170,173-175,187-188
+  s_28ddac2f2c0dba::t_c6b5dd7f2a07b3 5-7,9,15,23-24,28-31,34-36,38,40,42-46,49-52,59-60,62,64-69,71-73,75,77,79-84,86-89,91-95,97-102,104-106,108-110,112,114-115,117-118,198-201,204,206,210-215,217-218,228
+  s_28ddac2f2c0dba::t_edf34882d3770c 54,223,226
+docs/system-design.md
+  s_28ddac2f2c0dba::t_c001027fda6b8c 43,47
+backend/test/sound_shelf/hls/client_test.exs
+  s_28ddac2f2c0dba::t_9afe5f589cb9b6 127,134,140
+  s_28ddac2f2c0dba::t_c9a96b747c17cc 1-126,128,130,132-133,135-139,141-155
+  s_28ddac2f2c0dba::t_a981ef018ee176 129,131
+backend/README.md
+  s_28ddac2f2c0dba::t_7676b3090b564a 61
+backend/docs/local-media.md
+  s_28ddac2f2c0dba::t_98ada1f17911dd 82,104
+  s_28ddac2f2c0dba::t_4ba0b671b93678 55,72-77,81,83,85,87-89,93-95,97-101,108-110,122,126-130,133,135
+  s_28ddac2f2c0dba::t_67d44439240045 240
+  s_28ddac2f2c0dba::t_e7a1eeff070136 80
+backend/lib/sound_shelf/hls.ex
+  s_28ddac2f2c0dba::t_680cd62da5121e 249-252
+  s_28ddac2f2c0dba::t_999b9514252aca 5-9,20,26-27,29,31-36,38,47-48,53-57,60,66-70,76,87-88,97-99,101-102,106-113,117-121,133-134,140-141,159-164,166,168-169,172,174-177,181-183,186-188,191,195-197,202,204-206,210-211,219,222-223,229,234,244-247,264,267,269-270,272-273,289,295,302,314-317,319,321-325,335,337-339,345-355,373-376,387-388
+  s_28ddac2f2c0dba::t_4aa24721079d62 235-240,248
+  s_28ddac2f2c0dba::t_0c6242b5575812 19,21-23
+  s_28ddac2f2c0dba::t_bfab1fe8af032f 254-259,261
+  s_28ddac2f2c0dba::t_7afe12d93ff033 100,123-128,132,135-137,145-150,153-157
+  s_28ddac2f2c0dba::t_1d0ba51d9801b2 184-185,213,215-217
+backend/lib/sound_shelf/media/probe.ex
+  s_28ddac2f2c0dba::t_044a9f13e03f11 67-68
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "a1daaf01a62db6b77e10ff558e763de946809b27",
+  "prompts": {},
+  "sessions": {
+    "s_28ddac2f2c0dba": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a19093-fa5e-775a-a32c-a7901b180208",
+        "model": "MiniMax-M3.1-Flash"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
