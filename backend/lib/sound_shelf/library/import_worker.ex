@@ -175,18 +175,27 @@ defmodule SoundShelf.Library.ImportWorker do
   # the book's immutable metadata, and is then reused without a new encode.
   defp verify_master(record, reference, metadata, opts) do
     callback = fn -> record_activity(record, :verifying, opts) end
-    media_opts = media_options(opts, callback, verification_cover_path(record, opts))
 
-    with {:ok, verified} <-
-           Media.verify_published_master(reference, metadata, media_opts),
-         :ok <- record_warning(record, verified.artwork_warning, opts) do
-      finish(record, reference, nil, verified.master_reference, opts)
+    case verification_cover_path(record, opts) do
+      {:error, :cover_unavailable} ->
+        {:error, :cover_unavailable}
+
+      supplied_cover ->
+        media_opts = media_options(opts, callback, supplied_cover)
+
+        with {:ok, verified} <-
+               Media.verify_published_master(reference, metadata, media_opts),
+             :ok <- persist_recovered_cover(record, supplied_cover, opts),
+             :ok <- record_warning(record, verified.artwork_warning, opts) do
+          finish(record, reference, Keyword.get(opts, :prepared), verified.master_reference, opts)
+        end
     end
   end
 
   defp prepare_and_publish(record, reference, metadata, opts) do
     with :ok <- record_activity(record, :preparing, opts),
          cover <- fetch_cover(record, reference, opts),
+         :ok <- record_cover_result(record, cover, nil, opts),
          {:ok, prepared} <- prepare_source(record, reference, metadata, opts),
          {prepared, cover_warning} <-
            embed_cover(record, reference, prepared, cover, opts),
@@ -266,7 +275,31 @@ defmodule SoundShelf.Library.ImportWorker do
     end
   end
 
+  defp saved_cover_path(%{cover_image_url: url, cover_error: nil} = record, opts)
+       when is_binary(url) do
+    Enum.find_value(["jpg", "png"], fn extension ->
+      cover = %{
+        audiobook_id: record.id,
+        storage_directory: record.storage_directory,
+        cover_path: record.storage_directory <> "/cover." <> extension
+      }
+
+      case Storage.resolve_cover(cover, storage_options(opts)) do
+        {:ok, absolute} -> absolute
+        {:error, _reason} -> nil
+      end
+    end)
+  end
+
   defp saved_cover_path(_record, _opts), do: nil
+
+  defp verification_cover_path(%{cover_path: path, cover_error: nil} = record, opts)
+       when is_binary(path) do
+    case saved_cover_path(record, opts) do
+      nil -> {:error, :cover_unavailable}
+      path -> path
+    end
+  end
 
   defp verification_cover_path(record, opts) do
     case Keyword.get(opts, :cover_reference) do
@@ -274,6 +307,25 @@ defmodule SoundShelf.Library.ImportWorker do
       _none -> saved_cover_path(record, opts)
     end
   end
+
+  defp persist_recovered_cover(
+         %{cover_path: nil, cover_error: nil, cover_image_url: url} = record,
+         path,
+         opts
+       )
+       when is_binary(url) and is_binary(path) do
+    extension = Path.extname(path)
+
+    cover = %{
+      audiobook_id: record.id,
+      storage_directory: record.storage_directory,
+      cover_path: record.storage_directory <> "/cover" <> extension
+    }
+
+    record_cover_result(record, {:ok, cover}, nil, opts)
+  end
+
+  defp persist_recovered_cover(_record, _path, _opts), do: :ok
 
   defp cover_reference_options({:ok, cover}, nil, opts),
     do: Keyword.put(opts, :cover_reference, cover)
@@ -307,8 +359,11 @@ defmodule SoundShelf.Library.ImportWorker do
     case Storage.publish_master(publication, record.title, storage_options(opts)) do
       {:ok, %{master_path: _master_reference}} ->
         case Library.get_audiobook(record.id) do
-          {:ok, persisted} -> verify_master(persisted, reference, metadata, opts)
-          {:error, _error} -> {:error, :audiobook_unavailable}
+          {:ok, persisted} ->
+            verify_master(persisted, reference, metadata, Keyword.put(opts, :prepared, prepared))
+
+          {:error, _error} ->
+            {:error, :audiobook_unavailable}
         end
 
       {:error, :master_exists} ->
