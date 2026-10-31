@@ -1,0 +1,57 @@
+backend/lib/sound_shelf/application.ex
+  s_28650efa2bca2c::t_272f6346a6a70c 8-12
+backend/lib/sound_shelf_web/live/import_live/new.ex
+  s_28650efa2bca2c::t_bc70fb8cc3b157 21-22,38,43-47,49-52,63,68,153,160-162,165-166,169,181-189,194,211-223,228-229,264-265,268,278,282,284,286,296-300,303,322,324-326,330-331,334,345,347-348,367-369,373,381,383,389-394,402-403,405,452,456-478,481-486,488-491,497-519,527,603
+  s_28650efa2bca2c::t_c3cc7832c72cdf 384-386
+  s_28650efa2bca2c::t_7d6b9af87c2333 53-54,172-176
+  s_28650efa2bca2c::t_67407baf48abb2 231-233
+backend/test/sound_shelf_web/live/import_live/new_test.exs
+  s_28650efa2bca2c::t_67407baf48abb2 173
+  s_28650efa2bca2c::t_31069008e9f021 272-273,298,330-332,393-394
+  s_28650efa2bca2c::t_a9cbfadcee0552 24-30,32,143-144,148,162,165-172,175-177,182-194,206,211,250-271,274-297,300-329,333-339,391-392,485-492
+  s_28650efa2bca2c::t_33e176cdd08658 201-205,207-210,212-215
+  s_28650efa2bca2c::t_3094e708078588 174,299,395
+tasks/todo.md
+  s_596b9f2eea75ff::t_912de7a8f536ef 24
+backend/config/runtime.exs
+  s_28650efa2bca2c::t_d2e6108a0dc97e 25-33,35-39
+backend/test/sound_shelf/upload_temp_dir_test.exs
+  s_28650efa2bca2c::t_45afd2cbe19980 104,120
+  s_28650efa2bca2c::t_c3442d663ef999 95
+  s_28650efa2bca2c::t_7a97c927bf59f8 35-50
+  s_28650efa2bca2c::t_0b69ede811e6fd 1-34,51-69,72,74-77,80-94,96-103,105-119,121-138
+  s_28650efa2bca2c::t_dd67aa643ae9d8 70-71,73,78-79
+backend/lib/sound_shelf/upload_temp_dir.ex
+  s_28650efa2bca2c::t_757d2778dd06d9 1-37,40-66,68-69,72-152,156-179,194-195,201-203,211-219
+  s_28650efa2bca2c::t_dc2a5d48a7c481 38-39,153-155
+  s_28650efa2bca2c::t_01d651b3f42f2f 67,70-71
+  s_28650efa2bca2c::t_a3e7ad4e9ca7a2 207-210
+  s_28650efa2bca2c::t_c4ba6e15ccb02b 185
+  s_28650efa2bca2c::t_3603f55e3a0789 180-184,186-193,196-200,204-206
+backend/README.md
+  s_28650efa2bca2c::t_3b46bf4b2f0290 68-75
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "f9f32995714e89c212d95d00a4d2f4d3bc501be8",
+  "prompts": {},
+  "sessions": {
+    "s_28650efa2bca2c": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a190ec-48a7-7624-b786-24b3342124dc",
+        "model": "MiniMax-M3.1-Flash"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_596b9f2eea75ff": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a18dce-10c3-721b-968c-eeb904fe2bde",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
