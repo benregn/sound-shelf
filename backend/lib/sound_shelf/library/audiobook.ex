@@ -56,6 +56,14 @@ defmodule SoundShelf.Library.Audiobook do
   `execution_status` action reads the audiobook's own state and the import
   job the queue currently owns, and returns what the import is really
   doing. It writes nothing and creates no job.
+
+  The owned ready master of an audiobook is resolved by the
+  `master_download` action. It takes the audiobook ID and nothing else, so
+  no caller chooses a path, a filename or a root. It reads the record's own
+  state and resolves the published master through the storage module's
+  checked owned-master resolution. It writes nothing and decodes nothing.
+  Its result is technical file information for trusted server code, never a
+  public response.
   """
 
   use Ash.Resource,
@@ -64,6 +72,7 @@ defmodule SoundShelf.Library.Audiobook do
     extensions: [AshStateMachine]
 
   alias SoundShelf.Library.Audiobook.Actions.ExecutionStatus
+  alias SoundShelf.Library.Audiobook.Actions.MasterDownload
   alias SoundShelf.Library.Audiobook.Changes.AcceptStagedUpload
   alias SoundShelf.Library.Audiobook.Changes.EnqueueImport
   alias SoundShelf.Library.Audiobook.Validations.MustBeProcessing
@@ -318,6 +327,33 @@ defmodule SoundShelf.Library.Audiobook do
 
       run fn input, _context ->
         ExecutionStatus.read(input.arguments.audiobook_id)
+      end
+    end
+
+    action :master_download, MasterDownload do
+      description "Resolves the owned ready master of an audiobook."
+
+      argument :audiobook_id, :string do
+        allow_nil? false
+
+        description """
+        The ID of the audiobook whose owned master is resolved. It is the only
+        ordinary input: no caller chooses a path, a filename or a root.
+        """
+      end
+
+      argument :storage_root, :string do
+        allow_nil? true
+        public? false
+
+        description """
+        The storage root of this call. Production leaves it unset and uses the
+        configured root.
+        """
+      end
+
+      run fn input, _context ->
+        MasterDownload.resolve(input.arguments.audiobook_id, input.arguments[:storage_root])
       end
     end
   end
