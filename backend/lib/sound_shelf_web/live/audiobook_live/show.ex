@@ -6,12 +6,30 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
   its import and the controls the state allows: a download for a ready
   audiobook and a retry for a failed one.
 
+  The library announces every update of an audiobook on the topic of that
+  audiobook. The connected page listens to that topic only, and it reads
+  the audiobook and its execution status again whenever the library
+  announces a change. The announcement is a hint and never a truth: the
+  page reads the backend, and the read is the only truth it shows. The
+  page never renders an announced payload, a file reference or a
+  diagnostic.
+
+  The page subscribes before it reads, so a change that happens between
+  the read and the subscription cannot be missed.
+
   While the audiobook is processing, the connected page re-reads the
-  audiobook and its execution status every two seconds, so the page follows
-  the import without a reload. A ready or a failed audiobook stops the
-  polling. A page that is opened again rebuilds itself from the backend, so
-  a reopened page never shows a remembered state. The pending poll is
+  audiobook and its execution status every two seconds as well, so the
+  page follows the import even when no announcement reaches it. A ready or
+  a failed audiobook stops that reconciliation. The pending poll is
   tracked, so exactly one chain of polls exists.
+
+  An announcement whose read fails arms a bounded recovery: the page reads
+  again a few times, because the backend may have started a new import
+  that the failed read could not see. A successful read ends the
+  recovery, and the subscription stays.
+
+  A page that is opened again rebuilds itself from the backend, so a
+  reopened page never shows a remembered state.
 
   The audio error is the bounded message of the domain's execution status.
   Recorded error text and file references are never rendered.
@@ -33,12 +51,25 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
 
   alias SoundShelf.Library
   alias SoundShelfWeb.AudiobookComponents
+  alias SoundShelfWeb.Endpoint
 
   # The interval of the live status.
   @poll_interval 2_000
 
+  # The number of recovery reads after an announcement whose read failed.
+  @recovery_reads 3
+
   @impl Phoenix.LiveView
   def mount(%{"id" => id}, _session, socket) do
+    # The page listens to the topic of its own audiobook before it reads
+    # the backend, so a change that happens between the read and the
+    # subscription cannot be missed.
+    if connected?(socket) do
+      id
+      |> Library.audiobook_topic()
+      |> Endpoint.subscribe()
+    end
+
     case Library.get_audiobook(id) do
       {:ok, audiobook} ->
         socket =
@@ -48,6 +79,7 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
           |> assign(:retrying, false)
           |> assign(:retry_message, nil)
           |> assign(:poll_timer, nil)
+          |> assign(:recovery_reads, 0)
           |> read_status(audiobook.id)
 
         {:ok, schedule_poll(socket)}
@@ -100,19 +132,71 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
   end
 
   @impl Phoenix.LiveView
+  def handle_info(
+        %Phoenix.Socket.Broadcast{topic: topic, payload: %{audiobook_id: audiobook_id}},
+        socket
+      ) do
+    if topic == Library.audiobook_topic(socket.assigns.audiobook.id) and
+         audiobook_id == socket.assigns.audiobook.id do
+      # The library announced a change of this audiobook. The page reads
+      # the backend again: the read is the only truth the page shows.
+      {:noreply, reconcile(socket)}
+    else
+      # A change of another audiobook is not this page's business.
+      {:noreply, socket}
+    end
+  end
+
+  @impl Phoenix.LiveView
   def handle_info({:poll, token}, socket) do
     if polling?(socket, token) do
       # The timer was consumed, so the next poll is scheduled again.
       socket =
         socket
         |> assign(:poll_timer, nil)
-        |> refresh()
+        |> poll_read()
         |> schedule_poll()
 
       {:noreply, socket}
     else
       # A timer that was cancelled in the meantime never starts a chain.
       {:noreply, socket}
+    end
+  end
+
+  # Every other message is not the page's business.
+  def handle_info(_message, socket), do: {:noreply, socket}
+
+  # An announcement says that the audiobook changed. The page reads the
+  # backend again, and the read is the only truth the page shows.
+  #
+  # A read that fails arms a bounded recovery: the backend may have
+  # started a new import that the failed read could not see, so the page
+  # reads again a few times. A successful read ends the recovery.
+  defp reconcile(socket) do
+    socket = refresh(socket)
+
+    if socket.assigns.status_unavailable do
+      socket
+      |> assign(:recovery_reads, @recovery_reads)
+      |> schedule_poll()
+    else
+      socket
+      |> assign(:recovery_reads, 0)
+      |> schedule_poll()
+    end
+  end
+
+  # The poll reads the backend again. A read that fails spends one of the
+  # bounded recovery reads; the last one ends the recovery. A read that
+  # succeeds ends it as well.
+  defp poll_read(socket) do
+    socket = refresh(socket)
+
+    if socket.assigns.status_unavailable do
+      assign(socket, :recovery_reads, max(socket.assigns.recovery_reads - 1, 0))
+    else
+      assign(socket, :recovery_reads, 0)
     end
   end
 
@@ -212,14 +296,15 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
     |> assign(:status_unavailable, true)
   end
 
-  # The page polls only while the audiobook is processing. The pending timer
-  # is tracked, so exactly one chain of polls exists: a second schedule
-  # never adds another timer, a terminal audiobook cancels the pending one,
-  # and a message of a timer that was cancelled in the meantime never
-  # starts a chain.
+  # The page polls while the audiobook is processing, and it reads again
+  # while a bounded recovery is pending. The pending timer is tracked, so
+  # exactly one chain of polls exists: a second schedule never adds
+  # another timer, a terminal audiobook cancels the pending one, and a
+  # message of a timer that was cancelled in the meantime never starts a
+  # chain.
   defp schedule_poll(socket) do
     cond do
-      not processing?(socket) ->
+      not processing?(socket) and not recovering?(socket) ->
         cancel_poll(socket)
 
       not connected?(socket) ->
@@ -254,16 +339,19 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
   defp processing?(%{assigns: %{audiobook: %{state: :processing}}}), do: true
   defp processing?(_socket), do: false
 
+  # A bounded recovery is pending: an announcement could not be read, so
+  # the page reads again a few times.
+  defp recovering?(%{assigns: %{recovery_reads: reads}}) when is_integer(reads), do: reads > 0
+  defp recovering?(_socket), do: false
+
   # The page reads the status again by itself only while it polls. A page
   # that does not poll must not promise a re-read.
-  defp keeps_reading?(audiobook, poll_timer) do
-    audiobook.state == :processing and not is_nil(poll_timer)
-  end
+  defp keeps_reading?(poll_timer), do: not is_nil(poll_timer)
 
   # The notice of a status that could not be read. It promises a re-read
   # only where the page really re-reads.
-  defp unavailable_notice(audiobook, poll_timer) do
-    if keeps_reading?(audiobook, poll_timer) do
+  defp unavailable_notice(poll_timer) do
+    if keeps_reading?(poll_timer) do
       "The import status could not be read just now. This page keeps trying."
     else
       "The import status could not be read just now. Reload the page to try again."
@@ -327,7 +415,7 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
       <div id="import-status" role="status" aria-live="polite" class="min-w-0">
         <div :if={@status_unavailable} class="text-sm text-base-content/70">
           <p class="font-medium">Status unavailable</p>
-          <p>{unavailable_notice(@audiobook, @poll_timer)}</p>
+          <p>{unavailable_notice(@poll_timer)}</p>
         </div>
         <AudiobookComponents.live_status
           :if={not @status_unavailable}
@@ -341,7 +429,7 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
         id="live-refresh-note"
         class="text-sm text-base-content/70"
       >
-        This page refreshes the import status every few seconds.
+        This page updates when the import changes, with periodic checks while it is running.
       </p>
 
       <div :if={present?(@audiobook.cover_error)} id="artwork-warning" class="min-w-0 text-sm">
