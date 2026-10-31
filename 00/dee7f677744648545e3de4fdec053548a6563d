@@ -1,0 +1,57 @@
+backend/test/sound_shelf/library/upload_acceptance_test.exs
+  s_b42106b2617105::t_b29491e5adae87 119-123
+  s_b42106b2617105::t_e5946e1e154eab 50-102,104,107,110-118,124-135,138,201-203,284-287
+  s_b42106b2617105::t_14213db4af63d1 105-106,108-109,136-137,139-140
+backend/test/sound_shelf/library/import_worker_test.exs
+  s_b42106b2617105::t_687fec5449952e 40,43-44,81-91,93-128
+  s_b42106b2617105::t_1870c09cb4f431 801-803
+  s_b42106b2617105::t_3a9818f0d1c3fb 92,131,799-800,804
+  s_b42106b2617105::t_4fe5a118c493c7 129-130
+  s_b42106b2617105::t_7d4ae4ae5f8bc7 132
+  s_b42106b2617105::t_5eca2853d989da 805
+tasks/todo.md
+  s_596b9f2eea75ff::t_1d9c13e0e4c5c3 18
+backend/lib/sound_shelf/library/audiobook/changes/accept_staged_upload.ex
+  s_b42106b2617105::t_8acd05f8012a70 26-34,47,54-58,68,98-102,104-107,111-124,127,130,137-141,149-153,162-163
+  s_b42106b2617105::t_3afc614bca9f37 103
+  s_b42106b2617105::t_23f8d4b052a8c6 143,145-148,156,158-161
+  s_b42106b2617105::t_3e152d7ce4c5b3 35-37
+  s_b42106b2617105::t_ade2f60f6109cb 42-45,142,144,155,157
+  s_b42106b2617105::t_ef6ff09bbf0fb7 200,207,241,254-255,259-261
+  s_b42106b2617105::t_57081433a7d8fa 125,128-129,131-136
+  s_b42106b2617105::t_f2bdd801facaf8 154
+  s_b42106b2617105::t_c11940fcb9c60c 108-110
+  s_b42106b2617105::t_0288be312951a5 126
+  s_b42106b2617105::t_3f11300f465601 164
+backend/lib/sound_shelf/library/audiobook.ex
+  s_b42106b2617105::t_5e35bc964b0515 14-19,137-138
+  s_b42106b2617105::t_edada19af8b71f 139
+backend/test/sound_shelf/library/generator_test.exs
+  s_b42106b2617105::t_18864546f3b39d 49-64
+backend/docs/local-media.md
+  s_b42106b2617105::t_10d4b484c9b655 83,374,408-418
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "00dee7f677744648545e3de4fdec053548a6563d",
+  "prompts": {},
+  "sessions": {
+    "s_596b9f2eea75ff": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a18dce-10c3-721b-968c-eeb904fe2bde",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_b42106b2617105": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a18f80-76bf-7071-8fe2-9b694015bf5c",
+        "model": "MiniMax-M3.1-Flash"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
