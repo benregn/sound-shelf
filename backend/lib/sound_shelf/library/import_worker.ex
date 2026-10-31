@@ -1,0 +1,380 @@
+defmodule SoundShelf.Library.ImportWorker do
+  @moduledoc """
+  Runs one accepted upload from its staged source to a published, verified
+  master.
+
+  The worker is a plain Oban worker on the `imports` queue. Its job arguments
+  carry nothing but the audiobook ID. The source path, the storage root and
+  every other technical setting come from the record and from the server's
+  own configuration, never from the job.
+
+  The run is linear. It reloads the audiobook by ID and then follows the
+  record's own state:
+
+  - A failed audiobook is never started. Only the guarded retry action starts
+    a failed audiobook.
+  - A ready audiobook is already the committed verification decision. The
+    worker resolves its owned master and finishes the pending targeted
+    cleanup. It never encodes again and never downgrades the record. When the
+    master is unavailable, the remaining source is kept.
+  - A processing audiobook is prepared, verified, published, marked ready and
+    only then cleaned up.
+
+  For a processing audiobook the worker first looks for the book's
+  deterministic master, even when the record does not name one yet. An
+  existing master is verified in full against the retained source and the
+  book's immutable metadata, and is then reused without a new encode. A
+  foreign, symlinked or otherwise invalid master is an actionable failure: it
+  is never overwritten, never deleted and never silently accepted.
+
+  When no master exists, the worker records its preparing activity, prepares
+  a candidate from the retained source with the book's approved metadata,
+  and records its verifying activity immediately before the real verification
+  through the media module's trusted per-call callback. A practical
+  unsupported artwork case produces a separate artwork warning through the
+  library's own action; it never changes the audio result. The verified
+  candidate is published as the book's master, and the audiobook is marked
+  ready.
+
+  Every failure before the ready commit keeps the source: a failed
+  verification, a failed publication and a failed ready update all leave the
+  staged source in place. The next ordinary attempt verifies and reuses the
+  published master instead of encoding again.
+
+  Only after the verified master and the ready commit does the worker clean
+  up. The known candidate and the known source are removed through the
+  storage module's targeted cleanup, and the retained source reference is
+  cleared with the library's ready-only action. A refused cleanup or a
+  refused clear produces a bounded warning and a successful job: the master
+  stays usable and the source reference stays until a later attempt removes
+  it. Nothing else is ever removed. There is no sweep, no adoption of
+  unknown files and no deletion of anything the worker did not create.
+
+  The worker never changes the audiobook's identity, its approved metadata or
+  its directory. It reports only fixed safe reasons, and a raw diagnostic
+  never reaches the record, the log or the job.
+  """
+
+  use Oban.Worker, queue: :imports, max_attempts: 3
+
+  alias SoundShelf.Library
+  alias SoundShelf.Media
+  alias SoundShelf.Storage
+
+  require Logger
+
+  # The whole worker has a finite deadline. It leaves room for the ordinary
+  # preparation path, which uses three separate six-hour invocations.
+  @default_timeout 20 * 60 * 60 * 1_000
+
+  @impl Oban.Worker
+  def perform(%Oban.Job{args: %{"audiobook_id" => audiobook_id} = args})
+      when is_binary(audiobook_id) and map_size(args) == 1 do
+    import_audiobook(audiobook_id, [])
+  end
+
+  def perform(%Oban.Job{}), do: {:error, :invalid_arguments}
+
+  @impl Oban.Worker
+  def timeout(%Oban.Job{}) do
+    :sound_shelf
+    |> Application.get_env(__MODULE__, [])
+    |> Keyword.get(:timeout, @default_timeout)
+  end
+
+  @doc """
+  Imports one audiobook with trusted per-call options.
+
+  The options are application code for this call, never job arguments. The
+  `:root` is the storage root, `:media_opts` are the media module's own
+  technical options, and `:before_cleanup` is a narrow callback that runs
+  after the ready commit and before anything is removed. The callback returns
+  `:ok` or `{:error, reason}`, and an error keeps the source.
+  """
+  @spec import_audiobook(String.t(), keyword()) :: :ok | {:error, atom()}
+  def import_audiobook(audiobook_id, opts \\ []) do
+    case Library.get_audiobook(audiobook_id) do
+      {:ok, record} -> import_record(record, opts)
+      {:error, _error} -> {:error, :unknown_audiobook}
+    end
+  rescue
+    _exception -> {:error, :internal_error}
+  end
+
+  defp import_record(record, opts) do
+    case record.state do
+      :ready -> reuse_ready(record, opts)
+      :processing -> import_processing(record, opts)
+      :failed -> :ok
+      _other -> {:error, :unknown_state}
+    end
+  end
+
+  # A ready audiobook is the committed verification decision. The worker
+  # resolves its owned master and finishes the pending targeted cleanup. It
+  # never encodes again and never downgrades the record.
+  defp reuse_ready(record, opts) do
+    case resolve_master(record, record.master_path, opts) do
+      {:ok, _path} ->
+        cleanup(record, source_reference(record), nil, opts)
+        :ok
+
+      {:error, reason} ->
+        # The master is unavailable, so the remaining source is kept and the
+        # record stays ready.
+        warning("master_unavailable", record.id, reason)
+        :ok
+    end
+  end
+
+  # A processing audiobook is prepared, verified, published and marked ready.
+  defp import_processing(record, opts) do
+    reference = source_reference(record)
+    metadata = metadata(record)
+
+    case existing_master(record, reference, opts) do
+      {:ok, _master_reference} ->
+        verify_master(record, reference, metadata, opts)
+
+      {:error, :master_missing} ->
+        prepare_and_publish(record, reference, metadata, opts)
+
+      {:error, reason} ->
+        # A foreign, symlinked or otherwise invalid master is an actionable
+        # failure. It is never overwritten, deleted or silently accepted.
+        {:error, reason}
+    end
+  end
+
+  # The book's deterministic master, whether or not the record names one.
+  defp existing_master(record, reference, opts) do
+    with {:ok, master_reference} <- Storage.expected_master_path(reference, record.title),
+         {:ok, _path} <- resolve_master(record, master_reference, opts) do
+      {:ok, master_reference}
+    end
+  end
+
+  # An existing master is verified in full against the retained source and
+  # the book's immutable metadata, and is then reused without a new encode.
+  defp verify_master(record, reference, metadata, opts) do
+    callback = fn -> record_activity(record, :verifying, opts) end
+
+    with {:ok, verified} <-
+           Media.verify_published_master(reference, metadata, media_options(opts, callback)),
+         :ok <- record_warning(record, verified.artwork_warning, opts) do
+      finish(record, reference, nil, verified.master_reference, opts)
+    end
+  end
+
+  defp prepare_and_publish(record, reference, metadata, opts) do
+    with :ok <- record_activity(record, :preparing, opts),
+         {:ok, prepared} <- prepare_source(record, reference, metadata, opts),
+         :ok <- record_warning(record, prepared.artwork_warning, opts) do
+      publish_and_ready(record, reference, metadata, prepared, opts)
+    end
+  end
+
+  defp prepare_source(record, reference, metadata, opts) do
+    callback = fn -> record_activity(record, :verifying, opts) end
+
+    Media.prepare_source(reference, metadata, media_options(opts, callback))
+  end
+
+  defp publish_and_ready(record, reference, metadata, prepared, opts) do
+    publication = publication(reference, prepared)
+
+    case Storage.publish_master(publication, record.title, storage_options(opts)) do
+      {:ok, %{master_path: master_reference}} ->
+        finish(record, reference, prepared, master_reference, opts)
+
+      {:error, :master_exists} ->
+        # Another attempt published the same master first, so the master is
+        # verified in full before it is reused.
+        with :ok <- verify_master(record, reference, metadata, opts) do
+          discard_candidate(prepared, reference, opts)
+        end
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  # The ready commit is the point where the import has succeeded. Everything
+  # after it is best effort.
+  defp finish(record, reference, prepared, master_reference, opts) do
+    case Library.mark_ready(record, %{}, private_arguments: %{master_path: master_reference}) do
+      {:ok, ready} ->
+        cleanup(ready, reference, prepared, opts)
+        :ok
+
+      {:error, _error} ->
+        # The master stays published and the source stays. The next ordinary
+        # attempt verifies the published master and reuses it.
+        {:error, :ready_failed}
+    end
+  end
+
+  # The cleanup runs only after the verified master and the ready commit.
+  # Every failure here stays bounded and keeps the job successful.
+  defp cleanup(ready, reference, prepared, opts) do
+    case inspect_cleanup(opts) do
+      :ok ->
+        discard_candidate(prepared, reference, opts)
+        cleanup_source(ready, reference, opts)
+        :ok
+
+      {:error, reason} ->
+        warning("cleanup_inspection_failed", ready.id, reason)
+        :ok
+    end
+  end
+
+  # The trusted per-call seam runs after the ready commit and before
+  # anything is removed, so a test can inspect the published master while the
+  # original source still exists.
+  defp inspect_cleanup(opts) do
+    case Keyword.get(opts, :before_cleanup) do
+      nil -> :ok
+      callback when is_function(callback, 0) -> invoke(callback)
+      _invalid -> {:error, :invalid_callback}
+    end
+  end
+
+  defp invoke(callback) do
+    case callback.() do
+      :ok -> :ok
+      {:error, reason} when is_atom(reason) -> {:error, reason}
+      _other -> {:error, :cleanup_inspection_failed}
+    end
+  rescue
+    _exception -> {:error, :cleanup_inspection_failed}
+  end
+
+  # The known candidate is removed through the storage module's targeted
+  # cleanup. It never touches the source or the published master.
+  defp discard_candidate(nil, _reference, _opts), do: :ok
+
+  defp discard_candidate(prepared, reference, opts) do
+    attempt =
+      Map.merge(reference, %{attempt_directory: Path.dirname(prepared.candidate_reference)})
+
+    case Storage.discard_candidate_attempt(attempt, storage_options(opts)) do
+      :ok -> :ok
+      {:error, reason} -> warning("candidate_cleanup_failed", reference.audiobook_id, reason)
+    end
+  end
+
+  # The staged source is removed through the storage module's targeted
+  # cleanup. The reference is cleared only after the checked deletion, or
+  # after the source was already absent.
+  defp cleanup_source(record, reference, opts) do
+    case source_format(reference) do
+      nil ->
+        :ok
+
+      format ->
+        case Storage.discard_source_attempt(reference, format, storage_options(opts)) do
+          :ok -> clear_source(record)
+          {:error, reason} -> warning("source_cleanup_failed", record.id, reason)
+        end
+    end
+  end
+
+  defp clear_source(record) do
+    case Library.clear_upload_source(record) do
+      {:ok, _cleared} -> :ok
+      {:error, _error} -> warning("source_clear_failed", record.id, :refused)
+    end
+  end
+
+  defp record_activity(record, activity, _opts) do
+    case Library.record_activity(record, %{}, private_arguments: %{activity: activity}) do
+      {:ok, _record} -> :ok
+      {:error, _error} -> {:error, :activity_failed}
+    end
+  end
+
+  defp record_warning(_record, nil, _opts), do: :ok
+
+  defp record_warning(record, cover_error, _opts) do
+    case Library.record_artwork_warning(record, %{}, private_arguments: %{cover_error: cover_error}) do
+      {:ok, _record} -> :ok
+      {:error, _error} -> {:error, :artwork_warning_failed}
+    end
+  end
+
+  defp resolve_master(record, master_reference, opts) do
+    owned = master(record, master_reference)
+
+    Storage.resolve_master(owned, storage_options(opts))
+  end
+
+  defp master(record, master_reference) do
+    %{
+      audiobook_id: record.id,
+      storage_directory: record.storage_directory,
+      master_path: master_reference
+    }
+  end
+
+  defp source_reference(record) do
+    %{
+      audiobook_id: record.id,
+      storage_directory: record.storage_directory,
+      source_path: record.upload_path
+    }
+  end
+
+  # The publication carries the owned identity, the reserved directory, the
+  # source reference and the relative candidate reference.
+  defp publication(reference, prepared) do
+    Map.merge(reference, %{candidate_reference: prepared.candidate_reference})
+  end
+
+  # The approved metadata of the record. The entered title and author always
+  # win, the supplied series and source URL become the album and comment
+  # tags, and a source URL stays metadata: it is never a fetch target.
+  defp metadata(record) do
+    %{
+      title: record.title,
+      author: record.author,
+      series: record.series,
+      source_url: record.source_url
+    }
+  end
+
+  defp source_format(%{source_path: source_path}) when is_binary(source_path) do
+    case Path.extname(source_path) do
+      ".mp3" -> :mp3
+      ".m4a" -> :m4a
+      _extension -> nil
+    end
+  end
+
+  defp source_format(_reference), do: nil
+
+  # The storage root comes from the worker's own option. Without it the
+  # storage module uses the configured root.
+  defp storage_options(opts) do
+    case Keyword.get(opts, :root) do
+      root when is_binary(root) -> [root: root]
+      _root -> []
+    end
+  end
+
+  # The media options carry the worker's own storage root, so a technical
+  # option can never redirect the media module to another tree.
+  defp media_options(opts, callback) do
+    opts
+    |> Keyword.get(:media_opts, [])
+    |> Keyword.delete(:root)
+    |> Keyword.merge(storage_options(opts))
+    |> Keyword.put(:before_verification, callback)
+  end
+
+  # The warnings stay bounded: an identifier, an event and a fixed reason. No
+  # path, no raw diagnostic and no exception text is ever logged.
+  defp warning(event, id, reason) when is_atom(reason) do
+    Logger.warning("import_#{event} event=import_#{event} id=#{id} reason=#{reason}")
+  end
+end

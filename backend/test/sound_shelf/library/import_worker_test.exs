@@ -1,0 +1,798 @@
+defmodule SoundShelf.Library.ImportWorkerTest do
+  @moduledoc """
+  The import worker runs one accepted upload from its staged source to a
+  published, verified master, and removes the checked source only afterwards.
+  """
+
+  # The controlled database failures change the table, so this file cannot
+  # run beside other tests.
+  use SoundShelf.DataCase, async: false
+
+  import ExUnit.CaptureLog
+
+  alias SoundShelf.Library
+  alias SoundShelf.Library.ImportWorker
+  alias SoundShelf.Media
+  alias SoundShelf.Media.Probe
+  alias SoundShelf.Media.Runner
+  alias SoundShelf.MediaFixtures
+  alias SoundShelf.Storage
+
+  @moduletag :tmp_dir
+
+  @title "The Long Book"
+  @author "A. Writer"
+
+  setup %{tmp_dir: tmp_dir} do
+    %{storage_root: Path.join(tmp_dir, "storage")}
+  end
+
+  test "publishes a verified master and clears the checked source", %{
+    tmp_dir: tmp_dir,
+    storage_root: storage_root
+  } do
+    for {extension, fixture} <- [
+          {"mp3", MediaFixtures.mono_mp3(tmp_dir)},
+          {"m4a", MediaFixtures.mono_m4a(tmp_dir)}
+        ] do
+      log = Path.join(tmp_dir, "invocations-#{extension}.log")
+      capture = capture_executable(tmp_dir, log)
+      {audiobook, reference} = accept_upload(tmp_dir, storage_root, fixture)
+
+      # the acceptance enqueues no job yet
+      assert Repo.aggregate(Oban.Job, :count) == 0
+
+      assert :ok =
+               ImportWorker.import_audiobook(audiobook.id,
+                 root: storage_root,
+                 media_opts: [executable: capture]
+               )
+
+      ready = Library.get_audiobook!(audiobook.id)
+
+      assert ready.state == :ready
+      assert ready.master_path == reference.storage_directory <> "/The Long Book." <> extension
+      assert ready.upload_path == nil
+      assert ready.last_error == nil
+
+      # the identity, the approved metadata and the directory did not change
+      assert ready.id == audiobook.id
+      assert ready.title == @title
+      assert ready.author == @author
+      assert ready.storage_directory == audiobook.storage_directory
+
+      # the published master is a real file of the source's own format
+      master = Path.join(storage_root, ready.master_path)
+      assert File.regular?(master)
+
+      media = probe(master)
+      assert media.codec == codec(extension)
+      assert media.container == container(extension)
+      assert media.tags["title"] == @title
+      assert media.tags["artist"] == @author
+      assert decodes?(master)
+
+      # the staged source is gone and its reference is cleared
+      refute source_exists?(storage_root, reference)
+    end
+  end
+
+  test "keeps the supported tags, chapters and artwork in the published master", %{
+    tmp_dir: tmp_dir,
+    storage_root: storage_root
+  } do
+    for {extension, encoder} <- [{"mp3", "libmp3lame"}, {"m4a", "aac"}] do
+      log = Path.join(tmp_dir, "invocations-#{extension}.log")
+      capture = capture_executable(tmp_dir, log)
+      source = MediaFixtures.decorated(tmp_dir, extension, encoder, measurable: true)
+
+      {audiobook, reference} =
+        accept_upload(tmp_dir, storage_root, source,
+          series: "Entered Series",
+          source_url: "https://example.test/book"
+        )
+
+      test_pid = self()
+
+      assert :ok =
+               ImportWorker.import_audiobook(audiobook.id,
+                 root: storage_root,
+                 media_opts: [executable: capture],
+                 before_cleanup: fn ->
+                   send(
+                     test_pid,
+                     {:inspected, inspect_master(storage_root, Library.get_audiobook!(audiobook.id))}
+                   )
+
+                   :ok
+                 end
+               )
+
+      # the final master was inspected while the original still existed
+      assert_received {:inspected, facts}
+      refute facts[:error]
+      assert facts.source_exists
+
+      master = facts.master
+      source_media = facts.source
+
+      # the entered title and author win
+      assert master.tags["title"] == @title
+      assert master.tags["artist"] == @author
+
+      # the supplied series and source URL become the album and comment tags
+      assert master.tags["album"] == "Entered Series"
+      assert master.tags["comment"] == "https://example.test/book"
+
+      # the other supported source tags are preserved
+      assert master.tags["genre"] == "Science Fiction"
+      assert master.tags["date"] == "2024-05-06"
+      assert master.tags["composer"] == "A. Composer"
+
+      # the supported chapters are preserved
+      assert chapter_titles(master) == chapter_titles(source_media)
+
+      # the supported attached picture is preserved with the same payload
+      assert [%{"codec_name" => "mjpeg"}] = master.artwork
+      assert facts.master_artwork == facts.source_artwork
+      assert facts.master_artwork != nil
+
+      # the container and the audio layout are the source's own
+      assert master.codec == source_media.codec
+      assert master.container == source_media.container
+      assert audio_layout(master) == audio_layout(source_media)
+
+      # the master decodes completely and is normalized
+      assert decodes?(facts.master_path)
+      {loudness, true_peak} = loudness(facts.master_path)
+      assert_in_delta loudness, -16.0, 1.0
+      assert true_peak <= -1.0
+
+      # the audio was encoded exactly once
+      assert encode_count(log) == 1
+
+      # the checked source is gone and its reference is cleared
+      ready = Library.get_audiobook!(audiobook.id)
+      assert ready.state == :ready
+      assert ready.upload_path == nil
+      refute source_exists?(storage_root, reference)
+    end
+  end
+
+  test "keeps the source album and comment when the library supplies neither", %{
+    tmp_dir: tmp_dir,
+    storage_root: storage_root
+  } do
+    source = MediaFixtures.decorated(tmp_dir, "mp3", "libmp3lame", measurable: true)
+    {audiobook, _reference} = accept_upload(tmp_dir, storage_root, source)
+    test_pid = self()
+
+    assert :ok =
+             ImportWorker.import_audiobook(audiobook.id,
+               root: storage_root,
+               before_cleanup: fn ->
+                 send(
+                   test_pid,
+                   {:inspected, inspect_master(storage_root, Library.get_audiobook!(audiobook.id))}
+                 )
+
+                 :ok
+               end
+             )
+
+    assert_received {:inspected, facts}
+    refute facts[:error]
+
+    # the source's own album and comment are preserved
+    assert facts.master.tags["album"] == "Series One"
+    assert facts.master.tags["comment"] == "RIFFdataWAVE"
+  end
+
+  test "reuses the published master after a failed ready update without a new encode", %{
+    tmp_dir: tmp_dir,
+    storage_root: storage_root
+  } do
+    log = Path.join(tmp_dir, "invocations.log")
+    capture = capture_executable(tmp_dir, log)
+    source = MediaFixtures.decorated(tmp_dir, "mp3", "libmp3lame", measurable: true)
+    {audiobook, reference} = accept_upload(tmp_dir, storage_root, source)
+    test_pid = self()
+
+    # A controlled database failure: the record cannot become ready.
+    Repo.query!("ALTER TABLE audiobooks ADD CONSTRAINT blocked_ready CHECK (state <> 'ready')")
+
+    assert {:error, :ready_failed} =
+             ImportWorker.import_audiobook(audiobook.id,
+               root: storage_root,
+               media_opts: [executable: capture]
+             )
+
+    # the master is published and the source is kept
+    assert {:ok, master_reference} = Storage.expected_master_path(reference, @title)
+    published = Path.join(storage_root, master_reference)
+    assert File.regular?(published)
+    assert source_exists?(storage_root, reference)
+    assert Library.get_audiobook!(audiobook.id).state == :processing
+
+    Repo.query!("ALTER TABLE audiobooks DROP CONSTRAINT blocked_ready")
+
+    assert :ok =
+             ImportWorker.import_audiobook(audiobook.id,
+               root: storage_root,
+               media_opts: [executable: capture],
+               before_cleanup: fn ->
+                 send(
+                   test_pid,
+                   {:inspected, inspect_master(storage_root, Library.get_audiobook!(audiobook.id))}
+                 )
+
+                 :ok
+               end
+             )
+
+    # the published master still carries the preserved content
+    assert_received {:inspected, facts}
+    refute facts[:error]
+    assert facts.source_exists
+    assert facts.master.tags["title"] == @title
+    assert facts.master.tags["genre"] == "Science Fiction"
+    assert chapter_titles(facts.master) == chapter_titles(facts.source)
+    assert facts.master_artwork == facts.source_artwork
+
+    ready = Library.get_audiobook!(audiobook.id)
+    assert ready.state == :ready
+    assert ready.master_path == master_reference
+    assert ready.upload_path == nil
+    refute source_exists?(storage_root, reference)
+
+    # the rerun verified and reused the published master; it never encoded again
+    assert encode_count(log) == 1
+  end
+
+  test "refuses an existing master that lost the supported artwork and keeps the source", %{
+    tmp_dir: tmp_dir,
+    storage_root: storage_root
+  } do
+    source = MediaFixtures.decorated(tmp_dir, "mp3", "libmp3lame", measurable: true)
+    {audiobook, reference} = accept_upload(tmp_dir, storage_root, source)
+
+    master_path =
+      write_master!(
+        storage_root,
+        reference,
+        @title,
+        master_without_artwork(tmp_dir, storage_root, reference)
+      )
+
+    master_bytes = File.read!(master_path)
+
+    assert {:error, :artwork_mismatch} =
+             ImportWorker.import_audiobook(audiobook.id, root: storage_root)
+
+    # the master is untouched and the source is kept
+    assert File.read!(master_path) == master_bytes
+    assert source_exists?(storage_root, reference)
+    assert Library.get_audiobook!(audiobook.id).state == :processing
+  end
+
+  test "refuses an existing master that lost the supported chapters and keeps the source", %{
+    tmp_dir: tmp_dir,
+    storage_root: storage_root
+  } do
+    source = MediaFixtures.decorated(tmp_dir, "mp3", "libmp3lame", measurable: true)
+    {audiobook, reference} = accept_upload(tmp_dir, storage_root, source)
+
+    master_path =
+      write_master!(
+        storage_root,
+        reference,
+        @title,
+        master_without_chapters(tmp_dir, storage_root, reference)
+      )
+
+    master_bytes = File.read!(master_path)
+
+    assert {:error, :chapter_mismatch} =
+             ImportWorker.import_audiobook(audiobook.id, root: storage_root)
+
+    # the master is untouched and the source is kept
+    assert File.read!(master_path) == master_bytes
+    assert source_exists?(storage_root, reference)
+    assert Library.get_audiobook!(audiobook.id).state == :processing
+  end
+
+  test "refuses an existing master that carries other tags and keeps the source", %{
+    tmp_dir: tmp_dir,
+    storage_root: storage_root
+  } do
+    source = MediaFixtures.decorated(tmp_dir, "mp3", "libmp3lame", measurable: true)
+    {audiobook, reference} = accept_upload(tmp_dir, storage_root, source)
+
+    other = MediaFixtures.normalized_mp3(tmp_dir, "other.mp3", "Another Book", "B. Writer")
+    master_path = write_master!(storage_root, reference, @title, other)
+    master_bytes = File.read!(master_path)
+
+    assert {:error, :metadata_mismatch} =
+             ImportWorker.import_audiobook(audiobook.id, root: storage_root)
+
+    # the master is untouched and the source is kept
+    assert File.read!(master_path) == master_bytes
+    assert source_exists?(storage_root, reference)
+    assert Library.get_audiobook!(audiobook.id).state == :processing
+  end
+
+  test "refuses a symlinked master and keeps the source", %{
+    tmp_dir: tmp_dir,
+    storage_root: storage_root
+  } do
+    {audiobook, reference} = accept_upload(tmp_dir, storage_root, MediaFixtures.mono_mp3(tmp_dir))
+
+    assert {:ok, master_reference} = Storage.expected_master_path(reference, @title)
+    master_path = Path.join(storage_root, master_reference)
+    foreign = MediaFixtures.mono_mp3(tmp_dir)
+    File.ln_s!(foreign, master_path)
+
+    assert {:error, :unsafe_file} =
+             ImportWorker.import_audiobook(audiobook.id, root: storage_root)
+
+    # the foreign master is untouched and the source is kept
+    assert File.exists?(master_path)
+    assert source_exists?(storage_root, reference)
+    assert Library.get_audiobook!(audiobook.id).state == :processing
+  end
+
+  test "does not process a failed audiobook", %{tmp_dir: tmp_dir, storage_root: storage_root} do
+    {audiobook, reference} = accept_upload(tmp_dir, storage_root, MediaFixtures.mono_mp3(tmp_dir))
+
+    assert {:ok, failed} =
+             Library.mark_failed(audiobook, %{}, private_arguments: %{last_error: "boom"})
+
+    assert :ok = ImportWorker.import_audiobook(audiobook.id, root: storage_root)
+
+    # the failed audiobook keeps its state, its error and its source
+    reloaded = Library.get_audiobook!(audiobook.id)
+    assert reloaded.state == :failed
+    assert reloaded.last_error == "boom"
+    assert reloaded.upload_path == failed.upload_path
+    assert source_exists?(storage_root, reference)
+  end
+
+  test "resolves the master and succeeds for a ready audiobook whose source is gone", %{
+    tmp_dir: tmp_dir,
+    storage_root: storage_root
+  } do
+    log = Path.join(tmp_dir, "invocations.log")
+    capture = capture_executable(tmp_dir, log)
+    {audiobook, reference} = accept_upload(tmp_dir, storage_root, MediaFixtures.mono_mp3(tmp_dir))
+
+    assert :ok =
+             ImportWorker.import_audiobook(audiobook.id,
+               root: storage_root,
+               media_opts: [executable: capture]
+             )
+
+    ready = Library.get_audiobook!(audiobook.id)
+    assert ready.state == :ready
+    assert ready.upload_path == nil
+    refute source_exists?(storage_root, reference)
+
+    # a rerun resolves the master and succeeds without the original source
+    assert :ok =
+             ImportWorker.import_audiobook(audiobook.id,
+               root: storage_root,
+               media_opts: [executable: capture]
+             )
+
+    assert Library.get_audiobook!(audiobook.id).state == :ready
+    assert encode_count(log) == 1
+  end
+
+  test "keeps the source reference when the cleanup is refused", %{
+    tmp_dir: tmp_dir,
+    storage_root: storage_root
+  } do
+    {audiobook, reference} = accept_upload(tmp_dir, storage_root, MediaFixtures.mono_mp3(tmp_dir))
+
+    # An unexpected file keeps the source attempt directory from becoming
+    # empty, so the targeted cleanup cannot remove it.
+    stray = Path.join([storage_root, Path.dirname(reference.source_path), "stray.txt"])
+    File.write!(stray, "stray")
+
+    log =
+      capture_log(fn ->
+        assert :ok = ImportWorker.import_audiobook(audiobook.id, root: storage_root)
+      end)
+
+    # the refused cleanup is bounded and the job stays successful
+    assert log =~ "import_source_cleanup_failed"
+    assert log =~ audiobook.id
+    refute log =~ storage_root
+
+    ready = Library.get_audiobook!(audiobook.id)
+    assert ready.state == :ready
+    assert ready.upload_path == reference.source_path
+    assert File.exists?(stray)
+  end
+
+  test "keeps the source reference when the clear is refused", %{
+    tmp_dir: tmp_dir,
+    storage_root: storage_root
+  } do
+    {audiobook, reference} = accept_upload(tmp_dir, storage_root, MediaFixtures.mono_mp3(tmp_dir))
+
+    # A controlled database failure: the retained reference cannot be cleared.
+    Repo.query!("ALTER TABLE audiobooks ADD CONSTRAINT kept_source CHECK (upload_path IS NOT NULL)")
+
+    on_exit(fn ->
+      Repo.query!("ALTER TABLE audiobooks DROP CONSTRAINT IF EXISTS kept_source")
+    end)
+
+    log =
+      capture_log(fn ->
+        assert :ok = ImportWorker.import_audiobook(audiobook.id, root: storage_root)
+      end)
+
+    # the refused clear is bounded and the job stays successful
+    assert log =~ "import_source_clear_failed"
+    assert log =~ audiobook.id
+    refute log =~ storage_root
+
+    ready = Library.get_audiobook!(audiobook.id)
+    assert ready.state == :ready
+    assert ready.upload_path == reference.source_path
+  end
+
+  test "records a separate artwork warning and keeps the verified audio usable", %{
+    tmp_dir: tmp_dir,
+    storage_root: storage_root
+  } do
+    log = Path.join(tmp_dir, "invocations.log")
+    capture = capture_executable(tmp_dir, log)
+
+    # A PNG attached picture is a genuine unsupported case: the JPEG picture
+    # is the supported one.
+    source =
+      MediaFixtures.decorated(tmp_dir, "mp3", "libmp3lame", measurable: true, image: :png)
+
+    {audiobook, reference} = accept_upload(tmp_dir, storage_root, source)
+
+    assert :ok =
+             ImportWorker.import_audiobook(audiobook.id,
+               root: storage_root,
+               media_opts: [executable: capture]
+             )
+
+    ready = Library.get_audiobook!(audiobook.id)
+
+    # the warning is separate from the audio result
+    assert ready.state == :ready
+    assert ready.last_error == nil
+
+    assert ready.cover_error ==
+             "attached artwork uses an unsupported image codec and was not preserved"
+
+    # the audio is usable and the warning never triggers another encode
+    master = Path.join(storage_root, ready.master_path)
+    assert decodes?(master)
+    assert probe(master).tags["title"] == @title
+    assert encode_count(log) == 1
+
+    # the checked source is gone and its reference is cleared
+    assert ready.upload_path == nil
+    refute source_exists?(storage_root, reference)
+  end
+
+  test "runs the import through the Oban entry point with the configured storage root", %{
+    tmp_dir: tmp_dir,
+    storage_root: storage_root
+  } do
+    {audiobook, reference} = accept_upload(tmp_dir, storage_root, MediaFixtures.mono_mp3(tmp_dir))
+
+    # The worker reads the storage root from the server's own configuration.
+    # This file is synchronous and restores the old value, so the global
+    # change cannot reach another test.
+    # credo:disable-for-lines:9 Rbtz.CredoChecks.Warning.ApplicationPutEnvInTests
+    previous = Application.get_env(:sound_shelf, Storage)
+    Application.put_env(:sound_shelf, Storage, root: storage_root)
+
+    on_exit(fn ->
+      if previous do
+        Application.put_env(:sound_shelf, Storage, previous)
+      else
+        Application.delete_env(:sound_shelf, Storage)
+      end
+    end)
+
+    assert :ok = ImportWorker.perform(%Oban.Job{args: %{"audiobook_id" => audiobook.id}})
+
+    ready = Library.get_audiobook!(audiobook.id)
+    assert ready.state == :ready
+    assert ready.upload_path == nil
+    refute source_exists?(storage_root, reference)
+  end
+
+  test "refuses job arguments that carry anything but the audiobook id", %{
+    tmp_dir: tmp_dir,
+    storage_root: storage_root
+  } do
+    {audiobook, reference} = accept_upload(tmp_dir, storage_root, MediaFixtures.mono_mp3(tmp_dir))
+
+    assert {:error, :invalid_arguments} =
+             ImportWorker.perform(%Oban.Job{
+               args: %{"audiobook_id" => audiobook.id, "path" => "/etc/passwd"}
+             })
+
+    assert {:error, :invalid_arguments} = ImportWorker.perform(%Oban.Job{args: %{}})
+
+    # the record and its source are untouched
+    assert Library.get_audiobook!(audiobook.id).state == :processing
+    assert source_exists?(storage_root, reference)
+  end
+
+  test "runs on the imports queue with three attempts and a finite timeout" do
+    assert ImportWorker.__opts__()[:queue] == :imports
+    assert ImportWorker.__opts__()[:max_attempts] == 3
+
+    timeout = ImportWorker.timeout(%Oban.Job{})
+    assert is_integer(timeout)
+    assert timeout == 20 * 60 * 60 * 1_000
+  end
+
+  # -- helpers ------------------------------------------------------------
+
+  # Accepts a real staged upload and returns the record and its reference.
+  defp accept_upload(tmp_dir, storage_root, fixture, opts \\ []) do
+    title = Keyword.get(opts, :title, @title)
+    author = Keyword.get(opts, :author, @author)
+    extension = fixture |> Path.extname() |> String.trim_leading(".")
+
+    upload = Path.join(tmp_dir, "upload.#{extension}")
+    File.cp!(fixture, upload)
+
+    assert {:ok, reference} =
+             Storage.stage_upload(
+               %{path: upload, filename: "book.#{extension}"},
+               %{author: author, title: title},
+               root: storage_root
+             )
+
+    File.rm!(upload)
+
+    metadata =
+      %{title: title, author: author}
+      |> put_optional(:series, opts[:series])
+      |> put_optional(:source_url, opts[:source_url])
+
+    assert {:ok, audiobook} =
+             Library.accept_upload(metadata,
+               private_arguments: %{staged_source: reference, storage_root: storage_root}
+             )
+
+    {audiobook, reference}
+  end
+
+  defp put_optional(metadata, _key, nil), do: metadata
+  defp put_optional(metadata, key, value), do: Map.put(metadata, key, value)
+
+  # The facts of the published master, read while the original source still
+  # exists.
+  defp inspect_master(storage_root, record) do
+    master = Path.join(storage_root, record.master_path)
+    source = Path.join(storage_root, record.upload_path)
+
+    case {Probe.probe(master), Probe.probe(source)} do
+      {{:ok, master_media}, {:ok, source_media}} ->
+        %{
+          master_path: master,
+          master: master_media,
+          source: source_media,
+          source_exists: File.exists?(source),
+          master_artwork: artwork_digest(master),
+          source_artwork: artwork_digest(source)
+        }
+
+      _failed ->
+        %{error: :inspection_failed}
+    end
+  end
+
+  defp chapter_titles(media) do
+    Enum.map(media.chapters, &get_in(&1, ["tags", "title"]))
+  end
+
+  defp audio_layout(media) do
+    media.streams
+    |> Enum.filter(&(&1.type == "audio"))
+    |> Enum.map(&{&1.codec, &1.sample_rate, &1.channels})
+  end
+
+  defp probe(path) do
+    assert {:ok, media} = Probe.probe(path)
+    media
+  end
+
+  # The staged source is still on disk.
+  defp source_exists?(storage_root, reference) do
+    path = Path.join(storage_root, reference.source_path)
+
+    File.exists?(path)
+  end
+
+  # The number of encoder invocations the recorded run used.
+  defp encode_count(log) do
+    log
+    |> invocations()
+    |> Enum.count(&("-c:a" in &1))
+  end
+
+  # The payload of the attached picture, measured the way the media module
+  # measures it.
+  defp artwork_digest(path) do
+    case Probe.probe(path) do
+      {:ok, %{artwork: [_picture]}} -> digest(path)
+      _other -> nil
+    end
+  end
+
+  defp digest(path) do
+    executable = System.find_executable("ffmpeg")
+
+    arguments =
+      ["-nostdin", "-v", "error", "-protocol_whitelist", "file", "-f", demuxer(path)] ++
+        ["-i", path, "-map", "0:v:0", "-c", "copy", "-f", "md5", "-"]
+
+    case Runner.run(executable, arguments, timeout: 60_000) do
+      {:ok, %{stdout: stdout}} -> stdout |> String.trim() |> String.replace_prefix("MD5=", "")
+      _failed -> nil
+    end
+  end
+
+  # The loudness and the true peak of a real file, measured the way the media
+  # module measures them.
+  defp loudness(path) do
+    executable = System.find_executable("ffmpeg")
+
+    arguments =
+      ["-nostdin", "-v", "error", "-protocol_whitelist", "file", "-f", demuxer(path)] ++
+        [
+          "-i",
+          path,
+          "-map",
+          "0:a:0",
+          "-af",
+          "loudnorm=I=-16.0:TP=-2.0:print_format=json:stats_file=-",
+          "-f",
+          "null",
+          "-"
+        ]
+
+    assert {:ok, %{stdout: stdout}} = Runner.run(executable, arguments, timeout: 120_000)
+
+    stats = Jason.decode!(stdout)
+    {String.to_float(stats["input_i"]), String.to_float(stats["input_tp"])}
+  end
+
+  # A file decodes completely when FFmpeg reads it without a diagnostic.
+  defp decodes?(path) do
+    executable = System.find_executable("ffmpeg")
+
+    arguments =
+      ["-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "file", "-f", demuxer(path)] ++
+        ["-i", path, "-map", "0:a:0", "-f", "null", "-"]
+
+    case Runner.run(executable, arguments, timeout: 120_000) do
+      {:ok, %{stderr: stderr}} -> stderr == ""
+      _failed -> false
+    end
+  end
+
+  defp codec("mp3"), do: "mp3"
+  defp codec("m4a"), do: "aac"
+
+  defp container("mp3"), do: "mp3"
+  defp container("m4a"), do: "mov"
+
+  defp demuxer(path) do
+    if Path.extname(path) == ".m4a", do: "mov", else: "mp3"
+  end
+
+  defp muxer(path) do
+    if Path.extname(path) == ".m4a", do: "ipod", else: "mp3"
+  end
+
+  # Writes a file at the book's deterministic master path and returns its
+  # absolute path.
+  defp write_master!(storage_root, reference, title, content) do
+    assert {:ok, master_reference} = Storage.expected_master_path(reference, title)
+    path = Path.join(storage_root, master_reference)
+    File.cp!(content, path)
+    File.chmod!(path, 0o600)
+    path
+  end
+
+  # A prepared candidate that lost its attached picture. Its audio, its tags
+  # and its chapters are the real ones.
+  defp master_without_artwork(tmp_dir, storage_root, reference) do
+    candidate = prepare_candidate(storage_root, reference)
+    stripped = Path.join(tmp_dir, "without-artwork.mp3")
+
+    remux(candidate, stripped, [
+      "-map",
+      "0:a:0",
+      "-c",
+      "copy",
+      "-map_metadata",
+      "0",
+      "-map_chapters",
+      "0"
+    ])
+  end
+
+  # A prepared candidate that lost its chapters. Its audio, its tags and its
+  # attached picture are the real ones.
+  defp master_without_chapters(tmp_dir, storage_root, reference) do
+    candidate = prepare_candidate(storage_root, reference)
+    stripped = Path.join(tmp_dir, "without-chapters.mp3")
+
+    remux(candidate, stripped, [
+      "-map",
+      "0:a:0",
+      "-map",
+      "0:v:0",
+      "-c",
+      "copy",
+      "-map_metadata",
+      "0",
+      "-map_chapters",
+      "-1",
+      "-disposition:v:0",
+      "attached_pic"
+    ])
+  end
+
+  defp prepare_candidate(storage_root, reference) do
+    assert {:ok, prepared} =
+             Media.prepare_source(reference, %{title: @title, author: @author}, root: storage_root)
+
+    Path.join(storage_root, prepared.candidate_reference)
+  end
+
+  # A copy of a real file with the given stream mapping.
+  defp remux(source, destination, mapping) do
+    arguments =
+      ["-nostdin", "-v", "error", "-y", "-copyts"] ++
+        ["-protocol_whitelist", "file", "-f", demuxer(source), "-i", source] ++
+        mapping ++ ["-f", muxer(destination), destination]
+
+    {_output, 0} = System.cmd("ffmpeg", arguments, stderr_to_stdout: true)
+    destination
+  end
+
+  # A test-owned wrapper that records every argument array FFmpeg receives,
+  # so a test can count the encoder invocations.
+  defp capture_executable(root, log) do
+    path = Path.join(root, "capture-#{Path.basename(log)}")
+    real = System.find_executable("ffmpeg")
+
+    script = [
+      "#!/bin/sh",
+      "log='#{log}'",
+      ~s(for arg in "$@"; do printf '%s\n' "$arg" >> "$log"; done),
+      ~s(printf -- '---\n' >> "$log"),
+      ~s(exec '#{real}' "$@")
+    ]
+
+    File.write!(path, Enum.join(script, "\n"))
+    File.chmod!(path, 0o700)
+    path
+  end
+
+  # The recorded invocations, in order.
+  defp invocations(log) do
+    log
+    |> File.read!()
+    |> String.split("---\n")
+    |> Enum.map(&String.split(&1, "\n", trim: true))
+    |> Enum.reject(&(&1 == []))
+  end
+end
