@@ -1,12 +1,38 @@
 defmodule SoundShelfWeb.AudiobookLive.ShowTest do
+  @moduledoc """
+  The live detail page of one audiobook.
+
+  The page follows the import of the audiobook: it re-reads the audiobook
+  and its execution status while the import runs, it stops when the
+  audiobook is ready or failed, it offers the download of a ready audiobook
+  and the retry of a failed one, and it keeps the artwork warning apart
+  from the audio state.
+
+  The audio error is the bounded message of the domain's execution status,
+  so the page never shows a raw diagnostic. The artwork warning is a
+  separate notice: it never calls the audio a failure, never hides the
+  download of a ready audiobook and never offers a retry of the audio.
+  """
+
   # The read-failure test alters the database schema and must run exclusively.
   use SoundShelfWeb.ConnCase, async: false
 
+  import Ecto.Query
   import PhoenixTest
   import SoundShelf.Generator
 
   alias SoundShelf.Library
   alias SoundShelf.Repo
+
+  # The warning the media module records for a practical unsupported
+  # artwork case.
+  @artwork_warning "attached artwork uses an unsupported image codec and was not preserved"
+
+  # The bounded internal error of the import path.
+  @internal_error "The import failed with an unexpected error."
+
+  # The states the queue still owns.
+  @active_states ["available", "scheduled", "executing", "retryable", "suspended"]
 
   # PhoenixTest routes through the endpoint itself; ConnCase only hands it to
   # Phoenix.ConnTest dispatches.
@@ -14,17 +40,305 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
     {:ok, conn: PhoenixTest.put_endpoint(conn, SoundShelfWeb.Endpoint)}
   end
 
+  describe "the live import status" do
+    test "shows the queued import of a processing audiobook", %{conn: conn} do
+      book = generate(audiobook(title: "Queued Book"))
+
+      conn
+      |> visit("/audiobooks/#{book.id}")
+      |> assert_has("#import-status", text: "Queued")
+      |> assert_has("#import-status", text: "The import is waiting for the worker to pick it up.")
+      # the page follows the import and says so
+      |> assert_has("#live-refresh-note", text: "This page refreshes the import status")
+      # no stage and no progress is promised
+      |> refute_has("#import-status", text: "%")
+    end
+
+    test "shows the preparing stage of a running import", %{conn: conn} do
+      book = generate(audiobook(title: "Preparing Book"))
+      running_job(book.id)
+
+      assert {:ok, _updated} =
+               Library.record_activity(book, %{}, private_arguments: %{activity: :preparing})
+
+      conn
+      |> visit("/audiobooks/#{book.id}")
+      |> assert_has("#import-status", text: "Preparing")
+      |> assert_has("#import-status", text: "The audio is being prepared.")
+    end
+
+    test "shows the verifying stage of a running import", %{conn: conn} do
+      book = generate(audiobook(title: "Verifying Book"))
+      running_job(book.id)
+
+      assert {:ok, _updated} =
+               Library.record_activity(book, %{}, private_arguments: %{activity: :verifying})
+
+      conn
+      |> visit("/audiobooks/#{book.id}")
+      |> assert_has("#import-status", text: "Verifying")
+      |> assert_has("#import-status", text: "The prepared audio is being verified.")
+    end
+
+    test "never reports an acquisition stage for an upload", %{conn: conn} do
+      book = generate(audiobook(title: "Acquiring Book"))
+      running_job(book.id)
+
+      assert {:ok, _updated} =
+               Library.record_activity(book, %{}, private_arguments: %{activity: :acquiring})
+
+      session = visit(conn, "/audiobooks/#{book.id}")
+
+      # the import runs, but an upload never reports a stage it does not have
+      assert_has(session, "#import-status", text: "Working")
+      refute_has(session, "#import-status", text: "Acquiring")
+    end
+
+    test "shows a waiting retry", %{conn: conn} do
+      book = generate(audiobook(title: "Retrying Book"))
+      waiting_job(book.id)
+
+      conn
+      |> visit("/audiobooks/#{book.id}")
+      |> assert_has("#import-status", text: "Waiting to retry")
+      |> assert_has("#import-status", text: "The import will try again on its own.")
+    end
+
+    test "shows a stale activity without a job as an import that needs attention", %{conn: conn} do
+      book = generate(audiobook(title: "Stale Book"))
+
+      # the job of the first attempt is over and its activity is still
+      # recorded
+      finish_old_job(book.id)
+
+      assert {:ok, _updated} =
+               Library.record_activity(book, %{}, private_arguments: %{activity: :verifying})
+
+      session = visit(conn, "/audiobooks/#{book.id}")
+
+      # no worker runs, so no stage is reported
+      assert_has(session, "#import-status", text: "Needs attention")
+      assert_has(session, "#import-status", text: "The import is not running.")
+      refute_has(session, "#import-status", text: "Verifying")
+      refute_has(session, "#import-status", text: "Queued")
+    end
+
+    test "follows a finished import to ready and offers the download", %{conn: conn} do
+      book = generate(audiobook(title: "Finishing Book"))
+      session = visit(conn, "/audiobooks/#{book.id}")
+      assert_has(session, "#import-status", text: "Queued")
+
+      assert {:ok, _ready} =
+               Library.mark_ready(book, %{}, private_arguments: %{master_path: master_path(book)})
+
+      # the connected page follows the import on its own
+      assert_has(session, "#import-status", text: "Ready", timeout: 5_000)
+      assert_has(session, "a#download-link[href='/audiobooks/#{book.id}/download']")
+      # a finished import is not followed any more
+      refute_has(session, "#live-refresh-note")
+      # and a ready audiobook is never retried
+      refute_has(session, "#retry-button")
+    end
+
+    test "follows a failed import and offers the retry", %{conn: conn} do
+      book = generate(audiobook(title: "Failing Book"))
+      session = visit(conn, "/audiobooks/#{book.id}")
+
+      assert {:ok, _failed} =
+               Library.mark_failed(book, %{}, private_arguments: %{last_error: "The import ran out of time."})
+
+      # the connected page follows the import on its own
+      assert_has(session, "#import-status", text: "Failed", timeout: 5_000)
+      assert_has(session, "#audio-error", text: "The import ran out of time.")
+      assert_has(session, "button#retry-button", text: "Retry the import")
+      # a failed import has no download
+      refute_has(session, "#download-link")
+      # and it is not followed any more
+      refute_has(session, "#live-refresh-note")
+    end
+
+    test "rebuilds the page from the backend when it is opened again", %{conn: conn} do
+      book = generate(audiobook(title: "Reopened Book"))
+
+      assert {:ok, _failed} =
+               Library.mark_failed(book, %{}, private_arguments: %{last_error: "The import ran out of time."})
+
+      session = visit(conn, "/audiobooks/#{book.id}")
+
+      # the page shows the state of the backend, not a remembered state
+      assert_has(session, "#import-status", text: "Failed")
+      refute_has(session, "#import-status", text: "Queued")
+    end
+  end
+
+  describe "the retry of a failed import" do
+    test "a failed audiobook can be retried from the page", %{conn: conn} do
+      book = generate(audiobook(title: "Retryable Book"))
+
+      assert {:ok, failed} =
+               Library.mark_failed(book, %{}, private_arguments: %{last_error: "The import ran out of time."})
+
+      # the job of the first attempt is over, so a deliberate retry can
+      # start a fresh import
+      finish_old_job(failed.id)
+
+      session = visit(conn, "/audiobooks/#{failed.id}")
+      assert_has(session, "button#retry-button", text: "Retry the import")
+
+      session = click_button(session, "Retry the import")
+
+      # the retry moved the audiobook back to processing and started one
+      # import
+      assert Library.get_audiobook!(failed.id).state == :processing
+      assert [%Oban.Job{state: "available"}] = active_jobs(failed.id)
+
+      # the page shows the new state and offers no second retry
+      assert_has(session, "#import-status", text: "Queued")
+      refute_has(session, "#retry-button")
+    end
+
+    test "an active import refuses the retry and the conflict is reported", %{conn: conn} do
+      book = generate(audiobook(title: "Conflicting Book"))
+
+      assert {:ok, failed} =
+               Library.mark_failed(book, %{}, private_arguments: %{last_error: "The import ran out of time."})
+
+      # the job of the first attempt is still active
+      assert [%Oban.Job{state: "available"}] = active_jobs(failed.id)
+
+      session = visit(conn, "/audiobooks/#{failed.id}")
+      session = click_button(session, "Retry the import")
+
+      # the conflict is reported with fixed text
+      assert_has(session, "#retry-message", text: "An import for this audiobook is already active")
+
+      # the audiobook stays failed and no second import was started
+      assert Library.get_audiobook!(failed.id).state == :failed
+      assert [%Oban.Job{state: "available"}] = active_jobs(failed.id)
+    end
+
+    test "a second activation starts no second import", %{conn: conn} do
+      book = generate(audiobook(title: "Twice Retried Book"))
+
+      assert {:ok, failed} =
+               Library.mark_failed(book, %{}, private_arguments: %{last_error: "The import ran out of time."})
+
+      # the job of the first attempt is still active, so the retry is refused
+      # and the page keeps offering it
+      assert [%Oban.Job{state: "available"}] = active_jobs(failed.id)
+
+      session = visit(conn, "/audiobooks/#{failed.id}")
+      session = click_button(session, "Retry the import")
+      session = click_button(session, "Retry the import")
+
+      # the second activation started no second import
+      assert Library.get_audiobook!(failed.id).state == :failed
+      assert [%Oban.Job{state: "available"}] = active_jobs(failed.id)
+
+      # and the page reports the conflict
+      assert_has(session, "#retry-message", text: "An import for this audiobook is already active")
+    end
+
+    test "a second client that retries a running import is refused", %{conn: conn} do
+      book = generate(audiobook(title: "Concurrent Book"))
+
+      assert {:ok, failed} =
+               Library.mark_failed(book, %{}, private_arguments: %{last_error: "The import ran out of time."})
+
+      finish_old_job(failed.id)
+
+      first = visit(conn, "/audiobooks/#{failed.id}")
+
+      second =
+        build_conn()
+        |> PhoenixTest.put_endpoint(SoundShelfWeb.Endpoint)
+        |> visit("/audiobooks/#{failed.id}")
+
+      # the first client starts the import
+      first = click_button(first, "Retry the import")
+      assert_has(first, "#import-status", text: "Queued")
+      assert Library.get_audiobook!(failed.id).state == :processing
+
+      # the second client still shows the failed audiobook and retries it
+      # too; the domain refuses and the page reloads the truth
+      second = click_button(second, "Retry the import")
+
+      assert_has(second, "#import-status", text: "Queued")
+      refute_has(second, "#retry-button")
+
+      assert_has(second, "#retry-message", text: "An import is already running for this audiobook.")
+
+      # only one import was started
+      assert [%Oban.Job{state: "available"}] = active_jobs(failed.id)
+    end
+  end
+
+  describe "the artwork warning" do
+    test "is shown apart from the audio state of a processing audiobook", %{conn: conn} do
+      book = generate(audiobook(title: "Covered Book"))
+
+      assert {:ok, _warned} =
+               Library.record_artwork_warning(book, %{}, private_arguments: %{cover_error: @artwork_warning})
+
+      session = visit(conn, "/audiobooks/#{book.id}")
+
+      assert_has(session, "#artwork-warning", text: "Artwork warning")
+      assert_has(session, "#artwork-warning", text: "The attached artwork was not preserved.")
+
+      # the audio is not called a failure and no audio retry is offered
+      refute_has(session, "#audio-error")
+      refute_has(session, "#retry-button")
+    end
+
+    test "never hides the download of a ready audiobook", %{conn: conn} do
+      book = generate(audiobook(title: "Covered Ready Book"))
+
+      assert {:ok, _warned} =
+               Library.record_artwork_warning(book, %{}, private_arguments: %{cover_error: @artwork_warning})
+
+      assert {:ok, _ready} =
+               Library.mark_ready(book, %{}, private_arguments: %{master_path: master_path(book)})
+
+      session = visit(conn, "/audiobooks/#{book.id}")
+
+      assert_has(session, "#artwork-warning", text: "Artwork warning")
+      assert_has(session, "#import-status", text: "Ready")
+      assert_has(session, "a#download-link[href='/audiobooks/#{book.id}/download']")
+
+      # the warning is not an audio failure and offers no audio retry
+      refute_has(session, "#audio-error")
+      refute_has(session, "#retry-button")
+    end
+
+    test "never echoes the recorded warning into the page", %{conn: conn} do
+      book = generate(audiobook(title: "Covered Book"))
+
+      assert {:ok, _warned} =
+               Library.record_artwork_warning(book, %{}, private_arguments: %{cover_error: @artwork_warning})
+
+      session = visit(conn, "/audiobooks/#{book.id}")
+
+      session
+      |> unwrap(fn view ->
+        html = Phoenix.LiveViewTest.render(view)
+
+        # credo:disable-for-lines:1 Rbtz.CredoChecks.Refactor.RawHtmlMatchInLiveViewTests
+        refute html =~ "unsupported image codec"
+        html
+      end)
+    end
+  end
+
   describe "the saved audiobook detail" do
-    test "shows the title, author and saved-state explanation", %{conn: conn} do
+    test "shows the title, author and the live status", %{conn: conn} do
       book = generate(audiobook(title: "The Long Book", author: "A. Writer"))
 
       conn
       |> visit("/audiobooks/#{book.id}")
       |> assert_has("h1", text: "The Long Book")
       |> assert_has("main", text: "A. Writer")
-      |> assert_has("main", text: "state saved on the server")
-      |> assert_has("main p.font-medium", text: "Processing", exact: true)
-      |> assert_has("main", text: "Execution status is unavailable.")
+      |> assert_has("main", text: "live status of this audiobook's import")
+      |> assert_has("#import-status", text: "Queued")
     end
 
     test "shows series and the source-details URL as plain text", %{conn: conn} do
@@ -93,74 +407,27 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
       |> assert_has(".cinder-list h2", text: "Waypoint Book")
     end
 
-    test "reflects a saved state change on reload", %{conn: conn} do
-      book = generate(audiobook(title: "Changing Book"))
+    test "never offers a form to edit the metadata of an accepted audiobook", %{conn: conn} do
+      book = generate(audiobook(title: "Unedited Book"))
 
-      session =
-        conn
-        |> visit("/audiobooks/#{book.id}")
-        |> assert_has("main p.font-medium", text: "Processing", exact: true)
+      session = visit(conn, "/audiobooks/#{book.id}")
 
-      assert {:ok, _failed_book} =
-               Library.mark_failed(book, %{}, private_arguments: %{last_error: "ffmpeg failed"})
-
-      session
-      |> reload_page()
-      |> assert_has("main p.font-medium", text: "Failed", exact: true)
-      |> assert_has("main", text: "Audio preparation failed.")
+      refute_has(session, "form")
+      refute_has(session, "input")
     end
   end
 
-  describe "saved states" do
-    test "shows stale recorded activity only as the saved processing state", %{conn: conn} do
-      book = generate(audiobook(title: "Stale Book"))
-
-      assert {:ok, _updated_book} =
-               Library.record_activity(book, %{}, private_arguments: %{activity: :verifying})
-
-      session =
-        conn
-        |> visit("/audiobooks/#{book.id}")
-        |> assert_has("main p.font-medium", text: "Processing", exact: true)
-        |> assert_has("main", text: "Execution status is unavailable.")
-
-      refute_has(session, "main", text: "verifying")
-      refute_has(session, "main", text: "Queued")
-      refute_has(session, "main", text: "Stranded")
-    end
-
-    test "shows the saved ready state without exposing file references", %{conn: conn} do
-      book = generate(audiobook(title: "Ready Book"))
-      master = book.storage_directory <> "/master.m4a"
-
-      assert {:ok, _ready_book} =
-               Library.mark_ready(book, %{}, private_arguments: %{master_path: master})
-
-      session =
-        conn
-        |> visit("/audiobooks/#{book.id}")
-        |> assert_has("main p.font-medium", text: "Ready", exact: true)
-        |> assert_has("main", text: "File access and actions are not part of this view.")
-
-      refute_has(session, "main", text: book.storage_directory)
-      refute_has(session, "main", text: "master.m4a")
-      refute_has(session, "main", text: "upload")
-      refute_has(session, "a", text: "Download")
-      refute_has(session, "button", text: "Retry")
-    end
-  end
-
-  describe "recorded diagnostics" do
-    test "maps the recognized error to fixed safe text", %{conn: conn} do
+  describe "the audio error" do
+    test "maps the recognized error to the bounded message of the domain", %{conn: conn} do
       book = generate(audiobook(title: "Failed Book"))
 
-      assert {:ok, _failed_book} =
-               Library.mark_failed(book, %{}, private_arguments: %{last_error: "ffmpeg failed"})
+      assert {:ok, _failed} =
+               Library.mark_failed(book, %{}, private_arguments: %{last_error: "The import ran out of time."})
 
       conn
       |> visit("/audiobooks/#{book.id}")
-      |> assert_has("main p.font-medium", text: "Failed", exact: true)
-      |> assert_has("main", text: "Audio preparation failed.")
+      |> assert_has("#import-status p.font-medium", text: "Failed", exact: true)
+      |> assert_has("#audio-error", text: "The import ran out of time.")
     end
 
     test "never echoes an arbitrary recorded error into the page", %{conn: conn} do
@@ -169,16 +436,14 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
 
       book = generate(audiobook(title: "Failed With Raw"))
 
-      assert {:ok, _failed_book} =
+      assert {:ok, _failed} =
                Library.mark_failed(book, %{}, private_arguments: %{last_error: raw})
 
       session =
         conn
         |> visit("/audiobooks/#{book.id}")
-        |> assert_has("main p.font-medium", text: "Failed", exact: true)
-        |> assert_has("main",
-          text: "An audio error was recorded. Safe diagnostic details are not available in this view."
-        )
+        |> assert_has("#import-status p.font-medium", text: "Failed", exact: true)
+        |> assert_has("#audio-error", text: @internal_error)
 
       # Check the raw HTML too, not just parsed text: the recorded value must
       # not reach element text or attributes.
@@ -198,33 +463,33 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
     test "says no diagnostic was recorded when a failure has no error", %{conn: conn} do
       book = generate(audiobook(title: "Bare Failure"))
 
-      assert {:ok, _failed_book} = Library.mark_failed(book, %{})
+      assert {:ok, _failed} = Library.mark_failed(book, %{})
 
       conn
       |> visit("/audiobooks/#{book.id}")
-      |> assert_has("main p.font-medium", text: "Failed", exact: true)
+      |> assert_has("#import-status p.font-medium", text: "Failed", exact: true)
       |> assert_has("main", text: "No diagnostic was recorded")
-      |> refute_has("main", text: "An audio error was recorded.")
+      |> refute_has("#audio-error")
     end
 
-    test "shows a recorded error without changing the saved ready state", %{conn: conn} do
+    test "shows no audio error for a ready audiobook", %{conn: conn} do
       book = generate(audiobook(title: "Ready With Error"))
-      master = book.storage_directory <> "/master.m4a"
+      master = master_path(book)
 
-      assert {:ok, _ready_book} =
+      assert {:ok, _ready} =
                Library.mark_ready(book, %{}, private_arguments: %{master_path: master})
 
       # Test-only adjustment: no action can leave an error on a ready record,
-      # so set the column directly to prove the view displays it without
-      # turning the saved state into a failure.
+      # so set the column directly to prove the view follows the saved state
+      # instead of the stray diagnostic.
       Repo.query!("UPDATE audiobooks SET last_error = 'ffmpeg failed' WHERE id = $1", [
         Ecto.UUID.dump!(book.id)
       ])
 
       conn
       |> visit("/audiobooks/#{book.id}")
-      |> assert_has("main p.font-medium", text: "Ready", exact: true)
-      |> assert_has("main", text: "Audio preparation failed.")
+      |> assert_has("#import-status p.font-medium", text: "Ready", exact: true)
+      |> refute_has("#audio-error")
       |> refute_has("main", text: "Failed")
     end
   end
@@ -243,6 +508,20 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
       |> assert_has("button[aria-label='Light theme']")
       |> assert_has("button[aria-label='Dark theme']")
       |> assert_has("title", text: "Chrome Book · SoundShelf")
+    end
+
+    test "announces the live status and labels the controls", %{conn: conn} do
+      book = generate(audiobook(title: "Announced Book"))
+
+      assert {:ok, _failed} =
+               Library.mark_failed(book, %{}, private_arguments: %{last_error: "The import ran out of time."})
+
+      conn
+      |> visit("/audiobooks/#{book.id}")
+      # the status is announced, and the retry is a named button
+      |> assert_has("#import-status[role='status'][aria-live='polite']")
+      |> assert_has("button#retry-button", text: "Retry the import")
+      |> refute_has("button#retry-button[disabled]")
     end
   end
 
@@ -278,5 +557,41 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
       {500, _headers, _body} =
         assert_error_sent(500, fn -> get(conn, "/audiobooks/#{book.id}") end)
     end
+  end
+
+  # The published master of a ready audiobook. The detail page never
+  # resolves a file, so the name is only a reference for the record.
+  defp master_path(book), do: book.storage_directory <> "/master.m4a"
+
+  # The job of the first attempt is over, so a deliberate retry can start a
+  # fresh import.
+  defp finish_old_job(audiobook_id) do
+    query = from(job in Oban.Job, where: job.args["audiobook_id"] == ^audiobook_id)
+
+    Repo.update_all(query, set: [state: "discarded", attempted_at: DateTime.utc_now()])
+  end
+
+  # The job of the audiobook runs, so the import really runs.
+  defp running_job(audiobook_id) do
+    query = from(job in Oban.Job, where: job.args["audiobook_id"] == ^audiobook_id)
+
+    Repo.update_all(query, set: [state: "executing"])
+  end
+
+  # The job of the audiobook waits for its next attempt.
+  defp waiting_job(audiobook_id) do
+    query = from(job in Oban.Job, where: job.args["audiobook_id"] == ^audiobook_id)
+
+    Repo.update_all(query, set: [state: "retryable"])
+  end
+
+  # The jobs the queue still owns for one audiobook.
+  defp active_jobs(audiobook_id) do
+    query =
+      from(job in Oban.Job,
+        where: job.args["audiobook_id"] == ^audiobook_id and job.state in ^@active_states
+      )
+
+    Repo.all(query)
   end
 end
