@@ -1,0 +1,36 @@
+backend/test/sound_shelf/media/cover_test.exs
+  s_daafb71787d983::t_b2cf2331642e6f 172-198,205-208
+  s_daafb71787d983::t_5df76a7aceb637 199-204
+backend/docs/supplied-cover-design.md
+  s_596b9f2eea75ff::t_dce9c585afcd3c 3
+backend/lib/sound_shelf/media/cover.ex
+  s_596b9f2eea75ff::t_61a56f776a8ba9 98-103
+tasks/todo.md
+  s_596b9f2eea75ff::t_d25b4cfed87e22 29
+backend/docs/local-media.md
+  s_daafb71787d983::t_404414a3032698 487
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "810e37a92fa71f929a057b677bcc47f9692fa5b5",
+  "prompts": {},
+  "sessions": {
+    "s_596b9f2eea75ff": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a18dce-10c3-721b-968c-eeb904fe2bde",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_daafb71787d983": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a19288-3415-72c3-99fb-3bb176f50435",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
