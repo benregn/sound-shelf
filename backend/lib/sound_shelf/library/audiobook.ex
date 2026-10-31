@@ -51,6 +51,11 @@ defmodule SoundShelf.Library.Audiobook do
   never touches the filesystem. Verifying a file belongs to the storage and
   media modules, and their results reach this resource only through the
   trusted internal path, the private arguments of the lifecycle actions.
+
+  The transient execution status of an import is read, not stored. The
+  `execution_status` action reads the audiobook's own state and the import
+  job the queue currently owns, and returns what the import is really
+  doing. It writes nothing and creates no job.
   """
 
   use Ash.Resource,
@@ -58,6 +63,7 @@ defmodule SoundShelf.Library.Audiobook do
     data_layer: AshPostgres.DataLayer,
     extensions: [AshStateMachine]
 
+  alias SoundShelf.Library.Audiobook.Actions.ExecutionStatus
   alias SoundShelf.Library.Audiobook.Changes.AcceptStagedUpload
   alias SoundShelf.Library.Audiobook.Changes.EnqueueImport
   alias SoundShelf.Library.Audiobook.Validations.MustBeProcessing
@@ -295,6 +301,24 @@ defmodule SoundShelf.Library.Audiobook do
       validate {MustBeProcessing, []}
 
       change set_attribute(:cover_error, arg(:cover_error))
+    end
+
+    action :execution_status, ExecutionStatus do
+      description "Reads the transient execution status of an audiobook's import."
+
+      argument :audiobook_id, :string do
+        allow_nil? false
+
+        description """
+        The ID of the audiobook whose import is read. The status is transient:
+        it is read from the audiobook's own state and from the import job the
+        queue currently owns.
+        """
+      end
+
+      run fn input, _context ->
+        ExecutionStatus.read(input.arguments.audiobook_id)
+      end
     end
   end
 

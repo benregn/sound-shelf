@@ -861,11 +861,21 @@ defmodule SoundShelf.Library.AudiobookTest do
                :retry,
                :clear_upload_source,
                :record_attempt_error,
-               :record_artwork_warning
+               :record_artwork_warning,
+               :execution_status
              ]
 
-      assert Enum.all?(actions, &(&1.type in [:create, :read, :update]))
-      refute Enum.any?(actions, &(&1.type in [:destroy, :action]))
+      # the only generic action reads the transient execution status by ID;
+      # it writes nothing and it destroys nothing
+      generic = Enum.filter(actions, &(&1.type == :action))
+
+      assert Enum.map(generic, & &1.name) == [:execution_status]
+
+      assert Enum.all?(generic, fn action ->
+               Enum.map(action.arguments, & &1.name) == [:audiobook_id]
+             end)
+
+      refute Enum.any?(actions, &(&1.type == :destroy))
     end
   end
 
