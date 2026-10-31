@@ -226,6 +226,18 @@ defmodule SoundShelf.Library.AudiobookDatabaseTest do
       end
     end
 
+    test "rejects a sibling directory that shares the book-directory prefix" do
+      assert_raise Postgrex.Error, ~r/audiobooks_cover_path_owned/, fn ->
+        insert_row(%{cover_path: "A. Writer/The Long Book-other/cover.jpg"})
+      end
+    end
+
+    test "rejects traversal beneath the book-directory prefix" do
+      assert_raise Postgrex.Error, ~r/audiobooks_cover_path_relative/, fn ->
+        insert_row(%{cover_path: "A. Writer/The Long Book/../cover.jpg"})
+      end
+    end
+
     test "allows an owned relative cover path" do
       id = insert_row(%{cover_path: "A. Writer/The Long Book/cover.jpg"})
       assert Library.get_audiobook!(id).cover_path == "A. Writer/The Long Book/cover.jpg"
