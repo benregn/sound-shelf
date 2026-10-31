@@ -57,6 +57,19 @@ defmodule SoundShelf.Library.Audiobook do
   job the queue currently owns, and returns what the import is really
   doing. It writes nothing and creates no job.
 
+  Every update action on a record is announced. The resource publishes
+  each lifecycle change on the topic of that audiobook, so a page that
+  shows the audiobook can read the backend again as soon as the record changes.
+  The topic is the one the library names:
+  `SoundShelf.Library.audiobook_topic/1`. The announcement is a hint and
+  never a truth: the reader reads the record again.
+
+  The announcement is published after the change committed. A change that
+  rolled back announces nothing, so an uncommitted lifecycle is never
+  announced as a committed one. The announced payload carries the id of
+  the audiobook and nothing else, so no file reference and no diagnostic
+  leaves the library.
+
   The owned ready master of an audiobook is resolved by the
   `master_download` action. It takes the audiobook ID and nothing else, so
   no caller chooses a path, a filename or a root. It reads the record's own
@@ -69,7 +82,8 @@ defmodule SoundShelf.Library.Audiobook do
   use Ash.Resource,
     domain: SoundShelf.Library,
     data_layer: AshPostgres.DataLayer,
-    extensions: [AshStateMachine]
+    extensions: [AshStateMachine],
+    notifiers: [Ash.Notifier.PubSub]
 
   alias SoundShelf.Library.Audiobook.Actions.ExecutionStatus
   alias SoundShelf.Library.Audiobook.Actions.MasterDownload
@@ -356,6 +370,28 @@ defmodule SoundShelf.Library.Audiobook do
         MasterDownload.resolve(input.arguments.audiobook_id, input.arguments[:storage_root])
       end
     end
+  end
+
+  # Every update action on a record is announced on the topic of that
+  # audiobook. The topic is the one the library names, so a page that
+  # shows one audiobook listens to that audiobook only.
+  #
+  # The announcement is published through the endpoint, so it uses the
+  # PubSub the web layer already runs. The payload carries the id of the
+  # audiobook and nothing else: a reader never receives a file reference,
+  # a path or a diagnostic.
+  pub_sub do
+    module SoundShelfWeb.Endpoint
+
+    prefix "audiobook"
+
+    publish_all :update, [:_pkey],
+      transform: fn notification ->
+        case notification.data do
+          %{id: audiobook_id} -> %{audiobook_id: audiobook_id}
+          _other -> %{audiobook_id: nil}
+        end
+      end
   end
 
   attributes do
