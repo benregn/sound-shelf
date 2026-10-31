@@ -383,6 +383,82 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
       refute recovered.assigns.status_unavailable
       assert_has(page_of(conn, recovered), "#import-status", text: "Queued")
     end
+
+    test "a successful retry that loses its follow-up read keeps the processing record", %{
+      conn: conn
+    } do
+      book = generate(audiobook(title: "Retry Then Read"))
+
+      assert {:ok, failed} =
+               Library.mark_failed(book, %{}, private_arguments: %{last_error: "The import ran out of time."})
+
+      # the job of the first attempt is over, so the retry starts an import
+      finish_old_job(failed.id)
+
+      # The controlled transaction fault: the job of the retry removes the
+      # audiobook, so the follow-up read of the page finds nothing. The
+      # rule and the backup live in this test's transaction.
+      backup_audiobook(failed.id)
+      remove_audiobook_after_job()
+
+      session = visit(conn, "/audiobooks/#{failed.id}")
+      socket = live_socket(session)
+
+      # the real callbacks of the page run the retry
+      {:noreply, pending} = Show.handle_event("retry", %{}, socket)
+      assert_receive :retry
+      {:noreply, retried} = Show.handle_info(:retry, pending)
+
+      # the record the domain returned is authoritative: the page knows that
+      # the import runs, although the follow-up read failed
+      assert retried.assigns.audiobook.state == :processing
+      assert retried.assigns.status_unavailable
+
+      # and exactly one recovery poll is pending
+      assert retried.assigns[:poll_timer]
+
+      # the page promises the re-read it really makes and claims no missing
+      # diagnostic
+      page = page_of(conn, retried)
+      assert_has(page, "#import-status", text: "This page keeps trying.")
+      refute_has(page, "main", text: "No diagnostic was recorded")
+
+      # the read recovers
+      restore_audiobook(failed.id)
+
+      {:noreply, recovered} =
+        Show.handle_info({:poll, retried.assigns[:poll_timer].token}, retried)
+
+      refute recovered.assigns.status_unavailable
+      assert recovered.assigns.audiobook.state == :processing
+      assert_has(page_of(conn, recovered), "#import-status", text: "Queued")
+    end
+
+    test "a failed record whose status cannot be read shows the reload guidance", %{conn: conn} do
+      book = generate(audiobook(title: "Unreadable Status"))
+
+      assert {:ok, failed} =
+               Library.mark_failed(book, %{}, private_arguments: %{last_error: "The import ran out of time."})
+
+      session = visit(conn, "/audiobooks/#{failed.id}")
+      assert_has(session, "#import-status p.font-medium", text: "Failed", exact: true)
+
+      # the reads of the page fail from now on
+      Repo.query!("ALTER TABLE audiobooks RENAME COLUMN last_error TO last_error_unreadable")
+
+      # the retry reads the backend again and cannot read it
+      session = click_button(session, "Retry the import")
+
+      assert_has(session, "#import-status", text: "Status unavailable")
+
+      # a record that is not polled must not promise a re-read
+      assert_has(session, "#import-status", text: "Reload the page to try again.")
+      refute_has(session, "#import-status", text: "This page keeps trying.")
+      refute_has(session, "#import-status", text: "not running")
+
+      # an unknown status is not a missing diagnostic
+      refute_has(session, "main", text: "No diagnostic was recorded")
+    end
   end
 
   describe "the artwork warning" do
@@ -700,6 +776,44 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
     sent = %{with_type | state: :sent, status: 200, resp_body: html}
 
     PhoenixTest.Static.build(sent)
+  end
+
+  # The controlled transaction fault of the retry test: the job of the retry
+  # removes the audiobook, so the follow-up read of the page finds nothing.
+  # The trigger lives in this test's transaction and is rolled back with it.
+  defp remove_audiobook_after_job do
+    Repo.query!("""
+    CREATE FUNCTION remove_audiobook_after_job() RETURNS trigger AS $body$
+    BEGIN
+      DELETE FROM audiobooks WHERE id = (NEW.args->>'audiobook_id')::uuid;
+      RETURN NEW;
+    END;
+    $body$ LANGUAGE plpgsql
+    """)
+
+    Repo.query!("""
+    CREATE TRIGGER remove_audiobook_after_job
+    AFTER INSERT ON oban_jobs
+    FOR EACH ROW EXECUTE FUNCTION remove_audiobook_after_job()
+    """)
+  end
+
+  # The backup of the audiobook, so the fault can be repaired.
+  defp backup_audiobook(audiobook_id) do
+    Repo.query!(
+      "CREATE TEMP TABLE audiobook_backup AS SELECT * FROM audiobooks WHERE id = $1",
+      [Ecto.UUID.dump!(audiobook_id)]
+    )
+  end
+
+  # The audiobook comes back in the state the retry left it in.
+  defp restore_audiobook(audiobook_id) do
+    Repo.query!("INSERT INTO audiobooks SELECT * FROM audiobook_backup")
+
+    Repo.query!(
+      "UPDATE audiobooks SET state = 'processing', last_error = NULL, activity = NULL WHERE id = $1",
+      [Ecto.UUID.dump!(audiobook_id)]
+    )
   end
 
   # The job of the first attempt is over, so a deliberate retry can start a
