@@ -44,7 +44,7 @@ Audiobook normalization generally decodes and re-encodes compressed audio. Prese
 
 Follow the backend's [media preparation policy](../SPEC-audiobook-backend.md#media-preparation) and [upload allowlist](../SPEC-audiobook-backend.md#upload-formats). HLS segments are not chapters, and verification cannot prove the supplied recording contains the entire original book. Artwork and post-ready cleanup are best-effort so optional operations do not invalidate usable audio. FFmpeg supports [MP3 artwork](https://ffmpeg.org/ffmpeg-formats.html#mp3) and [embedded cover options](https://ffmpeg.org/ffmpeg-doc.html#Main-options) without an extra lossy audio encode.
 
-Generic HLS acquisition must not become helsbib-specific scraping. It requires server-fetchable completed recordings, not DRM bypass or browser-only sessions. The current acquisition is source-specific: the [fetch policy](../SPEC-audiobook-backend.md#security-and-resource-limits) is an HTTPS host allowlist with the ordinary certificate and hostname verification of the `Req`/`Mint` stack, not an address-level control. It does not fetch redirects, so a redirect target is never followed.
+Generic HLS acquisition must not become helsbib-specific scraping. It requires server-fetchable completed recordings, not DRM bypass or browser-only sessions. The acquisition is source-independent: the [fetch policy](../SPEC-audiobook-backend.md#security-and-resource-limits) is ordinary HTTPS URL validation with the ordinary certificate and hostname verification of the `Req`/`Mint` stack, not an address-level control and not a host allowlist. It does not fetch redirects, so a redirect target is never followed.
 
 ## Future models and reuse
 

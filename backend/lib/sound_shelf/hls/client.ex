@@ -1,6 +1,6 @@
 defmodule SoundShelf.HLS.Client do
   @moduledoc """
-  A small HLS client for one known source.
+  A small HLS client for one completed HLS recording.
 
   The client fetches one media playlist, optionally the single identity
   AES-128 key that playlist declares, and then streams the segments of that
@@ -11,17 +11,15 @@ defmodule SoundShelf.HLS.Client do
   is made with `Req`. There is no custom parser, no custom transport, no
   custom name resolution and no custom TLS handling.
 
-  ## Source-specific allowlist
+  ## URL validation
 
-  Only two hosts are fetched from:
-
-    * the playlist host `audio.api.streaming.pubhub.dk`
-    * the segment and key host `encrypted-audiobooks-cdn.gcp.wedobooks.io`
-
-  A URL on another host, a non-HTTPS scheme, a URL with credentials and a URL
-  with a port other than 443 are refused before any request is made. The
-  check is on the URL alone: the name is resolved and connected to by the
-  ordinary `Req`/`Mint` stack with its ordinary certificate verification.
+  The client is not tied to a particular source or host. A playlist, key or
+  segment URL is accepted when it is an HTTPS URL with a nonempty hostname,
+  no userinfo and either no port or the default port 443. A non-HTTPS
+  scheme, a URL with credentials and a URL with a port other than 443 are
+  refused before any request is made. The check is on the URL alone: the
+  name is resolved and connected to by the ordinary `Req`/`Mint` stack with
+  its ordinary certificate verification.
 
   The client sends no authorization header and no cookie, and it does not
   attempt to bypass DRM.
@@ -41,8 +39,6 @@ defmodule SoundShelf.HLS.Client do
 
   alias HLS.Manifest
 
-  @playlist_host "audio.api.streaming.pubhub.dk"
-  @segment_host "encrypted-audiobooks-cdn.gcp.wedobooks.io"
   @playlist_limit 2 * 1024 * 1024
   @segment_limit 64 * 1024 * 1024
   @total_limit 4 * 1024 * 1024 * 1024
@@ -78,7 +74,7 @@ defmodule SoundShelf.HLS.Client do
   """
   @spec stream(String.t()) :: {:ok, Enumerable.t()} | {:error, map()}
   def stream(playlist_url) do
-    with :ok <- validate_url(playlist_url, :playlist),
+    with :ok <- validate_url(playlist_url),
          {:ok, body} <- fetch(playlist_url, @playlist_limit),
          {:ok, manifest} <- parse_playlist(body),
          :ok <- validate_segments(manifest.segments),
@@ -145,7 +141,7 @@ defmodule SoundShelf.HLS.Client do
          true <-
            is_integer(key_index) and is_integer(first_segment_index) and
              key_index < first_segment_index,
-         :ok <- validate_url(uri, :key),
+         :ok <- validate_url(uri),
          {:ok, iv} <- decode_iv(iv),
          {:ok, key} <- fetch(uri, 16),
          true <- byte_size(key) == 16 do
@@ -172,21 +168,19 @@ defmodule SoundShelf.HLS.Client do
   end
 
   defp validate_segments(segments) do
-    if Enum.all?(segments, &(validate_url(&1.uri, :segment) == :ok)) do
+    if Enum.all?(segments, &(validate_url(&1.uri) == :ok)) do
       :ok
     else
       {:error, :unsupported_playlist}
     end
   end
 
-  # The allowlist is checked on the URL alone. The name is resolved and
-  # connected to by the ordinary Req/Mint stack afterwards.
-  defp validate_url(url, stage) when is_binary(url) do
-    expected_host = if stage == :playlist, do: @playlist_host, else: @segment_host
-
+  # The URL is checked on its own. The name is resolved and connected to by
+  # the ordinary Req/Mint stack afterwards.
+  defp validate_url(url) when is_binary(url) do
     case URI.parse(url) do
-      %URI{scheme: "https", host: ^expected_host, port: port, userinfo: nil}
-      when port in [nil, 443] ->
+      %URI{scheme: "https", host: host, port: port, userinfo: nil}
+      when is_binary(host) and host != "" and port in [nil, 443] ->
         :ok
 
       _uri ->
@@ -196,7 +190,7 @@ defmodule SoundShelf.HLS.Client do
     _error -> {:error, :unsupported_url}
   end
 
-  defp validate_url(_url, _stage), do: {:error, :unsupported_url}
+  defp validate_url(_url), do: {:error, :unsupported_url}
 
   defp fetch(url, limit) do
     into = fn {:data, data}, {request, response} ->

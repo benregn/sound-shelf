@@ -10,10 +10,10 @@ defmodule SoundShelf.HLS.ClientTest do
 
   alias SoundShelf.HLS.Client
 
-  @playlist_url "https://audio.api.streaming.pubhub.dk/v1/playlist?signature=secret"
-  @first_url "https://encrypted-audiobooks-cdn.gcp.wedobooks.io/one.ts?token=one"
-  @second_url "https://encrypted-audiobooks-cdn.gcp.wedobooks.io/two.ts?token=two"
-  @key_url "https://encrypted-audiobooks-cdn.gcp.wedobooks.io/key"
+  @playlist_url "https://media.test/v1/playlist?signature=secret"
+  @first_url "https://cdn.test/one.ts?token=one"
+  @second_url "https://cdn.test/two.ts?token=two"
+  @key_url "https://cdn.test/key"
 
   setup do
     Req.Test.verify_on_exit!()
@@ -81,7 +81,29 @@ defmodule SoundShelf.HLS.ClientTest do
     assert_received {:request, "/two.ts"}
   end
 
-  test "refuses a playlist URL that is not on the playlist host" do
+  test "accepts a playlist and its segments on any HTTPS host" do
+    parent = self()
+
+    Req.Test.stub(self(), fn conn ->
+      send(parent, {:request, conn.host, conn.request_path})
+
+      case conn.request_path do
+        "/v1/playlist" ->
+          Req.Test.text(conn, playlist(["https://cdn.test/one.ts", "https://other.test/two.ts"]))
+
+        _path ->
+          Req.Test.text(conn, "audio")
+      end
+    end)
+
+    assert {:ok, stream} = Client.stream("https://media.test/v1/playlist")
+    assert_received {:request, "media.test", "/v1/playlist"}
+    assert Enum.to_list(stream) == ["audio", "audio"]
+    assert_received {:request, "cdn.test", "/one.ts"}
+    assert_received {:request, "other.test", "/two.ts"}
+  end
+
+  test "refuses a playlist URL with an unsupported scheme, credentials or a non-default port" do
     requests = :atomics.new(1, [])
 
     Req.Test.stub(self(), fn conn ->
@@ -90,10 +112,10 @@ defmodule SoundShelf.HLS.ClientTest do
     end)
 
     for url <- [
-          "http://audio.api.streaming.pubhub.dk/list.m3u8",
-          "https://user:pass@audio.api.streaming.pubhub.dk/list.m3u8",
-          "https://audio.api.streaming.pubhub.dk:444/list.m3u8",
-          "https://other.example/list.m3u8"
+          "http://media.test/list.m3u8",
+          "https://user:pass@media.test/list.m3u8",
+          "https://media.test:444/list.m3u8",
+          "https:///list.m3u8"
         ] do
       assert {:error, %{stage: :playlist, reason: :unsupported_url}} = Client.stream(url)
     end
@@ -101,22 +123,50 @@ defmodule SoundShelf.HLS.ClientTest do
     assert :atomics.get(requests, 1) == 0
   end
 
-  test "refuses a segment that is not on the segment host" do
+  test "refuses a segment URL with an unsupported scheme, credentials or a non-default port" do
     parent = self()
 
-    Req.Test.stub(self(), fn conn ->
-      if conn.request_path == "/v1/playlist" do
-        Req.Test.text(conn, playlist(["https://other.example/one.ts"]))
-      else
-        send(parent, {:segment_request, conn.request_path})
-        Req.Test.text(conn, "audio")
-      end
-    end)
+    for segment <- [
+          "http://cdn.test/one.ts",
+          "https://user:pass@cdn.test/one.ts",
+          "https://cdn.test:444/one.ts"
+        ] do
+      Req.Test.stub(self(), fn conn ->
+        if conn.request_path == "/v1/playlist" do
+          Req.Test.text(conn, playlist([segment]))
+        else
+          send(parent, {:segment_request, conn.request_path})
+          Req.Test.text(conn, "audio")
+        end
+      end)
 
-    assert {:error, %{stage: :playlist, reason: :unsupported_playlist}} =
-             Client.stream(@playlist_url)
+      assert {:error, %{stage: :playlist, reason: :unsupported_playlist}} =
+               Client.stream(@playlist_url)
 
-    refute_received {:segment_request, _}
+      refute_received {:segment_request, _}
+    end
+  end
+
+  test "refuses a key URL with an unsupported scheme, credentials or a non-default port" do
+    parent = self()
+
+    for key <- [
+          "http://cdn.test/key",
+          "https://user:pass@cdn.test/key",
+          "https://cdn.test:444/key"
+        ] do
+      Req.Test.stub(self(), fn conn ->
+        if conn.request_path == "/v1/playlist" do
+          Req.Test.text(conn, encrypted_playlist([@first_url], key))
+        else
+          send(parent, {:key_request, conn.request_path})
+          Req.Test.text(conn, "key")
+        end
+      end)
+
+      assert {:error, %{stage: :key, reason: :unsupported_url}} = Client.stream(@playlist_url)
+      refute_received {:key_request, _}
+    end
   end
 
   test "refuses an unsupported playlist shape without requesting a key" do
@@ -147,9 +197,9 @@ defmodule SoundShelf.HLS.ClientTest do
     "#EXTM3U\n#{segments}#EXT-X-ENDLIST\n"
   end
 
-  defp encrypted_playlist(urls) do
+  defp encrypted_playlist(urls, key_url \\ @key_url) do
     segments = Enum.map_join(urls, "", &"#EXTINF:1,\n#{&1}\n")
 
-    ~s|#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI="#{@key_url}",IV=0x#{Base.encode16(<<1::128>>, case: :lower)}\n#{segments}#EXT-X-ENDLIST\n|
+    ~s|#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI="#{key_url}",IV=0x#{Base.encode16(<<1::128>>, case: :lower)}\n#{segments}#EXT-X-ENDLIST\n|
   end
 end
