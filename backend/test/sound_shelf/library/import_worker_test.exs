@@ -372,6 +372,136 @@ defmodule SoundShelf.Library.ImportWorkerTest do
     refute log =~ storage_root
   end
 
+  test "keeps remux fallback valid when cover warning persistence is refused", %{
+    tmp_dir: tmp_dir,
+    storage_root: storage_root
+  } do
+    cover = MediaFixtures.replacement_jpeg(tmp_dir)
+    bytes = File.read!(cover)
+    parent = self()
+
+    Req.Test.stub(__MODULE__, fn conn ->
+      send(parent, :fallback_cover_requested)
+
+      conn
+      |> Plug.Conn.put_resp_header("content-type", "image/jpeg")
+      |> Plug.Conn.resp(:ok, bytes)
+    end)
+
+    source = MediaFixtures.decorated(tmp_dir, "mp3", "libmp3lame", measurable: true)
+    source_artwork = artwork_digest(source)
+
+    {audiobook, _reference} =
+      accept_upload(tmp_dir, storage_root, source, cover_image_url: "https://covers.example/fallback-warning-fails.jpg")
+
+    log = Path.join(tmp_dir, "invocations.log")
+    executable = failing_cover_tool(tmp_dir, log)
+
+    Repo.query!("ALTER TABLE audiobooks ADD CONSTRAINT blocked_cover_warning CHECK (cover_error IS NULL)")
+
+    Repo.query!("ALTER TABLE audiobooks ADD CONSTRAINT blocked_ready CHECK (state <> 'ready')")
+
+    first_log =
+      capture_log(fn ->
+        assert {:error, :ready_failed} =
+                 ImportWorker.import_audiobook(audiobook.id,
+                   root: storage_root,
+                   cover_test_plug: {Req.Test, __MODULE__},
+                   media_opts: [executable: executable]
+                 )
+      end)
+
+    assert first_log =~ "import_cover_result_persistence_failed"
+    assert_received :fallback_cover_requested
+    Repo.query!("ALTER TABLE audiobooks DROP CONSTRAINT blocked_ready")
+    Repo.query!("ALTER TABLE audiobooks DROP CONSTRAINT blocked_cover_warning")
+
+    rerun_log =
+      capture_log(fn ->
+        assert :ok =
+                 ImportWorker.import_audiobook(audiobook.id,
+                   root: storage_root,
+                   cover_test_plug: {Req.Test, __MODULE__},
+                   media_opts: [executable: executable]
+                 )
+      end)
+
+    refute_received :fallback_cover_requested
+    refute rerun_log =~ "import_cover_result_persistence_failed"
+
+    ready = Library.get_audiobook!(audiobook.id)
+    assert ready.state == :ready
+    assert ready.cover_path == ready.storage_directory <> "/cover.jpg"
+
+    assert ready.cover_error ==
+             "supplied cover could not be embedded; existing artwork was retained"
+
+    master = Path.join(storage_root, ready.master_path)
+    assert artwork_digest(master) == source_artwork
+    cover_path = Path.join(storage_root, ready.storage_directory <> "/cover.jpg")
+    assert File.read!(cover_path) == bytes
+    assert encode_count(log) == 1
+  end
+
+  test "reuses adjacent cover after its early reference write fails and audio preparation fails",
+       %{
+         tmp_dir: tmp_dir,
+         storage_root: storage_root
+       } do
+    cover = MediaFixtures.replacement_jpeg(tmp_dir)
+    bytes = File.read!(cover)
+    parent = self()
+
+    Req.Test.stub(__MODULE__, fn conn ->
+      send(parent, :retained_cover_requested)
+
+      conn
+      |> Plug.Conn.put_resp_header("content-type", "image/jpeg")
+      |> Plug.Conn.resp(:ok, bytes)
+    end)
+
+    source = MediaFixtures.decorated(tmp_dir, "mp3", "libmp3lame", measurable: true)
+
+    {audiobook, _reference} =
+      accept_upload(tmp_dir, storage_root, source, cover_image_url: "https://covers.example/lost-reference.jpg")
+
+    Repo.query!("ALTER TABLE audiobooks ADD CONSTRAINT blocked_cover_path CHECK (cover_path IS NULL)")
+
+    assert {:error, _reason} =
+             ImportWorker.import_audiobook(audiobook.id,
+               root: storage_root,
+               cover_test_plug: {Req.Test, __MODULE__},
+               media_opts: [executable: "/usr/bin/false"]
+             )
+
+    assert_received :retained_cover_requested
+    record = Library.get_audiobook!(audiobook.id)
+    assert record.cover_path == nil
+    adjacent = Path.join(storage_root, record.storage_directory <> "/cover.jpg")
+    assert File.read!(adjacent) == bytes
+
+    Repo.query!("ALTER TABLE audiobooks DROP CONSTRAINT blocked_cover_path")
+    log = Path.join(tmp_dir, "retry.log")
+
+    assert :ok =
+             ImportWorker.import_audiobook(audiobook.id,
+               root: storage_root,
+               cover_test_plug: {Req.Test, __MODULE__},
+               media_opts: [executable: capture_executable(tmp_dir, log)]
+             )
+
+    refute_received :retained_cover_requested
+    ready = Library.get_audiobook!(audiobook.id)
+    assert ready.state == :ready
+    assert ready.cover_path == record.storage_directory <> "/cover.jpg"
+    assert ready.cover_error == nil
+    assert File.read!(adjacent) == bytes
+    master = Path.join(storage_root, ready.master_path)
+    assert is_binary(artwork_digest(master))
+    assert artwork_digest(master) != artwork_digest(source)
+    assert encode_count(log) == 1
+  end
+
   test "keeps the verified audio and downloaded file when cover embedding fails", %{
     tmp_dir: tmp_dir,
     storage_root: storage_root
