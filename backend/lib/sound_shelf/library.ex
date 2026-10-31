@@ -42,6 +42,7 @@ defmodule SoundShelf.Library do
       define :clear_upload_source, action: :clear_upload_source
       define :record_attempt_error, action: :record_attempt_error
       define :record_artwork_warning, action: :record_artwork_warning
+      define :record_cover_result, action: :record_cover_result
     end
   end
 end

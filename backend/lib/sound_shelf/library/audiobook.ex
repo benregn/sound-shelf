@@ -41,11 +41,12 @@ defmodule SoundShelf.Library.Audiobook do
   gone. `record_attempt_error` stores the bounded error of an attempt that
   will be retried, while the audiobook is still processing.
 
-  A warning about the artwork is kept apart from the audio error.
-  `record_artwork_warning` stores it while the audiobook is processing, and
-  `mark_ready` does not clear it: a finished audiobook can report missing
-  artwork without its audio being called a failure. The stored warning stays
-  until a later warning replaces it.
+  The approved optional cover URL is immutable metadata. Its syntax is checked
+  at acceptance, but this resource never resolves or fetches it. A private
+  `record_cover_result` action stores a relative, book-owned cover reference
+  and the existing cover warning independently of audio state. The warning
+  survives `mark_ready`, so missing artwork never turns usable audio into a
+  failure.
 
   File references are relative to the configured storage roots. The resource
   never touches the filesystem. Verifying a file belongs to the storage and
@@ -89,6 +90,7 @@ defmodule SoundShelf.Library.Audiobook do
   alias SoundShelf.Library.Audiobook.Actions.MasterDownload
   alias SoundShelf.Library.Audiobook.Changes.AcceptStagedUpload
   alias SoundShelf.Library.Audiobook.Changes.EnqueueImport
+  alias SoundShelf.Library.Audiobook.Validations.CoverImageURL
   alias SoundShelf.Library.Audiobook.Validations.MustBeProcessing
   alias SoundShelf.Library.Audiobook.Validations.MustBeReady
 
@@ -100,6 +102,7 @@ defmodule SoundShelf.Library.Audiobook do
   @storage_directory_check String.replace(@relative_path_check, "COLUMN", "storage_directory")
   @master_path_check String.replace(@relative_path_check, "COLUMN", "master_path")
   @upload_path_check String.replace(@relative_path_check, "COLUMN", "upload_path")
+  @cover_path_check String.replace(@relative_path_check, "COLUMN", "cover_path")
 
   postgres do
     repo SoundShelf.Repo
@@ -141,6 +144,22 @@ defmodule SoundShelf.Library.Audiobook do
                        check: @upload_path_check,
                        message: "must be a relative path"
 
+      check_constraint :cover_image_url,
+                       "audiobooks_cover_image_url_bounded",
+                       check: "cover_image_url IS NULL OR length(cover_image_url) <= 2048",
+                       message: "must be at most 2048 characters"
+
+      check_constraint :cover_path,
+                       "audiobooks_cover_path_relative",
+                       check: @cover_path_check,
+                       message: "must be a relative path"
+
+      check_constraint :cover_path,
+                       "audiobooks_cover_path_owned",
+                       check:
+                         "cover_path IS NULL OR left(cover_path, length(storage_directory) + 1) = storage_directory || '/'",
+                       message: "must be inside the audiobook directory"
+
       check_constraint :state,
                        "audiobooks_state_known",
                        check: "state IN ('processing', 'ready', 'failed')",
@@ -176,7 +195,11 @@ defmodule SoundShelf.Library.Audiobook do
       # The record and its import job commit together.
       transaction? true
 
-      accept [:title, :author, :series, :source_url]
+      accept [:title, :author, :series, :source_url, :cover_image_url]
+
+      validate {CoverImageURL, []} do
+        where present(:cover_image_url)
+      end
 
       argument :staged_source, :map do
         allow_nil? false
@@ -310,6 +333,27 @@ defmodule SoundShelf.Library.Audiobook do
       change set_attribute(:activity, nil)
     end
 
+    update :record_cover_result do
+      description "Records the private result of cover processing without changing audio state."
+
+      public? false
+
+      argument :cover_path, :string do
+        public? false
+        constraints match: @relative_path_regex, max_length: 1024
+      end
+
+      argument :cover_error, :string do
+        public? false
+        constraints max_length: 4096
+      end
+
+      validate {MustBeProcessing, []}
+
+      change set_attribute(:cover_path, arg(:cover_path))
+      change set_attribute(:cover_error, arg(:cover_error))
+    end
+
     update :record_artwork_warning do
       description "Records a warning about the artwork of an import."
 
@@ -413,6 +457,14 @@ defmodule SoundShelf.Library.Audiobook do
 
     attribute :source_url, :string do
       constraints max_length: 2048
+    end
+
+    attribute :cover_image_url, :string do
+      constraints max_length: 2048
+    end
+
+    attribute :cover_path, :string do
+      constraints match: @relative_path_regex, max_length: 1024
     end
 
     attribute :acquisition_kind, :atom do

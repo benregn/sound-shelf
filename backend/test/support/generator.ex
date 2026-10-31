@@ -34,7 +34,8 @@ defmodule SoundShelf.Generator do
           title: "The Long Book",
           author: "A. Writer",
           series: "A Series",
-          source_url: "https://example.com/books/the-long-book"
+          source_url: "https://example.com/books/the-long-book",
+          cover_image_url: nil
         ]
       end,
       private_arguments: fn %{index: index} ->
