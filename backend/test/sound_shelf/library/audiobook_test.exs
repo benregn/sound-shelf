@@ -862,18 +862,25 @@ defmodule SoundShelf.Library.AudiobookTest do
                :clear_upload_source,
                :record_attempt_error,
                :record_artwork_warning,
-               :execution_status
+               :execution_status,
+               :master_download
              ]
 
-      # the only generic action reads the transient execution status by ID;
-      # it writes nothing and it destroys nothing
+      # the only generic actions read the transient execution status and the
+      # owned ready master by ID; they write nothing and destroy nothing
       generic = Enum.filter(actions, &(&1.type == :action))
 
-      assert Enum.map(generic, & &1.name) == [:execution_status]
+      assert Enum.map(generic, & &1.name) == [:execution_status, :master_download]
 
-      assert Enum.all?(generic, fn action ->
-               Enum.map(action.arguments, & &1.name) == [:audiobook_id]
-             end)
+      # Each generic action takes the audiobook ID and nothing else a caller
+      # could choose. The master action also takes the trusted storage root,
+      # which is a private argument.
+      assert Enum.map(generic, fn action ->
+               {action.name, Enum.map(action.arguments, &{&1.name, &1.public?})}
+             end) == [
+               {:execution_status, [{:audiobook_id, true}]},
+               {:master_download, [{:audiobook_id, true}, {:storage_root, false}]}
+             ]
 
       refute Enum.any?(actions, &(&1.type == :destroy))
     end
