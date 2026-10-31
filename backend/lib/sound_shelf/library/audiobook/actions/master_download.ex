@@ -16,7 +16,9 @@ defmodule SoundShelf.Library.Audiobook.Actions.MasterDownload do
     checked owned-master resolution. The marker, the directory, the private
     regular file and the name of the master are all checked again, so a
     foreign directory, a symlink and a master that is not a private owned
-    file are refused. The outcome is `:unavailable`, with a bounded reason.
+    file are refused. The master also has to be readable and it must not be
+    an empty file, so a download never answers with an empty body. The
+    outcome is `:unavailable`, with a bounded reason.
 
   The resolution reads and writes nothing. It never decodes the master, never
   encodes anything and never touches the retained source: a ready audiobook
@@ -173,17 +175,34 @@ defmodule SoundShelf.Library.Audiobook.Actions.MasterDownload do
     end
   end
 
-  # The master has to be readable. The storage module checked that it is a
-  # private owned regular file; this checks that it can be served at all.
-  # Nothing is read and nothing is decoded.
+  # The master has to be readable and it has to hold something. The storage
+  # module checked that it is a private owned regular file; this checks that
+  # it can be served at all and that it is not an empty file, which would
+  # answer a download with an empty body. The size is read from the opened
+  # file itself, so no second path is looked up. Nothing is read and nothing
+  # is decoded.
   defp readable(path) do
     case File.open(path, [:read, :binary, :non_blocking]) do
       {:ok, file} ->
+        size = size(file)
         _closed = File.close(file)
-        :ok
+
+        case size do
+          {:ok, size} when size > 0 -> :ok
+          {:ok, _size} -> {:error, :invalid_master}
+          {:error, _reason} -> {:error, :invalid_master}
+        end
 
       {:error, _reason} ->
         {:error, :master_unreadable}
+    end
+  end
+
+  # The size of the opened master, read from the open handle itself.
+  defp size(file) do
+    case :file.position(file, :eof) do
+      {:ok, size} when is_integer(size) -> {:ok, size}
+      _unknown_size -> {:error, :unknown_size}
     end
   end
 end

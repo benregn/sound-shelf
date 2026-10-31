@@ -159,6 +159,22 @@ defmodule SoundShelf.Library.MasterDownloadTest do
     end
   end
 
+  test "an empty master file is unavailable", %{tmp_dir: root} do
+    %{ready: ready, storage_root: storage_root, master_path: master_path} =
+      ready_audiobook(root, "mp3", "libmp3lame")
+
+    master = Path.join(storage_root, master_path)
+    File.write!(master, "")
+
+    assert {:ok, download} = download(ready, storage_root)
+
+    assert download.outcome == :unavailable
+    assert download.reason == :invalid_master
+    assert download.path == nil
+    assert download.filename == nil
+    assert download.media_type == nil
+  end
+
   test "a master file that is not private is unavailable", %{tmp_dir: root} do
     %{ready: ready, storage_root: storage_root, master_path: master_path} =
       ready_audiobook(root, "mp3", "libmp3lame")
