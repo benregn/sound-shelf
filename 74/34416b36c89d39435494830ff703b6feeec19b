@@ -1,0 +1,65 @@
+backend/README.md
+  s_9b11285f3479c9::t_8d0fa1af6de677 29,31
+backend/test/sound_shelf/library/execution_status_test.exs
+  s_9b11285f3479c9::t_d95f2c487c221d 18-19,180-184,186-211
+  s_9b11285f3479c9::t_f47379a439d4e7 185
+  s_9b11285f3479c9::t_801f0270347944 212-213
+backend/lib/sound_shelf/library/audiobook.ex
+  s_9b11285f3479c9::t_6c4cc37cb3c84c 440-455
+  s_9b11285f3479c9::t_264fd013713f88 522-524
+  s_9b11285f3479c9::t_8e7294dd8091aa 91
+  s_9b11285f3479c9::t_a51a09494dc97a 525-526
+tasks/todo.md
+  s_596b9f2eea75ff::t_a5784feefa5025 32
+backend/lib/sound_shelf/library/audiobook/calculations/library_execution_status.ex
+  s_9b11285f3479c9::t_d02ee46ce38f39 2-4,10,13
+  s_9b11285f3479c9::t_36964f76b5a5bd 1,5-9,11-12,14-15
+backend/test/sound_shelf_web/live/audiobook_live/index_test.exs
+  s_9b11285f3479c9::t_d3be7cd2ab2f8e 89-93,95-103,105-106,115-126,128-133
+  s_9b11285f3479c9::t_1b7939d4d024c0 17,25,134,155-156,158,162
+  s_9b11285f3479c9::t_264fd013713f88 33-35,85-87,104,108-111,178,420-423
+  s_9b11285f3479c9::t_2fc5afb0b33ffb 419,424-425
+  s_9b11285f3479c9::t_795804526d6c2f 36-56
+  s_9b11285f3479c9::t_4fb1e2ddd6bc4e 88
+  s_9b11285f3479c9::t_021552ee8d1276 94,107,112-114,127
+  s_9b11285f3479c9::t_5e06b80e6a33cc 29
+  s_9b11285f3479c9::t_1bb62a6559e3d3 173-177,192
+backend/lib/sound_shelf/library.ex
+  s_9b11285f3479c9::t_bdbb51ba40a301 26-27,33-35
+  s_9b11285f3479c9::t_8f43d317d48c94 36
+backend/lib/sound_shelf_web/live/audiobook_live/index.ex
+  s_9b11285f3479c9::t_264fd013713f88 97-100
+  s_9b11285f3479c9::t_db4bfc005c0d60 49,144
+  s_9b11285f3479c9::t_9c707fce7883ec 110-119
+  s_9b11285f3479c9::t_4bb38998b8e17e 12,14,17-29,47-48,50-75,85,141-143,145-152
+  s_9b11285f3479c9::t_2b99861d9c9adc 153
+backend/lib/sound_shelf/library/audiobook/actions/execution_status.ex
+  s_9b11285f3479c9::t_a47be7d82136bc 144-145
+  s_9b11285f3479c9::t_3edf61b0a91423 60,64-65,72,74,81-82,84,87,91,96-97
+  s_9b11285f3479c9::t_3a66bb2304814a 134-143,146-154
+  s_9b11285f3479c9::t_5f45fb5907b2a6 66-71,73,75-80,83
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "7434416b36c89d39435494830ff703b6feeec19b",
+  "prompts": {},
+  "sessions": {
+    "s_596b9f2eea75ff": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a18dce-10c3-721b-968c-eeb904fe2bde",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_9b11285f3479c9": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a193c4-d908-7708-86fb-c1b4be779308",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
