@@ -1,0 +1,76 @@
+backend/lib/sound_shelf/hls/http.ex
+  s_84cfa7a2cd4b4b::t_9b92e32a76818c 39-42,46-53,73,94-95,131-133,162,166,169,183-184,205-206,208-225,236-245,247-250,269-275,312,316-317,343-344,346-351,354-358,376-379,383-385,392,394,483-491,526,530-538,541,576,580-581,585-590,608-612
+  s_84cfa7a2cd4b4b::t_0ebf997fb2b795 231
+  s_84cfa7a2cd4b4b::t_9d8141e5d64751 386-391
+  s_84cfa7a2cd4b4b::t_ab3ca3bdfa4ad5 226-228,230,232-235
+  s_84cfa7a2cd4b4b::t_e04273047f93c2 207
+  s_84cfa7a2cd4b4b::t_77a27f9b3d323e 602
+  s_84cfa7a2cd4b4b::t_bba229a9adb508 246,252-262,476-481
+  s_84cfa7a2cd4b4b::t_4dacde130507ba 229
+  s_84cfa7a2cd4b4b::t_8733f2af2cb770 426-427
+  s_84cfa7a2cd4b4b::t_781c47d722786f 399-400
+  s_84cfa7a2cd4b4b::t_4fc9d7c043ef00 251
+  s_84cfa7a2cd4b4b::t_ecd07cc6066c16 393
+  s_84cfa7a2cd4b4b::t_17c1549de0b724 591
+  s_84cfa7a2cd4b4b::t_5666a18e3c8735 603
+  s_84cfa7a2cd4b4b::t_fefbe54e1ea15f 613
+tasks/todo.md
+  s_84cfa7a2cd4b4b::t_1ada039db0a9b0 96-104,108-112
+  s_84cfa7a2cd4b4b::t_70120889956754 64-95
+  s_88e651a422fc59::t_cb532338aac95a 23-26,34-35,105-107
+  s_84cfa7a2cd4b4b::t_3b53b20c5579bb 113
+backend/lib/sound_shelf/hls/http/destination.ex
+  s_84cfa7a2cd4b4b::t_c946195f66ad6c 206
+  s_84cfa7a2cd4b4b::t_11f27e25a38ad5 208,210,212,214
+  s_84cfa7a2cd4b4b::t_a865e508b9fa9b 53-54,56-61,65,137-141
+  s_84cfa7a2cd4b4b::t_f2eede4326d1e5 55
+  s_84cfa7a2cd4b4b::t_3686cf738dd9e8 159,167-170
+  s_84cfa7a2cd4b4b::t_05e3d7d8bd9381 178-182,184-185,188-191,194-203,207,209,211,213,215,217-221
+  s_84cfa7a2cd4b4b::t_e2f6d7e504b285 204-205
+  s_84cfa7a2cd4b4b::t_e2ef283386c12e 64
+  s_0827421d4ca0b3::t_c667398df3ae53 171
+backend/test/sound_shelf/hls/http_test.exs
+  s_84cfa7a2cd4b4b::t_c946195f66ad6c 19,337,344
+  s_84cfa7a2cd4b4b::t_fea08a193d5201 127
+  s_84cfa7a2cd4b4b::t_c79736f0c1bf77 285,294,296
+  s_84cfa7a2cd4b4b::t_b6832a3b721927 242,248
+  s_84cfa7a2cd4b4b::t_a47a0f3651fb95 292-293
+  s_84cfa7a2cd4b4b::t_14e6d80b169a6a 267,269-284,286,289-291,295,297-310,312-313,625-641,647-675
+  s_84cfa7a2cd4b4b::t_d4981e4cdcaad8 287-288
+  s_84cfa7a2cd4b4b::t_87184ea1eb7d11 103,113-126,128,136-152,155,158-166,169-179,185,192,199,206,213,221,223-228,230-241,243-247,249-266,268,333-334,341-343,345-349,355,401,417-424,431-458,466-467,560,616-624,642-646,676,686,694-695,700-701,709-710
+  s_84cfa7a2cd4b4b::t_f57a6744f15fb2 153-154,156-157,167-168,320,335-336,338-340,361,373-378,386-391,425-430,461,476,491,506,518,530,545,570,584,599,609
+backend/test/support/tls_fixture.ex
+  s_84cfa7a2cd4b4b::t_a46f9c573758e1 57-63,65,68-72,74-75,124,127-134,138-140,146,149-150,153,160-167
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "00572d0587dc26224f8efcf785604ad8c034289e",
+  "prompts": {},
+  "sessions": {
+    "s_0827421d4ca0b3": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a18e2b-3e2b-71cb-8579-ac9c2f3138e4",
+        "model": "MiniMax-M3.1-Flash"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_84cfa7a2cd4b4b": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a18e07-d0fb-7520-be77-d3a696ee734b",
+        "model": "MiniMax-M3.1-Flash"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_88e651a422fc59": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a18dcd-77e1-7312-ac4b-7bc4ac52a4ea",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
