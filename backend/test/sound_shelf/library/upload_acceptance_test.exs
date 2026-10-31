@@ -47,8 +47,97 @@ defmodule SoundShelf.Library.UploadAcceptanceTest do
     # the staged source is kept for the worker that runs the import
     assert {:ok, _source} = Storage.resolve_source(reference, root: storage_root)
 
-    # acceptance enqueues no job yet
+    # the acceptance commits the import job with the record
+    assert [job] = Repo.all(Oban.Job)
+
+    assert job.worker == "SoundShelf.Library.ImportWorker"
+    assert job.queue == "imports"
+    assert job.max_attempts == 3
+    assert job.args == %{"audiobook_id" => audiobook.id}
+    assert job.state == "available"
+  end
+
+  test "commits the record and its import job together", %{
+    tmp_dir: tmp_dir,
+    storage_root: storage_root
+  } do
+    reference = stage_upload(tmp_dir, storage_root, "mp3")
+
+    assert {:ok, audiobook} =
+             Library.accept_upload(
+               %{title: "The Long Book", author: "A. Writer"},
+               private_arguments: %{staged_source: reference, storage_root: storage_root}
+             )
+
+    # the record is committed
+    assert Library.get_audiobook!(audiobook.id).id == audiobook.id
+
+    # and its job is committed with it, so a worker can never find a job
+    # without its record
+    assert [job] = Repo.all(Oban.Job)
+    assert job.args == %{"audiobook_id" => audiobook.id}
+    assert job.state == "available"
+    assert job.attempt == 0
+    assert job.attempted_at == nil
+  end
+
+  test "rolls the record back when the import job cannot be inserted", %{
+    tmp_dir: tmp_dir,
+    storage_root: storage_root
+  } do
+    reference = stage_upload(tmp_dir, storage_root, "mp3")
+
+    # A controlled database failure: the job insert is refused.
+    Repo.query!(
+      "ALTER TABLE oban_jobs ADD CONSTRAINT blocked_imports CHECK (worker <> 'SoundShelf.Library.ImportWorker')"
+    )
+
+    assert {:error, error} =
+             Library.accept_upload(
+               %{title: "The Long Book", author: "A. Writer"},
+               private_arguments: %{staged_source: reference, storage_root: storage_root}
+             )
+
+    # the record was rolled back with its job
+    assert Library.list_audiobooks!().results == []
     assert Repo.aggregate(Oban.Job, :count) == 0
+
+    # the refusal is a known rejection, so the staged source is cleaned up
+    # after the transaction
+    assert %Ash.Error.Invalid{} = error
+    assert {:error, :invalid_reference} = Storage.resolve_source(reference, root: storage_root)
+    refute reservation?(storage_root, reference)
+  end
+
+  test "rolls the record back when an active import job already exists", %{
+    tmp_dir: tmp_dir,
+    storage_root: storage_root
+  } do
+    reference = stage_upload(tmp_dir, storage_root, "mp3")
+
+    # An active job for the same identity already exists.
+    active_job =
+      %{"audiobook_id" => reference.audiobook_id}
+      |> Oban.Job.new(worker: "SoundShelf.Library.ImportWorker", queue: "imports")
+
+    assert {:ok, existing} = Oban.insert(active_job)
+
+    assert {:error, error} =
+             Library.accept_upload(
+               %{title: "The Long Book", author: "A. Writer"},
+               private_arguments: %{staged_source: reference, storage_root: storage_root}
+             )
+
+    # the record was rolled back, so an audiobook never has two active jobs
+    assert Library.list_audiobooks!().results == []
+    assert [%Oban.Job{id: id}] = Repo.all(Oban.Job)
+    assert id == existing.id
+
+    # the conflict is a known rejection, so the staged source is cleaned up
+    # after the transaction
+    assert %Ash.Error.Invalid{} = error
+    assert {:error, :invalid_reference} = Storage.resolve_source(reference, root: storage_root)
+    refute reservation?(storage_root, reference)
   end
 
   test "rejects privileged input and removes the staged source", %{
@@ -108,6 +197,9 @@ defmodule SoundShelf.Library.UploadAcceptanceTest do
 
     assert %Ash.Error.Invalid{} = error
     assert Library.list_audiobooks!().results == []
+
+    # a rejected record creates no job
+    assert Repo.aggregate(Oban.Job, :count) == 0
 
     assert {:error, :invalid_reference} = Storage.resolve_source(reference, root: storage_root)
     refute reservation?(storage_root, reference)
@@ -189,6 +281,10 @@ defmodule SoundShelf.Library.UploadAcceptanceTest do
     assert {:ok, _source} = Storage.resolve_source(reference, root: storage_root)
     assert Library.get_audiobook!(audiobook.id).id == audiobook.id
     assert Library.list_audiobooks!().results |> length() == 1
+
+    # the duplicate enqueued no second job
+    assert [%Oban.Job{args: %{"audiobook_id" => id}}] = Repo.all(Oban.Job)
+    assert id == audiobook.id
   end
 
   test "logs a refused cleanup and keeps the reservation", %{

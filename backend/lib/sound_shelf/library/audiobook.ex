@@ -11,6 +11,12 @@ defmodule SoundShelf.Library.Audiobook do
   copies the reserved identity, the reserved directory and the staged source
   path into the record, so no ordinary input can choose them.
 
+  The acceptance is transactional, and it commits the record and its import
+  job together. The action's own `after_action` hook inserts the job inside
+  the same transaction, so a worker never finds a job without its record
+  and a record without its job. The job carries nothing but the audiobook
+  ID.
+
   The lifecycle state belongs to this resource. Only `mark_ready`,
   `mark_failed` and `retry` move it, and each transition is checked against
   the persisted state, so a caller holding a stale record cannot move an
@@ -127,6 +133,9 @@ defmodule SoundShelf.Library.Audiobook do
   actions do
     create :accept_upload do
       description "Accepts an approved upload and starts processing it."
+
+      # The record and its import job commit together.
+      transaction? true
 
       accept [:title, :author, :series, :source_url]
 

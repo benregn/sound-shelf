@@ -37,10 +37,11 @@ defmodule SoundShelf.Library.ImportWorkerTest do
         ] do
       log = Path.join(tmp_dir, "invocations-#{extension}.log")
       capture = capture_executable(tmp_dir, log)
+      jobs = Repo.aggregate(Oban.Job, :count)
       {audiobook, reference} = accept_upload(tmp_dir, storage_root, fixture)
 
-      # the acceptance enqueues no job yet
-      assert Repo.aggregate(Oban.Job, :count) == 0
+      # the acceptance commits the import job with the record
+      assert Repo.aggregate(Oban.Job, :count) == jobs + 1
 
       assert :ok =
                ImportWorker.import_audiobook(audiobook.id,
@@ -73,6 +74,58 @@ defmodule SoundShelf.Library.ImportWorkerTest do
       assert decodes?(master)
 
       # the staged source is gone and its reference is cleared
+      refute source_exists?(storage_root, reference)
+    end
+  end
+
+  test "runs the committed job of an accepted upload to a published master", %{
+    tmp_dir: tmp_dir,
+    storage_root: storage_root
+  } do
+    for {extension, fixture} <- [
+          {"mp3", MediaFixtures.mono_mp3(tmp_dir)},
+          {"m4a", MediaFixtures.mono_m4a(tmp_dir)}
+        ] do
+      {audiobook, reference} = accept_upload(tmp_dir, storage_root, fixture)
+
+      # the committed job carries nothing but the audiobook ID
+      job = committed_job(audiobook.id)
+      assert job.args == %{"audiobook_id" => audiobook.id}
+      assert job.worker == "SoundShelf.Library.ImportWorker"
+      assert job.queue == "imports"
+
+      # the worker runs in its own process, like the queue runs it, and it
+      # reads the committed record and the committed source
+      parent = self()
+
+      pid =
+        spawn(fn ->
+          receive do
+            :run -> send(parent, {:imported, ImportWorker.perform(job, root: storage_root)})
+          end
+        end)
+
+      Ecto.Adapters.SQL.Sandbox.allow(Repo, self(), pid)
+      send(pid, :run)
+
+      assert_receive {:imported, :ok}, 120_000
+
+      ready = Library.get_audiobook!(audiobook.id)
+
+      assert ready.state == :ready
+      assert ready.master_path == reference.storage_directory <> "/The Long Book." <> extension
+      assert ready.upload_path == nil
+
+      # the published master is a real file of the source's own format
+      master = Path.join(storage_root, ready.master_path)
+      assert File.regular?(master)
+
+      media = probe(master)
+      assert media.codec == codec(extension)
+      assert media.tags["title"] == @title
+      assert media.tags["artist"] == @author
+
+      # the checked source is gone and its reference is cleared
       refute source_exists?(storage_root, reference)
     end
   end
@@ -742,6 +795,13 @@ defmodule SoundShelf.Library.ImportWorkerTest do
 
   defp put_optional(metadata, _key, nil), do: metadata
   defp put_optional(metadata, key, value), do: Map.put(metadata, key, value)
+
+  # The committed job of one audiobook.
+  defp committed_job(audiobook_id) do
+    query = from(job in Oban.Job, where: job.args["audiobook_id"] == ^audiobook_id)
+
+    Repo.one!(query)
+  end
 
   # The facts of the published master, read while the original source still
   # exists.
