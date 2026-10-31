@@ -95,10 +95,12 @@ defmodule SoundShelf.Media.Cover do
       raw: true,
       into: collect,
       headers: [{"accept", "image/jpeg, image/png"}, {"accept-encoding", "identity"}],
-      connect_options: [timeout: timeout],
-      request_timeout: timeout,
-      receive_timeout: min(timeout, 5_000),
-      finch: [pool_timeout: timeout],
+      finch: [
+        conn_opts: [transport_opts: [timeout: timeout]],
+        pool_timeout: timeout,
+        request_timeout: timeout,
+        receive_timeout: min(timeout, 5_000)
+      ],
       plug: plug
     )
   end

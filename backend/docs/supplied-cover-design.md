@@ -1,6 +1,6 @@
 # Supplied covers: design blocked before implementation
 
-C1's immutable cover URL and private result fields are implemented. C2 remote fetching is **not implemented or approved**. The upload core works without it. HLS has a separate approval gate; no cover transport choice selects an HLS fallback.
+C1's immutable cover URL and private result fields are implemented. The operator subsequently selected a small Req-based helper instead of the Mint proposal below. That standalone helper is implemented and tested, but has no worker/UI integration; automatic fetching remains unapproved against the stronger contract described here. See [actual helper behavior and limits](local-media.md#supplied-cover-fetch-helper-not-integrated). The upload core works without remote covers. HLS retains its separate approval gate; no cover transport choice selects an HLS fallback.
 
 ## Feasible connection approach
 

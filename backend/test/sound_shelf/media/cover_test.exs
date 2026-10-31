@@ -169,6 +169,43 @@ defmodule SoundShelf.Media.CoverTest do
              Cover.fetch_test("https://covers.example/slow", reservation, {Req.Test, __MODULE__}, root: root)
   end
 
+  test "rejects an oversized streamed redirect before requesting its destination", %{
+    root: root,
+    reservation: reservation
+  } do
+    test_process = self()
+    oversized_chunk = :binary.copy("x", 1_024 * 1_024)
+
+    Req.Test.stub(__MODULE__, fn conn ->
+      case conn.request_path do
+        "/redirect" ->
+          conn =
+            conn
+            |> Plug.Conn.put_resp_header("location", "https://covers.example/target")
+            |> Plug.Conn.send_chunked(:found)
+
+          Enum.reduce(List.duplicate(oversized_chunk, 10) ++ ["x"], conn, fn chunk, acc ->
+            {:ok, next} = Plug.Conn.chunk(acc, chunk)
+            next
+          end)
+
+        "/target" ->
+          send(test_process, :redirect_destination_requested)
+          image_response(conn, :ok, @png, "image/png")
+      end
+    end)
+
+    assert {:error, :too_large} =
+             Cover.fetch_test(
+               "https://covers.example/redirect",
+               reservation,
+               {Req.Test, __MODULE__},
+               root: root
+             )
+
+    refute_receive :redirect_destination_requested
+  end
+
   test "rejects response larger than the fixed cap and does not leave a file", %{
     root: root,
     reservation: reservation
