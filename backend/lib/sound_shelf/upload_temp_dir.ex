@@ -71,8 +71,12 @@ defmodule SoundShelf.UploadTempDir do
     expanded = Path.expand(path)
 
     if inside_application?(expanded) do
+      raise ArgumentError, "#{@env} must live outside the application, got: #{inspect(expanded)}"
+    end
+
+    if inside_static?(expanded) do
       raise ArgumentError,
-            "#{@env} must live outside the application, got: #{inspect(expanded)}"
+            "#{@env} must live outside the static files of the application, got: #{inspect(expanded)}"
     end
 
     create!(expanded)
@@ -169,10 +173,27 @@ defmodule SoundShelf.UploadTempDir do
   # files of the application, because those are read by everybody who can
   # reach the machine.
   defp inside_application?(path) do
-    application = Application.app_dir(:sound_shelf)
-    relative = Path.relative_to(path, application)
+    inside?(path, Application.app_dir(:sound_shelf))
+  end
 
-    relative == "." or (relative != path and not String.starts_with?(relative, "../"))
+  # The static files of the build directory are a link to the static files of
+  # the source tree, so the static root is resolved before the directory of
+  # the uploads is compared with it. The comparison uses the resolved
+  # directory as well, so the real static tree is refused and not only the
+  # link that leads to it.
+  defp inside_static?(path) do
+    static = canonical(Application.app_dir(:sound_shelf, "priv/static"))
+
+    inside?(canonical(path), static)
+  end
+
+  # The containment is component safe: the root itself and everything below
+  # it are inside it, a sibling of the root is not.
+  defp inside?(path, root) do
+    relative = Path.relative_to(path, root)
+
+    relative == "." or
+      (relative != path and relative != ".." and not String.starts_with?(relative, "../"))
   end
 
   defp private?(mode), do: Bitwise.band(mode, 0o077) == 0
