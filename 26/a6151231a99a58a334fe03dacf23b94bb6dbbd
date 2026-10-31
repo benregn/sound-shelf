@@ -1,0 +1,78 @@
+backend/lib/sound_shelf/storage.ex
+  s_daafb71787d983::t_de9224812e4b76 354,366
+  s_daafb71787d983::t_75b99a2ee8284a 310-311
+  s_daafb71787d983::t_353e1ae0bb19fe 365
+  s_daafb71787d983::t_8dab44efc85051 351,353,355-363
+  s_daafb71787d983::t_e1cf43ca9a5754 309,348-350
+  s_daafb71787d983::t_974a7a4d27dffb 293-295,298-308,312-313,315-319,352,364,367-368
+  s_daafb71787d983::t_05b107a45d9800 314
+  s_daafb71787d983::t_21d641aacef0e6 296-297
+  s_daafb71787d983::t_8cd9e354a4468a 369
+backend/test/sound_shelf/media/cover_test.exs
+  s_daafb71787d983::t_9868e5643ecc09 217-219
+  s_daafb71787d983::t_1a348da88859c4 23,121,126,151,176-179
+  s_daafb71787d983::t_dc3d91bb3acdd7 148-149,184-185,215-216
+  s_daafb71787d983::t_d49c5b90240328 75-76
+  s_daafb71787d983::t_e64e81cddecdfc 12-13,93-95,97-98,192-197
+  s_daafb71787d983::t_b98da2ae0dc4de 101-103
+  s_daafb71787d983::t_dc979ffa2c5578 35-36,96
+  s_daafb71787d983::t_e0f4f58b2d89a1 88,104,109-114
+  s_daafb71787d983::t_08af1dde45763e 9
+  s_daafb71787d983::t_de9224812e4b76 14-18,24-32,79-87,89-90,92,116-120,122-125,128-129,135-136,138-140,144-147,150,153,159,172-175,180-183,201-214
+  s_daafb71787d983::t_dc6b71cd2b1368 5,37-74,77
+  s_daafb71787d983::t_c905d4d18b9659 137,141,166,186-191
+  s_daafb71787d983::t_13f2c02a153e91 162-165,167-171
+  s_daafb71787d983::t_9d830ac5c23dcd 1-4,6-8,10-11,19-22,33-34,78,91,115,127,130-134,142-143,152,160-161,198-200,220-221
+  s_daafb71787d983::t_7f479aacce2a25 156
+  s_daafb71787d983::t_8e662d9b851858 99-100,105-108,154-155,157-158
+backend/docs/local-media.md
+  s_daafb71787d983::t_ca6e9c295b9355 572-574,576-579
+  s_daafb71787d983::t_519420480df4ab 575
+backend/lib/sound_shelf/media/cover.ex
+  s_daafb71787d983::t_984297236b6581 1,4-14,17-23,25-26,28,31-40,42,76-78,81-85,87-97,99-100,102-105,108-111,116-117,119-120,137,147,156-159,162-163,167-169,172-177,180
+  s_daafb71787d983::t_fb2d3e8e112108 60
+  s_daafb71787d983::t_af21f55385a64c 24,27,30,43-45,47-54,58-59,61-64,66-67,70-75,80,113-115,118,122-127
+  s_daafb71787d983::t_53d048ea161057 55-56,79,138,145,178
+  s_daafb71787d983::t_aaa366bf7bb300 15-16,41,46
+  s_daafb71787d983::t_eb9d85f38d1695 29,86
+  s_daafb71787d983::t_a708eb902b82a9 101
+  s_daafb71787d983::t_17445558d5ebb3 129-136,152-155
+  s_daafb71787d983::t_de9224812e4b76 106-107,146,164,166,170-171
+  s_daafb71787d983::t_9252db15bf9deb 160-161
+  s_daafb71787d983::t_b98da2ae0dc4de 139-141,144
+  s_daafb71787d983::t_73398b85124efe 142-143,148
+  s_daafb71787d983::t_f1c1293d231fe3 2-3,128
+  s_daafb71787d983::t_832040aa3cc1c3 65,121,165
+  s_daafb71787d983::t_feb73344736361 68
+  s_daafb71787d983::t_bb1abdffb37a0f 98
+  s_daafb71787d983::t_1963179f97d75c 57,150-151,179
+  s_daafb71787d983::t_2649cfa447f8e2 69
+  s_daafb71787d983::t_aefb814333fe7d 112
+  s_daafb71787d983::t_929f6f3ba2cc39 149
+tasks/todo.md
+  s_596b9f2eea75ff::t_fc3f76b4b8c324 29
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "26a6151231a99a58a334fe03dacf23b94bb6dbbd",
+  "prompts": {},
+  "sessions": {
+    "s_596b9f2eea75ff": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a18dce-10c3-721b-968c-eeb904fe2bde",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_daafb71787d983": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a19288-3415-72c3-99fb-3bb176f50435",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
