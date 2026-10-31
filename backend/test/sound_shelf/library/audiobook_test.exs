@@ -288,19 +288,91 @@ defmodule SoundShelf.Library.AudiobookTest do
       assert ready.last_error == nil
     end
 
-    test "cover result rejects noncanonical and oversized paths and warnings" do
+    test "cover result rejects noncanonical and non-owned paths and oversized warnings" do
       audiobook = generate(audiobook())
+      directory = audiobook.storage_directory
 
-      for attrs <- [
-            %{cover_path: "../cover.jpg", cover_error: nil},
-            %{cover_path: String.duplicate("x", 1025), cover_error: nil},
-            %{cover_path: nil, cover_error: String.duplicate("x", 4097)}
+      for cover_path <- [
+            "../cover.jpg",
+            String.duplicate("x", 1025),
+            directory <> "-other/cover.jpg",
+            directory <> "/../cover.jpg"
           ] do
         assert {:error, error} =
-                 Library.record_cover_result(audiobook, %{}, private_arguments: attrs)
+                 Library.record_cover_result(audiobook, %{},
+                   private_arguments: %{cover_path: cover_path, cover_error: nil}
+                 )
 
         assert %Ash.Error.Invalid{} = error
+        assert :cover_path in invalid_inputs(error)
       end
+
+      assert {:error, warning_error} =
+               Library.record_cover_result(audiobook, %{},
+                 private_arguments: %{cover_path: nil, cover_error: String.duplicate("x", 4097)}
+               )
+
+      assert %Ash.Error.Invalid{} = warning_error
+      assert :cover_error in invalid_inputs(warning_error)
+    end
+
+    test "cover result refuses failed audiobooks without changing stored cover data" do
+      audiobook = generate(audiobook())
+      cover_path = audiobook.storage_directory <> "/cover.jpg"
+
+      assert {:ok, covered} =
+               Library.record_cover_result(audiobook, %{},
+                 private_arguments: %{cover_path: cover_path, cover_error: "first warning"}
+               )
+
+      assert {:ok, failed} =
+               Library.mark_failed(covered, %{}, private_arguments: %{last_error: "audio failed"})
+
+      assert {:error, error} =
+               Library.record_cover_result(failed, %{},
+                 private_arguments: %{
+                   cover_path: audiobook.storage_directory <> "/replacement.jpg",
+                   cover_error: "late warning"
+                 }
+               )
+
+      assert %Ash.Error.Invalid{} = error
+      assert invalid_inputs(error) == [:state]
+
+      persisted = reload(failed)
+      assert persisted.state == :failed
+      assert persisted.cover_path == cover_path
+      assert persisted.cover_error == "first warning"
+    end
+
+    test "cover result refuses a stale processing record after ready without changing stored cover data" do
+      audiobook = generate(audiobook())
+      cover_path = audiobook.storage_directory <> "/cover.jpg"
+
+      assert {:ok, covered} =
+               Library.record_cover_result(audiobook, %{},
+                 private_arguments: %{cover_path: cover_path, cover_error: "first warning"}
+               )
+
+      assert {:ok, ready} =
+               Library.mark_ready(covered, %{}, private_arguments: %{master_path: @master_path})
+
+      assert {:error, error} =
+               Library.record_cover_result(covered, %{},
+                 private_arguments: %{
+                   cover_path: audiobook.storage_directory <> "/replacement.jpg",
+                   cover_error: "late warning"
+                 }
+               )
+
+      assert %Ash.Error.Invalid{} = error
+      assert invalid_inputs(error) == [:state]
+
+      persisted = reload(ready)
+      assert persisted.state == :ready
+      assert persisted.master_path == @master_path
+      assert persisted.cover_path == cover_path
+      assert persisted.cover_error == "first warning"
     end
 
     test "mark_ready clears the error of an earlier attempt" do
@@ -373,14 +445,31 @@ defmodule SoundShelf.Library.AudiobookTest do
     end
 
     test "retry starts a new attempt without touching approved metadata" do
-      audiobook = generate(audiobook())
+      approved_url = "https://covers.example.com/book.jpg"
+      audiobook = generate(audiobook(cover_image_url: approved_url))
+      cover_path = audiobook.storage_directory <> "/cover.jpg"
+
+      {:ok, covered} =
+        Library.record_cover_result(audiobook, %{},
+          private_arguments: %{cover_path: cover_path, cover_error: "cover warning"}
+        )
 
       {:ok, failed} =
-        Library.mark_failed(audiobook, %{}, private_arguments: %{last_error: "boom"})
+        Library.mark_failed(covered, %{}, private_arguments: %{last_error: "boom"})
 
       # the acceptance of the generated book started an import job, and the
       # test owns its state: a deliberate retry needs the old job to be over
       finish_import_job(audiobook.id)
+
+      changed_url = "https://covers.example.com/changed.jpg"
+
+      assert {:error, mutation_error} =
+               Library.retry(failed, %{cover_image_url: changed_url})
+
+      assert %Ash.Error.Invalid{} = mutation_error
+      assert :cover_image_url in invalid_inputs(mutation_error)
+      assert reload(failed).state == :failed
+      assert reload(failed).cover_image_url == approved_url
 
       assert {:ok, processing} = Library.retry(failed)
 
@@ -391,8 +480,81 @@ defmodule SoundShelf.Library.AudiobookTest do
       assert processing.author == audiobook.author
       assert processing.series == audiobook.series
       assert processing.source_url == audiobook.source_url
+      assert processing.cover_image_url == approved_url
+      assert processing.cover_path == cover_path
+      assert processing.cover_error == "cover warning"
       assert processing.storage_directory == audiobook.storage_directory
       assert processing.acquisition_kind == :upload
+
+      persisted = reload(processing)
+      assert persisted.id == audiobook.id
+      assert persisted.title == audiobook.title
+      assert persisted.author == audiobook.author
+      assert persisted.storage_directory == audiobook.storage_directory
+      assert persisted.acquisition_kind == :upload
+      assert persisted.upload_path == audiobook.upload_path
+      assert persisted.state == :processing
+      assert persisted.last_error == nil
+      assert persisted.activity == nil
+      assert persisted.cover_image_url == approved_url
+      assert persisted.cover_path == cover_path
+      assert persisted.cover_error == "cover warning"
+
+      jobs =
+        Oban.Job
+        |> where([job], job.args["audiobook_id"] == ^audiobook.id)
+        |> Repo.all()
+
+      assert Enum.count(jobs) == 2
+      assert Enum.count(jobs, &(&1.state == "available")) == 1
+    end
+
+    test "no update action accepts a changed approved cover URL" do
+      approved_url = "https://covers.example.com/original.jpg"
+      changed_url = "https://covers.example.com/changed.jpg"
+      audiobook = generate(audiobook(cover_image_url: approved_url))
+      cover_path = audiobook.storage_directory <> "/cover.jpg"
+
+      attempts = [
+        fn ->
+          Library.record_cover_result(audiobook, %{cover_image_url: changed_url},
+            private_arguments: %{cover_path: cover_path, cover_error: "warning"}
+          )
+        end,
+        fn ->
+          Library.record_activity(audiobook, %{cover_image_url: changed_url},
+            private_arguments: %{activity: :preparing}
+          )
+        end,
+        fn ->
+          Library.mark_failed(audiobook, %{cover_image_url: changed_url},
+            private_arguments: %{last_error: "audio failed"}
+          )
+        end,
+        fn ->
+          Library.record_attempt_error(audiobook, %{cover_image_url: changed_url},
+            private_arguments: %{last_error: "retrying"}
+          )
+        end,
+        fn ->
+          Library.record_artwork_warning(audiobook, %{cover_image_url: changed_url},
+            private_arguments: %{cover_error: "warning"}
+          )
+        end,
+        fn ->
+          Library.mark_ready(audiobook, %{cover_image_url: changed_url},
+            private_arguments: %{master_path: @master_path}
+          )
+        end
+      ]
+
+      for attempt <- attempts do
+        assert {:error, error} = attempt.()
+        assert %Ash.Error.Invalid{} = error
+        invalid_fields = invalid_inputs(error)
+        assert :cover_image_url in invalid_fields
+        assert reload(audiobook).cover_image_url == approved_url
+      end
     end
 
     test "no lifecycle action accepts metadata or a master reference" do
