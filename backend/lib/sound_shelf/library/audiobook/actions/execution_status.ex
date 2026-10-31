@@ -57,7 +57,8 @@ defmodule SoundShelf.Library.Audiobook.Actions.ExecutionStatus do
   @spec read(String.t()) :: {:ok, struct()} | {:error, Ash.Error.t()}
   def read(audiobook_id) when is_binary(audiobook_id) do
     with {:ok, record} <- Ash.get(Audiobook, audiobook_id) do
-      {:ok, status_for(record, active_job(record.id))}
+      active_job = if record.state == :processing, do: active_job(record.id)
+      {:ok, status_for(record, active_job)}
     end
   end
 

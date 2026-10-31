@@ -35,10 +35,12 @@ defmodule SoundShelf.Library.ExecutionStatusTest do
     {:ok, ready} =
       Library.mark_ready(audiobook, %{}, private_arguments: %{master_path: @master_path})
 
-    assert {:ok, status} = Library.execution_status(ready.id)
-    assert status.status == :ready
-    assert status.activity == nil
-    assert status.last_error == nil
+    assert_no_oban_queries(fn ->
+      assert {:ok, status} = Library.execution_status(ready.id)
+      assert status.status == :ready
+      assert status.activity == nil
+      assert status.last_error == nil
+    end)
   end
 
   test "a failed audiobook reports its own state and its bounded error" do
@@ -47,9 +49,11 @@ defmodule SoundShelf.Library.ExecutionStatusTest do
     {:ok, failed} =
       Library.mark_failed(audiobook, %{}, private_arguments: %{last_error: "The import ran out of time."})
 
-    assert {:ok, status} = Library.execution_status(failed.id)
-    assert status.status == :failed
-    assert status.last_error == "The import ran out of time."
+    assert_no_oban_queries(fn ->
+      assert {:ok, status} = Library.execution_status(failed.id)
+      assert status.status == :failed
+      assert status.last_error == "The import ran out of time."
+    end)
   end
 
   test "a failed audiobook never reports a raw diagnostic" do
@@ -241,6 +245,31 @@ defmodule SoundShelf.Library.ExecutionStatusTest do
 
     refute inspect(status) =~ "source.mp3"
     refute inspect(status) =~ "invalid data"
+  end
+
+  defp assert_no_oban_queries(fun) do
+    owner = self()
+    handler = "terminal-status-query-#{System.unique_integer([:positive])}"
+    event = Repo.config()[:telemetry_prefix] ++ [:query]
+
+    :ok =
+      :telemetry.attach(
+        handler,
+        event,
+        fn _event, _measurements, metadata, owner ->
+          if self() == owner and String.contains?(metadata.query, "oban_jobs") do
+            send(owner, :unexpected_oban_query)
+          end
+        end,
+        owner
+      )
+
+    try do
+      fun.()
+      refute_receive :unexpected_oban_query
+    after
+      :telemetry.detach(handler)
+    end
   end
 
   # The job of an audiobook, as the queue holds it.
