@@ -4,8 +4,13 @@ backend/docs/local-media.md
   s_596b9f2eea75ff::t_bc5d197ea2a89f 577,579
 SPEC-audiobook-backend.md
   s_596b9f2eea75ff::t_074f79399ef7da 138-139,141-145,147,163
+  s_596b9f2eea75ff::t_c86f193a789005 140,146,162
 tasks/todo.md
   s_596b9f2eea75ff::t_0fb8806a815805 29,324-326
+tasks/plan.md
+  s_596b9f2eea75ff::t_25aff20ce550b7 139,155
+SPEC.md
+  s_596b9f2eea75ff::t_581c67eba50daf 55
 ---
 {
   "schema_version": "authorship/3.0.0",
