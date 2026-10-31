@@ -34,6 +34,23 @@ defmodule SoundShelf.MediaFixtures do
   end
 
   @doc """
+  A generated high-crest AAC/M4A whose normalized single-encode candidate
+  exercises AAC true-peak overshoot.
+  """
+  def high_crest_m4a(root, name \\ "high-crest.m4a") do
+    generate_tagged_m4a(
+      root,
+      name,
+      "aevalsrc=0.12*sin(2*PI*220*t)+if(lt(mod(t\\,2)\\,0.02)\\,0.55*sin(2*PI*3000*t)\\,0):d=12:s=44100",
+      "Source Title",
+      "Source Artist",
+      44_100,
+      1,
+      []
+    )
+  end
+
+  @doc """
   A real stereo AAC/M4A with a varying level, long enough to measure loudness.
 
   The source carries its own title and artist so a preparation has to prove
