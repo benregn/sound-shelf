@@ -33,7 +33,10 @@ defmodule SoundShelfWeb.AudiobookLive.Index do
   def render(assigns) do
     ~H"""
     <Layouts.app flash={@flash}>
-      <h1 class="text-xl font-semibold">Audiobooks</h1>
+      <div class="flex flex-wrap items-center justify-between gap-4">
+        <h1 class="text-xl font-semibold">Audiobooks</h1>
+        <.link navigate={~p"/imports/new"} class="btn btn-primary btn-sm">Upload an audiobook</.link>
+      </div>
       <p class="text-sm text-base-content/70">
         This page shows the state saved on the server. Reopen or reload it to see newer changes.
       </p>
