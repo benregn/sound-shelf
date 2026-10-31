@@ -1,41 +1,26 @@
-# Supplied covers: design blocked before implementation
+# Approved personal-use supplied-cover design
 
-C1's immutable cover URL and private result fields are implemented. The operator subsequently selected a small Req-based helper instead of the Mint proposal below. That standalone helper is implemented and tested, but has no worker/UI integration; automatic fetching remains unapproved against the stronger contract described here. See [actual helper behavior and limits](local-media.md#supplied-cover-fetch-helper-not-integrated). The upload core works without remote covers. HLS retains its separate approval gate; no cover transport choice selects an HLS fallback.
+The operator approved this simpler Req-based design for personal hobby software. It replaces the earlier Mint/pinned-connection and hardened-decoder proposal **for supplied covers only**. HLS keeps its separate policy and approval gate.
 
-## Feasible connection approach
+## Small implementation
 
-Installed Mint 1.11.0 supports connecting to a validated literal IP while retaining the original DNS hostname for HTTP Host, TLS SNI and certificate-name verification. This can prevent DNS rebinding at connection time; a DNS preflight followed by a normal hostname connection cannot.
+- Use Req with its normal certificate-chain and hostname verification.
+- HTTPS port 443 only; reject credentials and obvious local/private IP literals. Recheck URL policy on each manual redirect, at most three.
+- Cap accumulated response bodies at 10 MiB. Keep finite connection/pool/request/receive timeouts, sampling a nominal 30-second remaining budget between hops. An in-flight hop can overrun that budget.
+- Require image Content-Type and basic JPEG/PNG signature/terminator/dimension checks.
+- Store an exclusive private adjacent cover through existing checked Storage helpers. Never overwrite another file.
+- Attempt embedding in C3 without another lossy audio encode; image failures become separate warnings and leave usable audio intact. C4 adds the input only after integration works.
 
-The proposed fetcher would validate all A/AAAA answers, reject mixed public/non-public results, pin the actual connection, verify CA chain and hostname, and repeat the policy for every redirect. A peer-address check complements pinning; it does not replace it. DNS-name URLs are source-supported. Public IP-literal URL certificate verification remains unresolved in this design; do not enable that case without proof or explicitly narrow the supported URL policy.
+## Accepted limits
 
-## Blocking image-validation gap
+Req resolves hostnames normally. This is not DNS pinning or protection against a hostname resolving/rebinding to a private address. Use operator-approved cover URLs; this is not a hardened arbitrary-URL fetch service.
 
-The current design has not established bounded JPEG/PNG parsing and decoding:
+Basic image checks are not complete decoding, animation detection, decoder-bomb prevention or aggregate-memory isolation. Local FFmpeg protocol restrictions and finite processing timeouts remain in place, but are not a memory sandbox.
 
-- Existing audio `Probe` is not an image validator. FFprobe may invoke a decoder before reporting dimensions.
-- FFmpeg's PNG decoder expands compressed text metadata using an unlimited output buffer. Small dimensions and a small compressed download therefore do not establish a memory bound.
-- `-max_pixels` and `-max_alloc` provide useful controls, but the latter limits individual allocations, not aggregate process memory. A deadline and stdout limit do not close this gap.
-- Decoding one frame does not prove a file contains exactly one non-animated image.
+These are explicit accepted scope changes, not claims that the older stronger safeguards were implemented. No custom transport, decoder framework, sandbox, new dependency or shared HLS transport is selected.
 
-This is an unproved boundary, not proof that every possible decoder or conservative image subset is infeasible. Further design work must establish a source-backed bounded validation path or an explicitly approved isolation mechanism. Do not implement a fetcher first and rely on future bomb tests to justify the missing boundary. Approval cannot waive mandatory safeguards.
+## Verification and integration
 
-## Other proposed boundaries
+The standalone helper has generated-image/Req.Test coverage for response limits, redirect rejection, safe errors and storage ownership/no-clobber behavior. The streaming-cap regression fails when the cap is doubled. Supported Req adapter options were checked without a network request. Approved-partition full CI passed 477 tests.
 
-These are design proposals, not installed cover defaults:
-
-- HTTPS port 443 only; no credentials, proxies, cookies or forwarded authorization.
-- A versioned conservative public-address policy, bounded A/AAAA resolution and manual redirect validation.
-- Passive receives, bounded headers and Location values, byte counting independent of Content-Length, and rejection of non-identity Content-Encoding.
-- Proposed maxima: 10 MiB body, three redirects and a 30-second cooperative work budget. Cleanup and filesystem-sync behavior must be described separately; no hard real-time promise.
-- Private adjacent storage with checked ownership, exclusive same-filesystem hard-link publication, no overwrite fallback, and reuse of validated existing content before refetch.
-- Safe allowlisted errors only; no raw URLs, response bodies or transport/decoder diagnostics in logs or UI.
-
-C2 is limited to fetch/validation/storage helpers and tests. Worker integration and embedding belong to C3, UI to C4. No generic transport framework or new dependency is selected. Deterministic security tests and the final code review remain required after a feasible design receives explicit operator approval.
-
-## Evidence
-
-- [Mint 1.11.0 connect options](https://hexdocs.pm/mint/1.11.0/Mint.HTTP.html#connect/4-options), [passive receive](https://hexdocs.pm/mint/1.11.0/Mint.HTTP.html#recv/3), and [HTTPS transport source](https://github.com/elixir-mint/mint/blob/v1.11.0/lib/mint/core/transport/ssl.ex).
-- [OTP SSL options](https://www.erlang.org/doc/apps/ssl/ssl.html) and [bounded DNS resolver API](https://www.erlang.org/doc/apps/kernel/inet_res.html#resolve/5).
-- [FFmpeg n8.1.1 PNG decoder](https://raw.githubusercontent.com/FFmpeg/FFmpeg/n8.1.1/libavcodec/pngdec.c), [codec options](https://raw.githubusercontent.com/FFmpeg/FFmpeg/n8.1.1/libavcodec/options_table.h), and [allocation implementation](https://raw.githubusercontent.com/FFmpeg/FFmpeg/n8.1.1/libavutil/mem.c).
-
-The design and its security review inspected documentation/source only. No cover request, application/test implementation, service change or new dependency was made. Remote covers remain deferred pending resolution of the feasibility gaps and operator approval.
+C2 helper work is complete under this revised contract. C3 worker/embedding integration and C4 UI remain separate tasks; no live remote cover was fetched during C2 verification. See [actual helper behavior](local-media.md#supplied-cover-fetch-helper-not-integrated) and the [backend policy](../../SPEC-audiobook-backend.md#personal-use-supplied-cover-policy).
