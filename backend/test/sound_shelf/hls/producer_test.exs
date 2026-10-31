@@ -20,8 +20,8 @@ defmodule SoundShelf.HLS.ProducerTest do
 
   @moduletag :tmp_dir
 
-  @playlist_url "https://audio.api.streaming.pubhub.dk/v1/playlist"
-  @segment_base "https://encrypted-audiobooks-cdn.gcp.wedobooks.io/"
+  @playlist_url "https://media.test/v1/playlist"
+  @segment_base "https://cdn.test/"
   @key :binary.copy(<<0x2A>>, 16)
   @iv :binary.copy(<<0x5C>>, 16)
 
@@ -88,7 +88,7 @@ defmodule SoundShelf.HLS.ProducerTest do
     assert prepared.true_peak <= -1.0
   end
 
-  test "refuses a source that is not on the playlist host and keeps the reservation", %{
+  test "refuses a playlist URL with an unsupported scheme and keeps the reservation", %{
     tmp_dir: root
   } do
     storage_root = Path.join(root, "storage")
@@ -97,7 +97,7 @@ defmodule SoundShelf.HLS.ProducerTest do
     assert {:error, :unsupported_url} =
              HLS.acquire(
                reservation,
-               "https://other.example/playlist.m3u8",
+               "http://media.test/playlist.m3u8",
                root: storage_root
              )
 
@@ -195,8 +195,8 @@ defmodule SoundShelf.HLS.ProducerTest do
     reservation
   end
 
-  # The client only fetches from its two hosts, so the generated references
-  # become absolute URLs on the segment host.
+  # The client accepts any HTTPS host, so the generated references become
+  # absolute URLs on the synthetic segment host.
   defp absolute(segments) do
     Enum.map(segments, &%{&1 | reference: @segment_base <> &1.reference})
   end

@@ -71,7 +71,7 @@ The result is the same neutral source reference the upload staging returns: the 
 
 ### The client
 
-`SoundShelf.HLS.Client` is a small client for one known source. It fetches the playlist and its key eagerly and then streams the ordered segments lazily, one at a time, while the producer consumes the stream. The playlist is parsed with the locked `HLS` dependency and every request is made with `Req`. There is no custom parser, no custom transport, no custom name resolution and no custom TLS handling.
+`SoundShelf.HLS.Client` is a small client for one completed HLS recording. It fetches the playlist and its key eagerly and then streams the ordered segments lazily, one at a time, while the producer consumes the stream. The playlist is parsed with the locked `HLS` dependency and every request is made with `Req`. There is no custom parser, no custom transport, no custom name resolution and no custom TLS handling.
 
 The client sends no authorization header and no cookie, and it does not attempt to bypass DRM.
 
@@ -84,9 +84,9 @@ The client sends no authorization header and no cookie, and it does not attempt 
 
 ### Fetch policy and finite settings
 
-The fetch policy is a source-specific host allowlist, not an address-level control. The playlist host `audio.api.streaming.pubhub.dk` serves the playlist; the segment host `encrypted-audiobooks-cdn.gcp.wedobooks.io` serves the segments and the key. A URL on another host, a non-HTTPS scheme, a URL with credentials and a URL with a port other than 443 are refused before a request is made.
+The fetch policy is ordinary HTTPS URL validation, not an address-level control. A playlist, key or segment URL is accepted when it is an HTTPS URL with a nonempty hostname, no userinfo and either no port or the default port 443. A non-HTTPS scheme, a URL with credentials and a URL with a port other than 443 are refused before a request is made. The client is not tied to a particular source or host, so there is no host allowlist.
 
-The allowlist is a URL check. The name is resolved and connected to by the ordinary `Req`/`Mint` stack, whose certificate chain and hostname verification apply to every request. The client does not resolve, pin or inspect addresses: it does not refuse a private or mixed DNS answer set, it does not protect against a rebound name, and it does not follow redirects. The earlier generic fetch policy — public-address enforcement, mixed-DNS refusal, rebinding protection and per-connection address pinning — was withdrawn by the operator in favor of this simpler client and is not present.
+The validation is a URL check. The name is resolved and connected to by the ordinary `Req`/`Mint` stack, whose certificate chain and hostname verification apply to every request. The client does not resolve, pin or inspect addresses: it does not refuse a private or mixed DNS answer set, it does not protect against a rebound name, and it does not follow redirects. The earlier generic fetch policy — public-address enforcement, mixed-DNS refusal, rebinding protection and per-connection address pinning — was withdrawn by the operator in favor of this simpler client and is not present.
 
 | Setting | Default limit |
 | --- | --- |
