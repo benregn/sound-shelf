@@ -19,7 +19,9 @@ defmodule SoundShelf.Library.Audiobook.Actions.ExecutionStatus do
   current work.
 
   The status carries no job argument, no job error and no path. Its only
-  error is the audiobook's own bounded message.
+  error is one of the fixed, allowlisted messages of the import path: a
+  stored error that is not one of them becomes the fixed internal error
+  message.
   """
 
   use Ash.TypedStruct
@@ -27,6 +29,7 @@ defmodule SoundShelf.Library.Audiobook.Actions.ExecutionStatus do
   import Ecto.Query
 
   alias SoundShelf.Library.Audiobook
+  alias SoundShelf.Library.ImportJobEvents
   alias SoundShelf.Repo
 
   typed_struct do
@@ -113,7 +116,7 @@ defmodule SoundShelf.Library.Audiobook.Actions.ExecutionStatus do
     %__MODULE__{
       status: status,
       activity: activity,
-      last_error: record.last_error
+      last_error: ImportJobEvents.safe_message(record.last_error)
     }
   end
 end

@@ -18,6 +18,12 @@ defmodule SoundShelf.Library.ExecutionStatusTest do
 
   @master_path "A. Writer/The Long Book/The Long Book.m4a"
 
+  # The fixed internal error of the import path.
+  @internal_error "The import failed with an unexpected error."
+
+  # A raw diagnostic that a caller stored on the record.
+  @raw_error "/private/tmp/book/source.mp3: invalid data"
+
   # The states the queue still owns.
   @active_states ["available", "scheduled", "executing", "retryable", "suspended"]
 
@@ -42,6 +48,28 @@ defmodule SoundShelf.Library.ExecutionStatusTest do
     assert {:ok, status} = Library.execution_status(failed.id)
     assert status.status == :failed
     assert status.last_error == "The import ran out of time."
+  end
+
+  test "a failed audiobook never reports a raw diagnostic" do
+    audiobook = generate(audiobook())
+
+    {:ok, failed} =
+      Library.mark_failed(audiobook, %{}, private_arguments: %{last_error: @raw_error})
+
+    assert {:ok, status} = Library.execution_status(failed.id)
+    assert status.status == :failed
+    assert status.last_error == @internal_error
+  end
+
+  test "a processing audiobook never reports a raw diagnostic of a failed attempt" do
+    audiobook = generate(audiobook())
+
+    {:ok, _record} =
+      Library.record_attempt_error(audiobook, %{}, private_arguments: %{last_error: @raw_error})
+
+    assert {:ok, status} = Library.execution_status(audiobook.id)
+    assert status.status == :queued
+    assert status.last_error == @internal_error
   end
 
   test "an available import job reports a queued audiobook" do

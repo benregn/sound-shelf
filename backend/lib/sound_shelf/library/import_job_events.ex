@@ -26,6 +26,10 @@ defmodule SoundShelf.Library.ImportJobEvents do
   becomes the fixed internal error message, and a recorded timeout becomes
   the fixed timeout message.
 
+  The stored message is projected again when it is read for a caller: only a
+  message of this allowlist survives, so a raw diagnostic that a caller
+  stored on the record is never handed out.
+
   A refused persistence logs a bounded warning and leaves the audiobook
   where it is. That is the documented operator-attention case: an audiobook
   that stays processing needs a person, not a repair loop. There is no
@@ -76,6 +80,9 @@ defmodule SoundShelf.Library.ImportJobEvents do
   }
 
   @internal_message "The import failed with an unexpected error."
+
+  # The fixed messages of the allowlist, as they are stored on a record.
+  @safe_message_texts Map.values(@safe_messages)
 
   @doc """
   Attaches the one handler that persists the import job outcomes.
@@ -145,6 +152,25 @@ defmodule SoundShelf.Library.ImportJobEvents do
   # audiobook to failed.
   defp failure(record, message) do
     Library.mark_failed(record, %{}, private_arguments: %{last_error: message})
+  end
+
+  @doc """
+  Projects a stored error onto the fixed, allowlisted messages.
+
+  The stored error of an audiobook is a message. Only a message of the
+  allowlist survives. Anything else, for example a raw diagnostic or a path
+  that a caller stored, becomes the fixed internal error message. A missing
+  error stays missing.
+  """
+  @spec safe_message(String.t() | nil) :: String.t() | nil
+  def safe_message(nil), do: nil
+
+  def safe_message(message) when is_binary(message) do
+    if message in @safe_message_texts do
+      message
+    else
+      @internal_message
+    end
   end
 
   # The recorded outcome is stored on the audiobook itself. A refused
