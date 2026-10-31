@@ -482,28 +482,18 @@ defmodule SoundShelf.Library.ImportWorkerTest do
     refute source_exists?(storage_root, reference)
   end
 
-  test "runs the import through the Oban entry point with the configured storage root", %{
+  test "runs the import through the Oban entry point with a per-call root", %{
     tmp_dir: tmp_dir,
     storage_root: storage_root
   } do
     {audiobook, reference} = accept_upload(tmp_dir, storage_root, MediaFixtures.mono_mp3(tmp_dir))
 
-    # The worker reads the storage root from the server's own configuration.
-    # This file is synchronous and restores the old value, so the global
-    # change cannot reach another test.
-    # credo:disable-for-lines:9 Rbtz.CredoChecks.Warning.ApplicationPutEnvInTests
-    previous = Application.get_env(:sound_shelf, Storage)
-    Application.put_env(:sound_shelf, Storage, root: storage_root)
-
-    on_exit(fn ->
-      if previous do
-        Application.put_env(:sound_shelf, Storage, previous)
-      else
-        Application.delete_env(:sound_shelf, Storage)
-      end
-    end)
-
-    assert :ok = ImportWorker.perform(%Oban.Job{args: %{"audiobook_id" => audiobook.id}})
+    # The job carries only the audiobook ID. The storage root is trusted
+    # application code for this call, never a job argument.
+    assert :ok =
+             ImportWorker.perform(%Oban.Job{args: %{"audiobook_id" => audiobook.id}},
+               root: storage_root
+             )
 
     ready = Library.get_audiobook!(audiobook.id)
     assert ready.state == :ready
@@ -517,16 +507,195 @@ defmodule SoundShelf.Library.ImportWorkerTest do
   } do
     {audiobook, reference} = accept_upload(tmp_dir, storage_root, MediaFixtures.mono_mp3(tmp_dir))
 
-    assert {:error, :invalid_arguments} =
-             ImportWorker.perform(%Oban.Job{
-               args: %{"audiobook_id" => audiobook.id, "path" => "/etc/passwd"}
-             })
+    job = %Oban.Job{args: %{"audiobook_id" => audiobook.id, "path" => "/etc/passwd"}}
 
+    assert {:error, :invalid_arguments} = ImportWorker.perform(job)
     assert {:error, :invalid_arguments} = ImportWorker.perform(%Oban.Job{args: %{}})
+
+    # the same guard applies to the trusted per-call path
+    assert {:error, :invalid_arguments} = ImportWorker.perform(job, root: storage_root)
+
+    assert {:error, :invalid_arguments} =
+             ImportWorker.perform(%Oban.Job{args: %{}}, root: storage_root)
 
     # the record and its source are untouched
     assert Library.get_audiobook!(audiobook.id).state == :processing
     assert source_exists?(storage_root, reference)
+  end
+
+  test "keeps the source and the job successful when the cleanup inspection raises", %{
+    tmp_dir: tmp_dir,
+    storage_root: storage_root
+  } do
+    {audiobook, reference} = accept_upload(tmp_dir, storage_root, MediaFixtures.mono_mp3(tmp_dir))
+
+    log =
+      capture_log(fn ->
+        assert :ok =
+                 ImportWorker.import_audiobook(audiobook.id,
+                   root: storage_root,
+                   before_cleanup: fn -> raise "the inspection failed" end
+                 )
+      end)
+
+    # the unexpected failure stays bounded and the job stays successful
+    assert log =~ "import_cleanup_failed"
+    assert log =~ "reason=unexpected"
+    assert log =~ audiobook.id
+    refute log =~ storage_root
+
+    ready = Library.get_audiobook!(audiobook.id)
+
+    # the audiobook is ready and its master is published
+    assert ready.state == :ready
+    assert ready.master_path != nil
+
+    # the uncertain cleanup kept the source and its reference
+    assert ready.upload_path == reference.source_path
+    assert source_exists?(storage_root, reference)
+  end
+
+  test "keeps the source and the job successful when the source deletion raises", %{
+    tmp_dir: tmp_dir,
+    storage_root: storage_root
+  } do
+    {audiobook, reference} = accept_upload(tmp_dir, storage_root, MediaFixtures.mono_mp3(tmp_dir))
+
+    log =
+      capture_log(fn ->
+        assert :ok =
+                 ImportWorker.import_audiobook(audiobook.id,
+                   root: storage_root,
+                   deletion: raising_deletion(:source)
+                 )
+      end)
+
+    # the unexpected failure stays bounded and the job stays successful
+    assert log =~ "import_source_cleanup_failed"
+    assert log =~ "reason=unexpected"
+    assert log =~ audiobook.id
+    refute log =~ storage_root
+
+    ready = Library.get_audiobook!(audiobook.id)
+
+    # the audiobook is ready and its master is published
+    assert ready.state == :ready
+    assert ready.master_path != nil
+
+    # the uncertain deletion kept the source and its reference
+    assert ready.upload_path == reference.source_path
+    assert source_exists?(storage_root, reference)
+  end
+
+  test "keeps the source and the job successful when the source deletion raises on a ready audiobook",
+       %{
+         tmp_dir: tmp_dir,
+         storage_root: storage_root
+       } do
+    {audiobook, reference} = accept_upload(tmp_dir, storage_root, MediaFixtures.mono_mp3(tmp_dir))
+
+    # the first attempt leaves the source behind, so the audiobook is ready
+    # with a source that still has to be cleaned
+    log =
+      capture_log(fn ->
+        assert :ok =
+                 ImportWorker.import_audiobook(audiobook.id,
+                   root: storage_root,
+                   deletion: raising_deletion(:source)
+                 )
+      end)
+
+    assert log =~ "import_source_cleanup_failed"
+    assert Library.get_audiobook!(audiobook.id).upload_path == reference.source_path
+
+    # the ready duplicate cleans up as well, and its failure stays bounded
+    log =
+      capture_log(fn ->
+        assert :ok =
+                 ImportWorker.import_audiobook(audiobook.id,
+                   root: storage_root,
+                   deletion: raising_deletion(:source)
+                 )
+      end)
+
+    assert log =~ "import_source_cleanup_failed"
+    assert log =~ "reason=unexpected"
+
+    ready = Library.get_audiobook!(audiobook.id)
+    assert ready.state == :ready
+    assert ready.upload_path == reference.source_path
+    assert source_exists?(storage_root, reference)
+  end
+
+  test "verifies and reuses a master that another attempt published first", %{
+    tmp_dir: tmp_dir,
+    storage_root: storage_root
+  } do
+    log = Path.join(tmp_dir, "invocations.log")
+    {audiobook, reference} = accept_upload(tmp_dir, storage_root, MediaFixtures.mono_mp3(tmp_dir))
+
+    assert {:ok, master_reference} = Storage.expected_master_path(reference, @title)
+    master_path = Path.join(storage_root, master_reference)
+
+    # The master appears while the candidate is verified, so the worker's own
+    # publication finds a master that another attempt published first.
+    capture = publishing_executable(tmp_dir, log, master_path)
+
+    output =
+      capture_log(fn ->
+        assert :ok =
+                 ImportWorker.import_audiobook(audiobook.id,
+                   root: storage_root,
+                   media_opts: [executable: capture]
+                 )
+      end)
+
+    # the master of the other attempt was verified against the source and
+    # reused, not overwritten
+    refute output =~ "import_candidate_cleanup_failed"
+    assert measurement_count(log) == 2
+
+    ready = Library.get_audiobook!(audiobook.id)
+    assert ready.state == :ready
+    assert ready.master_path == master_reference
+    assert ready.upload_path == nil
+    refute source_exists?(storage_root, reference)
+  end
+
+  test "keeps the job successful when the late candidate deletion of a publication race raises",
+       %{
+         tmp_dir: tmp_dir,
+         storage_root: storage_root
+       } do
+    log = Path.join(tmp_dir, "invocations.log")
+    {audiobook, reference} = accept_upload(tmp_dir, storage_root, MediaFixtures.mono_mp3(tmp_dir))
+
+    assert {:ok, master_reference} = Storage.expected_master_path(reference, @title)
+    master_path = Path.join(storage_root, master_reference)
+
+    # The master appears while the candidate is verified, so the worker's own
+    # publication finds a master that another attempt published first.
+    capture = publishing_executable(tmp_dir, log, master_path)
+
+    output =
+      capture_log(fn ->
+        assert :ok =
+                 ImportWorker.import_audiobook(audiobook.id,
+                   root: storage_root,
+                   media_opts: [executable: capture],
+                   deletion: raising_deletion(:candidate)
+                 )
+      end)
+
+    # the late candidate deletion stays bounded and the job stays successful
+    assert output =~ "import_candidate_cleanup_failed"
+    assert output =~ "reason=unexpected"
+
+    ready = Library.get_audiobook!(audiobook.id)
+    assert ready.state == :ready
+    assert ready.master_path == master_reference
+    assert ready.upload_path == nil
+    refute source_exists?(storage_root, reference)
   end
 
   test "runs on the imports queue with three attempts and a finite timeout" do
@@ -623,6 +792,23 @@ defmodule SoundShelf.Library.ImportWorkerTest do
     log
     |> invocations()
     |> Enum.count(&("-c:a" in &1))
+  end
+
+  # The number of source measurement passes. A reused master is verified
+  # against the source, so it measures the source a second time.
+  defp measurement_count(log) do
+    log
+    |> invocations()
+    |> Enum.count(fn args -> "-progress" in args and "-xerror" not in args end)
+  end
+
+  # A trusted fault injection for the checked deletions: it raises inside
+  # the deletion of one kind and runs the real deletion of the other.
+  defp raising_deletion(kind) do
+    fn
+      ^kind, _operation -> raise "the cleanup failed"
+      _other, operation -> operation.()
+    end
   end
 
   # The payload of the attached picture, measured the way the media module
@@ -794,5 +980,35 @@ defmodule SoundShelf.Library.ImportWorkerTest do
     |> String.split("---\n")
     |> Enum.map(&String.split(&1, "\n", trim: true))
     |> Enum.reject(&(&1 == []))
+  end
+
+  # A test-owned wrapper that records every argument array FFmpeg receives
+  # and publishes the candidate as the book's master while the candidate is
+  # verified, so the worker's own publication finds a master that another
+  # attempt published first.
+  defp publishing_executable(root, log, master_path) do
+    path = Path.join(root, "publishing-#{Path.basename(log)}")
+    real = System.find_executable("ffmpeg")
+
+    script = [
+      "#!/bin/sh",
+      "log='#{log}'",
+      ~s|for arg in "$@"; do printf '%s\n' "$arg" >> "$log"; done|,
+      ~s|printf -- '---\n' >> "$log"|,
+      "stage=other",
+      "input=''",
+      "previous=''",
+      ~s|for arg in "$@"; do|,
+      ~s|  case "$arg" in -xerror) stage=verification ;; esac|,
+      ~s|  if [ "$previous" = "-i" ]; then input="$arg"; fi|,
+      ~s|  previous="$arg"|,
+      ~s|done|,
+      ~s|if [ "$stage" = "verification" ] && [ "$input" != '#{master_path}' ]; then cp "$input" '#{master_path}' 2>/dev/null && chmod 600 '#{master_path}' 2>/dev/null; fi|,
+      ~s|exec '#{real}' "$@"|
+    ]
+
+    File.write!(path, Enum.join(script, "\n"))
+    File.chmod!(path, 0o700)
+    path
   end
 end
