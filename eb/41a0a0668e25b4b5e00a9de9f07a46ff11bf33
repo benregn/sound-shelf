@@ -1,0 +1,54 @@
+backend/test/sound_shelf/library/audiobook_test.exs
+  s_6e716e3fafb4ba::t_a8047e2fd15768 533,549,566,587,603
+  s_6e716e3fafb4ba::t_6675bc7e68e973 275-281,302-304,307,525-532,534-548,550-565,567-586,588-602,604-636,840-841
+backend/lib/sound_shelf/library.ex
+  s_6e716e3fafb4ba::t_946aac8663890d 24
+backend/test/sound_shelf/library/audiobook_database_test.exs
+  s_6e716e3fafb4ba::t_765ec74cc7715d 23,45,205-225
+  s_eb9c67c13597dd::t_91415540659e40 226-227
+backend/priv/resource_snapshots/repo/audiobooks/20261030193247.json
+  s_6e716e3fafb4ba::t_db525055b94ce2 1-311
+tasks/todo.md
+  s_596b9f2eea75ff::t_0e1b83116ba829 12
+backend/lib/sound_shelf/library/audiobook.ex
+  s_6e716e3fafb4ba::t_5bc6ad3de53e7d 237-238
+  s_6e716e3fafb4ba::t_940ee511232ca1 23-25,28
+  s_6e716e3fafb4ba::t_d8d6aa37238887 26-27
+  s_6e716e3fafb4ba::t_5d137df1d357e0 225-236,239-240,282,284
+  s_6e716e3fafb4ba::t_a6d7a17530ef85 283
+  s_6e716e3fafb4ba::t_db35329deb5e91 285
+backend/priv/repo/migrations/20261030193246_add_artwork_warning.exs
+  s_6e716e3fafb4ba::t_db525055b94ce2 1-21
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "eb41a0a0668e25b4b5e00a9de9f07a46ff11bf33",
+  "prompts": {},
+  "sessions": {
+    "s_596b9f2eea75ff": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a18dce-10c3-721b-968c-eeb904fe2bde",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_6e716e3fafb4ba": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a18e49-dcea-7719-b533-98a73cb02fc9",
+        "model": "MiniMax-M3.1-Flash"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_eb9c67c13597dd": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a18e3d-8510-7219-82b1-78e85303f660",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
