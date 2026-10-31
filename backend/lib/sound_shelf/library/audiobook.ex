@@ -12,15 +12,24 @@ defmodule SoundShelf.Library.Audiobook do
   path into the record, so no ordinary input can choose them.
 
   The acceptance is transactional, and it commits the record and its import
-  job together. The action's own `after_action` hook inserts the job inside
-  the same transaction, so a worker never finds a job without its record
-  and a record without its job. The job carries nothing but the audiobook
-  ID.
+  job together. The action's own `EnqueueImport` change inserts the job
+  inside the same transaction, so a worker never finds a job without its
+  record and a record without its job. The job carries nothing but the
+  audiobook ID.
 
   The lifecycle state belongs to this resource. Only `mark_ready`,
   `mark_failed` and `retry` move it, and each transition is checked against
   the persisted state, so a caller holding a stale record cannot move an
   audiobook that already changed state.
+
+  A deliberate `retry` of a failed audiobook starts a new import. It is
+  transactional in the same way as the acceptance: the transition back to
+  processing and its fresh import job commit together, so a retry never
+  leaves a processing audiobook without an import. The retry clears the
+  error and the activity of the failed attempt; the retained source, the
+  book and the approved metadata stay untouched. An active import job for the
+  same audiobook is a conflict: the retry is refused and the transition is
+  rolled back, so an audiobook never owns two active imports.
 
   Activity is recorded only while the audiobook is processing. That check
   also reads the stored state, so a stale worker cannot write activity on an
@@ -50,6 +59,7 @@ defmodule SoundShelf.Library.Audiobook do
     extensions: [AshStateMachine]
 
   alias SoundShelf.Library.Audiobook.Changes.AcceptStagedUpload
+  alias SoundShelf.Library.Audiobook.Changes.EnqueueImport
   alias SoundShelf.Library.Audiobook.Validations.MustBeProcessing
   alias SoundShelf.Library.Audiobook.Validations.MustBeReady
 
@@ -163,6 +173,9 @@ defmodule SoundShelf.Library.Audiobook do
       end
 
       change {AcceptStagedUpload, []}
+
+      # The import job is started inside the acceptance transaction.
+      change {EnqueueImport, conflict_field: :staged_source}
     end
 
     read :read do
@@ -230,9 +243,15 @@ defmodule SoundShelf.Library.Audiobook do
     update :retry do
       description "Starts a new attempt for a failed import."
 
+      # The transition and its import job commit together.
+      transaction? true
+
       change set_attribute(:last_error, nil)
       change set_attribute(:activity, nil)
       change transition_state(:processing)
+
+      # The import job is started inside the retry transaction.
+      change {EnqueueImport, []}
     end
 
     update :clear_upload_source do

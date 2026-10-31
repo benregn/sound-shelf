@@ -265,6 +265,10 @@ defmodule SoundShelf.Library.AudiobookTest do
       {:ok, failed} =
         Library.mark_failed(audiobook, %{}, private_arguments: %{last_error: "boom"})
 
+      # the acceptance of the generated book started an import job, and the
+      # test owns its state: a deliberate retry needs the old job to be over
+      finish_import_job(audiobook.id)
+
       assert {:ok, processing} = Library.retry(failed)
 
       assert processing.state == :processing
@@ -684,6 +688,10 @@ defmodule SoundShelf.Library.AudiobookTest do
       {:ok, failed} =
         Library.mark_failed(audiobook, %{}, private_arguments: %{last_error: "boom"})
 
+      # the acceptance of the generated book started an import job, and the
+      # test owns its state: a deliberate retry needs the old job to be over
+      finish_import_job(audiobook.id)
+
       {:ok, _retried_book} = Library.retry(failed)
 
       assert {:error, error} = Library.retry(stale)
@@ -870,6 +878,14 @@ defmodule SoundShelf.Library.AudiobookTest do
   end
 
   defp reload(audiobook), do: Library.get_audiobook!(audiobook.id)
+
+  # The import job of an accepted book is over. The test owns the state of
+  # that job, so a deliberate retry can start a new one.
+  defp finish_import_job(audiobook_id) do
+    query = from(job in Oban.Job, where: job.args["audiobook_id"] == ^audiobook_id)
+
+    Repo.update_all(query, set: [state: "discarded", attempted_at: DateTime.utc_now()])
+  end
 
   # A staged reference has the shape of a staged source, but names no file.
   defp staged_reference(overrides \\ %{}) do
