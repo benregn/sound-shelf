@@ -200,6 +200,33 @@ Descendant termination is not guaranteed. In erlexec 2.5.0, leader exit can disc
 
 The preparation passes use their own deadline per invocation; see [Verified source preparation](#verified-source-preparation).
 
+## Durable import execution and operator recovery
+
+An accepted upload commits its audiobook and ID-only Oban job together. The upload byte cap defaults to 1 GiB (`SOUND_SHELF_MAX_UPLOAD_BYTES`). The `imports` queue has concurrency one and assumes exactly one queue-consuming application node. Oban performs up to three total attempts per job using its ordinary backoff; a deliberate user retry creates a new job. The worker deadline is 20 hours. Lifeline rescue is configured for 24 hours, beyond that deadline, but it is time-based and can duplicate a worker that is still alive. Neither activity nor an `executing` row by itself proves a subprocess has stopped.
+
+The detail page subscribes to the audiobook's ID-only notification before its initial read, then rereads the audiobook and Oban status as backend truth. Processing details also reconcile every two seconds; a failed notification read has at most three bounded recovery reads. Closing the page does not stop the worker. A fresh page reconstructs state from the database and job history.
+
+The upload source remains owned and referenced through failures and automatic/manual retries. Before readiness, a published master is checked against the retained source and approved metadata; a valid master is reused without another encode, while invalid output is never overwritten or adopted. Only after verified readiness does the worker make targeted best-effort source cleanup and clear the reference through its ready-only action. A cleanup or source-clear failure after ready does not fail the audio job. To clear a retained reference later, first use the checked storage operation to prove the exact owned source is absent; never encode again just to clear it.
+
+### Rare hard-crash procedure
+
+1. Pause the `imports` queue and inspect the one audiobook and its matching Oban job. Do not infer a dead worker from a stale activity value, an old page, or the passage of the 24-hour Lifeline interval.
+2. Confirm the identified worker and its direct FFmpeg/FFprobe child are no longer running before using standard Oban cancellation/recovery for that exact job. Do not alter job states by hand or sweep jobs.
+3. If the audiobook is still stranded in `processing`, use the guarded Ash failure action for that record, then the normal guarded retry action after the old execution is terminal. A retry revalidates/reuses any owned published master before encoding.
+4. Never forge `ready`, delete unknown files, or adopt/overwrite an invalid master. Keep the approved identity and retained source. For a post-ready source-clear failure, prove the exact source is absent with checked storage handling before the internal ready-only clear action; do not re-encode.
+
+Use the versioned [Oban 2.24.2 queue configuration](https://hexdocs.pm/oban/2.24.2/Oban.html), [worker timeout](https://hexdocs.pm/oban/2.24.2/Oban.Worker.html), and [Lifeline semantics](https://hexdocs.pm/oban/2.24.2/Oban.Lifeline.html) when operating the queue. Oban's Basic-engine concurrency limit is local to a node, and Lifeline rescue is a time-based transition, not evidence that a worker died.
+
+### U14 real-browser evidence and limits
+
+Chrome DevTools exercised the explicit upload form, automatic Oban pickup with test-mode execution disabled, close/reopen during a positively observed `executing` job, live detail updates, a generated fault followed by the visible guarded retry, ID-only download, and native-browser playback of the finished generated master. The generated AAC/M4A master downloaded as `audio/mp4`, matched the owned published bytes, and passed a full FFmpeg decode. Browser playback advanced and completed with no media error; this is programmatic browser decode/playback evidence, not human listening or subjective audio-quality evidence.
+
+U14 ran with Elixir 1.20.4/OTP 29.0.6, Phoenix 1.8.16, LiveView 1.2.13, Oban 2.24.2, Chrome 156, and FFmpeg/FFprobe 8.1.1. From `backend/`, `MIX_ENV=dev mix compile --warnings-as-errors`, `MIX_ENV=dev mix assets.build`, and `MIX_ENV=test MIX_TEST_PARTITION=_upload_cEWbsB mix ci` all exited 0; CI passed 453 tests in 204.7 seconds, with strict Credo, zero-clone, and architecture checks clean.
+
+The separate operator-authorized representative M4A was AAC, mono, 44.1 kHz, about 521 seconds/2.86 MB, with no chapters or attached artwork and no source tags in the supported preservation set. Its real upload reached the worker but exhausted all three attempts with the bounded loudness-verification error; the source stayed retained and no ready master was published. Therefore U14 does **not** establish successful final-master preservation/cleanup for that representative recording, nor human listening evidence. P1–P3b's generated-fixture coverage remains distinct from representative-media proof. Remote supplied covers (M3), HLS, and live-library list refresh (L1) remain later gates.
+
+The detailed, private test-run record and screenshots are kept under the git-ignored `scratch/u14-browser/`; they contain no source title, artist, chapter text, artwork, or raw media tags.
+
 ## Verified source preparation
 
 `SoundShelf.Media.prepare_source/3` turns an owned local MP3 or AAC/M4A source into a private, normalized and verified candidate. Uploaded and non-upload producers use the same reference and preparation path. It resolves the source through `Storage.resolve_source/2`, probes it, measures its loudness, encodes it once and verifies the encoded file. It creates no audiobook, no job and no publication, and it never marks anything ready. The source's freshly validated probe chooses the format; a caller cannot select a conversion.
