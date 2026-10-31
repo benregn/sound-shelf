@@ -1,0 +1,56 @@
+backend/test/sound_shelf/library/audiobook_test.exs
+  s_85451cc65c6c48::t_6fe6e922cc12f2 130
+  s_85451cc65c6c48::t_64300357dbf001 30-31,43-73,83-84,117-129,131,244,247-248,254,256-259,261-269,271-276,279-286,288-304
+  s_85451cc65c6c48::t_b47f213e0b2340 1016
+  s_85451cc65c6c48::t_ebe0e34ee99338 245-246,249-253,255,260,270,277-278,287
+  s_85451cc65c6c48::t_2aeb13e4bef340 132
+  s_85451cc65c6c48::t_144d62dab21ec1 305
+backend/test/sound_shelf/library/audiobook_database_test.exs
+  s_85451cc65c6c48::t_99e0c433db7d99 218
+  s_85451cc65c6c48::t_822a83141f15ae 19-20,37-39,50,53-54,210-217,219-232
+  s_85451cc65c6c48::t_05385e2e506daa 233-234
+backend/lib/sound_shelf/library/audiobook/validations/cover_image_url.ex
+  s_85451cc65c6c48::t_5ed02a95c40f43 14
+  s_85451cc65c6c48::t_7e3b38845d0e86 15-16,20-23,25-29
+  s_85451cc65c6c48::t_fe6e52c41144e6 1-13,17-19,24,30
+backend/priv/resource_snapshots/repo/audiobooks/20261031133922.json
+  s_85451cc65c6c48::t_faea76b614da1a 1-359
+tasks/todo.md
+  s_596b9f2eea75ff::t_3cd3337988bdde 28
+backend/test/support/generator.ex
+  s_85451cc65c6c48::t_64499173e7a1ca 37-38
+backend/lib/sound_shelf/library.ex
+  s_85451cc65c6c48::t_084e6f8f890917 45
+backend/lib/sound_shelf/library/audiobook.ex
+  s_85451cc65c6c48::t_7a62ebec6d9c68 159-160
+  s_85451cc65c6c48::t_179a298be7bc45 200-202
+  s_85451cc65c6c48::t_7ef3ca38fa23f5 44-49
+  s_85451cc65c6c48::t_6769605eb3606b 93,105,147-158,161-162,198,336-356,462-468
+  s_85451cc65c6c48::t_c700e1aedf95fe 199,469
+backend/priv/repo/migrations/20261031133921_add_cover_contract.exs
+  s_85451cc65c6c48::t_faea76b614da1a 1-47
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "a8cde465c7a161cf087d65f21f4a56b7c5d64f1b",
+  "prompts": {},
+  "sessions": {
+    "s_596b9f2eea75ff": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a18dce-10c3-721b-968c-eeb904fe2bde",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_85451cc65c6c48": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a1922d-903d-70c0-bca2-8123c0cafcbb",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
