@@ -22,12 +22,21 @@ end
 
 config :sound_shelf, SoundShelfWeb.Endpoint, http: [port: String.to_integer(System.get_env("PORT", "4000"))]
 
-# The storage module refuses an upload whose path runs through a symbolic
-# link, and the system temporary directory of macOS does. The temporary
-# files of the uploads therefore live in the application's own directory,
-# unless the operator chooses another one.
+# Plug writes the temporary files of an upload into this directory, so it
+# holds private media. The storage module refuses an upload whose path runs
+# through a symbolic link, and the temporary directory of macOS does, so the
+# directory is resolved before it is named. The application provisions the
+# directory with private permissions before it serves a request.
+#
+# The operator names the directory with PLUG_TMPDIR. Production requires it,
+# because the temporary directory of the system may be removed while the
+# server runs.
 unless System.get_env("PLUG_TMPDIR") do
-  System.put_env("PLUG_TMPDIR", Application.app_dir(:sound_shelf, "tmp"))
+  if config_env() == :prod do
+    raise "PLUG_TMPDIR is required in production"
+  else
+    System.put_env("PLUG_TMPDIR", SoundShelf.UploadTempDir.default_path())
+  end
 end
 
 storage_root = System.get_env("SOUND_SHELF_STORAGE_ROOT")

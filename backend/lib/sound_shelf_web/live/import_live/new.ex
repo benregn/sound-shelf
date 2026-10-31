@@ -18,7 +18,8 @@ defmodule SoundShelfWeb.ImportLive.New do
 
   A rejected upload keeps its metadata and asks for the file again. An
   uncertain outcome keeps the uploaded file and links to the library,
-  because an unknown outcome is never replayed on its own.
+  because an unknown outcome is never replayed on its own and is never
+  refused either.
 
   The source details are stored as text. Nothing in this view ever reads
   or fetches them.
@@ -34,26 +35,37 @@ defmodule SoundShelfWeb.ImportLive.New do
   @upload :audio
   @metadata_fields ~w(title author series source_url)
   @required_fields ~w(title author)
+  @required_keys %{"title" => :title, "author" => :author}
   @optional_fields ~w(series source_url)
   @default_byte_limit 1_073_741_824
   @page_title "New import"
 
+  # The upload options are one narrow entry of the session. The session is
+  # signed server data, so a client cannot choose the storage root or the
+  # upload limit, and the options never reach the page, the form or a job.
+  @session_key "upload_storage"
+
   @impl Phoenix.LiveView
-  def mount(_params, _session, socket) do
+  def mount(_params, session, socket) do
+    options = upload_options(session)
+    limit = upload_limit(options)
+
+    socket = put_in(socket.private[:upload_storage], options)
+
     socket =
       socket
       |> assign(:page_title, @page_title)
       |> assign(:metadata, %{})
-      |> assign(:field_errors, [])
       |> assign(:messages, [])
       |> assign(:status, nil)
       |> assign(:reselect, false)
       |> assign(:accepting, false)
+      |> assign(:upload_limit, limit)
       |> assign(:form, to_form(%{}, as: "import", errors: []))
       |> allow_upload(@upload,
         accept: accepted_extensions(),
         max_entries: 1,
-        max_file_size: byte_limit()
+        max_file_size: limit
       )
 
     # The reference of the upload names its file input, so the label of the
@@ -78,7 +90,6 @@ defmodule SoundShelfWeb.ImportLive.New do
           socket =
             socket
             |> assign(:metadata, metadata)
-            |> assign(:field_errors, [])
             |> assign(:messages, [])
             |> assign(:status, :pending)
             |> assign(:reselect, false)
@@ -139,39 +150,50 @@ defmodule SoundShelfWeb.ImportLive.New do
   defp validate_metadata(params) do
     case Map.get(params, "import", %{}) do
       metadata when is_map(metadata) ->
-        check_metadata(prepare_metadata(metadata))
+        check_metadata(metadata)
 
       _other ->
         {:error, %{}, [], ["The upload form could not be read."]}
     end
   end
 
+  # The submitted keys decide whether the form is known, and only known text
+  # fields are shown again. A value that is not text is never shown, so a
+  # malformed form cannot reach the page.
   defp check_metadata(metadata) do
     cond do
-      Map.keys(metadata) -- @metadata_fields != [] ->
-        {:error, metadata, [], ["The form contained a field that is not part of an upload."]}
+      unknown_fields?(metadata) ->
+        {:error, display_metadata(metadata), [], ["The form contained a field that is not part of an upload."]}
 
       not text_fields?(metadata) ->
-        {:error, metadata, [], ["The metadata of an upload must be text."]}
+        {:error, display_metadata(metadata), [], ["The metadata of an upload must be text."]}
 
       true ->
-        case missing_fields(metadata) do
-          [] -> {:ok, metadata}
-          missing -> {:error, metadata, missing_errors(missing), missing_messages(missing)}
+        prepared = prepare_metadata(metadata)
+
+        case missing_fields(prepared) do
+          [] -> {:ok, prepared}
+          missing -> {:error, prepared, missing_errors(missing), missing_messages(missing)}
         end
     end
+  end
+
+  # A field that the form does not offer is refused, so the submitted keys
+  # decide whether the form is known.
+  defp unknown_fields?(metadata) do
+    metadata
+    |> Map.keys()
+    |> Enum.map(&to_string/1)
+    |> Enum.any?(&(&1 not in @metadata_fields))
   end
 
   # The values are trimmed and the empty optional details are dropped. The
   # keys are kept as they arrived, so an unknown field is still refused.
   defp prepare_metadata(metadata) do
     metadata
-    |> Map.new(fn {key, value} -> {to_string(key), trimmed(value)} end)
+    |> Map.new(fn {key, value} -> {to_string(key), String.trim(value)} end)
     |> drop_empty_optional_fields()
   end
-
-  defp trimmed(value) when is_binary(value), do: String.trim(value)
-  defp trimmed(value), do: value
 
   defp drop_empty_optional_fields(metadata) do
     Enum.reduce(@optional_fields, metadata, fn field, reduced ->
@@ -186,12 +208,29 @@ defmodule SoundShelfWeb.ImportLive.New do
     Enum.all?(metadata, fn {_key, value} -> is_binary(value) end)
   end
 
+  # Only the known fields are shown again, and a malformed value is shown as
+  # an empty field instead of being turned into text.
+  defp display_metadata(metadata) do
+    metadata = Map.new(metadata, fn {key, value} -> {to_string(key), value} end)
+
+    Enum.reduce(@metadata_fields, %{}, fn field, displayed ->
+      case Map.get(metadata, field) do
+        value when is_binary(value) -> Map.put(displayed, field, String.trim(value))
+        _malformed -> Map.put(displayed, field, "")
+      end
+    end)
+  end
+
   defp missing_fields(metadata) do
     Enum.filter(@required_fields, &blank?(Map.get(metadata, &1)))
   end
 
+  # The errors of the required fields use the keys of the form, so every
+  # field shows its own error.
   defp missing_errors(missing) do
-    Enum.map(missing, fn field -> {field, {missing_message(field), []}} end)
+    Enum.map(missing, fn field ->
+      {Map.fetch!(@required_keys, field), {missing_message(field), []}}
+    end)
   end
 
   defp missing_messages(missing) do
@@ -222,9 +261,11 @@ defmodule SoundShelfWeb.ImportLive.New do
   # domain's own action. The temporary path never becomes a form value or
   # a job argument.
   defp accept(socket) do
+    options = socket.private[:upload_storage] || %{}
+
     results =
       consume_uploaded_entries(socket, @upload, fn %{path: path}, entry ->
-        {:ok, stage_and_accept(path, entry.client_name, socket.assigns.metadata)}
+        {:ok, stage_and_accept(path, entry.client_name, socket.assigns.metadata, options)}
       end)
 
     case results do
@@ -234,15 +275,15 @@ defmodule SoundShelfWeb.ImportLive.New do
     end
   end
 
-  defp stage_and_accept(path, client_name, metadata) do
+  defp stage_and_accept(path, client_name, metadata, options) do
     upload = %{path: path, filename: client_name}
     labels = %{title: metadata["title"], author: metadata["author"]}
 
-    case Storage.stage_upload(upload, labels) do
+    case Storage.stage_upload(upload, labels, storage_options(options)) do
       {:ok, reference} ->
-        case accept_upload(metadata, reference) do
+        case accept_upload(metadata, reference, options) do
           {:ok, audiobook} -> {:ok, audiobook}
-          {:error, error} -> {:error, acceptance_outcome(error, reference)}
+          {:error, error} -> {:error, acceptance_outcome(error, reference, options)}
         end
 
       {:error, reason} ->
@@ -252,10 +293,14 @@ defmodule SoundShelfWeb.ImportLive.New do
 
   # The audiobook is accepted through the domain's own action, with the
   # staged reference as its private argument.
-  defp accept_upload(metadata, reference) do
+  defp accept_upload(metadata, reference, options) do
+    arguments =
+      %{staged_source: reference}
+      |> maybe_put(:storage_root, Map.get(options, :root))
+
     metadata
     |> accepted_metadata()
-    |> Library.accept_upload(private_arguments: %{staged_source: reference})
+    |> Library.accept_upload(private_arguments: arguments)
   end
 
   # Only the approved metadata is ordinary input. The identity of the
@@ -274,16 +319,19 @@ defmodule SoundShelfWeb.ImportLive.New do
   # rejection it never reached leaves the source behind, and the trusted
   # caller runs the domain's one cleanup path for it. An unknown outcome
   # keeps the files, and a committed identity keeps them too.
-  defp acceptance_outcome(error, reference) do
+  defp acceptance_outcome(error, reference, options) do
     if uncertain?(error) do
+      # The outcome is unknown, so the upload is neither refused nor
+      # replayed. The page only says that the file was kept and where the
+      # library is.
       %{
         status: :uncertain,
         field_errors: [],
-        messages: ["The outcome of the upload is unknown."],
-        reselect: true
+        messages: [],
+        reselect: false
       }
     else
-      cleanup_rejected(reference, error)
+      cleanup_rejected(reference, error, options)
 
       %{
         status: :rejected,
@@ -294,9 +342,10 @@ defmodule SoundShelfWeb.ImportLive.New do
     end
   end
 
-  defp cleanup_rejected(reference, error) do
+  defp cleanup_rejected(reference, error, options) do
     if rejected_before_action?(error) do
-      _result = AcceptStagedUpload.cleanup_rejected_source(reference)
+      _result =
+        AcceptStagedUpload.cleanup_rejected_source(reference, root: Map.get(options, :root))
     end
 
     :ok
@@ -315,11 +364,13 @@ defmodule SoundShelfWeb.ImportLive.New do
   defp uncertain?(%Ash.Error.Framework{}), do: true
   defp uncertain?(_error), do: false
 
-  defp acceptance_errors(%Ash.Error.Invalid{errors: errors}) do
+  # The errors of the accepted fields are derived once, so the fields of
+  # the form and the summary of the page always agree.
+  defp acceptance_field_errors(%Ash.Error.Invalid{errors: errors}) do
     errors
     |> Enum.flat_map(fn
       %{field: field} when field in [:title, :author, :series, :source_url] ->
-        [{field, {acceptance_message(field), []}}]
+        [{field, acceptance_message(field)}]
 
       _error ->
         []
@@ -327,24 +378,20 @@ defmodule SoundShelfWeb.ImportLive.New do
     |> Enum.uniq()
   end
 
-  defp acceptance_errors(_error), do: []
+  defp acceptance_field_errors(_error), do: []
 
-  defp acceptance_messages(%Ash.Error.Invalid{errors: errors}) do
-    messages =
-      errors
-      |> Enum.flat_map(fn
-        %{field: field} when field in [:title, :author, :series, :source_url] ->
-          [acceptance_message(field)]
-
-        _error ->
-          []
-      end)
-      |> Enum.uniq()
-
-    if messages == [], do: ["The upload was not accepted."], else: messages
+  defp acceptance_errors(error) do
+    error
+    |> acceptance_field_errors()
+    |> Enum.map(fn {field, message} -> {field, {message, []}} end)
   end
 
-  defp acceptance_messages(_error), do: ["The upload was not accepted."]
+  defp acceptance_messages(error) do
+    case acceptance_field_errors(error) do
+      [] -> ["The upload was not accepted."]
+      field_errors -> Enum.map(field_errors, fn {_field, message} -> message end)
+    end
+  end
 
   defp acceptance_message(:title), do: "The title was not accepted."
   defp acceptance_message(:author), do: "The author was not accepted."
@@ -352,9 +399,10 @@ defmodule SoundShelfWeb.ImportLive.New do
   defp acceptance_message(:source_url), do: "The source details were not accepted."
 
   # A file that could not be staged is refused with a fixed message. The
-  # reason of the storage module never reaches the page.
+  # reason of the storage module never reaches the page. The file was
+  # already consumed, so it has to be chosen again.
   defp staging_outcome(reason) do
-    refused_outcome([], [staging_message(reason)])
+    %{status: :rejected, field_errors: [], messages: [staging_message(reason)], reselect: true}
   end
 
   defp staging_message(:unsupported_format),
@@ -401,9 +449,65 @@ defmodule SoundShelfWeb.ImportLive.New do
   defp put_form(socket, metadata, field_errors) do
     assign(socket,
       metadata: metadata,
-      form: to_form(metadata, as: "import", errors: field_errors),
-      field_errors: field_errors
+      form: to_form(metadata, as: "import", errors: field_errors)
     )
+  end
+
+  # The upload options are one narrow entry of the signed session. Without
+  # the entry the view uses the configured storage and the configured
+  # limit.
+  defp upload_options(session) when is_map(session) do
+    case Map.get(session, @session_key) do
+      options when is_map(options) ->
+        %{root: root_option(options), max_upload_bytes: limit_option(options)}
+
+      _other ->
+        %{}
+    end
+  end
+
+  defp upload_options(_session), do: %{}
+
+  defp root_option(options) do
+    case Map.get(options, "root") do
+      root when is_binary(root) and root != "" ->
+        if Path.type(root) == :absolute, do: Path.expand(root), else: nil
+
+      _other ->
+        nil
+    end
+  end
+
+  defp limit_option(options) do
+    case Map.get(options, "max_upload_bytes") do
+      limit when is_integer(limit) and limit > 0 -> limit
+      _other -> nil
+    end
+  end
+
+  # The upload limit comes from the options of the session when they name
+  # one, and from the configuration of the backend otherwise.
+  defp upload_limit(options) do
+    case Map.get(options, :max_upload_bytes) || configured_limit() do
+      limit when is_integer(limit) and limit > 0 -> limit
+      _other -> @default_byte_limit
+    end
+  end
+
+  defp configured_limit do
+    :sound_shelf
+    |> Application.get_env(Storage, [])
+    |> Keyword.get(:max_upload_bytes)
+  end
+
+  # The staging uses the root of the session when it names one, and the
+  # configured root otherwise.
+  defp storage_options(options) do
+    [
+      {:root, Map.get(options, :root)},
+      {:max_upload_bytes, upload_limit(options)}
+    ]
+    |> Enum.reject(fn {_key, value} -> is_nil(value) end)
   end
 
   # The accepted file types and the upload limit come from the backend's own
@@ -412,16 +516,7 @@ defmodule SoundShelfWeb.ImportLive.New do
     Enum.map(UploadFormats.all(), & &1.extension)
   end
 
-  defp byte_limit do
-    config = Application.get_env(:sound_shelf, Storage, [])
-
-    case Keyword.get(config, :max_upload_bytes, @default_byte_limit) do
-      limit when is_integer(limit) and limit > 0 -> limit
-      _other -> @default_byte_limit
-    end
-  end
-
-  defp upload_guidance do
+  defp upload_guidance(limit) do
     formats =
       Enum.map_join(
         UploadFormats.all(),
@@ -429,7 +524,7 @@ defmodule SoundShelfWeb.ImportLive.New do
         &(&1.extension |> String.trim_leading(".") |> String.upcase())
       )
 
-    "Choose one #{formats} file, up to #{byte_limit_text(byte_limit())}."
+    "Choose one #{formats} file, up to #{byte_limit_text(limit)}."
   end
 
   defp byte_limit_text(bytes) when bytes >= 1_073_741_824,
@@ -505,7 +600,7 @@ defmodule SoundShelfWeb.ImportLive.New do
         <div class="fieldset mb-2">
           <label for={@upload_ref}>Audio file</label>
           <.live_file_input upload={@uploads.audio} class="file-input file-input-bordered w-full" />
-          <p class="text-sm text-base-content/70">{upload_guidance()}</p>
+          <p class="text-sm text-base-content/70">{upload_guidance(@upload_limit)}</p>
           <p :for={error <- upload_errors(@uploads.audio)} class="text-sm text-error">
             {upload_error_text(error)}
           </p>
