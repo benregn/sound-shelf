@@ -1,0 +1,21 @@
+backend/docs/supplied-cover-design.md
+  s_596b9f2eea75ff::t_a772b753de7909 1-41
+tasks/todo.md
+  s_596b9f2eea75ff::t_b7e5e449590ada 29
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "714bb486b15dbbd07740d7a7b3d3483e14acc030",
+  "prompts": {},
+  "sessions": {
+    "s_596b9f2eea75ff": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a18dce-10c3-721b-968c-eeb904fe2bde",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
