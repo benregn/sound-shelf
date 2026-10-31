@@ -16,6 +16,8 @@ defmodule SoundShelf.Library.AudiobookDatabaseTest do
     author: "A. Writer",
     series: nil,
     source_url: nil,
+    cover_image_url: nil,
+    cover_path: nil,
     acquisition_kind: "upload",
     upload_path: "A. Writer/The Long Book/source.m4a",
     activity: nil,
@@ -32,6 +34,9 @@ defmodule SoundShelf.Library.AudiobookDatabaseTest do
                "audiobooks_acquisition_kind_known",
                "audiobooks_activity_known",
                "audiobooks_author_not_blank",
+               "audiobooks_cover_image_url_bounded",
+               "audiobooks_cover_path_owned",
+               "audiobooks_cover_path_relative",
                "audiobooks_master_path_published",
                "audiobooks_master_path_relative",
                "audiobooks_state_known",
@@ -42,11 +47,11 @@ defmodule SoundShelf.Library.AudiobookDatabaseTest do
              ]
     end
 
-    test "has no artwork file columns" do
+    test "stores the optional supplied cover URL and adjacent cover reference" do
       columns = columns()
 
-      refute "cover_image_url" in columns
-      refute "cover_path" in columns
+      assert "cover_image_url" in columns
+      assert "cover_path" in columns
     end
   end
 
@@ -199,6 +204,31 @@ defmodule SoundShelf.Library.AudiobookDatabaseTest do
       audiobook = Library.get_audiobook!(id)
       assert audiobook.state == :ready
       assert audiobook.upload_path == nil
+    end
+  end
+
+  describe "cover persistence constraints" do
+    test "bounds a stored cover URL" do
+      assert_raise Postgrex.Error, ~r/audiobooks_cover_image_url_bounded/, fn ->
+        insert_row(%{cover_image_url: String.duplicate("x", 2049)})
+      end
+    end
+
+    test "rejects an absolute cover path" do
+      assert_raise Postgrex.Error, ~r/audiobooks_cover_path_(relative|owned)/, fn ->
+        insert_row(%{cover_path: "/A. Writer/The Long Book/cover.jpg"})
+      end
+    end
+
+    test "rejects a cover path that escapes its book directory" do
+      assert_raise Postgrex.Error, ~r/audiobooks_cover_path_owned/, fn ->
+        insert_row(%{cover_path: "A. Writer/Another Book/cover.jpg"})
+      end
+    end
+
+    test "allows an owned relative cover path" do
+      id = insert_row(%{cover_path: "A. Writer/The Long Book/cover.jpg"})
+      assert Library.get_audiobook!(id).cover_path == "A. Writer/The Long Book/cover.jpg"
     end
   end
 
