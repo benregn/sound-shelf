@@ -19,6 +19,7 @@ defmodule SoundShelfWeb.Router do
 
     get "/", PageController, :home
     live "/audiobooks", AudiobookLive.Index
+    get "/audiobooks/:id/download", AudiobookDownloadController, :download
     live "/audiobooks/:id", AudiobookLive.Show
   end
 
