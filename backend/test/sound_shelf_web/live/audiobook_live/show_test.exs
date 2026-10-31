@@ -23,6 +23,7 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
 
   alias SoundShelf.Library
   alias SoundShelf.Repo
+  alias SoundShelfWeb.AudiobookLive.Show
 
   # The warning the media module records for a practical unsupported
   # artwork case.
@@ -138,6 +139,11 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
       refute_has(session, "#live-refresh-note")
       # and a ready audiobook is never retried
       refute_has(session, "#retry-button")
+      # the private file references never reach the page
+      refute_has(session, "main", text: book.storage_directory)
+      refute_has(session, "main", text: "master.m4a")
+      refute_has(session, "main", text: "upload")
+      refute_has(session, "button", text: "Retry")
     end
 
     test "follows a failed import and offers the retry", %{conn: conn} do
@@ -212,6 +218,10 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
       # the conflict is reported with fixed text
       assert_has(session, "#retry-message", text: "An import for this audiobook is already active")
 
+      # the pending state was reset: the retry is offered again and is not
+      # disabled
+      refute_has(session, "button#retry-button[disabled]")
+
       # the audiobook stays failed and no second import was started
       assert Library.get_audiobook!(failed.id).state == :failed
       assert [%Oban.Job{state: "available"}] = active_jobs(failed.id)
@@ -271,6 +281,108 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
       # only one import was started
       assert [%Oban.Job{state: "available"}] = active_jobs(failed.id)
     end
+
+    test "a pending retry disables the button and a second activation starts no import", %{
+      conn: conn
+    } do
+      book = generate(audiobook(title: "Pending Book"))
+
+      assert {:ok, failed} =
+               Library.mark_failed(book, %{}, private_arguments: %{last_error: "The import ran out of time."})
+
+      # the job of the first attempt is over, so the retry would start an
+      # import
+      finish_old_job(failed.id)
+
+      session = visit(conn, "/audiobooks/#{failed.id}")
+      socket = live_socket(session)
+
+      # the first activation marks the retry as pending and dispatches it
+      # exactly once
+      {:noreply, pending} = Show.handle_event("retry", %{}, socket)
+      assert pending.assigns.retrying
+      assert_receive :retry
+
+      # the button is disabled while the retry is pending
+      page = page_of(conn, pending)
+      assert_has(page, "button#retry-button", text: "Retry the import")
+      assert_has(page, "button#retry-button[disabled]")
+
+      # a second activation while the retry is pending neither dispatches
+      # again nor starts an import
+      {:noreply, again} = Show.handle_event("retry", %{}, pending)
+      assert again.assigns.retrying
+      refute_receive :retry
+
+      assert Library.get_audiobook!(failed.id).state == :failed
+      assert Repo.aggregate(Oban.Job, :count) == 1
+    end
+  end
+
+  describe "the live polling" do
+    test "a rejected activation never starts a second poll chain", %{conn: conn} do
+      book = generate(audiobook(title: "Polled Book"))
+      session = visit(conn, "/audiobooks/#{book.id}")
+      socket = live_socket(session)
+
+      # a rejected activation reads the backend again
+      {:noreply, first} = Show.handle_event("retry", %{}, socket)
+      {:noreply, second} = Show.handle_event("retry", %{}, first)
+
+      # the pending timer is the same one, so exactly one chain of polls
+      # exists
+      assert second.assigns[:poll_timer] == first.assigns[:poll_timer]
+    end
+
+    test "a finished import stops the polling", %{conn: conn} do
+      book = generate(audiobook(title: "Settling Book"))
+      session = visit(conn, "/audiobooks/#{book.id}")
+      socket = live_socket(session)
+
+      timer = socket.assigns[:poll_timer]
+      assert timer
+
+      # the import finishes while the page is open
+      assert {:ok, _ready} =
+               Library.mark_ready(book, %{}, private_arguments: %{master_path: master_path(book)})
+
+      # the poll finds the finished import
+      {:noreply, settled} = Show.handle_info({:poll, timer.token}, socket)
+
+      # the chain ends: no new timer is scheduled for a finished import
+      assert settled.assigns[:poll_timer] == nil
+      assert settled.assigns.audiobook.state == :ready
+    end
+
+    test "a failed read shows that the status is unavailable and a later read recovers", %{
+      conn: conn
+    } do
+      book = generate(audiobook(title: "Unreadable Book"))
+      session = visit(conn, "/audiobooks/#{book.id}")
+      socket = live_socket(session)
+
+      # the read fails inside this sandbox transaction
+      Repo.query!("ALTER TABLE audiobooks RENAME COLUMN last_error TO last_error_unreadable")
+
+      {:noreply, failed} = Show.handle_info({:poll, socket.assigns[:poll_timer].token}, socket)
+
+      # the page does not claim its last known status as the current one and
+      # does not claim that the import stopped
+      assert failed.assigns.status_unavailable
+      page = page_of(conn, failed)
+      assert_has(page, "#import-status", text: "Status unavailable")
+      assert_has(page, "#import-status", text: "The import status could not be read just now.")
+      refute_has(page, "#import-status", text: "Queued")
+      refute_has(page, "#import-status", text: "not running")
+
+      # the read recovers
+      Repo.query!("ALTER TABLE audiobooks RENAME COLUMN last_error_unreadable TO last_error")
+
+      {:noreply, recovered} = Show.handle_info({:poll, failed.assigns[:poll_timer].token}, failed)
+
+      refute recovered.assigns.status_unavailable
+      assert_has(page_of(conn, recovered), "#import-status", text: "Queued")
+    end
   end
 
   describe "the artwork warning" do
@@ -318,14 +430,10 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
 
       session = visit(conn, "/audiobooks/#{book.id}")
 
-      session
-      |> unwrap(fn view ->
-        html = Phoenix.LiveViewTest.render(view)
-
-        # credo:disable-for-lines:1 Rbtz.CredoChecks.Refactor.RawHtmlMatchInLiveViewTests
-        refute html =~ "unsupported image codec"
-        html
-      end)
+      # the warning is a fixed notice, the recorded text never reaches the
+      # page
+      refute_has(session, "#artwork-warning", text: "unsupported image codec")
+      assert_has(session, "#artwork-warning", text: "Artwork warning")
     end
   end
 
@@ -562,6 +670,37 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
   # The published master of a ready audiobook. The detail page never
   # resolves a file, so the name is only a reference for the record.
   defp master_path(book), do: book.storage_directory <> "/master.m4a"
+
+  # The socket of the connected page, as the LiveView process holds it.
+  #
+  # The page polls itself, so a narrow test has to reach the socket of the
+  # running page to look at its pending timer or to call its callbacks.
+  # The socket is read from the LiveView process and handed to the test
+  # process; no production hook is added for it.
+  defp live_socket(session) do
+    test = self()
+
+    session
+    |> unwrap(fn view ->
+      send(test, {:live_socket, :sys.get_state(view.pid).socket})
+      "socket"
+    end)
+
+    assert_receive {:live_socket, socket}
+    socket
+  end
+
+  # The page a socket would show, as a page the PhoenixTest assertions can
+  # read.
+  defp page_of(conn, socket) do
+    page = Show.render(socket.assigns)
+    html = Phoenix.LiveViewTest.rendered_to_string(page)
+
+    with_type = Plug.Conn.put_resp_header(conn, "content-type", "text/html")
+    sent = %{with_type | state: :sent, status: 200, resp_body: html}
+
+    PhoenixTest.Static.build(sent)
+  end
 
   # The job of the first attempt is over, so a deliberate retry can start a
   # fresh import.

@@ -10,10 +10,17 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
   audiobook and its execution status every two seconds, so the page follows
   the import without a reload. A ready or a failed audiobook stops the
   polling. A page that is opened again rebuilds itself from the backend, so
-  a reopened page never shows a remembered state.
+  a reopened page never shows a remembered state. The pending poll is
+  tracked, so exactly one chain of polls exists.
 
   The audio error is the bounded message of the domain's execution status.
   Recorded error text and file references are never rendered.
+
+  A read that fails does not leave the last known status on the page as if
+  it were the current one. The page then says with fixed wording that the
+  status is unavailable. It does not claim that the import stopped and it
+  does not change the state of the audiobook; a later successful read
+  clears the notice.
 
   The artwork warning is kept apart from the audio state. A missing cover
   never calls the audio a failure, never hides the download of a ready
@@ -23,7 +30,6 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
   use SoundShelfWeb, :live_view
 
   alias SoundShelf.Library
-  alias SoundShelf.Library.Audiobook.Actions.ExecutionStatus
   alias SoundShelfWeb.AudiobookComponents
 
   # The interval of the live status.
@@ -37,9 +43,10 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
           socket
           |> assign(:page_title, audiobook.title)
           |> assign(:audiobook, audiobook)
-          |> assign(:status, status(audiobook.id))
           |> assign(:retrying, false)
           |> assign(:retry_message, nil)
+          |> assign(:poll_timer, nil)
+          |> read_status(audiobook.id)
 
         {:ok, schedule_poll(socket)}
 
@@ -91,8 +98,20 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
   end
 
   @impl Phoenix.LiveView
-  def handle_info(:poll, socket) do
-    {:noreply, socket |> refresh() |> schedule_poll()}
+  def handle_info({:poll, token}, socket) do
+    if polling?(socket, token) do
+      # The timer was consumed, so the next poll is scheduled again.
+      socket =
+        socket
+        |> assign(:poll_timer, nil)
+        |> refresh()
+        |> schedule_poll()
+
+      {:noreply, socket}
+    else
+      # A timer that was cancelled in the meantime never starts a chain.
+      {:noreply, socket}
+    end
   end
 
   # The retry is the domain's own action: the page holds no lifecycle of
@@ -143,43 +162,83 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
   defp conflict?(_error), do: false
 
   # The audiobook and its execution status are read again. The backend is
-  # the only truth the page shows.
+  # the only truth the page shows. A read that fails does not leave the last
+  # known status on the page as if it were the current one.
   defp refresh(socket) do
     case Library.get_audiobook(socket.assigns.audiobook.id) do
       {:ok, audiobook} ->
         socket
         |> assign(:audiobook, audiobook)
-        |> assign(:status, status(audiobook.id))
+        |> read_status(audiobook.id)
 
       {:error, _error} ->
-        socket
+        unavailable(socket)
     end
   end
 
-  # The live status of the audiobook. A status that cannot be read is
-  # reported as an import that is not running, so the page never guesses.
-  defp status(audiobook_id) do
+  # The live status of the audiobook and the indication that it could not be
+  # read. A status that cannot be read is never reported as a stopped
+  # import: the page says that the status is unavailable and keeps trying.
+  defp read_status(socket, audiobook_id) do
     case Library.execution_status(audiobook_id) do
       {:ok, status} ->
-        status
+        socket |> assign(:status, status) |> assign(:status_unavailable, false)
 
       {:error, _error} ->
-        %ExecutionStatus{status: :not_running, activity: nil, last_error: nil}
+        unavailable(socket)
     end
   end
 
-  # The page polls only while the audiobook is processing. A ready or a
-  # failed audiobook has nothing left to follow, and a page that is not
-  # connected has no client to refresh.
-  defp schedule_poll(%{assigns: %{audiobook: %{state: :processing}}} = socket) do
-    if connected?(socket) do
-      Process.send_after(self(), :poll, @poll_interval)
-    end
-
+  # The status is unknown, so the page says so with fixed wording. It does
+  # not claim that the import stopped and it does not change the state of
+  # the audiobook.
+  defp unavailable(socket) do
     socket
+    |> assign(:status, nil)
+    |> assign(:status_unavailable, true)
   end
 
-  defp schedule_poll(socket), do: socket
+  # The page polls only while the audiobook is processing. The pending timer
+  # is tracked, so exactly one chain of polls exists: a second schedule
+  # never adds another timer, a terminal audiobook cancels the pending one,
+  # and a message of a timer that was cancelled in the meantime never
+  # starts a chain.
+  defp schedule_poll(socket) do
+    cond do
+      not processing?(socket) ->
+        cancel_poll(socket)
+
+      not connected?(socket) ->
+        cancel_poll(socket)
+
+      socket.assigns[:poll_timer] ->
+        socket
+
+      true ->
+        token = make_ref()
+        timer = Process.send_after(self(), {:poll, token}, @poll_interval)
+
+        assign(socket, :poll_timer, %{token: token, timer: timer})
+    end
+  end
+
+  # The pending timer is cancelled and forgotten, so a terminal audiobook
+  # is not polled any more.
+  defp cancel_poll(socket) do
+    case socket.assigns[:poll_timer] do
+      %{timer: timer} -> Process.cancel_timer(timer)
+      _none -> :ok
+    end
+
+    assign(socket, :poll_timer, nil)
+  end
+
+  # The message of the pending timer of this page.
+  defp polling?(%{assigns: %{poll_timer: %{token: token}}}, token), do: true
+  defp polling?(_socket, _token), do: false
+
+  defp processing?(%{assigns: %{audiobook: %{state: :processing}}}), do: true
+  defp processing?(_socket), do: false
 
   # AshPhoenix maps Ash errors to plug statuses, so a wrapped `NotFound`
   # already classifies itself as 404; only the malformed-id special case
@@ -235,7 +294,15 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
       </dl>
 
       <div id="import-status" role="status" aria-live="polite" class="min-w-0">
-        <AudiobookComponents.live_status status={@status.status} activity={@status.activity} />
+        <div :if={@status_unavailable} class="text-sm text-base-content/70">
+          <p class="font-medium">Status unavailable</p>
+          <p>The import status could not be read just now. This page keeps trying.</p>
+        </div>
+        <AudiobookComponents.live_status
+          :if={not @status_unavailable}
+          status={@status.status}
+          activity={@status.activity}
+        />
       </div>
 
       <p
