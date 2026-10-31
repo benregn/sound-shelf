@@ -423,7 +423,7 @@ Publication is an exclusive hard link (`File.ln/2`). The master and the candidat
 
 Before the link, the candidate is checked as an owned, private regular file in a generated attempt directory; afterwards the published file and its directory are synced. A late sync error keeps the linked master, so a later attempt can verify and reuse it. Only the known candidate link and its empty attempt directory are removed, by the ordinary `discard_candidate_attempt/2`; the source, the owner marker and unexpected files are preserved.
 
-Publication does not check the candidate's content. The media verification of a published master is [Published-master verification](#published-master-verification); the worker that publishes, marks ready and cleans up is a later step.
+Publication does not check the candidate's content. The media verification of a published master is [Published-master verification](#published-master-verification); the worker that publishes, marks ready and cleans up is [The import worker](#the-import-worker).
 
 Observed on generated fixtures only: the ExUnit temporary directory sits on an APFS volume, where the link was created and observed as one inode with two links, and the master still held its bytes after the candidate link was removed. That is an observation for this filesystem, not a promise for every filesystem.
 
@@ -459,7 +459,7 @@ Checked with an isolated test partition: the focused media, probe and storage su
 
 ## Background job queue
 
-The already-installed Oban dependency is initialized, but there is no import worker and no enqueue path yet. The queue is a foundation for the later upload steps, and nothing uploads a book through it today.
+The already-installed Oban dependency is initialized, and the import worker runs on the `imports` queue. There is still no enqueue path: the acceptance of an upload inserts no job, so nothing uploads a book through the queue today.
 
 `config :sound_shelf, Oban` in `config/config.exs` names `SoundShelf.Repo`, selects the Basic engine, declares one `imports` consumer with a limit of one, and sets the lifeline service to a 24-hour rescue window. Oban starts after `SoundShelf.Repo` in the supervision tree, and its tables come from the forward `add_oban` migration on that repo. Ordinary Oban scheduling and backoff apply; the application adds no cron entries, no recovery polling and no cleanup subsystem of its own.
 
@@ -470,3 +470,27 @@ The lifeline rescue is time-based. A job that is still `executing` after 24 hour
 Tests run Oban in manual mode (`config/test.exs`). An inserted job is stored and never picked up, so it stays unexecuted until a test explicitly drains it. Development and production databases need `mix ecto.migrate` before the application starts, because Oban refuses to start without its tables.
 
 Checked with an isolated test partition: the focused queue suite passed 7 tests and the full suite 284, with `mix compile --warnings-as-errors`, `mix format --check-formatted`, strict Credo, zero-duplication and architecture checks green. The migration was rolled back and re-applied on the isolated test database only; the development and operator databases were not migrated. No job was executed, so the queue limit is a configured value rather than an observed concurrency.
+
+## The import worker
+
+`SoundShelf.Library.ImportWorker` runs one accepted upload from its staged source to a published, verified master. It is a plain Oban worker on the `imports` queue with three total attempts and a finite whole-worker deadline of 20 hours, which leaves room for the ordinary preparation path of three separate six-hour invocations. The job arguments carry nothing but the audiobook ID; the source path, the storage root and every other technical setting come from the record and from the server's own configuration.
+
+The run is linear and follows the record's own state.
+
+- A failed audiobook is never started. Only the guarded retry action starts a failed audiobook.
+- A ready audiobook is already the committed verification decision. The worker resolves its owned master and finishes the pending targeted cleanup. It never encodes again, it never downgrades the record, and it keeps the remaining source when the master is unavailable.
+- A processing audiobook is prepared, verified, published, marked ready and only then cleaned up.
+
+For a processing audiobook the worker first looks for the book's deterministic master, even when the record does not name one yet. An existing master is verified in full against the retained source and the book's immutable metadata with `Media.verify_published_master/3`, and is then reused without a new encode. A foreign, symlinked or otherwise invalid master is an actionable failure: it is never overwritten, never deleted and never silently accepted.
+
+When no master exists, the worker records its preparing activity, prepares a candidate from the retained source with the book's approved metadata (the entered title and author, the supplied series and source URL), and records its verifying activity immediately before the real verification through the media module's trusted per-call callback. A practical unsupported artwork case produces a separate artwork warning through the library's own action; it never changes the audio result and never triggers another encode. The verified candidate is published as the book's master, and the audiobook is marked ready.
+
+Every failure before the ready commit keeps the source: a failed verification, a failed publication and a failed ready update all leave the staged source in place. The next ordinary attempt verifies and reuses the published master instead of encoding again.
+
+Only after the verified master and the ready commit does the worker clean up. The known candidate and the known source are removed through the storage module's targeted cleanup, and the retained source reference is cleared with the library's ready-only `clear_upload_source` action. A refused cleanup or a refused clear produces a bounded warning and a successful job: the master stays usable and the source reference stays until a later attempt removes it. Nothing else is ever removed. There is no sweep, no adoption of unknown files and no deletion of anything the worker did not create. A candidate attempt that a failed publication left behind stays behind as an extra link to the same master; no later attempt scans for it.
+
+The worker never changes the audiobook's identity, its approved metadata or its directory. It reports only fixed safe reasons, and a raw diagnostic never reaches the record, the log or the job.
+
+Observed on generated fixtures only: a decorated MP3 and a decorated M4A were each imported to a published master that kept the supported source tags, the supported chapters and the supported attached JPEG picture, with the entered title and author winning and the audio encoded exactly once. The master was inspected while the original source still existed, and only then was the source removed. A published master that had lost the picture, the chapters or the tags was refused and the source was kept. A failed ready update left the published master and the source in place, and the next attempt reused that master without a new encode. No real input was cleaned up, and no download or browser path was exercised.
+
+Checked with an isolated test partition: the focused worker and acceptance suite passed 25 tests and the full suite 309, with `mix compile --warnings-as-errors`, `mix format --check-formatted`, strict Credo, zero-duplication and architecture checks green. The worker ran in the test process against the generated fixtures; the acceptance still enqueues no job, so no job was executed through the queue and no concurrency was observed.
