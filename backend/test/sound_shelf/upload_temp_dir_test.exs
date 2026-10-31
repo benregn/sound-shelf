@@ -85,6 +85,34 @@ defmodule SoundShelf.UploadTempDirTest do
       refute File.exists?(path)
     end
 
+    test "is refused before it creates a directory inside the real static files" do
+      static = real_static_root()
+      path = Path.join(static, "assets/u12-static-" <> unique_name())
+
+      # The directory of this test is removed when the guard did not refuse
+      # it, and only this directory.
+      on_exit(fn -> remove_own_directory(path) end)
+
+      assert_raise ArgumentError, ~r/outside the static files/, fn ->
+        UploadTempDir.provision_path!(path)
+      end
+
+      refute File.exists?(path)
+    end
+
+    test "is refused when it is the real static root itself" do
+      static = real_static_root()
+      mode = mode_of(static)
+
+      # The guard refuses the directory before it changes anything, so the
+      # mode of the real static tree is restored when it does not.
+      on_exit(fn -> restore_mode(static, mode) end)
+
+      assert_raise ArgumentError, ~r/outside the static files/, fn ->
+        UploadTempDir.provision_path!(static)
+      end
+    end
+
     test "is refused when the path is not absolute" do
       assert_raise ArgumentError, ~r/absolute/, fn ->
         UploadTempDir.provision_path!("uploads")
@@ -128,6 +156,53 @@ defmodule SoundShelf.UploadTempDirTest do
       assert_raise ArgumentError, ~r/PLUG_TMPDIR is required/, fn ->
         UploadTempDir.provision!()
       end
+    end
+  end
+
+  # The static files of the build directory are a link to the static files of
+  # the source tree, so the real static tree is resolved here.
+  defp real_static_root do
+    application = Application.app_dir(:sound_shelf)
+    priv = Path.join(application, "priv")
+
+    case File.read_link(priv) do
+      {:ok, target} ->
+        resolved = Path.expand(target, Path.dirname(priv))
+        Path.join(resolved, "static")
+
+      {:error, _reason} ->
+        Path.join(application, "priv/static")
+    end
+  end
+
+  defp unique_name do
+    random = :crypto.strong_rand_bytes(8)
+    Base.url_encode64(random, padding: false)
+  end
+
+  # Removes the directory of this test only, and only when it is empty.
+  defp remove_own_directory(path) do
+    case File.ls(path) do
+      {:ok, []} -> File.rmdir(path)
+      {:ok, _files} -> :ok
+      {:error, _reason} -> :ok
+    end
+  end
+
+  defp mode_of(path) do
+    path
+    |> File.stat!()
+    |> Map.fetch!(:mode)
+    |> Bitwise.band(0o7777)
+  end
+
+  defp restore_mode(path, mode) do
+    case File.stat(path) do
+      {:ok, %File.Stat{mode: current}} ->
+        if Bitwise.band(current, 0o7777) == mode, do: :ok, else: File.chmod(path, mode)
+
+      {:error, _reason} ->
+        :ok
     end
   end
 
