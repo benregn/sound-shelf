@@ -155,6 +155,46 @@ defmodule SoundShelf.Media.MasterTest do
     end
   end
 
+  test "replaces existing artwork with a supplied cover in the single audio encode", %{
+    tmp_dir: root
+  } do
+    cover = MediaFixtures.replacement_jpeg(root)
+
+    for {extension, encoder, demuxer} <- [
+          {"mp3", "libmp3lame", "mp3"},
+          {"m4a", "aac", "mov"}
+        ] do
+      storage_root = Path.join(root, "storage-#{extension}")
+      log = Path.join(root, "invocations-#{extension}.log")
+      source = MediaFixtures.decorated(root, extension, encoder, measurable: true)
+      reference = stage!(storage_root, source, "book.#{extension}")
+
+      metadata = %{title: "The Long Book", author: "A. Writer"}
+      media_opts = [root: storage_root, executable: capture_executable(root, log)]
+      assert {:ok, original} = Media.prepare_source(reference, metadata, media_opts)
+      assert {:ok, prepared} = Media.embed_cover(reference, original, cover, media_opts)
+
+      candidate = Path.join(storage_root, prepared.candidate_reference)
+
+      assert %{"codec_name" => "mjpeg", "disposition" => %{"attached_pic" => 1}} =
+               attached_picture(candidate, demuxer)
+
+      cover_bytes = File.read!(cover)
+
+      cover_digest =
+        cover_bytes
+        |> then(&:crypto.hash(:md5, &1))
+        |> Base.encode16(case: :lower)
+
+      assert artwork_digest(candidate, demuxer) == cover_digest
+
+      invocation_args = invocations(log)
+      encoder_count = Enum.count(invocation_args, &(encoder in &1))
+      assert encoder_count == 1
+      assert_decodes(candidate, demuxer)
+    end
+  end
+
   test "measures without a lossy intermediate, encodes once and verifies with one real pass", %{
     tmp_dir: root
   } do

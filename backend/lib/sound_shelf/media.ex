@@ -343,6 +343,43 @@ defmodule SoundShelf.Media do
   end
 
   @doc """
+  Replaces candidate artwork using a bounded local stream-copy remux.
+
+  The existing candidate has already passed the full audio verification. The
+  remux copies its audio packets and replaces only the attached picture, then
+  the resulting candidate passes the same full verification before it can be
+  published. A failed remux leaves the original candidate untouched.
+  """
+  @spec embed_cover(map(), Prepared.t(), String.t(), keyword()) ::
+          {:ok, Prepared.t()} | {:error, atom()}
+  def embed_cover(reference, %Prepared{} = prepared, cover_path, opts \\ []) do
+    with {:ok, source} <- resolve(reference, opts),
+         {:ok, source_media} <- Probe.probe(source, probe_options(opts)),
+         {:ok, format} <- supported_format(source_media),
+         {:ok, cover_art} <- supplied_artwork(cover_path, opts),
+         {:ok, candidate, temporary} <- candidate_remux_paths(reference, prepared, opts),
+         {:ok, candidate_media} <- Probe.probe(candidate, probe_options(opts)) do
+      try do
+        with :ok <- remux_cover(candidate, temporary, format, cover_path, opts),
+             context =
+               verification_context(
+                 format,
+                 prepared.duration,
+                 candidate_media.tags,
+                 supported_chapters(candidate_media.chapters),
+                 cover_art
+               ),
+             {:ok, _observations} <- verify_media(temporary, context, opts),
+             :ok <- File.rename(temporary, candidate) do
+          {:ok, %{prepared | artwork_warning: nil}}
+        end
+      after
+        File.rm(temporary)
+      end
+    end
+  end
+
+  @doc """
   Verifies an already published master against the retained owned source.
 
   The reference is the same owned source reference the preparation uses. The
@@ -384,7 +421,7 @@ defmodule SoundShelf.Media do
          {:ok, source} <- resolve(reference, opts),
          {:ok, media} <- Probe.probe(source, probe_options(opts)),
          {:ok, format} <- supported_format(media),
-         {:ok, artwork} <- artwork_expectation(source, media, opts),
+         {:ok, artwork} <- expected_artwork(source, media, opts),
          {:ok, measurement} <- measure(source, format, opts),
          {:ok, observation} <-
            verify_media(
@@ -419,7 +456,7 @@ defmodule SoundShelf.Media do
          {:ok, source} <- resolve(reference, opts),
          {:ok, media} <- Probe.probe(source, probe_options(opts)),
          {:ok, format} <- supported_format(media),
-         {:ok, artwork} <- artwork_expectation(source, media, opts),
+         {:ok, artwork} <- expected_artwork(source, media, opts),
          {:ok, measurement} <- measure(source, format, opts) do
       encode_candidate(reference, source, format, measurement, metadata, media, artwork, opts)
     end
@@ -963,6 +1000,28 @@ defmodule SoundShelf.Media do
   # candidate can be compared with it. Any other picture is a genuine
   # unsupported case: it is not mapped into the candidate and it produces a
   # separate warning instead of an unproven copy.
+  defp expected_artwork(source, media, opts) do
+    case Keyword.get(opts, :supplied_cover) do
+      nil -> artwork_expectation(source, media, opts)
+      path -> supplied_artwork(path, opts)
+    end
+  end
+
+  defp supplied_artwork(path, opts) do
+    with {:ok, %File.Stat{type: :regular}} <- File.lstat(path),
+         codec when codec in ["mjpeg", "png"] <- image_codec(Path.extname(path)),
+         {:ok, digest} <- artwork_digest(path, "image2", opts) do
+      {:ok, %{status: :supplied, digest: digest, codec: codec}}
+    else
+      _invalid -> {:error, :invalid_artwork}
+    end
+  end
+
+  defp image_codec(".jpg"), do: "mjpeg"
+  defp image_codec(".jpeg"), do: "mjpeg"
+  defp image_codec(".png"), do: "png"
+  defp image_codec(_extension), do: nil
+
   defp artwork_expectation(source, media, opts) do
     case media.artwork do
       [artwork] -> supported_artwork(source, artwork, media, opts)
@@ -981,7 +1040,7 @@ defmodule SoundShelf.Media do
 
   defp measured_artwork(source, media, opts) do
     with {:ok, digest} <- artwork_digest(source, media.container, opts) do
-      {:ok, %{status: :supported, digest: digest}}
+      {:ok, %{status: :supported, digest: digest, codec: "mjpeg"}}
     end
   end
 
@@ -999,8 +1058,11 @@ defmodule SoundShelf.Media do
   # may be cleaned up.
   defp check_artwork(media, path, context, opts) do
     case context.expected_artwork.status do
-      :supported -> check_supported_artwork(media, path, context, opts)
-      _other -> :ok
+      status when status in [:supported, :supplied] ->
+        check_supported_artwork(media, path, context, opts)
+
+      _other ->
+        :ok
     end
   end
 
@@ -1009,7 +1071,8 @@ defmodule SoundShelf.Media do
     # one picture with the `attached_pic` disposition.
     with [%{"codec_name" => codec}] <- media.artwork,
          {:ok, digest} <- artwork_digest(path, context.demuxer, opts) do
-      if codec in @supported_image_codecs and digest == context.expected_artwork.digest do
+      if codec == Map.get(context.expected_artwork, :codec, "mjpeg") and
+           digest == context.expected_artwork.digest do
         :ok
       else
         {:error, :artwork_mismatch}
@@ -1151,6 +1214,68 @@ defmodule SoundShelf.Media do
         "null",
         "-"
       ]
+  end
+
+  defp candidate_remux_paths(reference, prepared, opts) do
+    relative = prepared.candidate_reference
+
+    storage_config = Application.get_env(:sound_shelf, Storage, [])
+    configured_root = Keyword.get(storage_config, :root)
+    root = Keyword.get(opts, :root, configured_root)
+
+    expected_prefix = reference.storage_directory <> "/.attempt-"
+
+    if is_binary(root) and String.starts_with?(relative, expected_prefix) and
+         Path.basename(relative) in ["candidate.mp3", "candidate.m4a"] do
+      candidate = Path.join(root, relative)
+      extension = Path.extname(candidate)
+
+      temporary =
+        candidate
+        |> Path.dirname()
+        |> Path.join(".cover-remux-#{Ecto.UUID.generate()}#{extension}")
+
+      case File.lstat(candidate) do
+        {:ok, %File.Stat{type: :regular}} -> {:ok, candidate, temporary}
+        _missing -> {:error, :candidate_missing}
+      end
+    else
+      {:error, :invalid_reference}
+    end
+  end
+
+  defp remux_cover(candidate, temporary, format, cover_path, opts) do
+    arguments =
+      ["-hide_banner", "-nostdin", "-v", "error", "-n", "-copyts"] ++
+        input_arguments(format.demuxer, candidate) ++
+        ["-protocol_whitelist", "file", "-f", "image2", "-i", cover_path] ++
+        [
+          "-map",
+          "0:a:0",
+          "-map",
+          "1:v:0",
+          "-map_metadata",
+          "0",
+          "-map_chapters",
+          "0",
+          "-c",
+          "copy",
+          "-disposition:v:0",
+          "attached_pic",
+          "-f",
+          output_muxer(format.codec),
+          temporary
+        ]
+
+    with {:ok, executable} <- executable(opts),
+         {:ok, _output} <- Runner.run(executable, arguments, runner_options(opts)),
+         {:ok, %File.Stat{type: :regular}} <- File.lstat(temporary),
+         :ok <- File.chmod(temporary, 0o600) do
+      :ok
+    else
+      {:error, reason} -> {:error, reason}
+      _unexpected -> {:error, :cover_embed_failed}
+    end
   end
 
   defp encode_arguments(source, format, measurement, path, expected_tags, artwork) do

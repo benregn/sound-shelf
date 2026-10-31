@@ -62,6 +62,7 @@ defmodule SoundShelf.Library.ImportWorker do
 
   alias SoundShelf.Library
   alias SoundShelf.Media
+  alias SoundShelf.Media.Cover
   alias SoundShelf.Storage
 
   require Logger
@@ -174,9 +175,10 @@ defmodule SoundShelf.Library.ImportWorker do
   # the book's immutable metadata, and is then reused without a new encode.
   defp verify_master(record, reference, metadata, opts) do
     callback = fn -> record_activity(record, :verifying, opts) end
+    media_opts = media_options(opts, callback, verification_cover_path(record, opts))
 
     with {:ok, verified} <-
-           Media.verify_published_master(reference, metadata, media_options(opts, callback)),
+           Media.verify_published_master(reference, metadata, media_opts),
          :ok <- record_warning(record, verified.artwork_warning, opts) do
       finish(record, reference, nil, verified.master_reference, opts)
     end
@@ -184,7 +186,12 @@ defmodule SoundShelf.Library.ImportWorker do
 
   defp prepare_and_publish(record, reference, metadata, opts) do
     with :ok <- record_activity(record, :preparing, opts),
+         cover <- fetch_cover(record, reference, opts),
          {:ok, prepared} <- prepare_source(record, reference, metadata, opts),
+         {prepared, cover_warning} <-
+           embed_cover(record, reference, prepared, cover, opts),
+         opts = cover_reference_options(cover, cover_warning, opts),
+         :ok <- record_cover_result(record, cover, cover_warning, opts),
          :ok <- record_warning(record, prepared.artwork_warning, opts) do
       publish_and_ready(record, reference, metadata, prepared, opts)
     end
@@ -192,16 +199,117 @@ defmodule SoundShelf.Library.ImportWorker do
 
   defp prepare_source(record, reference, metadata, opts) do
     callback = fn -> record_activity(record, :verifying, opts) end
+    Media.prepare_source(reference, metadata, media_options(opts, callback, nil))
+  end
 
-    Media.prepare_source(reference, metadata, media_options(opts, callback))
+  defp embed_cover(record, reference, prepared, {:ok, _cover} = result, opts) do
+    case cover_path(result, opts) do
+      path when is_binary(path) ->
+        callback = fn -> record_activity(record, :verifying, opts) end
+
+        case Media.embed_cover(
+               reference,
+               prepared,
+               path,
+               media_options(opts, callback, nil)
+             ) do
+          {:ok, embedded} ->
+            {embedded, nil}
+
+          {:error, _reason} ->
+            {prepared, "supplied cover could not be embedded; existing artwork was retained"}
+        end
+
+      _invalid_cover ->
+        {prepared, "supplied cover could not be embedded; existing artwork was retained"}
+    end
+  end
+
+  defp embed_cover(_record, _reference, prepared, _cover_result, _opts),
+    do: {prepared, nil}
+
+  defp fetch_cover(%{cover_path: path} = record, _reference, _opts) when is_binary(path) do
+    {:ok, %{audiobook_id: record.id, storage_directory: record.storage_directory, cover_path: path}}
+  end
+
+  defp fetch_cover(%{cover_image_url: url}, reference, opts) when is_binary(url) do
+    cover_options = storage_options(opts)
+
+    case Keyword.get(opts, :cover_test_plug) do
+      nil -> Cover.fetch(url, reference, cover_options)
+      plug -> Cover.fetch_test(url, reference, plug, cover_options)
+    end
+  end
+
+  defp fetch_cover(_record, _reference, _opts), do: {:ok, nil}
+
+  defp cover_path({:ok, %{cover_path: _path} = cover}, opts) do
+    case Storage.resolve_cover(cover, storage_options(opts)) do
+      {:ok, absolute} -> absolute
+      {:error, _reason} -> nil
+    end
+  end
+
+  defp cover_path(_result, _opts), do: nil
+
+  defp saved_cover_path(%{cover_path: path, cover_error: nil} = record, opts)
+       when is_binary(path) do
+    cover = %{
+      audiobook_id: record.id,
+      storage_directory: record.storage_directory,
+      cover_path: path
+    }
+
+    case Storage.resolve_cover(cover, storage_options(opts)) do
+      {:ok, absolute} -> absolute
+      {:error, _reason} -> nil
+    end
+  end
+
+  defp saved_cover_path(_record, _opts), do: nil
+
+  defp verification_cover_path(record, opts) do
+    case Keyword.get(opts, :cover_reference) do
+      %{audiobook_id: id} = cover when id == record.id -> cover_path({:ok, cover}, opts)
+      _none -> saved_cover_path(record, opts)
+    end
+  end
+
+  defp cover_reference_options({:ok, cover}, nil, opts),
+    do: Keyword.put(opts, :cover_reference, cover)
+
+  defp cover_reference_options(_cover, _warning, opts), do: opts
+
+  defp record_cover_result(_record, {:ok, nil}, _warning, _opts), do: :ok
+
+  defp record_cover_result(record, {:ok, cover}, warning, _opts),
+    do: persist_cover_result(record, cover.cover_path, warning)
+
+  defp record_cover_result(record, {:error, _reason}, _warning, _opts),
+    do: persist_cover_result(record, nil, "supplied cover could not be fetched")
+
+  defp persist_cover_result(record, path, warning) do
+    error = warning || if(record.cover_image_url, do: nil, else: record.cover_error)
+
+    case Library.record_cover_result(record, %{}, private_arguments: %{cover_path: path, cover_error: error}) do
+      {:ok, _updated} ->
+        :ok
+
+      {:error, _error} ->
+        warning("cover_result_persistence_failed", record.id, :refused)
+        :ok
+    end
   end
 
   defp publish_and_ready(record, reference, metadata, prepared, opts) do
     publication = publication(reference, prepared)
 
     case Storage.publish_master(publication, record.title, storage_options(opts)) do
-      {:ok, %{master_path: master_reference}} ->
-        finish(record, reference, prepared, master_reference, opts)
+      {:ok, %{master_path: _master_reference}} ->
+        case Library.get_audiobook(record.id) do
+          {:ok, persisted} -> verify_master(persisted, reference, metadata, opts)
+          {:error, _error} -> {:error, :audiobook_unavailable}
+        end
 
       {:error, :master_exists} ->
         # Another attempt published the same master first, so the master is
@@ -357,8 +465,12 @@ defmodule SoundShelf.Library.ImportWorker do
 
   defp record_warning(record, cover_error, _opts) do
     case Library.record_artwork_warning(record, %{}, private_arguments: %{cover_error: cover_error}) do
-      {:ok, _record} -> :ok
-      {:error, _error} -> {:error, :artwork_warning_failed}
+      {:ok, _record} ->
+        :ok
+
+      {:error, _error} ->
+        warning("artwork_warning_persistence_failed", record.id, :refused)
+        :ok
     end
   end
 
@@ -423,12 +535,19 @@ defmodule SoundShelf.Library.ImportWorker do
 
   # The media options carry the worker's own storage root, so a technical
   # option can never redirect the media module to another tree.
-  defp media_options(opts, callback) do
-    opts
-    |> Keyword.get(:media_opts, [])
-    |> Keyword.delete(:root)
-    |> Keyword.merge(storage_options(opts))
-    |> Keyword.put(:before_verification, callback)
+  defp media_options(opts, callback, supplied_cover) do
+    media_opts =
+      opts
+      |> Keyword.get(:media_opts, [])
+      |> Keyword.delete(:root)
+      |> Keyword.merge(storage_options(opts))
+      |> Keyword.put(:before_verification, callback)
+
+    if is_binary(supplied_cover) do
+      Keyword.put(media_opts, :supplied_cover, supplied_cover)
+    else
+      Keyword.delete(media_opts, :supplied_cover)
+    end
   end
 
   # The warnings stay bounded: an identifier, an event and a fixed reason. No
