@@ -1,0 +1,43 @@
+backend/lib/sound_shelf/hls/manifest.ex
+  s_c4cea6ef0731ca::t_235d3c608b9707 100-101,103,146-147,149,151,153-154,156-158,175-176,191-197,204-210,312,315-318,323-325,337,378-380,385,388-390,404-405,430-434
+  s_c4cea6ef0731ca::t_ccbe39e7aee4d1 43-45,365-366,419-420,423
+  s_c4cea6ef0731ca::t_6613dca07ec180 22-24,69,75,81,102,119-125
+  s_c4cea6ef0731ca::t_810a28d5bad04f 294,296-298
+  s_c4cea6ef0731ca::t_39f882052bd354 400,411-413,416
+  s_c4cea6ef0731ca::t_8823d79b000852 1-21,25-42,46-68,70-74,76-80,88-99,104-109,117-118,128-143,148,150,152,155,159-165,173-174,177-178,180-190,198-203,211-293,295,299-311,313-314,319-322,326-336,338-364,367,369-377,381-384,399,406-410,417-418,421-422,424-429,435-460
+  s_c4cea6ef0731ca::t_4d8221bd073880 144-145,386
+  s_c4cea6ef0731ca::t_50ec8f959560f4 179
+  s_c4cea6ef0731ca::t_1590712ffe0945 387,391-398,414-415
+  s_c4cea6ef0731ca::t_b4ac664cb20a68 82-87
+  s_c4cea6ef0731ca::t_aabd8fb8ba0461 166-172
+  s_c4cea6ef0731ca::t_01e9af4cb7ba8f 402-403
+  s_c4cea6ef0731ca::t_d672c3ebdfd5d1 401
+  s_c4cea6ef0731ca::t_cf6b351e3d6e62 110-116
+  s_c4cea6ef0731ca::t_cbe16c3074c43c 126-127
+  s_c4cea6ef0731ca::t_aa3e5c74812c8d 368
+backend/test/sound_shelf/hls/manifest_test.exs
+  s_c4cea6ef0731ca::t_8218a6e4b721bb 1-120,157-172,177-191,195-209,226,243-402,431-554,571-657
+  s_c4cea6ef0731ca::t_a2707bc1977ede 121-130,140-156,210-225,403-430
+  s_c4cea6ef0731ca::t_41c1f6a54610fd 555-570
+  s_c4cea6ef0731ca::t_86da4823e9e794 227-242
+  s_c4cea6ef0731ca::t_c7f1a4696d8c67 131-139,173-176,192-194
+tasks/todo.md
+  s_c4cea6ef0731ca::t_72e1bd0f610787 159,165
+  s_c4cea6ef0731ca::t_75cb5815d089fb 123-126,128,131,134,138-158,160-164,166-176
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "61e89c3c145531dfa7ef1f2a3d60118235afb54c",
+  "prompts": {},
+  "sessions": {
+    "s_c4cea6ef0731ca": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a18e3d-8511-7559-984f-2bf7ecabe514",
+        "model": "MiniMax-M3.1-Flash"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
