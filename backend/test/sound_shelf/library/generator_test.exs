@@ -46,4 +46,20 @@ defmodule SoundShelf.Library.GeneratorTest do
     assert first.id in ids
     assert second.id in ids
   end
+
+  test "leaves the import job of a generated book unexecuted" do
+    book = generate(audiobook())
+
+    # the generator calls the real action, so the book owns an import job.
+    # The queue runs manually in tests, so the job stays unexecuted.
+    assert [job] = Repo.all(Oban.Job)
+
+    assert job.args == %{"audiobook_id" => book.id}
+    assert job.worker == "SoundShelf.Library.ImportWorker"
+    assert job.queue == "imports"
+    assert job.state == "available"
+    assert job.attempt == 0
+    assert job.attempted_at == nil
+    assert job.completed_at == nil
+  end
 end

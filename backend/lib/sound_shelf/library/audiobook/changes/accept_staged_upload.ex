@@ -23,16 +23,38 @@ defmodule SoundShelf.Library.Audiobook.Changes.AcceptStagedUpload do
   rejection that Ash finds before the transaction, such as a missing or
   malformed staged reference, never reaches the transaction hook, so the
   trusted caller runs this path for those errors.
+
+  The acceptance also starts the import. The action's own `after_action`
+  hook inserts the import job inside the acceptance transaction, so the
+  record and its job commit together or not at all. The job carries nothing
+  but the audiobook ID; its worker, its queue and its three attempts are the
+  worker's own defaults. An active job for the same identity is a conflict:
+  the record is rolled back, so an audiobook never owns two active import
+  jobs. A refused insert rolls the record back as well.
+
+  A rolled-back acceptance is a known rejection. The cleanup after the
+  transaction removes the staged source as well, because nothing was
+  committed.
   """
 
   use Ash.Resource.Change
 
+  alias Ash.Error.Changes.InvalidArgument
+  alias Ash.Error.Framework
+  alias Ash.Error.Invalid
+  alias Ash.Error.Unknown
   alias SoundShelf.Library.Audiobook
+  alias SoundShelf.Library.ImportWorker
   alias SoundShelf.Storage
 
   require Logger
 
   @reference_keys [:audiobook_id, :source_path, :storage_directory]
+
+  # An active job is one the queue still owns: available, scheduled,
+  # executing, retryable or suspended. The period is infinite, so an active
+  # job blocks a second one for as long as it is active.
+  @unique_states [:available, :scheduled, :executing, :retryable, :suspended]
 
   @impl Ash.Resource.Change
   def change(changeset, _opts, _context) do
@@ -43,6 +65,7 @@ defmodule SoundShelf.Library.Audiobook.Changes.AcceptStagedUpload do
         |> Ash.Changeset.force_change_attribute(:storage_directory, reference.storage_directory)
         |> Ash.Changeset.force_change_attribute(:upload_path, reference.source_path)
         |> attach_cleanup(reference)
+        |> attach_enqueue()
 
       :missing ->
         changeset
@@ -70,6 +93,73 @@ defmodule SoundShelf.Library.Audiobook.Changes.AcceptStagedUpload do
          :ok <- ensure_uncommitted(reference.audiobook_id) do
       remove_staged_source(reference, opts)
     end
+  end
+
+  # The import job is inserted inside the acceptance transaction, so the
+  # record and its job commit together. A failed insert or a conflict
+  # returns an error, which rolls the record back with the job.
+  defp attach_enqueue(changeset) do
+    Ash.Changeset.after_action(changeset, fn _changeset, record ->
+      enqueue_import(record)
+    end)
+  end
+
+  # The job carries nothing but the audiobook ID. The worker, the queue and
+  # the three attempts are the worker's own defaults. Oban's repo is
+  # `SoundShelf.Repo`, the same repo as the action's transaction, so the
+  # insert joins that transaction.
+  defp enqueue_import(record) do
+    job =
+      ImportWorker.new(%{"audiobook_id" => record.id},
+        unique: [
+          fields: [:args, :queue, :worker],
+          keys: [:audiobook_id],
+          period: :infinity,
+          states: @unique_states
+        ]
+      )
+
+    case Oban.insert(job) do
+      {:ok, %{conflict?: false}} -> {:ok, record}
+      {:ok, %{conflict?: true}} -> {:error, conflict_error()}
+      {:error, _changeset} -> refuse_enqueue(record)
+    end
+  rescue
+    _exception -> refuse_enqueue(record)
+  end
+
+  # The job could not be inserted, so the acceptance is refused and the
+  # record is rolled back. The report carries the generated identity only.
+  defp refuse_enqueue(record) do
+    Logger.warning("upload_acceptance_enqueue_failed event=upload_acceptance_enqueue_failed id=#{record.id}")
+
+    {:error, insertion_error()}
+  end
+
+  # An active job for this identity already exists, so the acceptance is
+  # refused and the record is rolled back.
+  defp conflict_error do
+    Invalid.exception(
+      errors: [
+        InvalidArgument.exception(
+          field: :staged_source,
+          message: "an import job for this upload is already active"
+        )
+      ]
+    )
+  end
+
+  # The job could not be inserted, so the acceptance is refused and the
+  # record is rolled back.
+  defp insertion_error do
+    Invalid.exception(
+      errors: [
+        InvalidArgument.exception(
+          field: :staged_source,
+          message: "the import job of this upload could not be started"
+        )
+      ]
+    )
   end
 
   # The reference is private input, so it never arrives as ordinary input.
@@ -107,14 +197,14 @@ defmodule SoundShelf.Library.Audiobook.Changes.AcceptStagedUpload do
 
   defp invalid_reference(:invalid_source_path),
     do:
-      Ash.Error.Changes.InvalidArgument.exception(
+      InvalidArgument.exception(
         field: :staged_source,
         message: "must name a source inside the reserved directory"
       )
 
   defp invalid_reference(_reason),
     do:
-      Ash.Error.Changes.InvalidArgument.exception(
+      InvalidArgument.exception(
         field: :staged_source,
         message: "must be a staged source reference"
       )
@@ -148,7 +238,7 @@ defmodule SoundShelf.Library.Audiobook.Changes.AcceptStagedUpload do
   # Only a known rejection cleans up. An unknown outcome, such as a database
   # error that cannot say whether the record was written, keeps the staged
   # source and stays uncertain, so the caller never replays it blindly.
-  defp known_rejection?(%Ash.Error.Invalid{}), do: true
+  defp known_rejection?(%Invalid{}), do: true
 
   defp known_rejection?(%Ash.Changeset{errors: errors}),
     do: errors != [] and Enum.all?(errors, &invalid_error?/1)
@@ -161,14 +251,14 @@ defmodule SoundShelf.Library.Audiobook.Changes.AcceptStagedUpload do
   # A known rejection is invalid input: nothing was committed, so the caller
   # may correct the upload and try again. A rejected changeset carries its
   # own errors.
-  defp rejection(%Ash.Error.Invalid{} = error), do: error
-  defp rejection(error), do: Ash.Error.Invalid.exception(errors: error_errors(error))
+  defp rejection(%Invalid{} = error), do: error
+  defp rejection(error), do: Invalid.exception(errors: error_errors(error))
 
   # The outcome of the acceptance could not be read, so the caller has to
   # treat the acceptance as uncertain.
-  defp uncertain(%Ash.Error.Unknown{} = error), do: error
-  defp uncertain(%Ash.Error.Framework{} = error), do: error
-  defp uncertain(error), do: Ash.Error.Unknown.exception(errors: error_errors(error))
+  defp uncertain(%Unknown{} = error), do: error
+  defp uncertain(%Framework{} = error), do: error
+  defp uncertain(error), do: Unknown.exception(errors: error_errors(error))
 
   defp error_errors(error), do: error |> Ash.Error.to_error_class() |> Map.get(:errors)
 
