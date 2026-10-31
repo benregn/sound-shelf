@@ -80,7 +80,7 @@ A rejection that Ash finds before the transaction, such as a missing or malforme
 
 The path returns `:ok` when the staged files are gone, `{:error, :committed}` when a committed audiobook owns the source, `{:error, :uncertain}` when the outcome could not be read, and `{:error, reason}` when the cleanup was refused. A refused cleanup is logged with a generated identity and an allowlisted reason.
 
-Acceptance enqueues no job and starts no processing. The staged source stays on disk until a later milestone runs the import worker.
+Acceptance commits the record and its import job together, and starts no processing itself. The staged source stays on disk until the worker runs the import.
 
 Only trusted application code may supply local paths, executable overrides or test callbacks. Do not pass client-selected technical options to these calls. Storage settings are listed in the [backend README](../README.md#storage-configuration); trusted callers and tests can override `root:` and `max_upload_bytes:` per call. Trusted tests may also inject a directory-sync callback (`sync_directory_fun:`) to exercise a late durability failure.
 
@@ -459,7 +459,7 @@ Checked with an isolated test partition: the focused media, probe and storage su
 
 ## Background job queue
 
-The already-installed Oban dependency is initialized, and the import worker runs on the `imports` queue. There is still no enqueue path: the acceptance of an upload inserts no job, so nothing uploads a book through the queue today.
+The already-installed Oban dependency is initialized, and the import worker runs on the `imports` queue. The acceptance of an upload inserts its job in the same transaction, so an accepted audiobook owns a runnable job.
 
 `config :sound_shelf, Oban` in `config/config.exs` names `SoundShelf.Repo`, selects the Basic engine, declares one `imports` consumer with a limit of one, and sets the lifeline service to a 24-hour rescue window. Oban starts after `SoundShelf.Repo` in the supervision tree, and its tables come from the forward `add_oban` migration on that repo. Ordinary Oban scheduling and backoff apply; the application adds no cron entries, no recovery polling and no cleanup subsystem of its own.
 
@@ -493,4 +493,14 @@ The worker never changes the audiobook's identity, its approved metadata or its 
 
 Observed on generated fixtures only: a decorated MP3 and a decorated M4A were each imported to a published master that kept the supported source tags, the supported chapters and the supported attached JPEG picture, with the entered title and author winning and the audio encoded exactly once. The master was inspected while the original source still existed, and only then was the source removed. A published master that had lost the picture, the chapters or the tags was refused and the source was kept. A failed ready update left the published master and the source in place, and the next attempt reused that master without a new encode. A master that another attempt published first was verified against the source and reused without a second publication. An unexpected failure of the source cleanup, of the late candidate cleanup of a publication race and of the cleanup inspection each left the job successful, kept the source reference and reported a bounded warning. No real input was cleaned up, and no download or browser path was exercised.
 
-Checked with an isolated test partition: the focused worker and acceptance suite passed 30 tests and the full suite 314, with `mix compile --warnings-as-errors`, `mix format --check-formatted`, strict Credo, zero-duplication and architecture checks green. The worker ran in the test process against the generated fixtures; the acceptance still enqueues no job, so no job was executed through the queue and no concurrency was observed.
+Checked with an isolated test partition: the focused worker and acceptance suite passed 30 tests and the full suite 314, with `mix compile --warnings-as-errors`, `mix format --check-formatted`, strict Credo, zero-duplication and architecture checks green. The worker ran in the test process against the generated fixtures, and no job was executed through the queue, so no concurrency was observed.
+
+## The transactional acceptance
+
+The `accept_upload` action is transactional, and it commits its record and its import job together. The action's own `after_action` hook inserts the job inside the acceptance transaction on `SoundShelf.Repo`, never after the transaction. The job carries nothing but the audiobook ID; its worker, its queue and its three total attempts are the worker's own defaults.
+
+The job is unique per audiobook identity while the queue still owns it. The uniqueness covers the worker, the queue and the audiobook ID in the job arguments, with an infinite period and the explicit incomplete states `available`, `scheduled`, `executing`, `retryable` and `suspended`. An active job for the same identity is a conflict: the acceptance is refused and the record is rolled back, so an audiobook never owns two active import jobs. A refused insert rolls the record back as well, so a worker never finds a job without its record.
+
+Both refusals are known rejections. The cleanup after the transaction removes the staged source, because nothing was committed. An unknown outcome, such as a database error that cannot say whether the record was written, keeps the staged source and stays an uncertain acceptance, and it is never replayed automatically.
+
+Observed on generated fixtures only: an accepted MP3 and an accepted M4A each committed their record and their job together, and the committed job ran in its own process to a published master with the checked source removed. A refused job insert rolled the record back and left no job, and an active job for the same identity rolled the record back as well. No real input was cleaned up, no job was executed through the queue, and no browser path was exercised.
