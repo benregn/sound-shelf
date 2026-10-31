@@ -1,0 +1,49 @@
+tasks/todo.md
+  s_596b9f2eea75ff::t_9145adc88e181c 22
+backend/test/sound_shelf/library/master_download_test.exs
+  s_f1b8799df2c666::t_2bfbe0356fd6e6 1-19,21-40,44-55,90-132,135-151,153-184,186-220,227-230,233,237-282,291-295,306-310,317-345,347-359
+  s_f1b8799df2c666::t_d4c0fe82e946bf 221-226
+  s_f1b8799df2c666::t_55f6018c571f15 152,311-316
+  s_f1b8799df2c666::t_5416d7aa9123a7 20,56-89
+  s_f1b8799df2c666::t_f2ff7787d40acf 41-43,133-134,231-232,234-236
+  s_f1b8799df2c666::t_c907cb299dd462 185,296-305,346
+  s_f1b8799df2c666::t_c107ce29457022 283-290
+backend/lib/sound_shelf/library/audiobook/actions/master_download.ex
+  s_f1b8799df2c666::t_345bdade7dc26c 129-132
+  s_f1b8799df2c666::t_3f84a3338b17c8 1-73,75-80,83-86,89-128,133-189
+  s_f1b8799df2c666::t_58af2b03e1db91 74,81-82,87-88
+backend/test/sound_shelf/library/audiobook_test.exs
+  s_f1b8799df2c666::t_f6c0e96b35fc6c 865-866,869-870,873
+  s_f1b8799df2c666::t_a1b757d8159f85 875-883
+backend/lib/sound_shelf/library/audiobook.ex
+  s_f1b8799df2c666::t_ebf8b822cda298 75,332-355,357
+  s_f1b8799df2c666::t_214481f3c60f6e 59-66
+  s_f1b8799df2c666::t_183a060c72f57d 356
+  s_f1b8799df2c666::t_77aaf27dc6ccca 358
+backend/lib/sound_shelf/library.ex
+  s_f1b8799df2c666::t_ed098e368f849e 6-8,21
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "faf8e0001fc8e1f13242edb2eb41ee1ad2b01c0f",
+  "prompts": {},
+  "sessions": {
+    "s_596b9f2eea75ff": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a18dce-10c3-721b-968c-eeb904fe2bde",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_f1b8799df2c666": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a19046-c41f-75cc-ba11-ff7801ce3a26",
+        "model": "MiniMax-M3.1-Flash"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
