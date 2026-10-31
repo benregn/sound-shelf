@@ -172,6 +172,11 @@ defmodule SoundShelfWeb.AudiobookLive.IndexTest do
     test "keeps twenty audiobooks per page and moves between pages asynchronously", %{conn: conn} do
       books = for n <- 1..21, do: generate(audiobook(title: "Paged Book #{n}"))
       second_page_book = Enum.find(books, &(&1.title == "Paged Book 1"))
+      terminal_book = Enum.find(books, &(&1.title == "Paged Book 21"))
+
+      {:ok, _terminal_book} =
+        Library.mark_ready(terminal_book, %{}, private_arguments: %{master_path: master_path(terminal_book)})
+
       set_job_state(second_page_book.id, "executing")
 
       assert {:ok, _record} =
@@ -184,10 +189,39 @@ defmodule SoundShelfWeb.AudiobookLive.IndexTest do
         |> refute_has(".cinder-list h2", text: "Paged Book 1", exact: true)
         |> assert_has("[data-key='pagination_info_class']", text: "Page 1")
 
+      owner = self()
+      handler = "page-two-status-query-#{System.unique_integer([:positive])}"
+      event = Repo.config()[:telemetry_prefix] ++ [:query]
+
+      :ok =
+        :telemetry.attach(
+          handler,
+          event,
+          fn _event, _measurements, metadata, owner ->
+            if String.contains?(metadata.query, "oban_jobs") and
+                 inspect(metadata.params) =~ second_page_book.id do
+              send(owner, {:page_status_query, metadata})
+            end
+          end,
+          owner
+        )
+
       session =
         session
         |> click_button("[data-key='pagination_button_class']", "›")
         |> assert_path("/audiobooks", query_params: %{"page" => "2"}, timeout: 200)
+
+      assert_receive {:page_status_query, %{result: {:ok, %Postgrex.Result{columns: columns, rows: rows}}}}
+
+      :telemetry.detach(handler)
+      args_index = Enum.find_index(columns, &(&1 == "args"))
+      returned_ids = Enum.map(rows, &Enum.at(&1, args_index)["audiobook_id"])
+      assert returned_ids == [second_page_book.id]
+      refute terminal_book.id in returned_ids
+      refute Enum.find(books, &(&1.title == "Paged Book 20")).id in returned_ids
+
+      session =
+        session
         |> assert_has(".cinder-list h2", text: "Paged Book 1", exact: true, timeout: 200)
         |> assert_has(".cinder-list p", text: "Verifying", exact: true)
         |> assert_has(".cinder-list h2", count: 1)
