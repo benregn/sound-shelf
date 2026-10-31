@@ -63,6 +63,7 @@ defmodule SoundShelf.Library.ImportWorker do
   alias SoundShelf.Library
   alias SoundShelf.Media
   alias SoundShelf.Media.Cover
+  alias SoundShelf.Media.Probe
   alias SoundShelf.Storage
 
   require Logger
@@ -176,20 +177,132 @@ defmodule SoundShelf.Library.ImportWorker do
   defp verify_master(record, reference, metadata, opts) do
     callback = fn -> record_activity(record, :verifying, opts) end
 
-    case verification_cover_path(record, opts) do
-      {:error, :cover_unavailable} ->
-        {:error, :cover_unavailable}
+    case Keyword.fetch(opts, :cover_outcome) do
+      {:ok, _current_outcome} ->
+        verify_existing_master(record, reference, metadata, nil, callback, opts)
 
-      supplied_cover ->
-        media_opts = media_options(opts, callback, supplied_cover)
+      :error ->
+        case verification_cover_path(record, opts) do
+          {:error, :cover_unavailable} ->
+            {:error, :cover_unavailable}
 
-        with {:ok, verified} <-
-               Media.verify_published_master(reference, metadata, media_opts),
-             :ok <- persist_recovered_cover(record, supplied_cover, opts),
-             :ok <- record_warning(record, verified.artwork_warning, opts) do
-          finish(record, reference, Keyword.get(opts, :prepared), verified.master_reference, opts)
+          supplied_cover ->
+            verify_existing_master(record, reference, metadata, supplied_cover, callback, opts)
         end
     end
+  end
+
+  defp verify_existing_master(record, reference, metadata, supplied_cover, callback, opts) do
+    cover_outcome = Keyword.get(opts, :cover_outcome)
+
+    case cover_outcome do
+      {:fallback, cover, warning} ->
+        verify_master_outcome(record, reference, metadata, nil, callback, opts, {cover, warning})
+
+      :original_artwork ->
+        verify_master_outcome(record, reference, metadata, nil, callback, opts, nil)
+
+      {:replacement, cover} ->
+        case cover_path({:ok, cover}, opts) do
+          path when is_binary(path) ->
+            verify_master_outcome(record, reference, metadata, path, callback, opts, nil)
+
+          _unavailable ->
+            {:error, :cover_unavailable}
+        end
+
+      _no_current_outcome ->
+        verify_or_recover_fallback(record, reference, metadata, supplied_cover, callback, opts)
+    end
+  end
+
+  defp verify_or_recover_fallback(record, reference, metadata, supplied_cover, callback, opts) do
+    case verify_master_media(reference, metadata, supplied_cover, callback, opts) do
+      {:error, :artwork_mismatch} when is_binary(supplied_cover) ->
+        verify_original_art_fallback(
+          record,
+          reference,
+          metadata,
+          supplied_cover,
+          callback,
+          opts
+        )
+
+      {:ok, verified} ->
+        finish_verified_master(record, reference, verified, supplied_cover, nil, opts)
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  defp verify_original_art_fallback(record, reference, metadata, supplied_cover, callback, opts) do
+    if source_has_artwork?(reference, opts) do
+      with {:ok, verified} <- verify_master_media(reference, metadata, nil, callback, opts) do
+        persist_fallback_outcome(record, reference, supplied_cover, verified, opts)
+      end
+    else
+      {:error, :artwork_mismatch}
+    end
+  end
+
+  defp verify_master_outcome(
+         record,
+         reference,
+         metadata,
+         supplied_cover,
+         callback,
+         opts,
+         fallback
+       ) do
+    with {:ok, verified} <-
+           verify_master_media(reference, metadata, supplied_cover, callback, opts) do
+      finish_verified_master(record, reference, verified, supplied_cover, fallback, opts)
+    end
+  end
+
+  defp persist_fallback_outcome(record, reference, supplied_cover, verified, opts) do
+    cover = cover_reference_for_path(record, supplied_cover)
+    warning = "supplied cover could not be embedded; existing artwork was retained"
+    finish_verified_master(record, reference, verified, supplied_cover, {cover, warning}, opts)
+  end
+
+  defp finish_verified_master(record, reference, verified, supplied_cover, fallback, opts) do
+    case fallback do
+      {cover, warning} when is_map(cover) ->
+        record_cover_result(record, {:ok, cover}, warning, opts)
+
+      _no_fallback ->
+        persist_recovered_cover(record, supplied_cover, opts)
+    end
+
+    with :ok <- record_warning(record, verified.artwork_warning, opts) do
+      finish(record, reference, Keyword.get(opts, :prepared), verified.master_reference, opts)
+    end
+  end
+
+  defp verify_master_media(reference, metadata, supplied_cover, callback, opts) do
+    media_opts = media_options(opts, callback, supplied_cover)
+    Media.verify_published_master(reference, metadata, media_opts)
+  end
+
+  defp source_has_artwork?(reference, opts) do
+    with {:ok, source} <- Storage.resolve_source(reference, storage_options(opts)),
+         {:ok, %{artwork: [_picture | _rest]}} <- Probe.probe(source) do
+      true
+    else
+      _no_source_artwork -> false
+    end
+  end
+
+  defp cover_reference_for_path(record, path) do
+    extension = Path.extname(path)
+
+    %{
+      audiobook_id: record.id,
+      storage_directory: record.storage_directory,
+      cover_path: record.storage_directory <> "/cover" <> extension
+    }
   end
 
   defp prepare_and_publish(record, reference, metadata, opts) do
@@ -200,6 +313,7 @@ defmodule SoundShelf.Library.ImportWorker do
          {prepared, cover_warning} <-
            embed_cover(record, reference, prepared, cover, opts),
          opts = cover_reference_options(cover, cover_warning, opts),
+         opts = cover_outcome_options(cover, cover_warning, opts),
          :ok <- record_cover_result(record, cover, cover_warning, opts),
          :ok <- record_warning(record, prepared.artwork_warning, opts) do
       publish_and_ready(record, reference, metadata, prepared, opts)
@@ -241,12 +355,18 @@ defmodule SoundShelf.Library.ImportWorker do
     {:ok, %{audiobook_id: record.id, storage_directory: record.storage_directory, cover_path: path}}
   end
 
-  defp fetch_cover(%{cover_image_url: url}, reference, opts) when is_binary(url) do
-    cover_options = storage_options(opts)
+  defp fetch_cover(%{cover_image_url: url} = record, reference, opts) when is_binary(url) do
+    case recover_adjacent_cover(record, opts) do
+      {:ok, cover} ->
+        {:ok, cover}
 
-    case Keyword.get(opts, :cover_test_plug) do
-      nil -> Cover.fetch(url, reference, cover_options)
-      plug -> Cover.fetch_test(url, reference, plug, cover_options)
+      :missing ->
+        cover_options = storage_options(opts)
+
+        case Keyword.get(opts, :cover_test_plug) do
+          nil -> Cover.fetch(url, reference, cover_options)
+          plug -> Cover.fetch_test(url, reference, plug, cover_options)
+        end
     end
   end
 
@@ -261,13 +381,30 @@ defmodule SoundShelf.Library.ImportWorker do
 
   defp cover_path(_result, _opts), do: nil
 
+  defp recover_adjacent_cover(
+         %{cover_path: nil, cover_image_url: url, cover_error: nil} = record,
+         opts
+       )
+       when is_binary(url) do
+    Enum.find_value(["jpg", "png"], :missing, fn extension ->
+      cover = cover_reference(record, record.storage_directory <> "/cover." <> extension)
+
+      case Storage.resolve_cover(cover, storage_options(opts)) do
+        {:ok, _absolute} -> {:ok, cover}
+        {:error, _reason} -> nil
+      end
+    end)
+  end
+
+  defp recover_adjacent_cover(_record, _opts), do: :missing
+
+  defp cover_reference(record, path) do
+    %{audiobook_id: record.id, storage_directory: record.storage_directory, cover_path: path}
+  end
+
   defp saved_cover_path(%{cover_path: path, cover_error: nil} = record, opts)
        when is_binary(path) do
-    cover = %{
-      audiobook_id: record.id,
-      storage_directory: record.storage_directory,
-      cover_path: path
-    }
+    cover = cover_reference(record, path)
 
     case Storage.resolve_cover(cover, storage_options(opts)) do
       {:ok, absolute} -> absolute
@@ -277,18 +414,10 @@ defmodule SoundShelf.Library.ImportWorker do
 
   defp saved_cover_path(%{cover_image_url: url, cover_error: nil} = record, opts)
        when is_binary(url) do
-    Enum.find_value(["jpg", "png"], fn extension ->
-      cover = %{
-        audiobook_id: record.id,
-        storage_directory: record.storage_directory,
-        cover_path: record.storage_directory <> "/cover." <> extension
-      }
-
-      case Storage.resolve_cover(cover, storage_options(opts)) do
-        {:ok, absolute} -> absolute
-        {:error, _reason} -> nil
-      end
-    end)
+    case recover_adjacent_cover(record, opts) do
+      {:ok, cover} -> cover_path({:ok, cover}, opts)
+      :missing -> nil
+    end
   end
 
   defp saved_cover_path(_record, _opts), do: nil
@@ -331,6 +460,17 @@ defmodule SoundShelf.Library.ImportWorker do
     do: Keyword.put(opts, :cover_reference, cover)
 
   defp cover_reference_options(_cover, _warning, opts), do: opts
+
+  defp cover_outcome_options({:ok, cover}, nil, opts),
+    do: Keyword.put(opts, :cover_outcome, {:replacement, cover})
+
+  defp cover_outcome_options({:ok, cover}, warning, opts) when is_binary(warning),
+    do: Keyword.put(opts, :cover_outcome, {:fallback, cover, warning})
+
+  defp cover_outcome_options({:error, _reason}, _warning, opts),
+    do: Keyword.put(opts, :cover_outcome, :original_artwork)
+
+  defp cover_outcome_options(_cover, _warning, opts), do: opts
 
   defp record_cover_result(_record, {:ok, nil}, _warning, _opts), do: :ok
 
