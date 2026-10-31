@@ -26,9 +26,9 @@ Visit `http://localhost:4000`.
 
 ## Library and audiobook detail
 
-`/audiobooks` lists saved audiobooks newest-first in fixed 20-item pages; the shared read action caps any requested page at 50 items. `/audiobooks/:id` shows approved metadata and live import status, permits retry only for failed imports, and offers a download only for a ready master.
+`/audiobooks` lists audiobooks newest-first in fixed 20-item pages; the shared read action caps any requested page at 50 items. Visible rows show live upload execution labels and separate cover availability/warnings. One bounded status projection reads active jobs only for the records on the current Cinder page. `/audiobooks/:id` shows approved metadata and live import status, permits retry only for failed imports, and offers a download only for a ready master.
 
-The library list presents saved state only; stale activity is not a live-worker claim. The detail page reads backend state and Oban execution status, subscribes to ID-only audiobook notifications, and reconciles processing items periodically. Recorded errors use bounded safe messages, and a ready detail offers its ID-only download link.
+The library subscribes to ID-only create/update notifications and periodically refreshes the current Cinder page while connected, preserving pagination and URL guards. A status label comes from the record and its active Oban job; stale activity alone never claims that a worker is running. Reconnect rebuilds the view from backend state. Recorded errors use bounded safe messages, and a cover warning never changes audio readiness or hides a ready download.
 
 ## Downloading a master
 

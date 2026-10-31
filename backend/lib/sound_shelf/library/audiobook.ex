@@ -88,6 +88,7 @@ defmodule SoundShelf.Library.Audiobook do
 
   alias SoundShelf.Library.Audiobook.Actions.ExecutionStatus
   alias SoundShelf.Library.Audiobook.Actions.MasterDownload
+  alias SoundShelf.Library.Audiobook.Calculations.LibraryExecutionStatus
   alias SoundShelf.Library.Audiobook.Changes.AcceptStagedUpload
   alias SoundShelf.Library.Audiobook.Changes.EnqueueImport
   alias SoundShelf.Library.Audiobook.Validations.CoverImageURL
@@ -436,6 +437,22 @@ defmodule SoundShelf.Library.Audiobook do
           _other -> %{audiobook_id: nil}
         end
       end
+
+    publish_all :create, "library",
+      transform: fn notification ->
+        case notification.data do
+          %{id: audiobook_id} -> %{audiobook_id: audiobook_id}
+          _other -> %{audiobook_id: nil}
+        end
+      end
+
+    publish_all :update, "library",
+      transform: fn notification ->
+        case notification.data do
+          %{id: audiobook_id} -> %{audiobook_id: audiobook_id}
+          _other -> %{audiobook_id: nil}
+        end
+      end
   end
 
   attributes do
@@ -500,6 +517,11 @@ defmodule SoundShelf.Library.Audiobook do
 
     create_timestamp :inserted_at
     update_timestamp :updated_at
+  end
+
+  calculations do
+    calculate :library_execution_status, ExecutionStatus, LibraryExecutionStatus,
+      description: "Reads the transient execution status for a bounded library page."
   end
 
   identities do
