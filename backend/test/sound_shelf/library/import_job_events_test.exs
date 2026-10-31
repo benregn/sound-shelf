@@ -28,6 +28,19 @@ defmodule SoundShelf.Library.ImportJobEventsTest do
     assert Enum.count(handlers, &(&1.id == "sound-shelf-import-job-events")) == 1
   end
 
+  test "projects a stored error onto the fixed safe messages" do
+    # a known message survives
+    assert ImportJobEvents.safe_message(@timeout) == @timeout
+    assert ImportJobEvents.safe_message(@missing_source) == @missing_source
+
+    # a missing error stays missing
+    assert ImportJobEvents.safe_message(nil) == nil
+
+    # anything else becomes the fixed internal error, never a raw diagnostic
+    assert ImportJobEvents.safe_message("/tmp/book/source.mp3: invalid data") == @internal_error
+    assert ImportJobEvents.safe_message("boom") == @internal_error
+  end
+
   test "keeps the audiobook processing while the job waits for its next attempt" do
     audiobook = accept_upload()
 
