@@ -345,6 +345,30 @@ defmodule SoundShelf.Storage do
     end
   end
 
+  @doc "Resolves a book's known private supplied cover without following symlinks."
+  def resolve_cover(reference, opts \\ []) do
+    stat_fun = stat_fun(opts)
+
+    with {:ok, root} <- storage_root(opts),
+         {:ok, identity, directory} <- reservation_parts(reference),
+         {:ok, cover_path} <- cover_reference_parts(reference, directory),
+         :ok <- validate_root(root, stat_fun),
+         book_path = Path.join(root, directory),
+         :ok <- validate_owned_book(book_path, identity, directory, stat_fun),
+         path = Path.join(root, cover_path),
+         :ok <- regular_private_file(path, stat_fun) do
+      {:ok, path}
+    else
+      _invalid -> {:error, :cover_unavailable}
+    end
+  end
+
+  defp cover_reference_parts(%{cover_path: path}, directory)
+       when path == directory <> "/cover.jpg" or path == directory <> "/cover.png",
+       do: {:ok, path}
+
+  defp cover_reference_parts(_reference, _directory), do: {:error, :invalid_reference}
+
   defp publish_cover_exclusive(directory, path, bytes) do
     temporary = Path.join(directory, ".cover-" <> Ecto.UUID.generate())
 
