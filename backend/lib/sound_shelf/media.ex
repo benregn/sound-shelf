@@ -19,7 +19,11 @@ defmodule SoundShelf.Media do
   the audio. The single encode pass applies the measured values, so no lossy
   intermediate exists.
 
-  Normalization targets -16 LUFS integrated loudness and -2 dBTP true peak.
+  Normalization targets -16 LUFS integrated loudness. MP3 uses a -2 dBTP
+  normalization target; AAC uses a -4.125 dBTP target to leave empirically
+  validated headroom for the native lossy encoder's true-peak overshoot. These
+  are normalization targets, not acceptance thresholds: both formats keep the
+  same strict encoded-master gate of -16 LUFS ±1 LU and at most -1 dBTP.
   `loudnorm` applies its linear mode when every measured value is supplied and
   the linear constraints hold, and reverts to its dynamic mode otherwise. The
   dynamic mode works at 192 kHz, so the encode sets the output sample rate
@@ -118,6 +122,9 @@ defmodule SoundShelf.Media do
 
   @target_loudness -16.0
   @target_true_peak -2.0
+  # Native AAC can overshoot the post-loudnorm PCM true peak. This target is
+  # measured against the high-crest fixture and the authorized recording.
+  @aac_target_true_peak -4.125
   @verified_loudness_tolerance 1.0
   @verified_true_peak_limit -1.0
   @duration_absolute_tolerance 0.25
@@ -1115,7 +1122,7 @@ defmodule SoundShelf.Media do
         "-map",
         "0:a:0",
         "-af",
-        loudnorm_filter("print_format=json:stats_file=-"),
+        loudnorm_filter("print_format=json:stats_file=-", target_true_peak(format)),
         "-f",
         "null",
         "-"
@@ -1163,7 +1170,7 @@ defmodule SoundShelf.Media do
         "-map_chapters",
         "0",
         "-af",
-        loudnorm_filter(encode_filter_options(measurement)),
+        loudnorm_filter(encode_filter_options(measurement), target_true_peak(format)),
         "-ar",
         Integer.to_string(format.sample_rate),
         "-ac",
@@ -1268,9 +1275,12 @@ defmodule SoundShelf.Media do
     end
   end
 
-  defp loudnorm_filter(options) do
-    "loudnorm=I=#{@target_loudness}:TP=#{@target_true_peak}:#{options}"
+  defp loudnorm_filter(options, true_peak \\ @target_true_peak) do
+    "loudnorm=I=#{@target_loudness}:TP=#{true_peak}:#{options}"
   end
+
+  defp target_true_peak(%{codec: "aac"}), do: @aac_target_true_peak
+  defp target_true_peak(_format), do: @target_true_peak
 
   defp encode_filter_options(measurement) do
     Enum.join(

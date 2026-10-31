@@ -175,6 +175,7 @@ defmodule SoundShelf.Media.MasterTest do
     assert option(measurement, "-protocol_whitelist") == "file"
     assert options(measurement, "-f") == ["mp3", "null"]
     assert option(measurement, "-af") =~ "loudnorm="
+    assert option(measurement, "-af") =~ "TP=-2.0"
     assert List.last(measurement) == "-"
     refute Enum.any?(measurement, &(&1 == "libmp3lame"))
     refute Enum.any?(measurement, &String.ends_with?(&1, "candidate.mp3"))
@@ -183,6 +184,7 @@ defmodule SoundShelf.Media.MasterTest do
     assert options(encode, "-f") == ["mp3", "mp3"]
     assert option(encode, "-c:a") == "libmp3lame"
     assert option(encode, "-q:a") == "2"
+    assert option(encode, "-af") =~ "TP=-2.0"
     assert option(encode, "-ar") == "44100"
     assert option(encode, "-ac") == "2"
     assert "-n" in encode
@@ -267,6 +269,37 @@ defmodule SoundShelf.Media.MasterTest do
              book_path |> File.ls!() |> Enum.filter(&String.starts_with?(&1, ".attempt-"))
 
     assert book_path |> Path.join(attempt) |> File.ls!() == ["stray.txt"]
+  end
+
+  test "keeps a generated high-crest AAC master within both encoded loudness gates", %{
+    tmp_dir: root
+  } do
+    storage_root = Path.join(root, "storage")
+    log = Path.join(root, "invocations.log")
+    reference = stage!(storage_root, MediaFixtures.high_crest_m4a(root), "book.m4a")
+    {:ok, source} = Storage.resolve_source(reference, root: storage_root)
+    source_bytes = File.read!(source)
+
+    assert {:ok, prepared} =
+             Media.prepare_source(
+               reference,
+               %{title: "High Crest", author: "Fixture"},
+               root: storage_root,
+               executable: capture_executable(root, log)
+             )
+
+    assert_in_delta prepared.source_loudness, -20.8, 0.5
+    assert prepared.normalization_type == :dynamic
+    assert_in_delta prepared.loudness, -16.0, 1.0
+    assert prepared.true_peak <= -1.0
+
+    assert [measurement, encode, verification] = invocations(log)
+    assert option(measurement, "-af") =~ "TP=-4.125"
+    assert option(encode, "-af") =~ "TP=-4.125"
+    assert option(encode, "-c:a") == "aac"
+    assert option(verification, "-af") =~ "TP=-2.0"
+    assert {:ok, retained_source} = Storage.resolve_source(reference, root: storage_root)
+    assert File.read!(retained_source) == source_bytes
   end
 
   test "prepares and verifies a normalized mono AAC candidate with the entered title and author",
