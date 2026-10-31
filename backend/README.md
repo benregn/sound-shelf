@@ -34,6 +34,14 @@ Both pages present **saved state only**: `processing` does not mean a worker is 
 
 `GET /audiobooks/:id/download` serves the audiobook's own ready master. The route takes the audiobook ID and nothing else: no path, filename, root or other query parameter is ever read from the request, and the storage stays outside the static file serving. A missing or malformed ID is a 404, an audiobook that is not ready is a 409, and a ready audiobook whose master cannot be served is a 503 with actionable text. The served media type comes from the backend's own upload allowlist.
 
+## Uploading an audiobook
+
+`/imports/new` approves one local upload. The form asks for a title and an author, and for the optional series and source details URL. The source details are stored as text and are never fetched. The accepted file types and the upload limit come from the backend's own upload allowlist and its configured limit, and one file is accepted per upload.
+
+Choosing a file accepts nothing: only an explicit submission stages the file into the private storage and starts the import. The page shows that the upload is being accepted while the file is staged, leaves the form once the acceptance is committed, keeps the metadata and asks for the file again when the upload is refused, and keeps the uploaded file and links to the library when the outcome of the acceptance is unknown.
+
+The temporary path of an upload never reaches the form parameters or the import job: the job carries the audiobook ID and nothing else.
+
 ## Checks and media prerequisites
 
 Run from `backend/`, with Postgres available:
@@ -57,6 +65,7 @@ ffprobe -version
 
 - `SOUND_SHELF_STORAGE_ROOT`: absolute directory outside `priv/static`, required in production. Without it, development/tests can start but upload staging is unavailable.
 - `SOUND_SHELF_MAX_UPLOAD_BYTES`: positive integer; defaults to 1,073,741,824 bytes (1 GiB).
+- `PLUG_TMPDIR`: the directory of the temporary upload files. It defaults to the application's own directory, because the storage module refuses an upload whose path runs through a symbolic link and the system temporary directory of macOS does.
 
 See [local media](docs/local-media.md) for upload staging, the shared local-source and verified MP3/AAC preparation APIs, supported formats, filesystem ownership rules, and execution limits.
 

@@ -132,6 +132,11 @@ config :logger, :default_formatter,
 # Use Jason for JSON parsing in Phoenix
 config :phoenix, :json_library, Jason
 
+# The backend's own upload allowlist knows that an M4A file is an MP4
+# container. The MIME library needs the same mapping, so the browser's file
+# filter offers the accepted file types.
+config :mime, :types, %{"audio/mp4" => ["m4a"]}
+
 # Import environment specific config. This must remain at the bottom
 # of this file so it overrides the configuration defined above.
 import_config "#{config_env()}.exs"
