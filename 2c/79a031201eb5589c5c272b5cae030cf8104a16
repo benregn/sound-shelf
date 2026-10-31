@@ -1,0 +1,69 @@
+backend/test/sound_shelf/library/import_queue_test.exs
+  s_782a52d93ca341::t_d32c0f73eaae69 1-5,11-15,20-32,34-39,41,43-69,71,73,78-124,127-166,171-176,180-198,200-201,216-237,250-251
+  s_782a52d93ca341::t_ade7be8acf2eaa 6-10,16-19,75-77
+  s_782a52d93ca341::t_48d6a8b2c12981 70,72,74,242-245
+  s_782a52d93ca341::t_4dbe6ed9fb3a76 125-126,177-178
+  s_782a52d93ca341::t_b80b74131242ce 179,238-241,246-249
+  s_782a52d93ca341::t_6f66c43c3ff4c4 40,42
+  s_782a52d93ca341::t_0b0bb49e1a4f71 167-170
+  s_782a52d93ca341::t_eabd23e2846381 33
+  s_782a52d93ca341::t_20040dabef06fa 199,202-215
+backend/docs/local-media.md
+  s_782a52d93ca341::t_52bdfd78654a61 433-450
+backend/test/sound_shelf/library/audiobook_test.exs
+  s_782a52d93ca341::t_7797c2c9434488 864-865
+  s_782a52d93ca341::t_322be3705c446c 868-869
+  s_782a52d93ca341::t_2140a0896fc4d0 870-872,877-878
+  s_782a52d93ca341::t_8973ed8e38da5e 873-876
+tasks/todo.md
+  s_596b9f2eea75ff::t_71a17590f03526 21
+backend/lib/sound_shelf/library.ex
+  s_782a52d93ca341::t_09a89212f286c9 19
+  s_782a52d93ca341::t_61d0cbf8096153 6-9
+backend/test/sound_shelf/library/execution_status_test.exs
+  s_782a52d93ca341::t_0b0bb49e1a4f71 40
+  s_782a52d93ca341::t_9f05ddd8adfe02 1-20,24-39,41-140,144-150,153-159,163-173,177-183,187-188,197-215
+  s_782a52d93ca341::t_a0cd0f7146ccc9 190
+  s_782a52d93ca341::t_bb59b2dae86f84 141-143,160-162,192-193
+  s_782a52d93ca341::t_998216796cb774 184-186,194
+  s_782a52d93ca341::t_8969657e9f8030 151-152
+  s_782a52d93ca341::t_d6c00d9dd161a7 21-23,174-176,189,191,195-196
+backend/lib/sound_shelf/library/audiobook/actions/execution_status.ex
+  s_782a52d93ca341::t_4c2e5a2c0c63a4 1-13,16-53,55,58-67,69-119
+  s_782a52d93ca341::t_619f47ecb4c4fc 14-15,68
+  s_782a52d93ca341::t_0427b85bdd0834 56-57
+  s_782a52d93ca341::t_1d508615585bdb 54
+backend/lib/sound_shelf/library/audiobook.ex
+  s_782a52d93ca341::t_9deb83949eb5b6 54-58
+  s_782a52d93ca341::t_ea5e1b2a288c07 66
+  s_782a52d93ca341::t_5e4b81c77f29fc 305-321
+  s_782a52d93ca341::t_cfdf468379d9af 322
+backend/test/support/import_queue_test_worker.ex
+  s_782a52d93ca341::t_77315645f4dca2 40-44
+  s_782a52d93ca341::t_357cca552eec79 54
+  s_782a52d93ca341::t_246834146f8cf9 1-39,45-53,55-70
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "2c79a031201eb5589c5c272b5cae030cf8104a16",
+  "prompts": {},
+  "sessions": {
+    "s_596b9f2eea75ff": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a18dce-10c3-721b-968c-eeb904fe2bde",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_782a52d93ca341": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a19007-68a8-7279-9cb9-6295ba92e2e3",
+        "model": "MiniMax-M3.1-Flash"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
