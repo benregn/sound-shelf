@@ -52,7 +52,7 @@ Later work, not deliverables of this initiative:
 ### Always do
 
 - Validate external input on the server; preserve browser request protections for both clients.
-- Apply the [backend public-HTTPS/TLS policy](SPEC-audiobook-backend.md#security-and-resource-limits) to every server-side remote request.
+- Apply the [backend HTTPS/TLS policies](SPEC-audiobook-backend.md#security-and-resource-limits) to server-side remote requests: HLS uses its approved ordinary-HTTPS Req policy; supplied covers use the explicitly operator-approved [personal-use Req profile](SPEC-audiobook-backend.md#personal-use-supplied-cover-policy), with its documented limits.
 - Publish only verified, usable masters, never unfinished candidates; preserve approved metadata, retry identity, and storage ownership. Verification concerns the supplied recording, not proof that the source contains the entire original book.
 - Run relevant tests/checks before commits and report verification gaps honestly. Do not weaken the existing quality gates.
 - Follow the [backend execution and publication contract](SPEC-audiobook-backend.md#execution-preparation-and-storage) for queueing, retries, readiness, and cleanup.
