@@ -14,7 +14,7 @@ defmodule SoundShelfWeb.AudiobookLive.IndexTest do
     {:ok, conn: PhoenixTest.put_endpoint(conn, SoundShelfWeb.Endpoint)}
   end
 
-  describe "the saved library list" do
+  describe "the live library list" do
     test "shows the newest audiobooks in the first response", %{conn: conn} do
       for n <- 1..3, do: generate(audiobook(title: "Saved Book #{n}"))
 
@@ -22,12 +22,36 @@ defmodule SoundShelfWeb.AudiobookLive.IndexTest do
       |> get(~p"/audiobooks")
       |> PhoenixTest.Static.build()
       |> assert_has("h1", text: "Audiobooks")
-      |> assert_has("p", text: "state saved on the server")
+      |> assert_has("p", text: "Current upload status and cover availability")
       |> assert_has(".cinder-list h2", text: "Saved Book 3", at: 1)
       |> assert_has(".cinder-list h2", text: "Saved Book 1", at: 3)
       |> assert_has(".cinder-list", text: "A. Writer")
-      |> assert_has(".cinder-list p", text: "Processing", exact: true)
+      |> assert_has(".cinder-list p", text: "Queued", exact: true)
       |> refute_has(".cinder-list", text: "No audiobooks yet")
+    end
+
+    test "updates the current page after a create and an audiobook update without reloading", %{
+      conn: conn
+    } do
+      session =
+        conn
+        |> visit("/audiobooks")
+        |> assert_has(".cinder-list", text: "No audiobooks yet")
+
+      book = generate(audiobook(title: "Live Book"))
+
+      session =
+        session
+        |> assert_has(".cinder-list h2", text: "Live Book", timeout: 1_000)
+        |> assert_has(".cinder-list p", text: "Queued", exact: true)
+
+      set_job_state(book.id, "executing")
+
+      assert {:ok, _record} =
+               Library.record_activity(book, %{}, private_arguments: %{activity: :preparing})
+
+      session
+      |> assert_has(".cinder-list p", text: "Preparing", exact: true, timeout: 1_000)
     end
 
     test "lists audiobooks without filter, search, sort or selection controls", %{conn: conn} do
@@ -58,7 +82,56 @@ defmodule SoundShelfWeb.AudiobookLive.IndexTest do
       |> refute_has("[data-key='pagination_info_class']")
     end
 
-    test "shows each saved state without claiming execution status", %{conn: conn} do
+    test "shows live execution labels and a separate cover warning for the visible page", %{
+      conn: conn
+    } do
+      _queued = generate(audiobook(title: "Queued Book"))
+      preparing = generate(audiobook(title: "Preparing Book"))
+      retry_wait = generate(audiobook(title: "Retry Wait Book"))
+      attention = generate(audiobook(title: "Attention Book"))
+      ready = generate(audiobook(title: "Ready Book"))
+      failed = generate(audiobook(title: "Failed Book"))
+      cover_available = generate(audiobook(title: "Cover Available Book"))
+
+      assert {:ok, _record} =
+               Library.record_activity(preparing, %{}, private_arguments: %{activity: :preparing})
+
+      set_job_state(preparing.id, "executing")
+      set_job_state(retry_wait.id, "retryable")
+      set_job_state(attention.id, "completed")
+
+      assert {:ok, _record} =
+               Library.record_artwork_warning(attention, %{}, private_arguments: %{cover_error: "Artwork unavailable"})
+
+      assert {:ok, _record} =
+               Library.record_cover_result(cover_available, %{},
+                 private_arguments: %{
+                   cover_path: cover_available.storage_directory <> "/cover.jpg",
+                   cover_error: nil
+                 }
+               )
+
+      assert {:ok, _record} =
+               Library.mark_ready(ready, %{}, private_arguments: %{master_path: master_path(ready)})
+
+      assert {:ok, _record} =
+               Library.mark_failed(failed, %{}, private_arguments: %{last_error: "ffmpeg failed"})
+
+      conn
+      |> visit("/audiobooks")
+      |> assert_has(".cinder-list", text: "Queued")
+      |> assert_has(".cinder-list", text: "Preparing")
+      |> assert_has(".cinder-list", text: "Waiting to retry")
+      |> assert_has(".cinder-list", text: "Needs attention")
+      |> assert_has(".cinder-list", text: "Artwork warning")
+      |> assert_has(".cinder-list", text: "Cover available")
+      |> assert_has(".cinder-list", text: "Ready")
+      |> assert_has(".cinder-list", text: "Failed")
+      |> refute_has(".cinder-list", text: "Artwork unavailable")
+      |> refute_has(".cinder-list", text: "ffmpeg failed")
+    end
+
+    test "shows current execution status without exposing raw diagnostics", %{conn: conn} do
       processing = generate(audiobook(title: "Processing One"))
 
       assert {:ok, _updated_book} =
@@ -79,14 +152,14 @@ defmodule SoundShelfWeb.AudiobookLive.IndexTest do
       |> assert_has(".cinder-list h2", text: "Processing One")
       |> assert_has(".cinder-list h2", text: "Ready One")
       |> assert_has(".cinder-list h2", text: "Failed One")
-      |> assert_has(".cinder-list p", text: "Processing", exact: true)
-      |> assert_has(".cinder-list", text: "Open the audiobook to see whether an import runs.")
+      |> assert_has(".cinder-list p", text: "Queued", exact: true)
+      |> assert_has(".cinder-list", text: "The import is waiting for the worker to pick it up.")
       |> assert_has(".cinder-list p", text: "Ready", exact: true)
-      |> assert_has(".cinder-list", text: "Open the audiobook for its download.")
+      |> assert_has(".cinder-list", text: "The audio is prepared and can be downloaded.")
       |> assert_has(".cinder-list p", text: "Failed", exact: true)
       |> refute_has(".cinder-list", text: "verifying")
       |> refute_has(".cinder-list", text: "ffmpeg failed")
-      |> refute_has(".cinder-list", text: "Queued")
+      |> refute_has(".cinder-list", text: "Processing", exact: true)
       |> refute_has(".cinder-list", text: "Retrying")
       |> refute_has(".cinder-list", text: "Stranded")
       |> refute_has("button", text: "Retry")
@@ -97,7 +170,12 @@ defmodule SoundShelfWeb.AudiobookLive.IndexTest do
 
   describe "pagination" do
     test "keeps twenty audiobooks per page and moves between pages asynchronously", %{conn: conn} do
-      for n <- 1..21, do: generate(audiobook(title: "Paged Book #{n}"))
+      books = for n <- 1..21, do: generate(audiobook(title: "Paged Book #{n}"))
+      second_page_book = Enum.find(books, &(&1.title == "Paged Book 1"))
+      set_job_state(second_page_book.id, "executing")
+
+      assert {:ok, _record} =
+               Library.record_activity(second_page_book, %{}, private_arguments: %{activity: :verifying})
 
       session =
         conn
@@ -111,6 +189,7 @@ defmodule SoundShelfWeb.AudiobookLive.IndexTest do
         |> click_button("[data-key='pagination_button_class']", "›")
         |> assert_path("/audiobooks", query_params: %{"page" => "2"}, timeout: 200)
         |> assert_has(".cinder-list h2", text: "Paged Book 1", exact: true, timeout: 200)
+        |> assert_has(".cinder-list p", text: "Verifying", exact: true)
         |> assert_has(".cinder-list h2", count: 1)
         |> assert_has("[data-key='pagination_info_class']", text: "Page 2")
 
@@ -335,6 +414,13 @@ defmodule SoundShelfWeb.AudiobookLive.IndexTest do
       |> refute_has(".cinder-list", text: "does not exist")
       |> refute_has(".cinder-list", text: "Postgrex")
     end
+  end
+
+  defp set_job_state(audiobook_id, state) do
+    Repo.query!("UPDATE oban_jobs SET state = $1 WHERE args->>'audiobook_id' = $2", [
+      state,
+      audiobook_id
+    ])
   end
 
   defp master_path(book), do: book.storage_directory <> "/master.m4a"
