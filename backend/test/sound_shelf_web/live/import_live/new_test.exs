@@ -41,6 +41,12 @@ defmodule SoundShelfWeb.ImportLive.NewTest do
       |> assert_has("label[for='import_author']", text: "Author")
       |> assert_has("label[for='import_series']", text: "Series (optional)")
       |> assert_has("label[for='import_source_url']", text: "Source details URL (optional)")
+      |> assert_has("label[for='import_cover_image_url']", text: "Cover image URL (optional)")
+      |> assert_has("input[name='import[cover_image_url]'][aria-describedby='cover-url-guidance']")
+      |> refute_has("#cover-url-error")
+      |> assert_has("p",
+        text: "Use an HTTPS image URL, up to 2048 characters. The image is fetched only after you accept the upload."
+      )
       |> assert_has("label", text: "Audio file")
       |> assert_has("p", text: "Choose one MP3 or M4A file, up to 1 GB.")
       |> assert_has("button[type='submit']", text: "Accept upload")
@@ -52,6 +58,7 @@ defmodule SoundShelfWeb.ImportLive.NewTest do
       conn
       |> visit("/imports/new")
       |> upload("Audio file", source)
+      |> fill_in("Cover image URL (optional)", with: "https://covers.example.invalid/book.jpg")
       |> assert_has("p", text: "book.mp3")
 
       assert Library.list_audiobooks!().results == []
@@ -70,6 +77,7 @@ defmodule SoundShelfWeb.ImportLive.NewTest do
         |> fill_in("Author", with: "A. Writer")
         |> fill_in("Series (optional)", with: "The Long Series")
         |> fill_in("Source details URL (optional)", with: "https://example.invalid/book")
+        |> fill_in("Cover image URL (optional)", with: "https://covers.example.invalid/book.jpg")
         |> upload("Audio file", source)
         |> submit()
 
@@ -81,6 +89,7 @@ defmodule SoundShelfWeb.ImportLive.NewTest do
       assert audiobook.author == "A. Writer"
       assert audiobook.series == "The Long Series"
       assert audiobook.source_url == "https://example.invalid/book"
+      assert audiobook.cover_image_url == "https://covers.example.invalid/book.jpg"
       assert audiobook.state == :processing
       assert audiobook.acquisition_kind == :upload
 
@@ -106,8 +115,55 @@ defmodule SoundShelfWeb.ImportLive.NewTest do
 
       assert [audiobook] = Library.list_audiobooks!().results
       assert audiobook.title == "The Other Book"
+      assert audiobook.cover_image_url == nil
       assert [job] = Repo.all(Oban.Job)
       assert job.args == %{"audiobook_id" => audiobook.id}
+    end
+  end
+
+  describe "cover URL validation" do
+    test "rejects an invalid cover URL before staging and keeps the upload editable", %{
+      conn: conn,
+      tmp_dir: tmp_dir,
+      storage_root: storage_root
+    } do
+      source = MediaFixtures.mono_mp3(tmp_dir, "book.mp3")
+
+      session =
+        conn
+        |> visit("/imports/new")
+        |> fill_in("Title", with: "The Long Book")
+        |> fill_in("Author", with: "A. Writer")
+        |> fill_in("Cover image URL (optional)", with: "http://covers.example.invalid/book.jpg")
+        |> upload("Audio file", source)
+        |> submit()
+
+      assert element_attribute(
+               Phoenix.LiveViewTest.render(session.view),
+               "input[name='import[cover_image_url]']",
+               "class"
+             ) == ["w-full input input-error"]
+
+      assert_has(
+        session,
+        "input[name='import[cover_image_url]'][aria-describedby='cover-url-guidance cover-url-error']"
+      )
+
+      assert_has(session, "#cover-url-error", text: "Enter an HTTPS cover URL without credentials.")
+
+      refute_has(session, "#import-messages", text: "Select the file again")
+      assert Library.list_audiobooks!().results == []
+      assert Repo.aggregate(Oban.Job, :count) == 0
+      assert stored_files(storage_root) == []
+
+      session
+      |> fill_in("Cover image URL (optional)", with: "https://covers.example.invalid/book.jpg")
+      |> submit()
+      |> assert_path(~r{^/audiobooks/}, timeout: 2_000)
+
+      assert [audiobook] = Library.list_audiobooks!().results
+      assert audiobook.cover_image_url == "https://covers.example.invalid/book.jpg"
+      assert Repo.aggregate(Oban.Job, :count) == 1
     end
   end
 
@@ -248,6 +304,63 @@ defmodule SoundShelfWeb.ImportLive.NewTest do
   end
 
   describe "malformed metadata" do
+    test "refuses a nested cover URL and keeps the field editable", %{conn: conn} do
+      session = visit(conn, "/imports/new")
+
+      html =
+        Phoenix.LiveViewTest.render_submit(session.view, :submit, %{
+          "import" => %{
+            "title" => "The Long Book",
+            "author" => "A. Writer",
+            "cover_image_url" => %{"nested" => "not text"}
+          }
+        })
+
+      assert element_text(html, "#import-messages") =~ "The metadata of an upload must be text."
+      assert element_attribute(html, "input[name='import[cover_image_url]']", "value") == [""]
+      assert Library.list_audiobooks!().results == []
+      assert Repo.aggregate(Oban.Job, :count) == 0
+    end
+
+    test "refuses a list cover URL and keeps the field editable", %{conn: conn} do
+      session = visit(conn, "/imports/new")
+
+      html =
+        Phoenix.LiveViewTest.render_submit(session.view, :submit, %{
+          "import" => %{
+            "title" => "The Long Book",
+            "author" => "A. Writer",
+            "cover_image_url" => ["https://covers.example.invalid/book.jpg"]
+          }
+        })
+
+      assert element_text(html, "#import-messages") =~ "The metadata of an upload must be text."
+      assert element_attribute(html, "input[name='import[cover_image_url]']", "value") == [""]
+      assert Library.list_audiobooks!().results == []
+      assert Repo.aggregate(Oban.Job, :count) == 0
+    end
+
+    test "refuses a cover URL longer than 2048 characters", %{conn: conn} do
+      too_long = "https://covers.example.invalid/" <> String.duplicate("a", 2020)
+
+      session = visit(conn, "/imports/new")
+
+      html =
+        Phoenix.LiveViewTest.render_submit(session.view, :submit, %{
+          "import" => %{
+            "title" => "The Long Book",
+            "author" => "A. Writer",
+            "cover_image_url" => too_long
+          }
+        })
+
+      assert element_text(html, "#import-messages") =~
+               "Enter an HTTPS cover URL without credentials."
+
+      assert Library.list_audiobooks!().results == []
+      assert Repo.aggregate(Oban.Job, :count) == 0
+    end
+
     test "refuses a nested title and keeps the form editable", %{
       conn: conn,
       tmp_dir: tmp_dir,

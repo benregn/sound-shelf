@@ -432,10 +432,18 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
         This page updates when the import changes, with periodic checks while it is running.
       </p>
 
+      <p
+        :if={present?(@audiobook.cover_path)}
+        id="supplied-cover-availability"
+        class="text-sm text-base-content/70"
+      >
+        A supplied cover image is saved with this audiobook.
+      </p>
+
       <div :if={present?(@audiobook.cover_error)} id="artwork-warning" class="min-w-0 text-sm">
         <p class="font-medium">Artwork warning</p>
         <p class="break-words text-base-content/70">
-          The attached artwork was not preserved. The audio itself is unaffected.
+          Some artwork could not be applied or preserved. The audio itself is unaffected.
         </p>
       </div>
 
