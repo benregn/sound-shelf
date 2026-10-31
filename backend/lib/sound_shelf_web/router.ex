@@ -21,6 +21,7 @@ defmodule SoundShelfWeb.Router do
     live "/audiobooks", AudiobookLive.Index
     get "/audiobooks/:id/download", AudiobookDownloadController, :download
     live "/audiobooks/:id", AudiobookLive.Show
+    live "/imports/new", ImportLive.New
   end
 
   # Other scopes may use custom stacks.

@@ -22,6 +22,14 @@ end
 
 config :sound_shelf, SoundShelfWeb.Endpoint, http: [port: String.to_integer(System.get_env("PORT", "4000"))]
 
+# The storage module refuses an upload whose path runs through a symbolic
+# link, and the system temporary directory of macOS does. The temporary
+# files of the uploads therefore live in the application's own directory,
+# unless the operator chooses another one.
+unless System.get_env("PLUG_TMPDIR") do
+  System.put_env("PLUG_TMPDIR", Application.app_dir(:sound_shelf, "tmp"))
+end
+
 storage_root = System.get_env("SOUND_SHELF_STORAGE_ROOT")
 storage_limit = System.get_env("SOUND_SHELF_MAX_UPLOAD_BYTES", "1073741824")
 

@@ -262,6 +262,16 @@ defmodule SoundShelfWeb.AudiobookLive.IndexTest do
       |> assert_has(".cinder-list h2", text: "Journey Book")
     end
 
+    test "links to the upload form and opens it", %{conn: conn} do
+      conn
+      |> visit("/audiobooks")
+      |> assert_has("a[href='/imports/new']", text: "Upload an audiobook")
+      |> click_link("Upload an audiobook")
+      |> assert_path("/imports/new")
+      |> assert_has("h1", text: "New import")
+      |> assert_has("button[type='submit']", text: "Accept upload")
+    end
+
     test "a stale detail link gets the normal Not Found response", %{conn: conn} do
       book = generate(audiobook(title: "Vanished Book"))
 
