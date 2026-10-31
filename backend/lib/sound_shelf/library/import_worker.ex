@@ -47,8 +47,11 @@ defmodule SoundShelf.Library.ImportWorker do
   cleared with the library's ready-only action. A refused cleanup or a
   refused clear produces a bounded warning and a successful job: the master
   stays usable and the source reference stays until a later attempt removes
-  it. Nothing else is ever removed. There is no sweep, no adoption of
-  unknown files and no deletion of anything the worker did not create.
+  it. An unexpected failure of the cleanup is handled the same way: the job
+  stays successful, the source reference is kept when the deletion is
+  uncertain, and the failure is reported as a bounded warning. Nothing else
+  is ever removed. There is no sweep, no adoption of unknown files and no
+  deletion of anything the worker did not create.
 
   The worker never changes the audiobook's identity, its approved metadata or
   its directory. It reports only fixed safe reasons, and a raw diagnostic
@@ -68,12 +71,25 @@ defmodule SoundShelf.Library.ImportWorker do
   @default_timeout 20 * 60 * 60 * 1_000
 
   @impl Oban.Worker
-  def perform(%Oban.Job{args: %{"audiobook_id" => audiobook_id} = args})
+  def perform(%Oban.Job{} = job), do: perform(job, [])
+
+  @doc """
+  Runs the job with trusted per-call options.
+
+  The job arguments carry nothing but the audiobook ID. The options are
+  application code for this call, never job arguments: the `:root` is the
+  storage root, `:media_opts` are the media module's own technical options,
+  `:deletion` is a narrow seam for the checked deletions, and
+  `:before_cleanup` is a narrow callback that runs after the ready commit
+  and before anything is removed. The callback returns `:ok` or
+  `{:error, reason}`, and an error keeps the source.
+  """
+  def perform(%Oban.Job{args: %{"audiobook_id" => audiobook_id} = args}, opts)
       when is_binary(audiobook_id) and map_size(args) == 1 do
-    import_audiobook(audiobook_id, [])
+    import_audiobook(audiobook_id, opts)
   end
 
-  def perform(%Oban.Job{}), do: {:error, :invalid_arguments}
+  def perform(%Oban.Job{}, _opts), do: {:error, :invalid_arguments}
 
   @impl Oban.Worker
   def timeout(%Oban.Job{}) do
@@ -215,7 +231,9 @@ defmodule SoundShelf.Library.ImportWorker do
   end
 
   # The cleanup runs only after the verified master and the ready commit.
-  # Every failure here stays bounded and keeps the job successful.
+  # Every failure here stays bounded and keeps the job successful: the
+  # master is published and the record is ready, so a cleanup failure must
+  # not fail the job or downgrade the record.
   defp cleanup(ready, reference, prepared, opts) do
     case inspect_cleanup(opts) do
       :ok ->
@@ -227,11 +245,14 @@ defmodule SoundShelf.Library.ImportWorker do
         warning("cleanup_inspection_failed", ready.id, reason)
         :ok
     end
+  rescue
+    _exception -> warning("cleanup_failed", ready.id, :unexpected)
   end
 
   # The trusted per-call seam runs after the ready commit and before
   # anything is removed, so a test can inspect the published master while the
-  # original source still exists.
+  # original source still exists. An unexpected failure of the seam belongs
+  # to the cleanup region, which keeps the job successful.
   defp inspect_cleanup(opts) do
     case Keyword.get(opts, :before_cleanup) do
       nil -> :ok
@@ -246,44 +267,82 @@ defmodule SoundShelf.Library.ImportWorker do
       {:error, reason} when is_atom(reason) -> {:error, reason}
       _other -> {:error, :cleanup_inspection_failed}
     end
-  rescue
-    _exception -> {:error, :cleanup_inspection_failed}
   end
 
   # The known candidate is removed through the storage module's targeted
-  # cleanup. It never touches the source or the published master.
+  # cleanup. It never touches the source or the published master. An
+  # unexpected failure leaves the candidate behind and keeps the job
+  # successful.
   defp discard_candidate(nil, _reference, _opts), do: :ok
 
   defp discard_candidate(prepared, reference, opts) do
     attempt =
       Map.merge(reference, %{attempt_directory: Path.dirname(prepared.candidate_reference)})
 
-    case Storage.discard_candidate_attempt(attempt, storage_options(opts)) do
+    case deletion(
+           :candidate,
+           fn -> Storage.discard_candidate_attempt(attempt, storage_options(opts)) end,
+           opts
+         ) do
       :ok -> :ok
       {:error, reason} -> warning("candidate_cleanup_failed", reference.audiobook_id, reason)
     end
+  rescue
+    _exception -> warning("candidate_cleanup_failed", reference.audiobook_id, :unexpected)
   end
 
   # The staged source is removed through the storage module's targeted
   # cleanup. The reference is cleared only after the checked deletion, or
-  # after the source was already absent.
+  # after the source was already absent. An unexpected failure leaves the
+  # source in place, so the reference is kept.
   defp cleanup_source(record, reference, opts) do
     case source_format(reference) do
       nil ->
         :ok
 
       format ->
-        case Storage.discard_source_attempt(reference, format, storage_options(opts)) do
+        case discard_source(reference, format, opts) do
           :ok -> clear_source(record)
           {:error, reason} -> warning("source_cleanup_failed", record.id, reason)
         end
     end
   end
 
+  defp discard_source(reference, format, opts) do
+    deletion(
+      :source,
+      fn -> Storage.discard_source_attempt(reference, format, storage_options(opts)) end,
+      opts
+    )
+  rescue
+    _exception -> {:error, :unexpected}
+  end
+
   defp clear_source(record) do
     case Library.clear_upload_source(record) do
       {:ok, _cleared} -> :ok
       {:error, _error} -> warning("source_clear_failed", record.id, :refused)
+    end
+  end
+
+  # The checked deletions of the known candidate and the known staged
+  # source. Both go through the storage module's targeted cleanup.
+  #
+  # The narrow per-call seam replaces the deletion itself, in the style of
+  # the storage module's own per-call seams, so trusted test code can
+  # exercise an unexpected failure of one deletion. Production always uses
+  # the storage module's own cleanups; the seam is never a job argument and
+  # never a global.
+  defp deletion(kind, operation, opts) do
+    case Keyword.get(opts, :deletion) do
+      nil ->
+        operation.()
+
+      seam when is_function(seam, 2) ->
+        seam.(kind, operation)
+
+      _invalid ->
+        {:error, :invalid_seam}
     end
   end
 
