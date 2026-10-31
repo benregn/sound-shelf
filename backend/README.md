@@ -58,6 +58,6 @@ See [local media](docs/local-media.md) for upload staging, the shared local-sour
 
 ## HLS source availability
 
-`SoundShelf.HLS.acquire/3` acquires one completed HLS recording into an owned local source. It needs the same storage root as the upload path, the FFmpeg/FFprobe prerequisites above, and public HTTPS reachability to the source host: the transport refuses non-public addresses, credentials and non-HTTPS schemes, and it never uses a browser session or any other authentication.
+`SoundShelf.HLS.acquire/3` acquires one completed HLS recording into an owned local source. It needs the same storage root as the upload path, the FFmpeg/FFprobe prerequisites above, and HTTPS reachability to the source host. The fetch policy is a source-specific host allowlist — the playlist host `audio.api.streaming.pubhub.dk` and the segment and key host `encrypted-audiobooks-cdn.gcp.wedobooks.io` — with the ordinary certificate and hostname verification of the `Req`/`Mint` stack. It is not an address-level control: it does not resolve, pin or inspect addresses, and it does not follow redirects. The client never uses a browser session or any other authentication.
 
 The acquisition is standalone. It creates no resource, no job and no endpoint, publishes nothing, and its owned source can be handed to the same preparation path as an upload. See [HLS acquisition](docs/local-media.md#hls-acquisition) for the supported subset, the finite limits, the cleanup behavior and the observed result on the authorized recording.

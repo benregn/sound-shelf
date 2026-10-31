@@ -31,7 +31,7 @@ Consume the [backend HTTP contract](SPEC-audiobook-backend.md#extension-http-bou
 
 Use one explicitly configured backend base origin, supplied through local/build-time extension configuration; do not add a general settings/history feature. Document the configuration key, build/reload procedure, and matching backend extension-origin configuration during implementation. Permit the configured trusted local development endpoint for development verification without treating it as an allowed remote media destination.
 
-The extension connects to a configured trusted private backend origin. The public-HTTPS media-fetch policy applies to URLs fetched by the backend.
+The extension connects to a configured trusted private backend origin. The backend's own [source-specific fetch allowlist](SPEC-audiobook-backend.md#security-and-resource-limits) applies to the media URLs the backend fetches.
 
 Add only the host permissions needed for that backend origin and retain the existing source-page permission model. Perform the backend fetch from a trusted extension context, never by handing privileged request capability to arbitrary content scripts or visited websites. Include `Content-Type: application/json` and `X-Sound-Shelf-Client: extension`; validate the response shape before displaying success.
 

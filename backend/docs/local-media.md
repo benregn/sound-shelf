@@ -52,7 +52,7 @@ Only trusted application code may supply local paths, executable overrides or te
 
 `SoundShelf.HLS.acquire/3` acquires one completed HLS recording into an owned local source. It is a standalone, DB-free producer: it creates no resource, no job and no endpoint, it publishes nothing and it never marks anything ready. Its only durable effect is one owned source file beneath an existing reservation, reached through the same storage path as an upload.
 
-The caller supplies a trusted reservation and the playlist URL, and nothing else. There is no client-selected codec, container, file name, path or technical override; the remaining options are trusted application settings (the storage `root`, the finite transport budgets and limits, the local executables and the storage options).
+The caller supplies a trusted reservation and the playlist URL, and nothing else. There is no client-selected codec, container, file name, path or technical override; the remaining options are trusted application settings (the storage `root`, the local `ffmpeg` and `ffprobe` executables, the `timeout` of one local invocation and the storage options).
 
 ```elixir
 alias SoundShelf.HLS
@@ -69,39 +69,45 @@ alias SoundShelf.Storage
 
 The result is the same neutral source reference the upload staging returns: the generated identity, the storage directory and the relative source path. It carries no absolute path.
 
+### The client
+
+`SoundShelf.HLS.Client` is a small client for one known source. It fetches the playlist and its key eagerly and then streams the ordered segments lazily, one at a time, while the producer consumes the stream. The playlist is parsed with the locked `HLS` dependency and every request is made with `Req`. There is no custom parser, no custom transport, no custom name resolution and no custom TLS handling.
+
+The client sends no authorization header and no cookie, and it does not attempt to bypass DRM.
+
 ### Supported subset
 
-- **Playlist:** a version 3 media playlist with `EXT-X-ENDLIST`, finite positive `EXTINF` durations and ordered segment references, optionally with exactly one identity AES-128 key that has an explicit 16-byte IV. Relative references resolve against the effective URL the snapshot was fetched from.
-- **Refused instead of ignored:** master and variant playlists, alternate renditions, key rotation, an implicit or malformed IV, other key methods and key formats, initialization maps, byte ranges, discontinuities, live playlists and every unknown tag. The refusal reasons are plain atoms that carry no URL, host, key, token or path.
-- **Payload:** MPEG-TS with exactly one audio stream, MP3 or AAC. Every segment is probed and decoded on its own before it is assembled, and the codec, sample rate and channel count have to be identical in every segment. An empty, foreign or corrupt segment, a second stream of any kind and a codec change between segments are refused.
-- **Output:** MP3 becomes an MP3 source and AAC becomes AAC in M4A, by a local stream copy. No audio is re-encoded, so no lossy intermediate exists. The container and the codec are facts about the bytes, never a guess from a file name.
+- **Playlist:** a completed media playlist with `EXT-X-ENDLIST` and ordered segment references, optionally with exactly one identity AES-128 key that has an explicit 16-byte IV. At most 10,000 segments are accepted. The observed recording is a version 3 playlist; the version itself is not enforced.
+- **Refused instead of ignored:** master and variant playlists, alternate renditions, key rotation, an implicit or malformed IV, other key methods and key formats, initialization maps, byte ranges, discontinuities and live playlists. The refusal reasons are plain atoms that carry no URL, host, key, token or path.
+- **Payload:** MPEG-TS with exactly one stream, which has to be an audio stream, MP3 or AAC. The acquired segments are written to one local scratch file, that file is probed for its codec, and the codec decides the output. A recording with no single supported stream is refused. The segments are not probed or decoded individually, and the acquired duration is not compared with the declared duration.
+- **Output:** MP3 becomes an MP3 source and AAC becomes AAC in M4A, by a local stream copy. No audio is re-encoded, so no lossy intermediate exists. The container and the codec are facts about the bytes, never a guess from a file name; the finished source is probed again by the storage completion path.
 
-### Transport policy and finite settings
+### Fetch policy and finite settings
 
-Every manifest, key, segment and redirect hop uses the bounded public-HTTPS transport: plain HTTPS without credentials, a DNS hostname, every resolved address public (a mixed answer set is refused), the connection pinned to the approved address while the certificate chain and the hostname stay verified, and no cookies, proxy fallback or pooled re-resolution. Redirects are explicit, revalidated and charged to the same budget.
+The fetch policy is a source-specific host allowlist, not an address-level control. The playlist host `audio.api.streaming.pubhub.dk` serves the playlist; the segment host `encrypted-audiobooks-cdn.gcp.wedobooks.io` serves the segments and the key. A URL on another host, a non-HTTPS scheme, a URL with credentials and a URL with a port other than 443 are refused before a request is made.
+
+The allowlist is a URL check. The name is resolved and connected to by the ordinary `Req`/`Mint` stack, whose certificate chain and hostname verification apply to every request. The client does not resolve, pin or inspect addresses: it does not refuse a private or mixed DNS answer set, it does not protect against a rebound name, and it does not follow redirects. The earlier generic fetch policy — public-address enforcement, mixed-DNS refusal, rebinding protection and per-connection address pinning — was withdrawn by the operator in favor of this simpler client and is not present.
 
 | Setting | Default limit |
 | --- | --- |
-| URL length | 2,048 bytes |
-| Playlist snapshot | 1 MiB |
-| Media segment | 32 MiB |
+| Playlist body | 2 MiB |
+| One media segment | 64 MiB |
+| Total plain text of one acquisition | 4 GiB |
 | AES-128 key | exactly 16 bytes |
-| Redirect hops per chain | 3 |
-| Requests per acquisition | 20,000 |
-| Received bodies per acquisition | 1 GiB |
-| Owned source | 1 GiB |
-| Idle timeout | 15 s |
-| Request timeout | 60 s |
-| Overall acquisition deadline | 4 h |
+| Connect timeout | 15 s |
+| Receive timeout | 60 s |
+| Whole-request timeout | 120 s |
+| Transient retries per request | 2 |
+| Local invocation timeout | 6 h |
 | Local invocation output / diagnostics | 1 MiB / 262,144 bytes |
 
-These are the defaults. Trusted application settings may change them, but every setting has to be a finite positive integer, and a setting that is not enforceable is refused instead of being ignored.
-
-One shared budget covers the playlist, the key, every segment and every redirect hop, and one absolute deadline covers the whole acquisition, including the local parse, the decryption, the file work, the probes, the remux and the finishing of the source. The remaining time is passed to every local invocation, and an expired deadline is refused before a success is reported.
+The request limits are the client's own values and are not configurable. The local invocation timeout and the storage root are trusted application settings; a timeout that is not a finite positive integer is refused instead of being ignored.
 
 ### Cleanup and retry
 
-The two scratch files of the attempt live inside the owned attempt directory and are created exclusively, so a file that was already there is never adopted and never removed. A failed acquisition removes the owned scratch and the source it created, keeps the reservation and every sibling attempt, and keeps its primary reason even when the cleanup itself is refused. A scratch that cannot be removed before the completion fails the acquisition instead of being ignored.
+The one scratch file of the attempt lives inside the owned attempt directory and is created exclusively, so a file that was already there is never adopted, written to or removed. The scratch is removed before the attempt is finished or discarded, so the attempt holds nothing but its source.
+
+A failed acquisition removes the owned scratch and the source it created, keeps the reservation and every sibling attempt, and keeps its primary reason even when the cleanup itself is refused. A refused cleanup is logged with the generated identity and the reason.
 
 A retry re-acquires the recording from the beginning: there is no segment resume, no partial reuse and no checkpoint. A successful acquisition retains its source.
 
@@ -113,19 +119,20 @@ The producer copies the metadata and the chapters the acquired recording carries
 
 ### Observed result on the authorized recording
 
-The operator-authorized PubHub recording was acquired once through the real public-HTTPS path with the ordinary public key, into an isolated private storage root. The run used the production API and the existing storage path; no URL, key, IV, playlist body or source content was logged, stored in the repository or kept afterwards.
+The operator-authorized PubHub recording was acquired through the real public-HTTPS path with the ordinary public key, into an isolated private storage root. The run used the production API and the existing storage path; no URL, key, IV, playlist body or source content was logged, stored in the repository or kept afterwards. The recording is not fixed: an earlier run of the same recording saw five segments and 520.935 s, the later run saw 67 segments and 8035.301 s.
 
 | Observation | Value |
 | --- | --- |
-| Playlist | version 3 media playlist with `EXT-X-ENDLIST`, 5 ordered MPEG-TS segments, 520.935 s declared, 1,663 bytes |
-| Encryption | one identity AES-128 key of 16 bytes with an explicit IV |
-| Acquisition | completed; 7 HTTPS requests, 3,119,903 received bytes, no redirect hop |
-| Acquired source | AAC in MPEG-4/M4A, 44,100 Hz, mono, one audio stream, 521.056 s, 2,862,585 bytes |
-| Duration difference | 0.121 s against the declared duration of the playlist |
+| Playlist | version 3 media playlist with `EXT-X-ENDLIST`, 67 ordered MPEG-TS segments, 8035.301 s declared, 17,164 bytes |
+| Encryption | one identity AES-128 key of 16 bytes with an explicit IV, no `KEYFORMAT` |
+| Acquisition | completed; the playlist and the key were fetched eagerly, the 67 segments were streamed in order |
+| Acquired source | AAC in MPEG-4/M4A, one audio stream, 8035.300 s, 50,679,150 bytes |
+| Duration difference | 0.001 s against the declared duration of the playlist |
 | Chapters and artwork | none in the recording, none in the acquired source |
 | Metadata | only container tags (brand, encoder) and stream tags; no title, artist or album tags |
+| Attempt directory afterwards | only `source.m4a`; the scratch file was removed |
 
-An optional preparation handoff of that acquired source was also run once. It was **refused** with `:true_peak_too_high`: the source measures -20.99 LUFS integrated and -2.76 dBTP true peak, and the preparation encodes with a -2 dBTP target while verifying the candidate at or below -1 dBTP. The standalone acquisition is unaffected; the true-peak gate of the preparation path is a documented limit of that later boundary and is not weakened here.
+The preparation handoff of an earlier acquisition of this recording was **refused** with `:true_peak_too_high`: the source measures -20.99 LUFS integrated and -2.76 dBTP true peak, and the preparation encodes with a -2 dBTP target while verifying the candidate at or below -1 dBTP. The standalone acquisition is unaffected; the true-peak gate of the preparation path is a documented limit of that later boundary and is not weakened here.
 
 This is evidence for the standalone acquisition only. It is not a publication, a normalization result, a job, a browser or download path, and it is not proof that the recording contains an entire audiobook.
 
@@ -230,4 +237,4 @@ Generated M4A files carrying a real external data reference could not reach a te
 - Verification describes the supplied recording only. It is no claim that the source contains an entire book.
 - The installed FFmpeg 8.1.1 exits with status `0` when `-n` refuses to open an output file that already exists, printing a diagnostic but leaving the file untouched. Preparation relies on `-n` together with the candidate path starting absent inside an exclusively created attempt directory, so no stale file can reach that path here. Hostile same-UID processes and administrators remain outside the ownership model, and the runner still manages direct children rather than a guaranteed process tree.
 - No authorized representative local recording was supplied for this milestone. The results above come from generated signals, and no candidate was played by hand, so there is no manual playback evidence. No end-to-end import or download path was exercised either; verification here stops at the private candidate.
-- Checked with an isolated test partition on the tool versions above: the focused media/probe/storage suite passed 114 tests with seed 812347 and again with seed 764542. `mix compile --warnings-as-errors`, `mix assets.build`, and full `mix ci` also passed, including 217 tests and the format, strict Credo, zero-duplication, and architecture checks. These real-media runs covered both upload staging and producer-independent MP3/M4A source attempts; they did not exercise durable jobs. The standalone HLS acquisition was exercised separately against the authorized recording, as recorded in [HLS acquisition](#hls-acquisition); the generated HLS tests cover the producer against a local fixture and never contact a public source.
+- Checked with an isolated test partition on the tool versions above: the focused media/probe/storage suite passed 114 tests with seed 812347 and again with seed 764542. `mix compile --warnings-as-errors`, `mix assets.build`, and full `mix ci` also passed, including 230 tests and the format, strict Credo, zero-duplication, and architecture checks. These real-media runs covered both upload staging and producer-independent MP3/M4A source attempts; they did not exercise durable jobs. The standalone HLS acquisition was exercised separately against the authorized recording, as recorded in [HLS acquisition](#hls-acquisition); the generated HLS tests serve generated recordings through `Req.Test` and never contact a public source.

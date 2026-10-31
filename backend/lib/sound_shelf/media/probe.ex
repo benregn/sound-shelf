@@ -64,10 +64,8 @@ defmodule SoundShelf.Media.Probe do
     with {:ok, format} <- UploadFormats.for_path(path),
          executable when is_binary(executable) <-
            Keyword.get(opts, :executable, System.find_executable("ffprobe")),
-         {:ok, runner_opts} <- invocation_options(opts),
-         :ok <- detect_container(executable, path, format, runner_opts),
-         {:ok, runner_opts} <- invocation_options(opts),
-         {:ok, output} <- Runner.run(executable, arguments(path, format), runner_opts),
+         :ok <- detect_container(executable, path, format, runner_options(opts)),
+         {:ok, output} <- Runner.run(executable, arguments(path, format), runner_options(opts)),
          false <- String.contains?(output.stderr, "Skipped opening external track"),
          {:ok, data} <- Jason.decode(output.stdout),
          {:ok, media} <- validate(data, format) do
@@ -77,31 +75,6 @@ defmodule SoundShelf.Media.Probe do
       _invalid_result -> {:error, :invalid_media}
     end
   end
-
-  # The options of one invocation. A probe that is bound to an absolute
-  # deadline recomputes the time that is left before every invocation, so
-  # two invocations of one probe cannot share a single timeout and the probe
-  # cannot outlive its deadline. Without that option the timeout of the
-  # caller is used for every invocation, as before.
-  defp invocation_options(opts) do
-    base = runner_options(opts)
-
-    case Keyword.get(opts, :absolute_deadline_ms) do
-      nil ->
-        {:ok, base}
-
-      deadline when is_integer(deadline) ->
-        remaining = deadline - now_ms()
-
-        if remaining > 0 do
-          {:ok, Keyword.put(base, :timeout, min(base[:timeout], remaining))}
-        else
-          {:error, :timeout}
-        end
-    end
-  end
-
-  defp now_ms, do: System.monotonic_time(:millisecond)
 
   defp runner_options(opts) do
     [
