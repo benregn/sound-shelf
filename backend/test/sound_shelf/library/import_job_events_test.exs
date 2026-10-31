@@ -219,6 +219,38 @@ defmodule SoundShelf.Library.ImportJobEventsTest do
     refute record.last_error =~ "resolve_source"
   end
 
+  test "maps a terminal ordinary exception to the fixed internal error" do
+    audiobook = accept_upload()
+
+    # the worker is running, so the audiobook shows what it is doing
+    assert {:ok, _recording} =
+             Library.record_activity(audiobook, %{}, private_arguments: %{activity: :preparing})
+
+    metadata =
+      failure_event(audiobook.id, %{
+        state: :discard,
+        result: nil,
+        reason: %RuntimeError{message: "the source /private/tmp/source.mp3 is broken"},
+        stacktrace: [{SoundShelf.Storage, :resolve_source, 2, []}]
+      })
+
+    ImportJobEvents.handle_event([:oban, :job, :exception], %{}, metadata, nil)
+
+    record = Library.get_audiobook!(audiobook.id)
+
+    # the terminal failure fails the audiobook and clears its activity
+    assert record.state == :failed
+    assert record.activity == nil
+
+    # an ordinary exception keeps the fixed internal error message, not the
+    # timeout message and never the raw exception
+    assert record.last_error == @internal_error
+    assert record.last_error != @timeout
+    refute record.last_error =~ "RuntimeError"
+    refute record.last_error =~ "/private/tmp"
+    refute record.last_error =~ "resolve_source"
+  end
+
   test "does not downgrade a ready audiobook with a late event" do
     audiobook = accept_upload()
 
