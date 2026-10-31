@@ -290,6 +290,33 @@ defmodule SoundShelf.Storage do
     end
   end
 
+  @doc "Stores a validated supplied cover as an exclusive private file beside the book."
+  @spec store_cover(map(), binary(), binary(), keyword()) :: {:ok, map()} | {:error, atom()}
+  def store_cover(reference, bytes, content_type, opts \\ [])
+
+  def store_cover(reference, bytes, content_type, opts)
+      when is_binary(bytes) and content_type in ["image/jpeg", "image/png"] do
+    stat_fun = stat_fun(opts)
+
+    with {:ok, root} <- storage_root(opts),
+         {:ok, identity, directory} <- reservation_parts(reference),
+         :ok <- validate_root(root, stat_fun),
+         book_path = Path.join(root, directory),
+         :ok <- validate_owned_book(book_path, identity, directory, stat_fun),
+         extension = if(content_type == "image/jpeg", do: "jpg", else: "png"),
+         relative = directory <> "/cover." <> extension,
+         path = Path.join(root, relative),
+         :ok <- publish_cover_exclusive(book_path, path, bytes),
+         :ok <- regular_private_file(path, stat_fun),
+         :ok <- sync_directory(book_path) do
+      {:ok, %{audiobook_id: identity, storage_directory: directory, cover_path: relative}}
+    else
+      _storage_error -> {:error, :cover_store_failed}
+    end
+  end
+
+  def store_cover(_reference, _bytes, _content_type, _opts), do: {:error, :cover_store_failed}
+
   @doc """
   Resolves the book's owned master file.
 
@@ -315,6 +342,28 @@ defmodule SoundShelf.Storage do
     case result do
       {:error, reason} -> {:error, master_reason(reason)}
       _resolved -> result
+    end
+  end
+
+  defp publish_cover_exclusive(directory, path, bytes) do
+    temporary = Path.join(directory, ".cover-" <> Ecto.UUID.generate())
+
+    case File.open(temporary, [:write, :binary, :exclusive]) do
+      {:ok, file} ->
+        try do
+          with :ok <- IO.binwrite(file, bytes),
+               :ok <- File.chmod(temporary, 0o600),
+               :ok <- :file.sync(file),
+               :ok <- File.close(file) do
+            File.ln(temporary, path)
+          end
+        after
+          File.close(file)
+          File.rm(temporary)
+        end
+
+      {:error, _open_error} ->
+        {:error, :cover_store_failed}
     end
   end
 
