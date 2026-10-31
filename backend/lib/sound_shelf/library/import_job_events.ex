@@ -1,0 +1,196 @@
+defmodule SoundShelf.Library.ImportJobEvents do
+  @moduledoc """
+  Persists the outcome Oban actually recorded for an import job.
+
+  Oban records a failed attempt in the database and then emits the
+  `[:oban, :job, :exception]` event. This module is the only listener of
+  that event, and it is attached once, when the application starts. The
+  handler is synchronous: it runs in the process that recorded the outcome,
+  right after the outcome was recorded.
+
+  Only the import worker on the `imports` queue is handled. Every other
+  worker, every other queue and every other event is ignored.
+
+  The telemetry state decides what happens.
+
+  - `:failure` is a recorded, retryable failure. The audiobook stays
+    processing: the processing-only `record_attempt_error` action stores
+    the bounded error and clears the activity.
+  - `:discard` is the terminal outcome. The recorded job state is the
+    `discarded` string, but the telemetry state is the `:discard` atom, and
+    the guarded `mark_failed` action moves the audiobook to failed.
+
+  Only fixed, allowlisted messages are persisted. A raw exception, a
+  stacktrace, a command output, a path, a job argument and every other piece
+  of metadata never becomes a diagnostic. A reason that is not allowlisted
+  becomes the fixed internal error message, and a recorded timeout becomes
+  the fixed timeout message.
+
+  A refused persistence logs a bounded warning and leaves the audiobook
+  where it is. That is the documented operator-attention case: an audiobook
+  that stays processing needs a person, not a repair loop. There is no
+  scan, no timer and no extra process.
+
+  A late event cannot downgrade a ready audiobook. Both actions are guarded
+  by the persisted state, so a failure that arrives after the ready commit
+  is refused and reported.
+  """
+
+  alias SoundShelf.Library
+
+  require Logger
+
+  @handler_id "sound-shelf-import-job-events"
+  @event [:oban, :job, :exception]
+  @worker "SoundShelf.Library.ImportWorker"
+  @queue "imports"
+
+  # The allowlisted reasons of the import path and their fixed messages.
+  # Every other reason becomes the fixed internal error message.
+  @timeout_message "The import ran out of time."
+
+  @safe_messages %{
+    invalid_arguments: "The import job carried invalid arguments.",
+    unknown_audiobook: "The import record could not be read.",
+    unknown_state: "The import record is in an unknown state.",
+    ready_failed: "The import could not store its verified master.",
+    invalid_reference: "The staged source is missing or unusable.",
+    invalid_media: "The source file could not be read as audio.",
+    unsupported_format: "The source format is not supported.",
+    unsupported_channels: "The source channel layout is not supported.",
+    unsupported_sample_rate: "The source sample rate is not supported.",
+    unmeasurable_audio: "The source audio could not be measured.",
+    invalid_metadata: "The book metadata could not be used.",
+    decode_failed: "The published master could not be decoded completely.",
+    duration_mismatch: "The published master does not match the length of the source.",
+    metadata_mismatch: "The published master does not match the book.",
+    artwork_mismatch: "The published master lost the attached artwork.",
+    chapter_mismatch: "The published master lost its chapters.",
+    loudness_out_of_range: "The published master is not loudness normalized.",
+    true_peak_too_high: "The published master is too loud.",
+    not_owned: "The published master does not belong to this book.",
+    unsafe_file: "The published master is not an owned file.",
+    storage_not_configured: "The storage root is not configured.",
+    unsafe_storage_root: "The storage root is not a safe private directory.",
+    timeout: @timeout_message
+  }
+
+  @internal_message "The import failed with an unexpected error."
+
+  @doc """
+  Attaches the one handler that persists the import job outcomes.
+
+  The handler is attached before the queue starts, so the first recorded
+  failure already has its persisted outcome. Attaching it twice is not an
+  error.
+  """
+  @spec attach() :: :ok
+  def attach do
+    case :telemetry.attach(@handler_id, @event, &__MODULE__.handle_event/4, nil) do
+      :ok -> :ok
+      {:error, :already_exists} -> :ok
+    end
+  end
+
+  @doc """
+  Handles one recorded import job failure.
+
+  The event is ignored when it belongs to another worker or another queue.
+  A recorded retryable failure stores the bounded error of the attempt and
+  keeps the audiobook processing. A terminal discard fails the audiobook
+  through the guarded action. A refused persistence is reported and never
+  raises, so the job keeps the outcome Oban recorded.
+  """
+  @spec handle_event(list(), map(), map(), term()) :: :ok
+  def handle_event(@event, _measure, metadata, _config) do
+    case audiobook_id(metadata) do
+      {:ok, audiobook_id} -> record(metadata, audiobook_id)
+      :error -> :ok
+    end
+
+    :ok
+  rescue
+    _exception -> Logger.warning("import_job_outcome_failed event=import_job_outcome_failed")
+  end
+
+  # The audiobook of the recorded job. Only the import worker on the imports
+  # queue is handled.
+  defp audiobook_id(%{
+         job: %{args: %{"audiobook_id" => audiobook_id}, worker: @worker, queue: @queue}
+       })
+       when is_binary(audiobook_id),
+       do: {:ok, audiobook_id}
+
+  defp audiobook_id(_metadata), do: :error
+
+  # The telemetry state decides the outcome. A recorded retryable failure
+  # keeps the audiobook processing, the terminal discard fails it.
+  defp record(%{state: :failure} = metadata, audiobook_id) do
+    persist(audiobook_id, message(metadata), &attempt_error/2, "attempt_error")
+  end
+
+  defp record(%{state: :discard} = metadata, audiobook_id) do
+    persist(audiobook_id, message(metadata), &failure/2, "mark_failed")
+  end
+
+  defp record(_metadata, _audiobook_id), do: :ok
+
+  # The bounded error of the attempt. The processing-only action clears the
+  # activity and keeps the audiobook processing.
+  defp attempt_error(record, message) do
+    Library.record_attempt_error(record, %{}, private_arguments: %{last_error: message})
+  end
+
+  # The bounded error of the exhausted job. The guarded action moves the
+  # audiobook to failed.
+  defp failure(record, message) do
+    Library.mark_failed(record, %{}, private_arguments: %{last_error: message})
+  end
+
+  # The recorded outcome is stored on the audiobook itself. A refused
+  # persistence is reported and leaves the audiobook where it is. An
+  # unexpected failure of the store is reported the same way, so the job
+  # keeps the outcome Oban recorded.
+  defp persist(audiobook_id, message, action, event) do
+    case Library.get_audiobook(audiobook_id) do
+      {:ok, record} ->
+        case action.(record, message) do
+          {:ok, _record} -> :ok
+          {:error, _error} -> refused(event, record.id)
+        end
+
+      {:error, error} ->
+        if missing?(error), do: :ok, else: refused("outcome", audiobook_id)
+    end
+  rescue
+    _exception -> refused("outcome", audiobook_id)
+  end
+
+  # The audiobook is gone, so there is nothing to update. Every other
+  # failure of the read is a failure of the store.
+  defp missing?(%Ash.Error.Invalid{errors: errors}) when is_list(errors),
+    do: Enum.any?(errors, &match?(%Ash.Error.Query.NotFound{}, &1))
+
+  defp missing?(_error), do: false
+
+  # Only a fixed, allowlisted message is stored. A recorded timeout has its
+  # own message, an unknown reason becomes the internal error message.
+  defp message(metadata) do
+    case metadata do
+      %{result: {:error, reason}} when is_atom(reason) ->
+        Map.get(@safe_messages, reason, @internal_message)
+
+      %{reason: %Oban.TimeoutError{}} ->
+        @timeout_message
+
+      _other ->
+        @internal_message
+    end
+  end
+
+  # The refusal is bounded: the event and the audiobook. No raw error, no
+  # path and no exception ever reach the log.
+  defp refused(event, id) do
+    Logger.warning("import_job_#{event}_refused event=import_job_#{event}_refused id=#{id}")
+  end
+end
