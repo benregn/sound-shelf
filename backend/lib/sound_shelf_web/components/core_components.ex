@@ -184,6 +184,7 @@ defmodule SoundShelfWeb.CoreComponents do
   attr :multiple, :boolean, default: false, doc: "the multiple flag for select inputs"
   attr :class, :any, default: nil, doc: "the input class to use over defaults"
   attr :error_class, :any, default: nil, doc: "the input error class to use over defaults"
+  attr :error_id, :string, default: nil, doc: "the id prefix for accessible input error messages"
 
   attr :rest, :global, include: ~w(accept autocomplete capture cols disabled form list max maxlength min minlength
                 multiple pattern placeholder readonly required rows size step)
@@ -299,15 +300,24 @@ defmodule SoundShelfWeb.CoreComponents do
           {@rest}
         />
       </label>
-      <.error :for={msg <- @errors}>{msg}</.error>
+      <.error :for={{msg, index} <- Enum.with_index(@errors)} id={error_id(@id, @error_id, index)}>
+        {msg}
+      </.error>
     </div>
     """
   end
 
+  defp error_id(id, nil, index), do: "#{id}-error-#{index}"
+  defp error_id(_id, prefix, 0), do: prefix
+  defp error_id(_id, prefix, index), do: "#{prefix}-#{index}"
+
   # Helper used by inputs to generate form errors
+  attr :id, :string, default: nil
+  slot :inner_block, required: true
+
   defp error(assigns) do
     ~H"""
-    <p class="mt-1.5 flex gap-2 items-center text-sm text-error">
+    <p id={@id} class="mt-1.5 flex gap-2 items-center text-sm text-error">
       <.icon name="hero-exclamation-circle" class="size-5" />
       {render_slot(@inner_block)}
     </p>
