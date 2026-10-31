@@ -28,7 +28,11 @@ Visit `http://localhost:4000`.
 
 `/audiobooks` lists saved audiobooks newest-first in fixed 20-item pages; the shared read action caps any requested page at 50 items. `/audiobooks/:id` shows one record's saved metadata. Reopen or reload a page to re-read it; there is no live status feed.
 
-Both pages present **saved state only**: `processing` does not mean a worker is running, `ready` offers no file access or download, and recorded errors appear only as safe generic text rather than raw diagnostics.
+Both pages present **saved state only**: `processing` does not mean a worker is running, recorded errors appear only as safe generic text rather than raw diagnostics, and neither page offers a download link yet.
+
+## Downloading a master
+
+`GET /audiobooks/:id/download` serves the audiobook's own ready master. The route takes the audiobook ID and nothing else: no path, filename, root or other query parameter is ever read from the request, and the storage stays outside the static file serving. A missing or malformed ID is a 404, an audiobook that is not ready is a 409, and a ready audiobook whose master cannot be served is a 503 with actionable text. The served media type comes from the backend's own upload allowlist.
 
 ## Checks and media prerequisites
 
