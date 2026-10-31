@@ -12,6 +12,22 @@ defmodule SoundShelf.Library do
 
   use Ash.Domain
 
+  @doc """
+  The topic the live pages of one audiobook listen to.
+
+  The library announces every update of a record on the topic of that
+  record. A page that shows one audiobook listens to that topic only, so
+  it never hears the changes of another audiobook.
+
+  The topic is built here and in the publication of the audiobook
+  resource, and both name it the same way. The end-to-end test of the
+  detail page proves that they do.
+  """
+  @spec audiobook_topic(String.t()) :: String.t()
+  def audiobook_topic(audiobook_id) when is_binary(audiobook_id) do
+    "audiobook:" <> audiobook_id
+  end
+
   resources do
     resource SoundShelf.Library.Audiobook do
       define :accept_upload, action: :accept_upload

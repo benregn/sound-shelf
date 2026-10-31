@@ -50,7 +50,7 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
       |> assert_has("#import-status", text: "Queued")
       |> assert_has("#import-status", text: "The import is waiting for the worker to pick it up.")
       # the page follows the import and says so
-      |> assert_has("#live-refresh-note", text: "This page refreshes the import status")
+      |> assert_has("#live-refresh-note", text: "This page updates when the import changes")
       # no stage and no progress is promised
       |> refute_has("#import-status", text: "%")
     end
@@ -264,19 +264,29 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
         |> PhoenixTest.put_endpoint(SoundShelfWeb.Endpoint)
         |> visit("/audiobooks/#{failed.id}")
 
+      # the socket of the second client as it was before the first client
+      # started the import: it still holds the failed record
+      stale = live_socket(second)
+
       # the first client starts the import
       first = click_button(first, "Retry the import")
       assert_has(first, "#import-status", text: "Queued")
       assert Library.get_audiobook!(failed.id).state == :processing
 
-      # the second client still shows the failed audiobook and retries it
-      # too; the domain refuses and the page reloads the truth
-      second = click_button(second, "Retry the import")
-
-      assert_has(second, "#import-status", text: "Queued")
+      # the second client follows the announcement of the started import:
+      # it shows the truth of the audiobook and offers no second retry
+      assert_has(second, "#import-status", text: "Queued", timeout: 2_000)
       refute_has(second, "#retry-button")
 
-      assert_has(second, "#retry-message", text: "An import is already running for this audiobook.")
+      # a client that still holds the failed record is refused by the
+      # domain, and the page reports the conflict and reloads the truth
+      {:noreply, pending} = Show.handle_event("retry", %{}, stale)
+      assert_receive :retry
+      {:noreply, refused} = Show.handle_info(:retry, pending)
+
+      assert_has(page_of(conn, refused), "#import-status", text: "Queued")
+
+      assert_has(page_of(conn, refused), "#retry-message", text: "An import is already running for this audiobook.")
 
       # only one import was started
       assert [%Oban.Job{state: "available"}] = active_jobs(failed.id)
@@ -458,6 +468,287 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
 
       # an unknown status is not a missing diagnostic
       refute_has(session, "main", text: "No diagnostic was recorded")
+    end
+  end
+
+  describe "the library announcements" do
+    test "the page listens to the topic of its own audiobook only", %{conn: conn} do
+      book = generate(audiobook(title: "Listened Book"))
+      other = generate(audiobook(title: "Other Book"))
+
+      session = visit(conn, "/audiobooks/#{book.id}")
+
+      # the connected page is subscribed to the topic of its own audiobook
+      assert [{pid, _meta}] = Registry.lookup(SoundShelf.PubSub, Library.audiobook_topic(book.id))
+      assert pid == session.view.pid
+
+      # and to no other audiobook's topic
+      assert [] = Registry.lookup(SoundShelf.PubSub, Library.audiobook_topic(other.id))
+    end
+
+    test "a terminal failed page follows another client's retry through the announcement", %{
+      conn: conn
+    } do
+      book = generate(audiobook(title: "Notified Book"))
+
+      assert {:ok, failed} =
+               Library.mark_failed(book, %{}, private_arguments: %{last_error: "The import ran out of time."})
+
+      # the job of the first attempt is over, so a deliberate retry can
+      # start a fresh import
+      finish_old_job(failed.id)
+
+      session = visit(conn, "/audiobooks/#{failed.id}")
+      assert_has(session, "#import-status p.font-medium", text: "Failed", exact: true)
+
+      # a terminal page does not poll, so only an announcement can move it
+      socket = live_socket(session)
+      refute socket.assigns[:poll_timer]
+
+      # another client retries the audiobook
+      other =
+        build_conn()
+        |> PhoenixTest.put_endpoint(SoundShelfWeb.Endpoint)
+        |> visit("/audiobooks/#{failed.id}")
+
+      other = click_button(other, "Retry the import")
+      assert_has(other, "#import-status", text: "Queued")
+
+      # the first page follows the change of the audiobook
+      assert_has(session, "#import-status", text: "Queued", timeout: 2_000)
+      refute_has(session, "#retry-button")
+    end
+
+    test "a running page follows a recorded stage through the announcement", %{conn: conn} do
+      book = generate(audiobook(title: "Staged Book"))
+      running_job(book.id)
+
+      session = visit(conn, "/audiobooks/#{book.id}")
+      assert_has(session, "#import-status", text: "Working")
+
+      # the waiting timer is cancelled, so only the announcement can move
+      # the page
+      cancel_waiting_timer(session)
+
+      # the worker records the stage it is in
+      assert {:ok, _updated} =
+               Library.record_activity(book, %{}, private_arguments: %{activity: :preparing})
+
+      assert_has(session, "#import-status", text: "Preparing", timeout: 2_000)
+    end
+
+    test "a running page follows a finished import through the announcement", %{conn: conn} do
+      book = generate(audiobook(title: "Finished Book"))
+
+      session = visit(conn, "/audiobooks/#{book.id}")
+      assert_has(session, "#import-status", text: "Queued")
+
+      # the waiting timer is cancelled, so only the announcement can move
+      # the page
+      cancel_waiting_timer(session)
+
+      assert {:ok, _ready} =
+               Library.mark_ready(book, %{}, private_arguments: %{master_path: master_path(book)})
+
+      assert_has(session, "#import-status", text: "Ready", timeout: 2_000)
+      assert_has(session, "a#download-link[href='/audiobooks/#{book.id}/download']")
+    end
+
+    test "a page follows an artwork warning through the announcement", %{conn: conn} do
+      book = generate(audiobook(title: "Artwork Book"))
+
+      session = visit(conn, "/audiobooks/#{book.id}")
+      cancel_waiting_timer(session)
+
+      assert {:ok, _warned} =
+               Library.record_artwork_warning(book, %{}, private_arguments: %{cover_error: @artwork_warning})
+
+      # the artwork warning is apart from the audio state: it never calls
+      # the audio a failure and never offers a retry of the audio
+      assert_has(session, "#artwork-warning", text: "Artwork warning")
+      refute_has(session, "#audio-error")
+      refute_has(session, "#retry-button")
+    end
+
+    test "an announcement keeps the one pending poll chain", %{conn: conn} do
+      book = generate(audiobook(title: "Single Chain Book"))
+      running_job(book.id)
+
+      session = visit(conn, "/audiobooks/#{book.id}")
+      socket = live_socket(session)
+      token = socket.assigns[:poll_timer].token
+
+      # the waiting timer is cancelled, so the pending chain can only be
+      # replaced by a second one
+      cancel_waiting_timer(session)
+
+      assert {:ok, _updated} =
+               Library.record_activity(book, %{}, private_arguments: %{activity: :preparing})
+
+      assert_has(session, "#import-status", text: "Preparing", timeout: 2_000)
+
+      # the pending poll is the same one: the announcement started no
+      # second chain
+      assert live_socket(session).assigns[:poll_timer].token == token
+    end
+
+    test "an announcement of another audiobook is ignored", %{conn: conn} do
+      book = generate(audiobook(title: "My Book"))
+      other = generate(audiobook(title: "Other Book"))
+
+      session = visit(conn, "/audiobooks/#{book.id}")
+      socket = live_socket(session)
+
+      announcement = %Phoenix.Socket.Broadcast{
+        topic: Library.audiobook_topic(other.id),
+        event: "mark_ready",
+        payload: %{audiobook_id: other.id}
+      }
+
+      {:noreply, unchanged} = Show.handle_info(announcement, socket)
+
+      # a message about another audiobook is ignored, even if it is sent
+      # on this page's topic
+      announcement = %{
+        announcement
+        | topic: Library.audiobook_topic(book.id)
+      }
+
+      {:noreply, still_unchanged} = Show.handle_info(announcement, unchanged)
+
+      # the page keeps its own audiobook and its own pending poll
+      assert still_unchanged.assigns.audiobook.id == book.id
+      assert still_unchanged.assigns[:poll_timer] == socket.assigns[:poll_timer]
+    end
+
+    test "a read that fails after an announcement arms a bounded recovery", %{conn: conn} do
+      book = generate(audiobook(title: "Unreadable Notified Book"))
+
+      assert {:ok, failed} =
+               Library.mark_failed(book, %{}, private_arguments: %{last_error: "The import ran out of time."})
+
+      # the job of the first attempt is over, so a deliberate retry can
+      # start a fresh import
+      finish_old_job(failed.id)
+
+      session = visit(conn, "/audiobooks/#{failed.id}")
+      assert_has(session, "#import-status p.font-medium", text: "Failed", exact: true)
+
+      # The controlled transaction fault: the job of the retry removes the
+      # audiobook, so the read of the page finds nothing. The rule and the
+      # backup live in this test's transaction.
+      backup_audiobook(failed.id)
+      remove_audiobook_after_job()
+
+      # another client retries the audiobook
+      other =
+        build_conn()
+        |> PhoenixTest.put_endpoint(SoundShelfWeb.Endpoint)
+        |> visit("/audiobooks/#{failed.id}")
+
+      click_button(other, "Retry the import")
+
+      # the announcement of the retry reaches the page, but the page
+      # cannot read the audiobook
+      assert_has(session, "#import-status", text: "Status unavailable", timeout: 2_000)
+
+      socket = live_socket(session)
+
+      # the terminal page arms a recovery: the backend may have started a
+      # new import that the failed read could not see
+      assert socket.assigns.status_unavailable
+      assert socket.assigns[:poll_timer]
+
+      # and the page promises the re-read it really makes
+      assert_has(session, "#import-status", text: "This page keeps trying.")
+
+      # the read recovers on the pending timer, without another event or
+      # an explicit request from the test
+      restore_audiobook(failed.id)
+
+      assert_has(session, "#import-status", text: "Queued", timeout: 3_000)
+
+      recovered = live_socket(session)
+      refute recovered.assigns.status_unavailable
+      assert recovered.assigns.audiobook.state == :processing
+      assert recovered.assigns[:poll_timer]
+    end
+
+    test "failed reads of a terminal record have a bounded recovery and keep the subscription", %{
+      conn: conn
+    } do
+      book = generate(audiobook(title: "Bounded Recovery Book"))
+
+      assert {:ok, failed} =
+               Library.mark_failed(book, %{}, private_arguments: %{last_error: "The import ran out of time."})
+
+      session = visit(conn, "/audiobooks/#{failed.id}")
+      socket = live_socket(session)
+      refute socket.assigns[:poll_timer]
+
+      # the reads of the page fail from now on
+      Repo.query!("ALTER TABLE audiobooks RENAME COLUMN last_error TO last_error_unreadable")
+
+      # the change announces, but its read fails; the terminal record arms
+      # one bounded recovery chain
+      failed.id
+      |> Library.audiobook_topic()
+      |> SoundShelfWeb.Endpoint.broadcast("record_activity", %{audiobook_id: failed.id})
+
+      assert_has(session, "#import-status", text: "Status unavailable", timeout: 1_000)
+      first = live_socket(session)
+      assert first.assigns[:poll_timer]
+      assert first.assigns.recovery_reads == 3
+
+      # every failed reconciliation spends one read from the same chain
+      {:noreply, second} = Show.handle_info({:poll, first.assigns[:poll_timer].token}, first)
+      assert second.assigns.recovery_reads == 2
+      assert second.assigns[:poll_timer]
+
+      {:noreply, third} = Show.handle_info({:poll, second.assigns[:poll_timer].token}, second)
+      assert third.assigns.recovery_reads == 1
+      assert third.assigns[:poll_timer]
+
+      {:noreply, exhausted} = Show.handle_info({:poll, third.assigns[:poll_timer].token}, third)
+      assert exhausted.assigns.recovery_reads == 0
+      refute exhausted.assigns[:poll_timer]
+
+      # after the read recovers, the page still has its subscription and
+      # reads the terminal truth from the next notification
+      Repo.query!("ALTER TABLE audiobooks RENAME COLUMN last_error_unreadable TO last_error")
+
+      failed.id
+      |> Library.audiobook_topic()
+      |> SoundShelfWeb.Endpoint.broadcast("record_activity", %{audiobook_id: failed.id})
+
+      assert_has(session, "#import-status p.font-medium",
+        text: "Failed",
+        exact: true,
+        timeout: 1_000
+      )
+
+      refute live_socket(session).assigns.status_unavailable
+      refute live_socket(session).assigns[:poll_timer]
+    end
+
+    test "a change that announces nothing is reconciled by the waiting poll", %{conn: conn} do
+      book = generate(audiobook(title: "Quiet Book"))
+
+      session = visit(conn, "/audiobooks/#{book.id}")
+      socket = live_socket(session)
+
+      # the record changes without an announcement: the state is written
+      # directly, so nothing reaches the page
+      Repo.query!("UPDATE audiobooks SET state = 'failed', last_error = $2 WHERE id = $1", [
+        Ecto.UUID.dump!(book.id),
+        "The import ran out of time."
+      ])
+
+      # the waiting poll reconciles the change that was not announced
+      {:noreply, settled} = Show.handle_info({:poll, socket.assigns[:poll_timer].token}, socket)
+
+      assert settled.assigns.audiobook.state == :failed
+      assert settled.assigns[:poll_timer] == nil
     end
   end
 
@@ -776,6 +1067,22 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
     sent = %{with_type | state: :sent, status: 200, resp_body: html}
 
     PhoenixTest.Static.build(sent)
+  end
+
+  # The waiting timer of the page is cancelled, so only an announcement can
+  # move the page. The pending chain stays in the socket, so the page still
+  # knows that it waits.
+  #
+  # This is the narrow seam of the announcement tests: the timer of the
+  # running page is stopped from the test, so the reconciliation of the
+  # waiting poll cannot be mistaken for the effect of an announcement.
+  defp cancel_waiting_timer(session) do
+    socket = live_socket(session)
+
+    case socket.assigns[:poll_timer] do
+      %{timer: timer} -> Process.cancel_timer(timer)
+      _none -> :ok
+    end
   end
 
   # The controlled transaction fault of the retry test: the job of the retry

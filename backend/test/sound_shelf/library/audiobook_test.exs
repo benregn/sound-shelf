@@ -368,6 +368,45 @@ defmodule SoundShelf.Library.AudiobookTest do
     end
   end
 
+  describe "the announcement of a change" do
+    test "announces a committed change on the topic of the audiobook" do
+      audiobook = generate(audiobook(title: "Announced Book"))
+
+      # the test listens to the topic of the audiobook
+      Phoenix.PubSub.subscribe(SoundShelf.PubSub, Library.audiobook_topic(audiobook.id))
+
+      assert {:ok, _updated} =
+               Library.record_activity(audiobook, %{}, private_arguments: %{activity: :preparing})
+
+      assert_receive %Phoenix.Socket.Broadcast{topic: topic, event: event, payload: payload},
+                     1_000
+
+      # the announcement names the audiobook and its change, and it carries
+      # nothing else: no file reference and no diagnostic
+      assert topic == Library.audiobook_topic(audiobook.id)
+      assert event == "record_activity"
+      assert payload == %{audiobook_id: audiobook.id}
+    end
+
+    test "announces nothing when the change was refused" do
+      audiobook = generate(audiobook(title: "Refused Book"))
+
+      assert {:ok, failed} =
+               Library.mark_failed(audiobook, %{}, private_arguments: %{last_error: "boom"})
+
+      # the test listens to the topic of the audiobook
+      Phoenix.PubSub.subscribe(SoundShelf.PubSub, Library.audiobook_topic(failed.id))
+
+      # a failed audiobook cannot become ready, so the change is rolled back
+      assert {:error, _error} =
+               Library.mark_ready(failed, %{}, private_arguments: %{master_path: @master_path})
+
+      # a change that did not commit announces nothing, so an uncommitted
+      # lifecycle is never announced as a committed one
+      refute_receive %Phoenix.Socket.Broadcast{}, 200
+    end
+  end
+
   describe "the retained source reference" do
     test "a ready audiobook can clear its source reference" do
       audiobook = generate(audiobook())
