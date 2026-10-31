@@ -15,6 +15,8 @@ defmodule SoundShelf.Library.ExecutionStatusTest do
   import SoundShelf.Generator
 
   alias SoundShelf.Library
+  alias SoundShelf.Library.Audiobook.Actions.ExecutionStatus
+  alias SoundShelf.Repo
 
   @master_path "A. Writer/The Long Book/The Long Book.m4a"
 
@@ -173,6 +175,40 @@ defmodule SoundShelf.Library.ExecutionStatusTest do
     assert {:ok, status} = Library.execution_status(audiobook.id)
     assert status.status == :not_running
     assert status.activity == nil
+  end
+
+  test "projects a visible page with one query bounded to its processing IDs" do
+    visible = generate(audiobook(title: "Visible Processing"))
+    ready = generate(audiobook(title: "Visible Ready"))
+    _not_visible = generate(audiobook(title: "Outside Page"))
+
+    {:ok, ready} = Library.mark_ready(ready, %{}, private_arguments: %{master_path: @master_path})
+
+    owner = self()
+    handler = "library-status-query-#{System.unique_integer([:positive])}"
+    event = Repo.config()[:telemetry_prefix] ++ [:query]
+
+    :ok =
+      :telemetry.attach(
+        handler,
+        event,
+        fn _event, _measurements, metadata, owner ->
+          if self() == owner and String.contains?(metadata.query, "oban_jobs") do
+            send(owner, {:visible_status_query, metadata.query, metadata.params})
+          end
+        end,
+        owner
+      )
+
+    on_exit(fn -> :telemetry.detach(handler) end)
+
+    statuses = ExecutionStatus.for_page([visible, ready])
+
+    assert Enum.map(statuses, & &1.status) == [:queued, :ready]
+    assert_receive {:visible_status_query, query, params}
+    assert query =~ "DISTINCT ON"
+    assert inspect(params) =~ visible.id
+    refute_receive {:visible_status_query, _, _}
   end
 
   test "an unknown audiobook is not found" do

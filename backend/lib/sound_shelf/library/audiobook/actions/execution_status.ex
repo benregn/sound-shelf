@@ -57,23 +57,44 @@ defmodule SoundShelf.Library.Audiobook.Actions.ExecutionStatus do
   @spec read(String.t()) :: {:ok, struct()} | {:error, Ash.Error.t()}
   def read(audiobook_id) when is_binary(audiobook_id) do
     with {:ok, record} <- Ash.get(Audiobook, audiobook_id) do
-      {:ok, of(record)}
+      {:ok, status_for(record, active_job(record.id))}
     end
   end
 
+  @doc false
+  @spec for_page([Ash.Resource.Record.t()]) :: [struct()]
+  def for_page(records) when is_list(records) do
+    if Enum.count_until(records, 51) <= 50 do
+      processing_ids =
+        records
+        |> Enum.filter(&(&1.state == :processing))
+        |> Enum.map(& &1.id)
+
+      jobs_by_audiobook = active_jobs(processing_ids)
+
+      Enum.map(records, fn record ->
+        status_for(record, Map.get(jobs_by_audiobook, record.id))
+      end)
+    else
+      raise ArgumentError, "library status page cannot exceed 50 records"
+    end
+  end
+
+  def for_page(_records), do: raise(ArgumentError, "library status page must be a list")
+
   # The status of a known audiobook. A terminal audiobook reports its own
   # state, a processing one reports the job the queue owns.
-  defp of(record) do
+  defp status_for(record, active_job) do
     case record.state do
       :ready -> status(:ready, record)
       :failed -> status(:failed, record)
-      :processing -> processing(record)
+      :processing -> processing(record, active_job)
       _unknown -> status(:not_running, record)
     end
   end
 
-  defp processing(record) do
-    case active_job(record.id) do
+  defp processing(record, active_job) do
+    case active_job do
       nil ->
         status(:not_running, record)
 
@@ -108,6 +129,27 @@ defmodule SoundShelf.Library.Audiobook.Actions.ExecutionStatus do
       )
 
     Repo.one(query)
+  end
+
+  # A Cinder page already contains at most 50 visible records. Read all their
+  # active jobs with one bounded query; newest active job wins for each book.
+  defp active_jobs([]), do: %{}
+
+  defp active_jobs(audiobook_ids) do
+    query =
+      from(job in Oban.Job,
+        where: job.worker == @worker and job.queue == @queue,
+        where: job.args["audiobook_id"] in ^audiobook_ids,
+        where: job.state in ^@active_states,
+        distinct: fragment("?->>'audiobook_id'", job.args),
+        order_by: [asc: fragment("?->>'audiobook_id'", job.args), desc: job.id]
+      )
+
+    query
+    |> Repo.all()
+    |> Enum.reduce(%{}, fn job, jobs_by_audiobook ->
+      Map.put_new(jobs_by_audiobook, job.args["audiobook_id"], job)
+    end)
   end
 
   defp status(status, record), do: status(status, record, nil)

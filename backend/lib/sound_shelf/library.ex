@@ -23,10 +23,16 @@ defmodule SoundShelf.Library do
   resource, and both name it the same way. The end-to-end test of the
   detail page proves that they do.
   """
+  @library_topic "audiobook:library"
+
   @spec audiobook_topic(String.t()) :: String.t()
   def audiobook_topic(audiobook_id) when is_binary(audiobook_id) do
     "audiobook:" <> audiobook_id
   end
+
+  @doc "The topic that announces that a library record was created or updated."
+  @spec library_topic() :: String.t()
+  def library_topic, do: @library_topic
 
   resources do
     resource SoundShelf.Library.Audiobook do
