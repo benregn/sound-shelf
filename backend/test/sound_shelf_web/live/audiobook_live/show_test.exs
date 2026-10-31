@@ -762,7 +762,8 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
       session = visit(conn, "/audiobooks/#{book.id}")
 
       assert_has(session, "#artwork-warning", text: "Artwork warning")
-      assert_has(session, "#artwork-warning", text: "The attached artwork was not preserved.")
+
+      assert_has(session, "#artwork-warning", text: "Some artwork could not be applied or preserved.")
 
       # the audio is not called a failure and no audio retry is offered
       refute_has(session, "#audio-error")
@@ -787,6 +788,35 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
       # the warning is not an audio failure and offers no audio retry
       refute_has(session, "#audio-error")
       refute_has(session, "#retry-button")
+    end
+
+    test "a ready item with a saved supplied cover and warning stays available", %{conn: conn} do
+      book = generate(audiobook(cover_image_url: "https://covers.example.invalid/private.jpg"))
+      cover_path = book.storage_directory <> "/cover.jpg"
+
+      assert {:ok, _cover} =
+               Library.record_cover_result(book, %{},
+                 private_arguments: %{
+                   cover_path: cover_path,
+                   cover_error: "supplied cover could not be embedded; existing artwork was retained"
+                 }
+               )
+
+      assert {:ok, _ready} =
+               Library.mark_ready(book, %{}, private_arguments: %{master_path: master_path(book)})
+
+      session = visit(conn, "/audiobooks/#{book.id}")
+
+      assert_has(session, "#supplied-cover-availability", text: "A supplied cover image is saved with this audiobook.")
+
+      assert_has(session, "#artwork-warning", text: "Some artwork could not be applied or preserved.")
+
+      assert_has(session, "#import-status", text: "Ready")
+      assert_has(session, "a#download-link[href='/audiobooks/#{book.id}/download']")
+      refute_has(session, "#retry-button")
+      refute_has(session, "img[src]")
+      refute_has(session, "main", text: cover_path)
+      refute_has(session, "main", text: "covers.example.invalid")
     end
 
     test "never echoes the recorded warning into the page", %{conn: conn} do

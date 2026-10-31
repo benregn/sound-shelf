@@ -33,10 +33,11 @@ defmodule SoundShelfWeb.ImportLive.New do
   alias SoundShelf.Storage
 
   @upload :audio
-  @metadata_fields ~w(title author series source_url)
+  @metadata_fields ~w(title author series source_url cover_image_url)
   @required_fields ~w(title author)
   @required_keys %{"title" => :title, "author" => :author}
-  @optional_fields ~w(series source_url)
+  @optional_fields ~w(series source_url cover_image_url)
+  @cover_host_pattern ~r/\A(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])\z/
   @default_byte_limit 1_073_741_824
   @page_title "New import"
 
@@ -171,9 +172,15 @@ defmodule SoundShelfWeb.ImportLive.New do
       true ->
         prepared = prepare_metadata(metadata)
 
-        case missing_fields(prepared) do
-          [] -> {:ok, prepared}
-          missing -> {:error, prepared, missing_errors(missing), missing_messages(missing)}
+        case {missing_fields(prepared), valid_cover_url?(prepared["cover_image_url"])} do
+          {[], :ok} ->
+            {:ok, prepared}
+
+          {missing, :ok} ->
+            {:error, prepared, missing_errors(missing), missing_messages(missing)}
+
+          {missing, {:error, message}} ->
+            {:error, prepared, missing_errors(missing) ++ [cover_url_error()], missing_messages(missing) ++ [message]}
         end
     end
   end
@@ -240,6 +247,31 @@ defmodule SoundShelfWeb.ImportLive.New do
   defp missing_message("title"), do: "A title is required."
   defp missing_message("author"), do: "An author is required."
   defp missing_message(_field), do: "This field is required."
+
+  defp cover_url_error do
+    {:cover_image_url, {"Enter an HTTPS cover URL without credentials.", []}}
+  end
+
+  defp valid_cover_url?(nil), do: :ok
+
+  defp valid_cover_url?(url) when is_binary(url) do
+    uri = URI.parse(url)
+
+    if String.length(url) <= 2048 and uri.scheme == "https" and is_binary(uri.host) and
+         uri.userinfo == nil and Regex.match?(@cover_host_pattern, uri.host) do
+      :ok
+    else
+      {:error, "Enter an HTTPS cover URL without credentials."}
+    end
+  rescue
+    _exception -> {:error, "Enter an HTTPS cover URL without credentials."}
+  end
+
+  defp valid_cover_url?(_url),
+    do: {:error, "Enter an HTTPS cover URL without credentials."}
+
+  defp cover_url_describedby(%Phoenix.HTML.FormField{errors: []}), do: "cover-url-guidance"
+  defp cover_url_describedby(_field), do: "cover-url-guidance cover-url-error"
 
   # The upload has to be complete before it can be accepted. A file that is
   # still being transferred is not accepted and never staged.
@@ -309,6 +341,7 @@ defmodule SoundShelfWeb.ImportLive.New do
     %{"title" => metadata["title"], "author" => metadata["author"]}
     |> maybe_put("series", metadata["series"])
     |> maybe_put("source_url", metadata["source_url"])
+    |> maybe_put("cover_image_url", metadata["cover_image_url"])
   end
 
   defp maybe_put(metadata, _field, nil), do: metadata
@@ -369,7 +402,7 @@ defmodule SoundShelfWeb.ImportLive.New do
   defp acceptance_field_errors(%Ash.Error.Invalid{errors: errors}) do
     errors
     |> Enum.flat_map(fn
-      %{field: field} when field in [:title, :author, :series, :source_url] ->
+      %{field: field} when field in [:title, :author, :series, :source_url, :cover_image_url] ->
         [{field, acceptance_message(field)}]
 
       _error ->
@@ -397,6 +430,7 @@ defmodule SoundShelfWeb.ImportLive.New do
   defp acceptance_message(:author), do: "The author was not accepted."
   defp acceptance_message(:series), do: "The series was not accepted."
   defp acceptance_message(:source_url), do: "The source details were not accepted."
+  defp acceptance_message(:cover_image_url), do: "The cover URL was not accepted."
 
   # A file that could not be staged is refused with a fixed message. The
   # reason of the storage module never reaches the page. The file was
@@ -596,6 +630,19 @@ defmodule SoundShelfWeb.ImportLive.New do
         <.input field={@form[:author]} label="Author" required />
         <.input field={@form[:series]} label="Series (optional)" />
         <.input field={@form[:source_url]} label="Source details URL (optional)" />
+        <.input
+          field={@form[:cover_image_url]}
+          label="Cover image URL (optional)"
+          type="url"
+          maxlength="2048"
+          pattern="https://.+"
+          error_id="cover-url-error"
+          aria-describedby={cover_url_describedby(@form[:cover_image_url])}
+          aria-invalid={@form[:cover_image_url].errors != []}
+        />
+        <p id="cover-url-guidance" class="text-sm text-base-content/70">
+          Use an HTTPS image URL, up to 2048 characters. The image is fetched only after you accept the upload.
+        </p>
 
         <div class="fieldset mb-2">
           <label for={@upload_ref}>Audio file</label>
