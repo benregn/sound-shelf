@@ -27,6 +27,8 @@ defmodule SoundShelf.Library.AudiobookTest do
       assert audiobook.author == "A. Writer"
       assert audiobook.series == "A Series"
       assert audiobook.source_url == "https://example.com/books/the-long-book"
+      assert audiobook.cover_image_url == nil
+      assert audiobook.cover_path == nil
       assert audiobook.acquisition_kind == :upload
       assert audiobook.state == :processing
       assert audiobook.activity == nil
@@ -38,6 +40,37 @@ defmodule SoundShelf.Library.AudiobookTest do
       assert %DateTime{} = audiobook.updated_at
     end
 
+    test "accepts an optional bounded HTTPS cover URL without fetching it" do
+      cover_url = "https://covers.example.com/book.jpg"
+
+      assert {:ok, audiobook} =
+               Library.accept_upload(
+                 %{title: "The Long Book", author: "A. Writer", cover_image_url: cover_url},
+                 private_arguments: %{staged_source: staged_reference()}
+               )
+
+      assert audiobook.cover_image_url == cover_url
+      assert audiobook.cover_path == nil
+    end
+
+    test "rejects unsafe or oversized cover URL syntax" do
+      for cover_url <- [
+            "http://covers.example.com/book.jpg",
+            "https://user:password@covers.example.com/book.jpg",
+            "https:///book.jpg",
+            String.duplicate("x", 2049)
+          ] do
+        assert {:error, error} =
+                 Library.accept_upload(
+                   %{title: "The Long Book", author: "A. Writer", cover_image_url: cover_url},
+                   private_arguments: %{staged_source: staged_reference()}
+                 )
+
+        assert %Ash.Error.Invalid{} = error
+        assert invalid_inputs(error) == [:cover_image_url]
+      end
+    end
+
     test "leaves optional metadata empty" do
       assert {:ok, audiobook} =
                Library.accept_upload(
@@ -47,6 +80,8 @@ defmodule SoundShelf.Library.AudiobookTest do
 
       assert audiobook.series == nil
       assert audiobook.source_url == nil
+      assert audiobook.cover_image_url == nil
+      assert audiobook.cover_path == nil
     end
 
     test "requires a title and an author" do
@@ -77,6 +112,22 @@ defmodule SoundShelf.Library.AudiobookTest do
 
       assert %Ash.Error.Invalid{} = error
       assert invalid_inputs(error) == [:staged_source]
+    end
+
+    test "does not accept ordinary cover paths or cover errors" do
+      assert {:error, error} =
+               Library.accept_upload(
+                 %{
+                   title: "The Long Book",
+                   author: "A. Writer",
+                   cover_path: "A. Writer/The Long Book/cover.jpg",
+                   cover_error: "client-controlled warning"
+                 },
+                 private_arguments: %{staged_source: staged_reference()}
+               )
+
+      assert %Ash.Error.Invalid{} = error
+      assert error |> invalid_inputs() |> Enum.sort() == [:cover_error, :cover_path]
     end
 
     test "does not accept an ordinary identity, path, state, activity, master, error or kind" do
@@ -188,6 +239,68 @@ defmodule SoundShelf.Library.AudiobookTest do
       assert reloaded.state == :ready
       assert reloaded.activity == nil
       assert reloaded.upload_path == audiobook.upload_path
+    end
+
+    test "cover result is private, path-bound to this book, and separate from audio lifecycle" do
+      cover_url = "https://covers.example.com/book.jpg"
+      audiobook = generate(audiobook(cover_image_url: cover_url))
+      cover_path = audiobook.storage_directory <> "/cover.jpg"
+
+      assert {:ok, attempted} =
+               Library.record_attempt_error(audiobook, %{},
+                 private_arguments: %{last_error: "audio retry remains pending"}
+               )
+
+      assert {:error, public_error} =
+               Library.record_cover_result(attempted, %{cover_path: cover_path, cover_error: nil})
+
+      assert %Ash.Error.Invalid{} = public_error
+
+      assert {:error, wrong_book_error} =
+               Library.record_cover_result(attempted, %{},
+                 private_arguments: %{
+                   cover_path: "A. Writer/Another Book/cover.jpg",
+                   cover_error: nil
+                 }
+               )
+
+      assert %Ash.Error.Invalid{} = wrong_book_error
+
+      assert {:ok, result} =
+               Library.record_cover_result(attempted, %{},
+                 private_arguments: %{cover_path: cover_path, cover_error: "cover unavailable"}
+               )
+
+      assert result.cover_path == cover_path
+      assert result.cover_error == "cover unavailable"
+      assert result.state == :processing
+      assert result.last_error == "audio retry remains pending"
+      assert result.cover_image_url == cover_url
+      assert result.activity == nil
+
+      assert {:ok, ready} =
+               Library.mark_ready(result, %{}, private_arguments: %{master_path: @master_path})
+
+      assert ready.state == :ready
+      assert ready.cover_path == cover_path
+      assert ready.cover_error == "cover unavailable"
+      assert ready.cover_image_url == cover_url
+      assert ready.last_error == nil
+    end
+
+    test "cover result rejects noncanonical and oversized paths and warnings" do
+      audiobook = generate(audiobook())
+
+      for attrs <- [
+            %{cover_path: "../cover.jpg", cover_error: nil},
+            %{cover_path: String.duplicate("x", 1025), cover_error: nil},
+            %{cover_path: nil, cover_error: String.duplicate("x", 4097)}
+          ] do
+        assert {:error, error} =
+                 Library.record_cover_result(audiobook, %{}, private_arguments: attrs)
+
+        assert %Ash.Error.Invalid{} = error
+      end
     end
 
     test "mark_ready clears the error of an earlier attempt" do
@@ -900,6 +1013,7 @@ defmodule SoundShelf.Library.AudiobookTest do
                :retry,
                :clear_upload_source,
                :record_attempt_error,
+               :record_cover_result,
                :record_artwork_warning,
                :execution_status,
                :master_download
