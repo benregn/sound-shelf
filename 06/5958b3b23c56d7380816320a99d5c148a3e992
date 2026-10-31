@@ -1,0 +1,32 @@
+tasks/todo.md
+  s_596b9f2eea75ff::t_42d04be0f61542 22
+backend/lib/sound_shelf/library/audiobook/actions/master_download.ex
+  s_f1b8799df2c666::t_7c1a21dbd252d3 19-21,178-183,187,189-194,200-205
+  s_f1b8799df2c666::t_bd36c4b04e9f1e 206-207
+backend/test/sound_shelf/library/master_download_test.exs
+  s_f1b8799df2c666::t_1fd00eafd99606 162-177
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "065958b3b23c56d7380816320a99d5c148a3e992",
+  "prompts": {},
+  "sessions": {
+    "s_596b9f2eea75ff": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a18dce-10c3-721b-968c-eeb904fe2bde",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_f1b8799df2c666": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a19046-c41f-75cc-ba11-ff7801ce3a26",
+        "model": "MiniMax-M3.1-Flash"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
