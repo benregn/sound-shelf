@@ -14,26 +14,22 @@ defmodule SoundShelfWeb.ImportLive.NewTest do
   alias SoundShelf.Library
   alias SoundShelf.MediaFixtures
   alias SoundShelf.Repo
-  alias SoundShelf.Storage
 
   @moduletag :tmp_dir
   @byte_limit 1_073_741_824
 
   setup %{conn: conn, tmp_dir: tmp_dir} do
     storage_root = Path.join(tmp_dir, "storage")
-    previous = Application.get_env(:sound_shelf, SoundShelf.Storage)
 
-    # The view stages into the configured storage root, like production
-    # does. The test points that configuration at its own private directory
-    # and restores the previous configuration when the test ends.
-    Application.put_env(:sound_shelf, SoundShelf.Storage,
-      root: storage_root,
-      max_upload_bytes: @byte_limit
-    )
+    # The view stages into the storage root of the session, like production
+    # does. The session is signed server data, so the test names its own
+    # private root without changing the configuration of the application.
+    conn =
+      conn
+      |> upload_session(storage_root)
+      |> PhoenixTest.put_endpoint(SoundShelfWeb.Endpoint)
 
-    on_exit(fn -> restore_storage_config(previous) end)
-
-    {:ok, conn: PhoenixTest.put_endpoint(conn, SoundShelfWeb.Endpoint), storage_root: storage_root}
+    {:ok, conn: conn, storage_root: storage_root}
   end
 
   describe "the upload form" do
@@ -144,14 +140,12 @@ defmodule SoundShelfWeb.ImportLive.NewTest do
 
     test "refuses a file that is larger than the upload limit", %{
       conn: conn,
-      tmp_dir: tmp_dir
+      tmp_dir: tmp_dir,
+      storage_root: storage_root
     } do
       source = MediaFixtures.mono_mp3(tmp_dir, "book.mp3")
 
-      Application.put_env(:sound_shelf, SoundShelf.Storage,
-        root: Application.get_env(:sound_shelf, SoundShelf.Storage)[:root],
-        max_upload_bytes: 1024
-      )
+      conn = upload_session(conn, storage_root, 1024)
 
       session = visit(conn, "/imports/new")
 
@@ -165,35 +159,60 @@ defmodule SoundShelfWeb.ImportLive.NewTest do
       tmp_dir: tmp_dir,
       storage_root: storage_root
     } do
-      source = Path.join(tmp_dir, "book.mp3")
+      source = Path.join(tmp_dir, "broken.mp3")
       File.write!(source, "this is not an mp3 recording")
 
-      conn
-      |> visit("/imports/new")
-      |> fill_in("Title", with: "The Long Book")
-      |> fill_in("Author", with: "A. Writer")
-      |> upload("Audio file", source)
-      |> submit()
-      |> assert_has("#import-messages",
-        text: "That file could not be stored as an MP3 or M4A recording."
-      )
+      session =
+        conn
+        |> visit("/imports/new")
+        |> fill_in("Title", with: "The Long Book")
+        |> fill_in("Author", with: "A. Writer")
+        |> upload("Audio file", source)
+        |> submit()
+
+      assert_has(session, "#import-messages", text: "That file could not be stored as an MP3 or M4A recording.")
+
+      # The file was consumed before it was staged, so the user is asked
+      # for the file again.
+      assert_has(session, "#import-messages", text: "Select the file again and submit the upload.")
 
       assert Library.list_audiobooks!().results == []
       assert Repo.aggregate(Oban.Job, :count) == 0
       assert stored_files(storage_root) == []
+
+      # The corrected recording can be chosen again and is accepted.
+      corrected = MediaFixtures.mono_mp3(tmp_dir, "book.mp3")
+
+      session
+      |> upload("Audio file", corrected)
+      |> submit()
+
+      assert_path(session, ~r{^/audiobooks/}, timeout: 2_000)
+
+      assert [audiobook] = Library.list_audiobooks!().results
+      assert audiobook.title == "The Long Book"
+      assert Repo.aggregate(Oban.Job, :count) == 1
     end
 
     test "refuses metadata without a title or an author", %{
       conn: conn,
       storage_root: storage_root
     } do
-      conn
-      |> visit("/imports/new")
-      |> fill_in("Title", with: "  ")
-      |> submit()
-      |> assert_has("#import-messages", text: "A title is required.")
-      |> assert_has("#import-messages", text: "An author is required.")
-      |> assert_has("input[name='import[title]']", value: "")
+      session =
+        conn
+        |> visit("/imports/new")
+        |> fill_in("Title", with: "  ")
+        |> submit()
+
+      assert_has(session, "#import-messages", text: "A title is required.")
+      assert_has(session, "#import-messages", text: "An author is required.")
+      assert_has(session, "input[name='import[title]']", value: "")
+
+      # Every field shows its own error, not only the summary of the page.
+      assert_has(session, "p.text-error", text: "A title is required.")
+      assert_has(session, "p.text-error", text: "An author is required.")
+      assert_has(session, "input[name='import[title]'].input-error")
+      assert_has(session, "input[name='import[author]'].input-error")
 
       assert Library.list_audiobooks!().results == []
       assert Repo.aggregate(Oban.Job, :count) == 0
@@ -221,6 +240,96 @@ defmodule SoundShelfWeb.ImportLive.NewTest do
 
       assert element_text(html, "#import-messages") =~
                "The form contained a field that is not part of an upload."
+
+      assert Library.list_audiobooks!().results == []
+      assert Repo.aggregate(Oban.Job, :count) == 0
+      assert stored_files(storage_root) == []
+    end
+  end
+
+  describe "malformed metadata" do
+    test "refuses a nested title and keeps the form editable", %{
+      conn: conn,
+      tmp_dir: tmp_dir,
+      storage_root: storage_root
+    } do
+      source = MediaFixtures.mono_mp3(tmp_dir, "book.mp3")
+
+      session =
+        conn
+        |> visit("/imports/new")
+        |> upload("Audio file", source)
+
+      html =
+        Phoenix.LiveViewTest.render_submit(session.view, :submit, %{
+          "import" => %{"title" => %{"nested" => "not text"}, "author" => "A. Writer"}
+        })
+
+      assert element_text(html, "#import-messages") =~ "The metadata of an upload must be text."
+
+      # The malformed value is not shown, and the known fields are still
+      # editable.
+      assert element_attribute(html, "input[name='import[title]']", "value") == [""]
+      assert element_attribute(html, "input[name='import[author]']", "value") == ["A. Writer"]
+
+      assert Library.list_audiobooks!().results == []
+      assert Repo.aggregate(Oban.Job, :count) == 0
+      assert stored_files(storage_root) == []
+    end
+
+    test "refuses a list of titles and keeps the form editable", %{
+      conn: conn,
+      tmp_dir: tmp_dir,
+      storage_root: storage_root
+    } do
+      source = MediaFixtures.mono_mp3(tmp_dir, "book.mp3")
+
+      session =
+        conn
+        |> visit("/imports/new")
+        |> upload("Audio file", source)
+
+      html =
+        Phoenix.LiveViewTest.render_submit(session.view, :submit, %{
+          "import" => %{"title" => ["not", "text"], "author" => "A. Writer"}
+        })
+
+      assert element_text(html, "#import-messages") =~ "The metadata of an upload must be text."
+      assert element_attribute(html, "input[name='import[title]']", "value") == [""]
+
+      assert Library.list_audiobooks!().results == []
+      assert Repo.aggregate(Oban.Job, :count) == 0
+      assert stored_files(storage_root) == []
+    end
+
+    test "refuses a nested optional field and keeps the form editable", %{
+      conn: conn,
+      tmp_dir: tmp_dir,
+      storage_root: storage_root
+    } do
+      source = MediaFixtures.mono_mp3(tmp_dir, "book.mp3")
+
+      session =
+        conn
+        |> visit("/imports/new")
+        |> upload("Audio file", source)
+
+      html =
+        Phoenix.LiveViewTest.render_submit(session.view, :submit, %{
+          "import" => %{
+            "title" => "The Long Book",
+            "author" => "A. Writer",
+            "series" => %{"nested" => "not text"}
+          }
+        })
+
+      assert element_text(html, "#import-messages") =~ "The metadata of an upload must be text."
+
+      # The known text fields are still editable, and the malformed one is
+      # empty.
+      assert element_attribute(html, "input[name='import[title]']", "value") == ["The Long Book"]
+      assert element_attribute(html, "input[name='import[author]']", "value") == ["A. Writer"]
+      assert element_attribute(html, "input[name='import[series]']", "value") == [""]
 
       assert Library.list_audiobooks!().results == []
       assert Repo.aggregate(Oban.Job, :count) == 0
@@ -278,6 +387,11 @@ defmodule SoundShelfWeb.ImportLive.NewTest do
       |> submit()
       |> assert_has("#import-status", text: "The outcome of the upload is unknown.")
       |> assert_has("#import-status a[href='/audiobooks']", text: "Open the library")
+
+      # The unknown outcome is neither a refusal nor a request to send the
+      # upload again.
+      |> refute_has("#import-messages", text: "The upload was not accepted.")
+      |> refute_has("#import-messages", text: "Select the file again and submit the upload.")
 
       # the staged file is kept, so the upload is never replayed blindly
       assert stored_files(storage_root) != []
@@ -368,10 +482,14 @@ defmodule SoundShelfWeb.ImportLive.NewTest do
     end
   end
 
-  defp restore_storage_config(nil), do: Application.delete_env(:sound_shelf, Storage)
-
-  defp restore_storage_config(config),
-    do: Application.put_env(:sound_shelf, Storage, config)
+  # The upload options are one narrow entry of the signed session. The test
+  # sets it before the page is visited, so the view stages into its own
+  # private directory.
+  defp upload_session(conn, storage_root, max_upload_bytes \\ @byte_limit) do
+    Phoenix.ConnTest.init_test_session(conn, %{
+      "upload_storage" => %{"root" => storage_root, "max_upload_bytes" => max_upload_bytes}
+    })
+  end
 
   # The text of the first element that the selector finds.
   defp element_text(html, selector) do

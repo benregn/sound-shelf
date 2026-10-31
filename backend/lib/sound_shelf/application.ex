@@ -5,6 +5,11 @@ defmodule SoundShelf.Application do
 
   @impl Application
   def start(_type, _args) do
+    # The temporary files of an upload are private media, so their
+    # directory is provisioned and checked before the server accepts a
+    # request.
+    :ok = SoundShelf.UploadTempDir.provision!()
+
     # The import job adapter is attached before the queue starts, so the first
     # recorded failure already has its persisted outcome.
     :ok = SoundShelf.Library.ImportJobEvents.attach()

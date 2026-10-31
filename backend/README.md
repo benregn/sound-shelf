@@ -65,7 +65,14 @@ ffprobe -version
 
 - `SOUND_SHELF_STORAGE_ROOT`: absolute directory outside `priv/static`, required in production. Without it, development/tests can start but upload staging is unavailable.
 - `SOUND_SHELF_MAX_UPLOAD_BYTES`: positive integer; defaults to 1,073,741,824 bytes (1 GiB).
-- `PLUG_TMPDIR`: the directory of the temporary upload files. It defaults to the application's own directory, because the storage module refuses an upload whose path runs through a symbolic link and the system temporary directory of macOS does.
+- `PLUG_TMPDIR`: the directory of the temporary upload files. Plug writes an uploaded file there before the application reads it, so the directory holds private media. It must be a canonical path without symbolic links, owned by the application user and private (`0700`); the private directory also keeps the files that Plug creates inside it private, because Plug creates them with the permissions of the machine. The application creates the directory when it is missing and refuses to start when it cannot be used safely. Production requires the variable; development and test use a private directory below the temporary directory of the system.
+
+  Prepare one with:
+
+  ```sh
+  install -d -m 0700 /var/lib/sound-shelf/uploads
+  export PLUG_TMPDIR=/var/lib/sound-shelf/uploads
+  ```
 
 See [local media](docs/local-media.md) for upload staging, the shared local-source and verified MP3/AAC preparation APIs, supported formats, filesystem ownership rules, and execution limits.
 
