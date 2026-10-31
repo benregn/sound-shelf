@@ -36,6 +36,32 @@ defmodule SoundShelf.Media.CoverTest do
     assert Bitwise.band(mode, 0o077) == 0
   end
 
+  test "resolves only the private cover owned by the same book", %{
+    root: root,
+    reservation: reservation
+  } do
+    assert {:ok, %{cover_path: relative} = cover} =
+             Storage.store_cover(reservation, @png, "image/png", root: root)
+
+    assert {:ok, resolved} = Storage.resolve_cover(cover, root: root)
+    assert resolved == Path.join(root, relative)
+
+    assert {:error, :cover_unavailable} =
+             Storage.resolve_cover(
+               %{cover | cover_path: reservation.storage_directory <> "/../other/cover.png"},
+               root: root
+             )
+
+    assert {:error, :cover_unavailable} =
+             Storage.resolve_cover(%{cover | audiobook_id: Ecto.UUID.generate()}, root: root)
+
+    cover_file = Path.join(root, relative)
+    replacement = MediaFixtures.replacement_jpeg(root)
+    File.rm!(cover_file)
+    File.ln_s!(replacement, cover_file)
+    assert {:error, :cover_unavailable} = Storage.resolve_cover(cover, root: root)
+  end
+
   test "accepts generated real PNG and JPEG fixtures", %{root: root, reservation: reservation} do
     jpeg_path = MediaFixtures.replacement_jpeg(root)
     png_path = Path.join(root, "fixture.png")
