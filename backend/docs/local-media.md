@@ -84,6 +84,38 @@ Acceptance commits the record and its import job together, and starts no process
 
 Only trusted application code may supply local paths, executable overrides or test callbacks. Do not pass client-selected technical options to these calls. Storage settings are listed in the [backend README](../README.md#storage-configuration); trusted callers and tests can override `root:` and `max_upload_bytes:` per call. Trusted tests may also inject a directory-sync callback (`sync_directory_fun:`) to exercise a late durability failure.
 
+### HLS acceptance
+
+`SoundShelf.Library.accept_hls/2` accepts one approved HLS import. The approved metadata and the playlist URL are ordinary input; the identity of the reserved import is a private argument:
+
+```elixir
+{:ok, audiobook} =
+  Library.accept_hls(
+    %{
+      title: "Book",
+      author: "A. Writer",
+      series: "A Series",
+      source_url: "https://example.com/books/book",
+      playlist_url: "https://media.example.com/book/playlist.m3u8"
+    },
+    private_arguments: %{reservation: reservation}
+  )
+```
+
+`reservation` is exactly the two-field reference of `Storage.reserve_audiobook/2`: the reserved `audiobook_id` and the reserved `storage_directory`. The action copies them into the record's identity and its directory and it records the HLS acquisition kind. Ordinary input cannot set the identity, the paths, the state, the activity, the master, the errors, the acquisition kind, or the reservation itself. An upload keeps its own acceptance unchanged: an upload has no playlist URL and an HLS import has no staged source.
+
+The playlist URL is checked for its syntax only, with the ordinary-HTTPS rule of the producer's client: an HTTPS URL with a nonempty host, no credentials and either no port or the default port 443. The acceptance requests nothing. The playlist, its key and its segments are acquired later, by the producer, outside every database transaction.
+
+An HLS audiobook has no source when it is accepted: the recording is acquired later. The private `record_hls_source` action stores the acquired source of that audiobook then. It takes the neutral reference of `SoundShelf.HLS.acquire/3` as a private argument and refuses a reference that names another audiobook, another directory or a source outside the audiobook's own directory.
+
+Acceptance commits the record and its import job together, in the same way as an upload. A known rejection leaves nothing behind: after its transaction the action removes the owned and empty reservation. It never removes the reservation of a committed audiobook, and a lookup that cannot read the outcome keeps it. An unknown outcome, such as a database error that cannot say whether the record was written, keeps the reservation and stays uncertain, so the acceptance is never replayed blindly. A rejection that Ash finds before the transaction never reaches that cleanup; the trusted caller then runs the one cleanup path:
+
+```elixir
+:ok = AcceptHlsImport.cleanup_rejected_reservation(reservation)
+{:error, :committed} = AcceptHlsImport.cleanup_rejected_reservation(reservation)
+{:error, :uncertain} = AcceptHlsImport.cleanup_rejected_reservation(reservation)
+```
+
 ## HLS acquisition
 
 `SoundShelf.HLS.acquire/3` acquires one completed HLS recording into an owned local source. It is a standalone, DB-free producer: it creates no resource, no job and no endpoint, it publishes nothing and it never marks anything ready. Its only durable effect is one owned source file beneath an existing reservation, reached through the same storage path as an upload.

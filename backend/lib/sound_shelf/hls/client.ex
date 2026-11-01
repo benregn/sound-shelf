@@ -175,9 +175,18 @@ defmodule SoundShelf.HLS.Client do
     end
   end
 
-  # The URL is checked on its own. The name is resolved and connected to by
-  # the ordinary Req/Mint stack afterwards.
-  defp validate_url(url) when is_binary(url) do
+  @doc """
+  Checks one URL against the ordinary-HTTPS rule of this client.
+
+  The rule is the rule the client applies to a playlist, a key and a segment:
+  an HTTPS URL with a nonempty host, no credentials and either no port or the
+  default port 443. The check is on the URL alone.
+
+  The library accepts an approved playlist with the same rule, so both places
+  name one rule.
+  """
+  @spec validate_url(term()) :: :ok | {:error, :unsupported_url}
+  def validate_url(url) when is_binary(url) do
     case URI.parse(url) do
       %URI{scheme: "https", host: host, port: port, userinfo: nil}
       when is_binary(host) and host != "" and port in [nil, 443] ->
@@ -190,7 +199,7 @@ defmodule SoundShelf.HLS.Client do
     _error -> {:error, :unsupported_url}
   end
 
-  defp validate_url(_url), do: {:error, :unsupported_url}
+  def validate_url(_url), do: {:error, :unsupported_url}
 
   defp fetch(url, limit) do
     into = fn {:data, data}, {request, response} ->

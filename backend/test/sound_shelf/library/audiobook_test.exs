@@ -220,6 +220,289 @@ defmodule SoundShelf.Library.AudiobookTest do
     end
   end
 
+  describe "accept_hls/1" do
+    test "stores an approved playlist as a processing audiobook without a source" do
+      reservation = reservation()
+
+      assert {:ok, audiobook} =
+               Library.accept_hls(
+                 %{
+                   title: "The Long Book",
+                   author: "A. Writer",
+                   series: "A Series",
+                   source_url: "https://example.com/books/the-long-book",
+                   playlist_url: "https://media.example.com/book/playlist.m3u8"
+                 },
+                 private_arguments: %{reservation: reservation}
+               )
+
+      assert audiobook.id == reservation.audiobook_id
+      assert audiobook.storage_directory == reservation.storage_directory
+      assert audiobook.acquisition_kind == :hls
+      assert audiobook.playlist_url == "https://media.example.com/book/playlist.m3u8"
+      assert audiobook.state == :processing
+      assert audiobook.activity == nil
+
+      # the recording is acquired later, so the record starts without a source
+      assert audiobook.upload_path == nil
+      assert audiobook.master_path == nil
+    end
+
+    test "requires a playlist URL" do
+      assert {:error, error} =
+               Library.accept_hls(
+                 %{title: "The Long Book", author: "A. Writer"},
+                 private_arguments: %{reservation: reservation()}
+               )
+
+      assert %Ash.Error.Invalid{} = error
+      assert invalid_inputs(error) == [:playlist_url]
+    end
+
+    test "rejects an unsafe playlist URL" do
+      for playlist_url <- [
+            "http://media.example.com/book/playlist.m3u8",
+            "https://user:password@media.example.com/book/playlist.m3u8",
+            "https://media.example.com:8443/book/playlist.m3u8",
+            "https:///book/playlist.m3u8",
+            String.duplicate("x", 2049)
+          ] do
+        assert {:error, error} =
+                 Library.accept_hls(
+                   %{title: "The Long Book", author: "A. Writer", playlist_url: playlist_url},
+                   private_arguments: %{reservation: reservation()}
+                 )
+
+        assert %Ash.Error.Invalid{} = error
+        assert invalid_inputs(error) == [:playlist_url]
+      end
+    end
+
+    test "does not accept an ordinary identity, path, state, activity, master, error or kind" do
+      assert {:error, error} =
+               Library.accept_hls(
+                 %{
+                   title: "The Long Book",
+                   author: "A. Writer",
+                   playlist_url: "https://media.example.com/book/playlist.m3u8",
+                   id: Ash.UUIDv7.generate(),
+                   upload_path: "A. Writer/The Long Book/source.m4a",
+                   storage_directory: "A. Writer/The Long Book",
+                   state: :ready,
+                   activity: :preparing,
+                   master_path: @master_path,
+                   last_error: "boom",
+                   cover_error: "boom",
+                   acquisition_kind: :upload
+                 },
+                 private_arguments: %{reservation: reservation()}
+               )
+
+      assert %Ash.Error.Invalid{} = error
+
+      assert error |> invalid_inputs() |> Enum.sort() ==
+               [
+                 :acquisition_kind,
+                 :activity,
+                 :cover_error,
+                 :id,
+                 :last_error,
+                 :master_path,
+                 :state,
+                 :storage_directory,
+                 :upload_path
+               ]
+    end
+
+    test "does not accept the reservation as ordinary input" do
+      assert {:error, error} =
+               Library.accept_hls(%{
+                 title: "The Long Book",
+                 author: "A. Writer",
+                 playlist_url: "https://media.example.com/book/playlist.m3u8",
+                 reservation: reservation()
+               })
+
+      assert %Ash.Error.Invalid{} = error
+      assert invalid_inputs(error) == [:reservation]
+    end
+
+    test "rejects a reservation that is not exactly shaped" do
+      for reservation <- [
+            # an extra value
+            Map.put(reservation(), :extra, "boom"),
+            # a missing value
+            Map.delete(reservation(), :storage_directory),
+            # a value that is not a string
+            %{reservation() | storage_directory: 42},
+            # an identity that is not a reserved one
+            %{reservation() | audiobook_id: "not-an-identity"}
+          ] do
+        assert {:error, error} =
+                 Library.accept_hls(
+                   %{
+                     title: "The Long Book",
+                     author: "A. Writer",
+                     playlist_url: "https://media.example.com/book/playlist.m3u8"
+                   },
+                   private_arguments: %{reservation: reservation}
+                 )
+
+        assert %Ash.Error.Invalid{} = error
+        assert invalid_inputs(error) == [:reservation]
+      end
+    end
+
+    test "the upload acceptance does not accept a playlist URL" do
+      assert {:error, error} =
+               Library.accept_upload(
+                 %{
+                   title: "The Long Book",
+                   author: "A. Writer",
+                   playlist_url: "https://media.example.com/book/playlist.m3u8"
+                 },
+                 private_arguments: %{staged_source: staged_reference()}
+               )
+
+      assert %Ash.Error.Invalid{} = error
+      assert invalid_inputs(error) == [:playlist_url]
+    end
+  end
+
+  describe "record_hls_source/1" do
+    test "records the acquired source of an HLS audiobook" do
+      audiobook = generate(hls_audiobook())
+      reference = source_reference(audiobook)
+
+      assert {:ok, recording} =
+               Library.record_hls_source(audiobook, %{}, private_arguments: %{source_reference: reference})
+
+      assert recording.upload_path == reference.source_path
+      assert recording.acquisition_kind == :hls
+      assert recording.playlist_url == audiobook.playlist_url
+      assert reload(recording).upload_path == reference.source_path
+    end
+
+    test "refuses a source of another audiobook" do
+      audiobook = generate(hls_audiobook())
+      foreign = source_reference(generate(hls_audiobook()))
+
+      assert {:error, error} =
+               Library.record_hls_source(audiobook, %{}, private_arguments: %{source_reference: foreign})
+
+      assert %Ash.Error.Invalid{} = error
+      assert reload(audiobook).upload_path == nil
+    end
+
+    test "refuses a source outside the directory of the audiobook" do
+      audiobook = generate(hls_audiobook())
+
+      reference =
+        audiobook
+        |> source_reference()
+        |> Map.put(:source_path, "A. Writer/Another Book/source.mp3")
+
+      assert {:error, error} =
+               Library.record_hls_source(audiobook, %{}, private_arguments: %{source_reference: reference})
+
+      assert %Ash.Error.Invalid{} = error
+      assert reload(audiobook).upload_path == nil
+    end
+
+    test "refuses a source path that is not canonical" do
+      audiobook = generate(hls_audiobook())
+
+      reference =
+        audiobook
+        |> source_reference()
+        |> Map.update!(:source_path, &(&1 <> "/../other.mp3"))
+
+      assert {:error, error} =
+               Library.record_hls_source(audiobook, %{}, private_arguments: %{source_reference: reference})
+
+      assert %Ash.Error.Invalid{} = error
+      assert :upload_path in invalid_inputs(error)
+      assert reload(audiobook).upload_path == nil
+    end
+
+    test "refuses the source of an upload audiobook" do
+      audiobook = generate(audiobook())
+
+      assert {:error, error} =
+               Library.record_hls_source(audiobook, %{},
+                 private_arguments: %{source_reference: source_reference(audiobook)}
+               )
+
+      assert %Ash.Error.Invalid{} = error
+      assert reload(audiobook).upload_path == audiobook.upload_path
+    end
+
+    test "refuses the source of an audiobook that already finished" do
+      audiobook = generate(hls_audiobook())
+      reference = source_reference(audiobook)
+
+      {:ok, _ready_book} =
+        Library.mark_ready(audiobook, %{}, private_arguments: %{master_path: @master_path})
+
+      assert {:error, error} =
+               Library.record_hls_source(audiobook, %{}, private_arguments: %{source_reference: reference})
+
+      assert %Ash.Error.Invalid{} = error
+      assert reload(audiobook).upload_path == nil
+    end
+
+    test "keeps the approved playlist URL and the metadata through a retry" do
+      audiobook = generate(hls_audiobook())
+      playlist_url = audiobook.playlist_url
+
+      {:ok, failed} =
+        Library.mark_failed(audiobook, %{}, private_arguments: %{last_error: "boom"})
+
+      # the import job of the accepted book is over, so a deliberate retry can
+      # start a new one
+      finish_import_job(audiobook.id)
+
+      assert {:ok, processing} = Library.retry(failed)
+
+      assert processing.playlist_url == playlist_url
+      assert processing.title == audiobook.title
+      assert processing.author == audiobook.author
+      assert processing.acquisition_kind == :hls
+      assert processing.storage_directory == audiobook.storage_directory
+      assert reload(processing).playlist_url == playlist_url
+    end
+
+    test "no update action accepts a changed playlist URL" do
+      audiobook = generate(hls_audiobook())
+      changed_url = "https://media.example.com/book/changed.m3u8"
+
+      attempts = [
+        fn ->
+          Library.record_activity(audiobook, %{playlist_url: changed_url}, private_arguments: %{activity: :acquiring})
+        end,
+        fn ->
+          Library.mark_failed(audiobook, %{playlist_url: changed_url}, private_arguments: %{last_error: "boom"})
+        end,
+        fn ->
+          Library.mark_ready(audiobook, %{playlist_url: changed_url}, private_arguments: %{master_path: @master_path})
+        end,
+        fn ->
+          Library.record_hls_source(audiobook, %{playlist_url: changed_url},
+            private_arguments: %{source_reference: source_reference(audiobook)}
+          )
+        end
+      ]
+
+      for attempt <- attempts do
+        assert {:error, error} = attempt.()
+        assert %Ash.Error.Invalid{} = error
+        invalid_fields = invalid_inputs(error)
+        assert :playlist_url in invalid_fields
+        assert reload(audiobook).playlist_url == audiobook.playlist_url
+      end
+    end
+  end
+
   describe "lifecycle" do
     test "mark_ready publishes a master and keeps the source reference" do
       audiobook = generate(audiobook())
@@ -1167,6 +1450,7 @@ defmodule SoundShelf.Library.AudiobookTest do
 
       assert Enum.map(actions, & &1.name) == [
                :accept_upload,
+               :accept_hls,
                :read,
                :list,
                :record_activity,
@@ -1177,6 +1461,7 @@ defmodule SoundShelf.Library.AudiobookTest do
                :record_attempt_error,
                :record_cover_result,
                :record_artwork_warning,
+               :record_hls_source,
                :execution_status,
                :master_download
              ]
@@ -1204,7 +1489,7 @@ defmodule SoundShelf.Library.AudiobookTest do
   describe "known values" do
     test "the resource declares the known states, acquisition kinds and activities" do
       assert known_values(:state) == [:failed, :processing, :ready]
-      assert known_values(:acquisition_kind) == [:upload]
+      assert known_values(:acquisition_kind) == [:hls, :upload]
       assert known_values(:activity) == [:acquiring, :preparing, :verifying]
     end
   end
@@ -1231,6 +1516,25 @@ defmodule SoundShelf.Library.AudiobookTest do
       },
       overrides
     )
+  end
+
+  # A reservation has the shape of a reserved identity, but names no
+  # directory on disk.
+  defp reservation do
+    directory = "A. Writer/The Long Book #{System.unique_integer([:positive])}"
+
+    %{audiobook_id: Ash.UUIDv7.generate(), storage_directory: directory}
+  end
+
+  # A source reference has the shape of an acquired source of one audiobook.
+  defp source_reference(audiobook) do
+    %{
+      audiobook_id: audiobook.id,
+      storage_directory: audiobook.storage_directory,
+      source_path:
+        audiobook.storage_directory <>
+          "/.source-#{Ash.UUIDv7.generate()}/source.mp3"
+    }
   end
 
   defp known_values(attribute) do
