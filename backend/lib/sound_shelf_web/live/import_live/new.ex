@@ -723,7 +723,6 @@ defmodule SoundShelfWeb.ImportLive.New do
           label="Cover image URL (optional)"
           type="url"
           maxlength="2048"
-          pattern="https://.+"
           error_id="cover-url-error"
           aria-describedby={cover_url_describedby(@form[:cover_image_url])}
           aria-invalid={@form[:cover_image_url].errors != []}
@@ -739,7 +738,6 @@ defmodule SoundShelfWeb.ImportLive.New do
             type="url"
             required={@mode == "hls"}
             disabled={@mode != "hls"}
-            pattern="https://.+"
           />
           <p class="text-sm text-base-content/70">
             The playlist URL is saved with the import request.
