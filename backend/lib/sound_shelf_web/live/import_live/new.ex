@@ -205,9 +205,10 @@ defmodule SoundShelfWeb.ImportLive.New do
 
   # The submitted keys decide whether the form is known, and only known text
   # fields are shown again. A value that is not text is never shown, so a
-  # malformed form cannot reach the page.
+  # malformed form cannot reach the page. Only the playlist is tied to one
+  # source: the other fields, the source details included, are shared.
   defp active_metadata(metadata, "upload"), do: Map.delete(metadata, "playlist_url")
-  defp active_metadata(metadata, "hls"), do: Map.delete(metadata, "source_url")
+  defp active_metadata(metadata, "hls"), do: metadata
 
   defp check_metadata(metadata, mode) do
     cond do

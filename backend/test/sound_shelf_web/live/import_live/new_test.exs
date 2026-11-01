@@ -202,6 +202,36 @@ defmodule SoundShelfWeb.ImportLive.NewTest do
       assert File.exists?(source)
     end
 
+    test "saving playlist details keeps the shared metadata and stages nothing", %{
+      conn: conn,
+      storage_root: storage_root
+    } do
+      playlist = "https://streams.example.invalid/book/playlist.m3u8"
+
+      session =
+        conn
+        |> visit("/imports/new")
+        |> fill_in("Title", with: "HLS book")
+        |> fill_in("Author", with: "A. Writer")
+        |> fill_in("Source details URL (optional)", with: "https://example.invalid/details")
+        |> select("Source", option: "HLS playlist")
+        |> fill_in("Playlist URL", with: playlist)
+        |> submit()
+
+      # The acceptance of an HLS source is a later task; saving the
+      # playlist only keeps the details, and every shared field is still
+      # shown.
+      assert_has(session, "input[name='import[title]']", value: "HLS book")
+      assert_has(session, "input[name='import[author]']", value: "A. Writer")
+
+      assert_has(session, "input[name='import[source_url]']", value: "https://example.invalid/details")
+
+      assert_has(session, "input[name='import[playlist_url]']", value: playlist)
+      assert Library.list_audiobooks!().results == []
+      assert Repo.aggregate(Oban.Job, :count) == 0
+      assert stored_files(storage_root) == []
+    end
+
     test "names every field and the accepted file types", %{conn: conn} do
       conn
       |> visit("/imports/new")
