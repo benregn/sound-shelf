@@ -1,0 +1,21 @@
+backend/lib/sound_shelf_web/live/import_live/new.ex
+  s_f2f5f5b510b70a::t_d9f058e3ed063b 564-567,569-570,573
+  s_f2f5f5b510b70a::t_ce691c9952e05e 106
+  s_f2f5f5b510b70a::t_4ce7374ca9869b 65
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "19bc52d4c8a85ec5e29ded4adf84b3eba6b5bb12",
+  "prompts": {},
+  "sessions": {
+    "s_f2f5f5b510b70a": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "second-virgo",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
