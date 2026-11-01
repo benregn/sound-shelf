@@ -1,0 +1,19 @@
+.mcp.json
+  s_cc2b5f0f59634f::t_d848daa0b2d5b9 3-5
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "85ba80653d47b60f5d056f56bbc669d45536fd74",
+  "prompts": {},
+  "sessions": {
+    "s_cc2b5f0f59634f": {
+      "agent_id": {
+        "tool": "devin",
+        "id": "s_cc2b5f0f59634f",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
