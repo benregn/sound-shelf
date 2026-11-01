@@ -1,0 +1,126 @@
+backend/lib/sound_shelf_web/live/import_live/new.ex
+  s_3b053cfb1aeeb3::t_8b2c5ab055320f 194-196
+  s_b933f873325ac9::t_3e718d517551b5 59
+  s_68bd2a0873bb02::t_494517532b9b07 82
+  s_b933f873325ac9::t_65fcf9b9aa4218 89
+  s_b4fe9a89e06e32::t_b65825c29dd260 734,739
+  s_90bb3596f8a415::t_53d09411e535c4 36,39,60,79-80,92-93,105-106,143,164,166,212,254-256,258-260,267
+  s_b933f873325ac9::t_633186a8182fde 192,750-754,756-761
+  s_b933f873325ac9::t_1a7ea70c3473d3 189-191
+  s_90bb3596f8a415::t_b9e54290170fff 746-747
+  s_3b053cfb1aeeb3::t_f20629233dfacc 188,193,197,199,740
+  s_b4fe9a89e06e32::t_1bcdb8e6f29608 773-775
+  s_7c4deddd959d43::t_2fcdd81ccd4569 107,111-112,119-142,221-223,225-228,230,242,252-253
+  s_90bb3596f8a415::t_8bad99128ce8b3 90,257,261-266,710-715,735-738,741-745
+  s_a9151275bc1d00::t_cd581794a404f1 83-88,198
+  s_7c4deddd959d43::t_c8837dd15e7cf3 113-117,243-251
+  s_38c928c74d8a80::t_5023a93a22ab68 81,91,165,185,209-211,231-232,234-238
+  s_68bd2a0873bb02::t_0be7f02a90ca3d 118,144,268
+backend/test/sound_shelf_web/live/import_live/new_test.exs
+  s_38c928c74d8a80::t_cfe9386401995d 93,95-96,101-105,107,124-128
+  s_c38825be7a53f4::t_45e6f9316c0f18 147
+  s_68bd2a0873bb02::t_b786e915a908e8 112-114,122,186-188,196
+  s_3b053cfb1aeeb3::t_674cba59bcc4bc 161,170
+  s_bbd03bca083a66::t_a9ab009a256c9b 54
+  s_c38825be7a53f4::t_5dfc534f4fd1fb 162,169
+  s_68bd2a0873bb02::t_7a18c805cbc04c 40-44,68-76,86-91,108-111,115-121,140-145,149,158,163-168,182-185,189-195
+  s_7c4deddd959d43::t_c8837dd15e7cf3 57,77,94,174-176,204
+  s_68bd2a0873bb02::t_e372bb6dfefb4a 150-152,159
+  s_38c928c74d8a80::t_aeb969e295c702 100
+  s_38c928c74d8a80::t_101dea778d800a 106,123,179-180
+  s_68bd2a0873bb02::t_128e39325f469e 153-157
+  s_7c4deddd959d43::t_2646b5fe106c03 53
+  s_68bd2a0873bb02::t_3081be7ada4620 135-136
+  s_3b053cfb1aeeb3::t_ef7e4bd34bc118 50-52,59,61,63,80,82,84,129-130,139,160
+  s_3b053cfb1aeeb3::t_8b2c5ab055320f 60,62,64,79,81,83,131-134,137-138,146,148
+  s_b933f873325ac9::t_633186a8182fde 36-39,85,92
+  s_bbd03bca083a66::t_b7a779ba19c781 45-49,55-56,58,65-67,78,97-99,171-173,177-178,181,197-203
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "7cdfb7b561a1ecceda9bc3cdd80b64db95d13e54",
+  "prompts": {},
+  "sessions": {
+    "s_38c928c74d8a80": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a197a1-c7f5-7070-871c-40fd5156a3b7",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_3b053cfb1aeeb3": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a197d0-638b-77b3-8b73-19ec078660a8",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_68bd2a0873bb02": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a1977e-367f-73f3-8113-f8b87f508f3b",
+        "model": "k3-256k"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_7c4deddd959d43": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1978e-509e-7872-b298-665c37dba59c",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_90bb3596f8a415": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a19783-1e93-7182-9ffd-1f11871908fd",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_a9151275bc1d00": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a197d9-3e73-7d42-818c-f4100507e741",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_b4fe9a89e06e32": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a19786-2d47-7fa1-87ae-9e8c8d85017b",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_b933f873325ac9": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a197bc-e200-7f43-8b28-506ef8efb7a9",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_bbd03bca083a66": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1978c-6d77-7893-9bb3-7ec48f0c398b",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_c38825be7a53f4": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a197dc-0adc-7552-9c05-c423d4a99967",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
