@@ -1,0 +1,68 @@
+tasks/todo.md
+  s_89980f88648bff::t_7467589625f513 34,360
+  s_89980f88648bff::t_901bd0611579f0 361,369
+backend/test/sound_shelf/library/import_worker_test.exs
+  s_79a39dd31a292d::t_1da49ae8629ae4 13,88-117
+  s_79a39dd31a292d::t_f6e85051998b7e 118-119
+backend/lib/sound_shelf/library/import_worker.ex
+  s_79a39dd31a292d::t_f91543b186d49d 22-27
+  s_79a39dd31a292d::t_5c54e63a488a2b 296-301
+  s_79a39dd31a292d::t_4f44cdcf753455 288-290,900-901,904
+  s_79a39dd31a292d::t_b18cf54f68cb79 200-207,216-217,231-233,246-248,250-259,264,268
+  s_44ba1beacc2a7b::t_0f3f22cc8bd722 213
+  s_79a39dd31a292d::t_63f197aadfe9a3 278,318
+  s_79a39dd31a292d::t_d91b786fbe6543 173-174
+  s_79a39dd31a292d::t_1ccf04061f00da 262,265
+  s_44ba1beacc2a7b::t_88a5c2e9149382 263
+  s_79a39dd31a292d::t_74d417c809efad 11-21,28,81,103-107,169-170,172,175-179,197-199,208-212,214-215,218-230,234-245,249,260-261,266-267,269-277,279-287,291-295,302-317,319-330,895-899,902-903,905-914
+  s_44ba1beacc2a7b::t_745855874f23cf 915
+backend/docs/local-media.md
+  s_79a39dd31a292d::t_7d8c3457e55cfd 577
+  s_79a39dd31a292d::t_11aa37c880423d 565,567,569-570,579
+  s_79a39dd31a292d::t_b15b8ee58e0300 537-539,561-564,566,568,571-576,578
+  s_79a39dd31a292d::t_d09e5b323df41b 580
+backend/test/sound_shelf/library/hls_import_worker_test.exs
+  s_79a39dd31a292d::t_4e1841b54d424d 383-384,449-450
+  s_79a39dd31a292d::t_0dbea70f9fe4e6 162-187,607-613
+  s_79a39dd31a292d::t_28e89ddf6fb323 102-103,152-153,280-281,360-361
+  s_79a39dd31a292d::t_1005f73a88d1eb 17,215-244,623-641
+  s_79a39dd31a292d::t_93774d6b85939a 1-16,18-58,69-95,100-101,104-151,154-161,188-214,245-279,282-295,297-331,334-359,362,520-522,543-606,614-622,642-654,661-673,675-680,682-718
+  s_79a39dd31a292d::t_7db13e513dfac6 332-333,363-382,385-448,451-519,523-542
+  s_79a39dd31a292d::t_a3284138414b6d 655-660,674,681
+  s_79a39dd31a292d::t_682244ca9495fe 59,62-63,65-68,296
+  s_79a39dd31a292d::t_8a192a8255a37d 60-61,64,96-99
+backend/lib/sound_shelf/library/import_job_events.ex
+  s_79a39dd31a292d::t_f56bd068473ceb 66-67
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "f58311ab16fa29d0c9b3bf5dc5a05cd0458b75d0",
+  "prompts": {},
+  "sessions": {
+    "s_44ba1beacc2a7b": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a196bf-335d-77fe-bf9c-e923b4b256a6",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_79a39dd31a292d": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a19604-249b-722e-b284-a2bfd9e71ea2",
+        "model": "MiniMax-M3.1-Flash"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_89980f88648bff": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a196a3-3a44-721b-968c-eec3f9c68adf",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
