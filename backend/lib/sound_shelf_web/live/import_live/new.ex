@@ -33,10 +33,10 @@ defmodule SoundShelfWeb.ImportLive.New do
   alias SoundShelf.Storage
 
   @upload :audio
-  @metadata_fields ~w(title author series source_url cover_image_url)
+  @metadata_fields ~w(title author series source_url cover_image_url playlist_url)
   @required_fields ~w(title author)
   @required_keys %{"title" => :title, "author" => :author}
-  @optional_fields ~w(series source_url cover_image_url)
+  @optional_fields ~w(series source_url cover_image_url playlist_url)
   @cover_host_pattern ~r/\A(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])\z/
   @default_byte_limit 1_073_741_824
   @page_title "New import"
@@ -56,7 +56,8 @@ defmodule SoundShelfWeb.ImportLive.New do
     socket =
       socket
       |> assign(:page_title, @page_title)
-      |> assign(:metadata, %{})
+      |> assign(:metadata, %{"playlist_url" => ""})
+      |> assign(:mode, "upload")
       |> assign(:messages, [])
       |> assign(:status, nil)
       |> assign(:reselect, false)
@@ -75,6 +76,21 @@ defmodule SoundShelfWeb.ImportLive.New do
   end
 
   @impl Phoenix.LiveView
+  def handle_event("validate", %{"import" => params}, socket) do
+    mode = if params["mode"] == "hls", do: "hls", else: "upload"
+    prior = socket.assigns.metadata
+
+    submitted =
+      params
+      |> Map.take(@metadata_fields)
+      |> Enum.filter(fn {_key, value} -> is_binary(value) end)
+      |> Map.new()
+
+    metadata = Map.merge(prior, submitted)
+
+    {:noreply, socket |> assign(:mode, mode) |> put_form(metadata, [])}
+  end
+
   def handle_event("validate", _params, socket) do
     {:noreply, socket}
   end
@@ -86,26 +102,44 @@ defmodule SoundShelfWeb.ImportLive.New do
     if socket.assigns.accepting do
       {:noreply, refuse(socket, socket.assigns.metadata, [], ["An upload is already being accepted."])}
     else
-      case validate(socket, params) do
-        {:ok, metadata} ->
-          socket =
-            socket
-            |> assign(:metadata, metadata)
-            |> assign(:messages, [])
-            |> assign(:status, :pending)
-            |> assign(:reselect, false)
-            |> assign(:accepting, true)
-            |> put_form(metadata, [])
-
-          # The upload is staged after the submission was answered, so the
-          # page can show that the upload is being accepted.
-          send(self(), :accept_upload)
-          {:noreply, socket}
-
-        {:error, metadata, errors, messages} ->
-          {:noreply, refuse(socket, metadata, errors, messages)}
-      end
+      mode = get_in(params, ["import", "mode"]) || socket.assigns.mode
+      mode = if mode == "hls", do: "hls", else: "upload"
+      submit_mode(socket, params, mode)
     end
+  end
+
+  defp submit_mode(socket, params, mode) do
+    case validate(socket, params, mode) do
+      {:ok, metadata} ->
+        accept_mode(socket, metadata, mode)
+
+      {:error, metadata, errors, messages} ->
+        {:noreply, refuse(socket, metadata, errors, messages)}
+    end
+  end
+
+  defp accept_mode(socket, metadata, "hls") do
+    {:noreply,
+     socket
+     |> assign(:metadata, metadata)
+     |> assign(:mode, "hls")
+     |> assign(:messages, [])
+     |> put_form(metadata, [])}
+  end
+
+  defp accept_mode(socket, metadata, "upload") do
+    socket =
+      socket
+      |> assign(:metadata, metadata)
+      |> assign(:mode, "upload")
+      |> assign(:messages, [])
+      |> assign(:status, :pending)
+      |> assign(:reselect, false)
+      |> assign(:accepting, true)
+      |> put_form(metadata, [])
+
+    send(self(), :accept_upload)
+    {:noreply, socket}
   end
 
   @impl Phoenix.LiveView
@@ -127,9 +161,9 @@ defmodule SoundShelfWeb.ImportLive.New do
 
   # The metadata and the file are checked before anything is staged, so a
   # refused submission never leaves a file behind.
-  defp validate(socket, params) do
-    metadata_result = validate_metadata(params)
-    file_result = validate_upload(socket)
+  defp validate(socket, params, mode) do
+    metadata_result = validate_metadata(params, mode, socket.assigns.metadata)
+    file_result = if mode == "upload", do: validate_upload(socket), else: :ok
 
     case {metadata_result, file_result} do
       {{:ok, metadata}, :ok} ->
@@ -148,10 +182,21 @@ defmodule SoundShelfWeb.ImportLive.New do
 
   # The submitted metadata is kept, so a refused form can be corrected
   # without typing the approved details again.
-  defp validate_metadata(params) do
+  defp validate_metadata(params, mode, retained) do
     case Map.get(params, "import", %{}) do
       metadata when is_map(metadata) ->
-        check_metadata(metadata)
+        retained_metadata =
+          metadata
+          |> Map.delete("mode")
+          |> then(&Map.merge(retained, &1))
+
+        case check_metadata(active_metadata(retained_metadata, mode), mode) do
+          {:ok, validated} ->
+            {:ok, validated}
+
+          {:error, _filtered, errors, messages} ->
+            {:error, display_metadata(retained_metadata), errors, messages}
+        end
 
       _other ->
         {:error, %{}, [], ["The upload form could not be read."]}
@@ -161,7 +206,10 @@ defmodule SoundShelfWeb.ImportLive.New do
   # The submitted keys decide whether the form is known, and only known text
   # fields are shown again. A value that is not text is never shown, so a
   # malformed form cannot reach the page.
-  defp check_metadata(metadata) do
+  defp active_metadata(metadata, "upload"), do: Map.delete(metadata, "playlist_url")
+  defp active_metadata(metadata, "hls"), do: Map.delete(metadata, "source_url")
+
+  defp check_metadata(metadata, mode) do
     cond do
       unknown_fields?(metadata) ->
         {:error, display_metadata(metadata), [], ["The form contained a field that is not part of an upload."]}
@@ -170,20 +218,53 @@ defmodule SoundShelfWeb.ImportLive.New do
         {:error, display_metadata(metadata), [], ["The metadata of an upload must be text."]}
 
       true ->
-        prepared = prepare_metadata(metadata)
-
-        case {missing_fields(prepared), valid_cover_url?(prepared["cover_image_url"])} do
-          {[], :ok} ->
-            {:ok, prepared}
-
-          {missing, :ok} ->
-            {:error, prepared, missing_errors(missing), missing_messages(missing)}
-
-          {missing, {:error, message}} ->
-            {:error, prepared, missing_errors(missing) ++ [cover_url_error()], missing_messages(missing) ++ [message]}
-        end
+        metadata |> prepare_metadata() |> validate_prepared_metadata(mode)
     end
   end
+
+  defp validate_prepared_metadata(metadata, mode) do
+    missing = missing_fields(metadata)
+    cover = valid_cover_url?(metadata["cover_image_url"])
+    playlist = valid_playlist?(metadata, mode)
+
+    case {missing, cover, playlist} do
+      {[], :ok, :ok} ->
+        {:ok, metadata}
+
+      {[], _cover_result, _playlist_result} ->
+        metadata_errors(metadata, [], cover, playlist)
+
+      {missing, _cover_result, _playlist_result} ->
+        metadata_errors(metadata, missing, cover, playlist)
+    end
+  end
+
+  defp metadata_errors(metadata, missing, cover, playlist) do
+    errors =
+      missing_errors(missing) ++
+        if(cover == :ok, do: [], else: [cover_url_error()]) ++
+        if(playlist == :ok, do: [], else: [playlist_url_error()])
+
+    messages =
+      missing_messages(missing) ++
+        if(cover == :ok, do: [], else: [elem(cover, 1)]) ++
+        if(playlist == :ok, do: [], else: [elem(playlist, 1)])
+
+    {:error, metadata, errors, messages}
+  end
+
+  defp valid_playlist?(_metadata, "upload"), do: :ok
+
+  defp valid_playlist?(metadata, "hls") do
+    url = metadata["playlist_url"] || ""
+    uri = URI.parse(url)
+
+    if String.trim(url) != "" and uri.scheme == "https" and is_binary(uri.host),
+      do: :ok,
+      else: {:error, "Enter an HTTPS playlist URL."}
+  end
+
+  defp playlist_url_error, do: {:playlist_url, {"Enter an HTTPS playlist URL.", []}}
 
   # A field that the form does not offer is refused, so the submitted keys
   # decide whether the form is known.
@@ -626,6 +707,12 @@ defmodule SoundShelfWeb.ImportLive.New do
         phx-submit="submit"
         class="mt-4 space-y-2"
       >
+        <.input
+          field={@form[:mode]}
+          type="select"
+          label="Source"
+          options={[{"Local upload", "upload"}, {"HLS playlist", "hls"}]}
+        />
         <.input field={@form[:title]} label="Title" required />
         <.input field={@form[:author]} label="Author" required />
         <.input field={@form[:series]} label="Series (optional)" />
@@ -645,9 +732,33 @@ defmodule SoundShelfWeb.ImportLive.New do
         </p>
 
         <div class="fieldset mb-2">
+          <.input
+            field={@form[:playlist_url]}
+            label="Playlist URL"
+            type="url"
+            required={@mode == "hls"}
+            disabled={@mode != "hls"}
+            pattern="https://.+"
+          />
+          <p class="text-sm text-base-content/70">
+            The playlist URL is saved with the import request.
+          </p>
+        </div>
+
+        <div class="fieldset mb-2">
           <label for={@upload_ref}>Audio file</label>
-          <.live_file_input upload={@uploads.audio} class="file-input file-input-bordered w-full" />
+          <.live_file_input
+            upload={@uploads.audio}
+            class="file-input file-input-bordered w-full"
+            disabled={@mode != "upload"}
+          />
           <p class="text-sm text-base-content/70">{upload_guidance(@upload_limit)}</p>
+          <p
+            :if={@mode == "hls" and @uploads.audio.entries != []}
+            class="text-sm text-base-content/70"
+          >
+            Selected files are ignored for HLS. Switch back to upload mode to use them.
+          </p>
           <p :for={error <- upload_errors(@uploads.audio)} class="text-sm text-error">
             {upload_error_text(error)}
           </p>
@@ -659,7 +770,9 @@ defmodule SoundShelfWeb.ImportLive.New do
           </div>
         </div>
 
-        <.button type="submit" variant="primary" disabled={@accepting}>Accept upload</.button>
+        <.button type="submit" variant="primary" disabled={@accepting}>
+          {if @mode == "hls", do: "Save playlist details", else: "Accept upload"}
+        </.button>
       </.form>
     </Layouts.app>
     """

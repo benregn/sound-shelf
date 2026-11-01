@@ -33,6 +33,175 @@ defmodule SoundShelfWeb.ImportLive.NewTest do
   end
 
   describe "the upload form" do
+    test "defaults to upload and preserves entered values while switching modes", %{
+      conn: conn,
+      storage_root: storage_root
+    } do
+      session =
+        conn
+        |> visit("/imports/new")
+        |> assert_has("select[name='import[mode]']", selected: "Local upload")
+        |> assert_has("input[type='file'][accept='.mp3,.m4a']")
+
+      session =
+        session
+        |> fill_in("Title", with: "The Long Book")
+        |> fill_in("Author", with: "A. Writer")
+        |> fill_in("Series (optional)", with: "Series")
+        |> fill_in("Source details URL (optional)", with: "https://example.invalid/source")
+        |> fill_in("Cover image URL (optional)", with: "https://example.invalid/cover.jpg")
+        |> select("Source", option: "HLS playlist")
+        |> fill_in("Playlist URL", with: "https://example.invalid/list.m3u8")
+
+      assert_has(session, "input[name='import[playlist_url]']", value: "https://example.invalid/list.m3u8")
+
+      assert_has(session, "input[name='import[title]']", value: "The Long Book")
+      assert_has(session, "input[name='import[series]']", value: "Series")
+
+      assert_has(session, "input[name='import[source_url]']", value: "https://example.invalid/source")
+
+      assert_has(session, "input[name='import[cover_image_url]']", value: "https://example.invalid/cover.jpg")
+
+      assert Library.list_audiobooks!().results == []
+      assert Repo.aggregate(Oban.Job, :count) == 0
+
+      # The inactive playlist field is disabled, so neither a browser nor
+      # the PhoenixTest form helpers send it; the mode switch is driven
+      # with only the selector value, like the browser does.
+      session =
+        unwrap(session, fn view ->
+          view
+          |> Phoenix.LiveViewTest.element("#import-form")
+          |> Phoenix.LiveViewTest.render_change(%{"import" => %{"mode" => "upload"}})
+        end)
+
+      assert_has(session, "input[name='import[playlist_url]']", value: "https://example.invalid/list.m3u8")
+
+      assert_has(session, "input[name='import[series]']", value: "Series")
+
+      assert_has(session, "input[name='import[source_url]']", value: "https://example.invalid/source")
+
+      assert_has(session, "input[name='import[cover_image_url]']", value: "https://example.invalid/cover.jpg")
+
+      session =
+        unwrap(session, fn view ->
+          view
+          |> Phoenix.LiveViewTest.element("#import-form")
+          |> Phoenix.LiveViewTest.render_change(%{"import" => %{"mode" => "hls"}})
+        end)
+
+      assert_has(session, "input[name='import[playlist_url]']", value: "https://example.invalid/list.m3u8")
+
+      assert_has(session, "input[name='import[title]']", value: "The Long Book")
+      assert_has(session, "input[name='import[author]']", value: "A. Writer")
+      assert_has(session, "label", text: "Audio file")
+      assert Library.list_audiobooks!().results == []
+      assert Repo.aggregate(Oban.Job, :count) == 0
+      assert stored_files(storage_root) == []
+    end
+
+    test "upload approval ignores an inactive invalid playlist", %{conn: conn, tmp_dir: tmp_dir} do
+      source = MediaFixtures.mono_mp3(tmp_dir, "book.mp3")
+
+      session = conn |> visit("/imports/new") |> upload("Audio file", source)
+
+      # The playlist field is disabled in upload mode, so a browser never
+      # sends it; this crafts the request to prove the server ignores an
+      # inactive invalid playlist.
+      session =
+        unwrap(
+          session,
+          &Phoenix.LiveViewTest.render_submit(&1, :submit, %{
+            "import" => %{
+              "mode" => "upload",
+              "title" => "Upload book",
+              "author" => "A. Writer",
+              "playlist_url" => "not a URL"
+            }
+          })
+        )
+
+      assert_path(session, ~r{^/audiobooks/}, timeout: 2_000)
+      assert [audiobook] = Library.list_audiobooks!().results
+      assert audiobook.title == "Upload book"
+      assert audiobook.playlist_url == nil
+      assert Repo.aggregate(Oban.Job, :count) == 1
+    end
+
+    test "refused upload retains playlist and disabled playlist does not block upload", %{
+      conn: conn
+    } do
+      session =
+        conn
+        |> visit("/imports/new")
+        |> select("Source", option: "HLS playlist")
+        |> fill_in("Playlist URL", with: "not a URL")
+
+      session =
+        unwrap(session, fn view ->
+          view
+          |> Phoenix.LiveViewTest.element("#import-form")
+          |> Phoenix.LiveViewTest.render_change(%{"import" => %{"mode" => "upload"}})
+        end)
+
+      assert_has(session, "input#import_playlist_url[disabled]")
+
+      session =
+        unwrap(
+          session,
+          &Phoenix.LiveViewTest.render_submit(&1, :submit, %{
+            "import" => %{
+              "mode" => "upload",
+              "title" => "Upload book",
+              "playlist_url" => "not a URL"
+            }
+          })
+        )
+
+      assert_has(session, "input[name='import[playlist_url]']", value: "not a URL")
+
+      session =
+        unwrap(session, fn view ->
+          view
+          |> Phoenix.LiveViewTest.element("#import-form")
+          |> Phoenix.LiveViewTest.render_change(%{"import" => %{"mode" => "hls"}})
+        end)
+
+      assert_has(session, "input[name='import[playlist_url]']", value: "not a URL")
+    end
+
+    test "HLS approval ignores an invalid playlist and does not consume a selected upload", %{
+      conn: conn,
+      tmp_dir: tmp_dir,
+      storage_root: storage_root
+    } do
+      source = MediaFixtures.mono_mp3(tmp_dir, "book.mp3")
+
+      session = conn |> visit("/imports/new") |> upload("Audio file", source)
+
+      # The selected file belongs to the inactive upload mode; this crafts
+      # the HLS request to prove the file is not required, consumed, or
+      # staged by it.
+      session =
+        unwrap(
+          session,
+          &Phoenix.LiveViewTest.render_submit(&1, :submit, %{
+            "import" => %{
+              "mode" => "hls",
+              "title" => "HLS book",
+              "author" => "A. Writer",
+              "playlist_url" => "not a URL"
+            }
+          })
+        )
+
+      assert_has(session, "input[name='import[playlist_url]']", value: "not a URL")
+      assert Library.list_audiobooks!().results == []
+      assert Repo.aggregate(Oban.Job, :count) == 0
+      assert stored_files(storage_root) == []
+      assert File.exists?(source)
+    end
+
     test "names every field and the accepted file types", %{conn: conn} do
       conn
       |> visit("/imports/new")
