@@ -53,14 +53,16 @@ defmodule SoundShelfWeb.ImportLive.NewTest do
         |> select("Source", option: "HLS playlist")
         |> fill_in("Playlist URL", with: "https://example.invalid/list.m3u8")
 
-      assert_has(session, "input[name='import[playlist_url]']", value: "https://example.invalid/list.m3u8")
-
-      assert_has(session, "input[name='import[title]']", value: "The Long Book")
-      assert_has(session, "input[name='import[series]']", value: "Series")
-
-      assert_has(session, "input[name='import[source_url]']", value: "https://example.invalid/source")
-
-      assert_has(session, "input[name='import[cover_image_url]']", value: "https://example.invalid/cover.jpg")
+      session
+      |> assert_has("input[name='import[playlist_url]']",
+        value: "https://example.invalid/list.m3u8"
+      )
+      |> assert_has("input[name='import[title]']", value: "The Long Book")
+      |> assert_has("input[name='import[series]']", value: "Series")
+      |> assert_has("input[name='import[source_url]']", value: "https://example.invalid/source")
+      |> assert_has("input[name='import[cover_image_url]']",
+        value: "https://example.invalid/cover.jpg"
+      )
 
       assert Library.list_audiobooks!().results == []
       assert Repo.aggregate(Oban.Job, :count) == 0
@@ -75,13 +77,15 @@ defmodule SoundShelfWeb.ImportLive.NewTest do
           |> Phoenix.LiveViewTest.render_change(%{"import" => %{"mode" => "upload"}})
         end)
 
-      assert_has(session, "input[name='import[playlist_url]']", value: "https://example.invalid/list.m3u8")
-
-      assert_has(session, "input[name='import[series]']", value: "Series")
-
-      assert_has(session, "input[name='import[source_url]']", value: "https://example.invalid/source")
-
-      assert_has(session, "input[name='import[cover_image_url]']", value: "https://example.invalid/cover.jpg")
+      session
+      |> assert_has("input[name='import[playlist_url]']",
+        value: "https://example.invalid/list.m3u8"
+      )
+      |> assert_has("input[name='import[series]']", value: "Series")
+      |> assert_has("input[name='import[source_url]']", value: "https://example.invalid/source")
+      |> assert_has("input[name='import[cover_image_url]']",
+        value: "https://example.invalid/cover.jpg"
+      )
 
       session =
         unwrap(session, fn view ->
@@ -90,11 +94,14 @@ defmodule SoundShelfWeb.ImportLive.NewTest do
           |> Phoenix.LiveViewTest.render_change(%{"import" => %{"mode" => "hls"}})
         end)
 
-      assert_has(session, "input[name='import[playlist_url]']", value: "https://example.invalid/list.m3u8")
+      session
+      |> assert_has("input[name='import[playlist_url]']",
+        value: "https://example.invalid/list.m3u8"
+      )
+      |> assert_has("input[name='import[title]']", value: "The Long Book")
+      |> assert_has("input[name='import[author]']", value: "A. Writer")
+      |> assert_has("label", text: "Audio file")
 
-      assert_has(session, "input[name='import[title]']", value: "The Long Book")
-      assert_has(session, "input[name='import[author]']", value: "A. Writer")
-      assert_has(session, "label", text: "Audio file")
       assert Library.list_audiobooks!().results == []
       assert Repo.aggregate(Oban.Job, :count) == 0
       assert stored_files(storage_root) == []
@@ -221,12 +228,12 @@ defmodule SoundShelfWeb.ImportLive.NewTest do
       # The acceptance of an HLS source is a later task; saving the
       # playlist only keeps the details, and every shared field is still
       # shown.
-      assert_has(session, "input[name='import[title]']", value: "HLS book")
-      assert_has(session, "input[name='import[author]']", value: "A. Writer")
+      session
+      |> assert_has("input[name='import[title]']", value: "HLS book")
+      |> assert_has("input[name='import[author]']", value: "A. Writer")
+      |> assert_has("input[name='import[source_url]']", value: "https://example.invalid/details")
+      |> assert_has("input[name='import[playlist_url]']", value: playlist)
 
-      assert_has(session, "input[name='import[source_url]']", value: "https://example.invalid/details")
-
-      assert_has(session, "input[name='import[playlist_url]']", value: playlist)
       assert Library.list_audiobooks!().results == []
       assert Repo.aggregate(Oban.Job, :count) == 0
       assert stored_files(storage_root) == []
