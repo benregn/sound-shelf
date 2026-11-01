@@ -8,6 +8,24 @@ defmodule SoundShelf.Library.ImportWorker do
   every other technical setting come from the record and from the server's
   own configuration, never from the job.
 
+  The run branches on the source kind of the record. An upload owns its
+  staged source from the start and keeps it. An HLS import owns no source
+  when it is accepted: the worker acquires the recording with the existing
+  standalone producer, outside every database transaction, records the
+  acquired source through the library's own private action and then calls
+  the same preparation, publication, ready commit and cleanup as an upload.
+  There is one preparation path, one publication path and one cleanup path;
+  the source kind only decides where the source comes from.
+
+  The recorded source of an HLS import is reused when it is still there, so
+  a retry after a failed preparation does not acquire the recording again.
+  A published master is verified against the retained source of the record:
+  that baseline is never replaced, the recording is never acquired under an
+  existing master and the identity of the master stays stable. When the
+  retained baseline is missing, the verification fails safely and everything
+  stays as it is. The producer owns the attempt it makes: it removes its own
+  scratch and its own failed source and it keeps the reservation.
+
   The run is linear. It reloads the audiobook by ID and then follows the
   record's own state:
 
@@ -60,6 +78,7 @@ defmodule SoundShelf.Library.ImportWorker do
 
   use Oban.Worker, queue: :imports, max_attempts: 3
 
+  alias SoundShelf.HLS
   alias SoundShelf.Library
   alias SoundShelf.Media
   alias SoundShelf.Media.Cover
@@ -81,10 +100,11 @@ defmodule SoundShelf.Library.ImportWorker do
   The job arguments carry nothing but the audiobook ID. The options are
   application code for this call, never job arguments: the `:root` is the
   storage root, `:media_opts` are the media module's own technical options,
-  `:deletion` is a narrow seam for the checked deletions, and
-  `:before_cleanup` is a narrow callback that runs after the ready commit
-  and before anything is removed. The callback returns `:ok` or
-  `{:error, reason}`, and an error keeps the source.
+  `:hls_opts` are the producer's own technical options, `:deletion` is a
+  narrow seam for the checked deletions, and `:before_cleanup` is a narrow
+  callback that runs after the ready commit and before anything is removed.
+  The callback returns `:ok` or `{:error, reason}`, and an error keeps the
+  source.
   """
   def perform(%Oban.Job{args: %{"audiobook_id" => audiobook_id} = args}, opts)
       when is_binary(audiobook_id) and map_size(args) == 1 do
@@ -146,7 +166,17 @@ defmodule SoundShelf.Library.ImportWorker do
   end
 
   # A processing audiobook is prepared, verified, published and marked ready.
+  # The source kind decides where its source comes from; the preparation, the
+  # publication, the ready commit and the cleanup are the same either way.
   defp import_processing(record, opts) do
+    case record.acquisition_kind do
+      :hls -> import_hls(record, opts)
+      _upload -> import_upload(record, opts)
+    end
+  end
+
+  # An upload keeps its own staged source. Nothing about it changes.
+  defp import_upload(record, opts) do
     reference = source_reference(record)
     metadata = metadata(record)
 
@@ -162,6 +192,140 @@ defmodule SoundShelf.Library.ImportWorker do
         # failure. It is never overwritten, deleted or silently accepted.
         {:error, reason}
     end
+  end
+
+  # An HLS import acquires its recording when it has to, and then calls the
+  # same preparation, publication and cleanup as an upload.
+  #
+  # A published master is resolved first, so a rerun after a failed ready
+  # update verifies and reuses that master instead of acquiring the recording
+  # again. The verification uses the retained source of the record: the
+  # baseline of a published master is never replaced, the recording is never
+  # acquired under an existing master and the master keeps its identity.
+  # When the retained baseline is missing or no longer resolvable, the
+  # verification fails safely and the master, the source reference and the
+  # record stay as they are, for a person to inspect.
+  defp import_hls(record, opts) do
+    metadata = metadata(record)
+
+    case hls_master(record, opts) do
+      {:ok, _master} ->
+        verify_master(record, source_reference(record), metadata, opts)
+
+      {:error, :master_missing} ->
+        # No master is published, so the recording is acquired when it is
+        # needed and the ordinary path prepares and publishes it.
+        with {:ok, source} <- hls_source(record, opts) do
+          prepare_and_publish(record, source, metadata, opts)
+        end
+
+      {:error, reason} ->
+        # A foreign, symlinked or otherwise invalid master is an actionable
+        # failure. It is never overwritten, deleted or silently accepted.
+        {:error, reason}
+    end
+  end
+
+  # The book's deterministic master, when the record already knows the format
+  # of its source. Without a source there is no master yet: the name of the
+  # master follows the codec of the source. This resolves the master; it does
+  # not verify it. The verification is the media module's, against the
+  # retained source of the record.
+  defp hls_master(record, opts) do
+    case source_reference(record) do
+      %{source_path: path} = reference when is_binary(path) ->
+        with {:ok, master_reference} <- Storage.expected_master_path(reference, record.title) do
+          resolve_master(record, master_reference, opts)
+        end
+
+      _no_source ->
+        {:error, :master_missing}
+    end
+  end
+
+  # The source of an HLS import when no master is published: the retained
+  # source when it is still there, a new acquisition when it is absent or no
+  # longer resolves. This is the only place that acquires the recording.
+  defp hls_source(record, opts) do
+    case retained_source(record, opts) do
+      {:ok, reference} -> {:ok, reference}
+      {:error, :source_unavailable} -> acquire_hls_source(record, opts)
+    end
+  end
+
+  # The retained source of the record, when it is still there. It never
+  # acquires anything: the baseline of a published master is the source the
+  # master was prepared from, and it is never replaced under a master.
+  defp retained_source(record, opts) do
+    case source_reference(record) do
+      %{source_path: path} = reference when is_binary(path) ->
+        case Storage.resolve_source(reference, storage_options(opts)) do
+          {:ok, _absolute} -> {:ok, reference}
+          {:error, _reason} -> {:error, :source_unavailable}
+        end
+
+      _no_source ->
+        {:error, :source_unavailable}
+    end
+  end
+
+  # The recording is acquired outside every database transaction. The
+  # acquired source is recorded before it is used, so the source of a
+  # processing audiobook is always the source the preparation reads.
+  defp acquire_hls_source(record, opts) do
+    with :ok <- record_activity(record, :acquiring, opts),
+         {:ok, reference} <- acquire_recording(record, opts),
+         :ok <- record_hls_source(record, reference) do
+      {:ok, reference}
+    end
+  end
+
+  # The producer owns the attempt: it removes its own scratch and its own
+  # failed source and it keeps the reservation. Its reason becomes one fixed,
+  # safe reason, so no URL, host, key, token or path ever reaches the record,
+  # the log or the job.
+  defp acquire_recording(record, opts) do
+    reserved = reservation(record)
+
+    case HLS.acquire(reserved, record.playlist_url, hls_options(opts)) do
+      {:ok, reference} -> {:ok, reference}
+      {:error, reason} -> {:error, acquisition_reason(reason)}
+    end
+  end
+
+  # The producer's own reason becomes one fixed, safe reason, so no URL,
+  # host, key, token or path ever reaches the record, the log or the job. A
+  # missing storage root keeps its own allowlisted reason, because it is an
+  # operator problem and not a failure of the recording.
+  defp acquisition_reason(:storage_not_configured), do: :storage_not_configured
+
+  defp acquisition_reason(reason) do
+    if reason in [
+         :unsupported_playlist,
+         :unsupported_url,
+         :unsupported_codec,
+         :unsupported_payload
+       ] do
+      :acquisition_unsupported
+    else
+      :acquisition_failed
+    end
+  end
+
+  # The acquired source is recorded through the library's own private action.
+  # A refused write is not an ordinary failure: the source may be referenced
+  # already, so it is never removed here and the attempt stays behind.
+  defp record_hls_source(record, reference) do
+    case Library.record_hls_source(record, %{}, private_arguments: %{source_reference: reference}) do
+      {:ok, _record} -> :ok
+      {:error, _error} -> {:error, :source_not_recorded}
+    end
+  end
+
+  # The trusted reservation of the record: its own identity and its own
+  # directory. The producer allocates its source attempt beneath it.
+  defp reservation(record) do
+    %{audiobook_id: record.id, storage_directory: record.storage_directory}
   end
 
   # The book's deterministic master, whether or not the record names one.
@@ -726,6 +890,27 @@ defmodule SoundShelf.Library.ImportWorker do
       root when is_binary(root) -> [root: root]
       _root -> []
     end
+  end
+
+  # The producer needs an explicit root, so the effective root of this call
+  # is named here: the per-call root of the worker first, the application's
+  # own configured root otherwise. There is no other root and no environment
+  # switch of its own.
+  defp storage_root(opts) do
+    config = Application.get_env(:sound_shelf, Storage, [])
+
+    case Keyword.get(opts, :root) do
+      root when is_binary(root) -> root
+      _root -> Keyword.get(config, :root)
+    end
+  end
+
+  # The producer's own trusted options of this call. They are application
+  # code for this call, never job arguments.
+  defp hls_options(opts) do
+    opts
+    |> Keyword.get(:hls_opts, [])
+    |> Keyword.put(:root, storage_root(opts))
   end
 
   # The media options carry the worker's own storage root, so a technical

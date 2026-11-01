@@ -63,6 +63,8 @@ defmodule SoundShelf.Library.ImportJobEvents do
     unsupported_format: "The source format is not supported.",
     unsupported_channels: "The source channel layout is not supported.",
     unsupported_sample_rate: "The source sample rate is not supported.",
+    acquisition_failed: "The recording could not be acquired.",
+    acquisition_unsupported: "The recording is not supported.",
     unmeasurable_audio: "The source audio could not be measured.",
     invalid_metadata: "The book metadata could not be used.",
     decode_failed: "The published master could not be decoded completely.",

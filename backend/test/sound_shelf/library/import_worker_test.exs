@@ -10,6 +10,7 @@ defmodule SoundShelf.Library.ImportWorkerTest do
 
   import ExUnit.CaptureLog
 
+  alias SoundShelf.HLS.Client
   alias SoundShelf.Library
   alias SoundShelf.Library.ImportWorker
   alias SoundShelf.Media
@@ -82,6 +83,38 @@ defmodule SoundShelf.Library.ImportWorkerTest do
              |> File.ls!()
              |> Enum.any?(&String.starts_with?(&1, ".attempt-"))
     end
+  end
+
+  test "keeps the upload path unchanged and acquires nothing", %{
+    tmp_dir: tmp_dir,
+    storage_root: storage_root
+  } do
+    # An acquisition of an upload would be visible here.
+    Process.put({Client, :req_test_options}, plug: {Req.Test, self()})
+    test_pid = self()
+
+    Req.Test.stub(self(), fn conn ->
+      send(test_pid, {:requested, conn.request_path})
+
+      conn |> Plug.Conn.put_status(:not_found) |> Plug.Conn.resp(:not_found, "missing")
+    end)
+
+    source = MediaFixtures.mono_mp3(tmp_dir)
+    {audiobook, reference} = accept_upload(tmp_dir, storage_root, source)
+
+    assert :ok = ImportWorker.import_audiobook(audiobook.id, root: storage_root)
+
+    ready = Library.get_audiobook!(audiobook.id)
+
+    # the upload keeps its own kind, its own master and its own cleanup
+    assert ready.state == :ready
+    assert ready.acquisition_kind == :upload
+    assert ready.master_path == reference.storage_directory <> "/The Long Book.mp3"
+    assert ready.upload_path == nil
+    refute source_exists?(storage_root, reference)
+
+    # the upload path acquired nothing
+    refute_received {:requested, _path}
   end
 
   test "runs the committed job of an accepted upload to a published master", %{
