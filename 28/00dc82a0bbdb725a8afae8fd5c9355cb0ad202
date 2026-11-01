@@ -1,0 +1,26 @@
+scripts/worktree-setup.sh
+  s_98be438d22119c::t_243ddd2b7bc76a 8,24
+  s_98be438d22119c::t_00f0821425d5b2 46-50,52-58
+  s_98be438d22119c::t_3ff52dbb0340fe 21
+  s_98be438d22119c::t_8e81e928635441 1-4,9-10,29-30,32-37,39-45,51
+  s_98be438d22119c::t_724230593339ce 5-7,11,17-20,23,25-27
+  s_98be438d22119c::t_eb61b92f0ffdbb 12,14,22
+  s_98be438d22119c::t_f32cf8708058ba 13
+  s_98be438d22119c::t_83581523a893da 15-16,28,31,38
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "2800dc82a0bbdb725a8afae8fd5c9355cb0ad202",
+  "prompts": {},
+  "sessions": {
+    "s_98be438d22119c": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "tarry-movie",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
