@@ -11,6 +11,17 @@ defmodule SoundShelf.Library.Audiobook do
   copies the reserved identity, the reserved directory and the staged source
   path into the record, so no ordinary input can choose them.
 
+  The accepted HLS import owns the identity of a reserved reservation in the
+  same way. The trusted caller reserves the identity with
+  `SoundShelf.Storage.reserve_audiobook/2` and passes the returned reference
+  as the private `reservation` argument of `accept_hls`. The action copies
+  the reserved identity and the reserved directory into the record and it
+  records the HLS acquisition kind. An HLS audiobook has no source yet: the
+  recording is acquired later, by the worker, and the private
+  `record_hls_source` action stores the acquired source of that audiobook
+  then. The playlist URL is approved metadata: its syntax is checked at
+  acceptance, but this resource never requests the playlist.
+
   The acceptance is transactional, and it commits the record and its import
   job together. The action's own `EnqueueImport` change inserts the job
   inside the same transaction, so a worker never finds a job without its
@@ -39,7 +50,8 @@ defmodule SoundShelf.Library.Audiobook do
   the source reference, so a finished import can still be checked against it.
   The separate, ready-only `clear_upload_source` clears it once the file is
   gone. `record_attempt_error` stores the bounded error of an attempt that
-  will be retried, while the audiobook is still processing.
+  will be retried, while the audiobook is still processing. An HLS audiobook
+  keeps its acquired source the same way; it only starts without one.
 
   The approved optional cover URL is immutable metadata. Its syntax is checked
   at acceptance, but this resource never resolves or fetches it. A private
@@ -52,6 +64,12 @@ defmodule SoundShelf.Library.Audiobook do
   never touches the filesystem. Verifying a file belongs to the storage and
   media modules, and their results reach this resource only through the
   trusted internal path, the private arguments of the lifecycle actions.
+
+  The retained source of a record lives in the `upload_path` column. That is
+  the older name of the column and it stays: an upload stores its staged
+  source there and an HLS audiobook stores its acquired source there. The
+  database keeps the rule of each acquisition kind apart, so an upload keeps
+  its source until it is ready while an HLS audiobook may start without one.
 
   The transient execution status of an import is read, not stored. The
   `execution_status` action reads the audiobook's own state and the import
@@ -89,11 +107,14 @@ defmodule SoundShelf.Library.Audiobook do
   alias SoundShelf.Library.Audiobook.Actions.ExecutionStatus
   alias SoundShelf.Library.Audiobook.Actions.MasterDownload
   alias SoundShelf.Library.Audiobook.Calculations.LibraryExecutionStatus
+  alias SoundShelf.Library.Audiobook.Changes.AcceptHlsImport
   alias SoundShelf.Library.Audiobook.Changes.AcceptStagedUpload
   alias SoundShelf.Library.Audiobook.Changes.EnqueueImport
+  alias SoundShelf.Library.Audiobook.Changes.RecordHlsSource
   alias SoundShelf.Library.Audiobook.Validations.CoverImageURL
   alias SoundShelf.Library.Audiobook.Validations.MustBeProcessing
   alias SoundShelf.Library.Audiobook.Validations.MustBeReady
+  alias SoundShelf.Library.Audiobook.Validations.PlaylistURL
 
   # A canonical relative path: not absolute, no parent directory segment, no
   # current directory segment, no empty segment, no backslashes.
@@ -130,11 +151,6 @@ defmodule SoundShelf.Library.Audiobook do
                        check: @master_path_check,
                        message: "must be a relative path"
 
-      check_constraint :upload_path,
-                       "audiobooks_upload_path_retained",
-                       check: "upload_path IS NOT NULL OR state = 'ready'",
-                       message: "must be kept until the audiobook is ready"
-
       check_constraint :master_path,
                        "audiobooks_master_path_published",
                        check: "state <> 'ready' OR master_path IS NOT NULL",
@@ -168,8 +184,33 @@ defmodule SoundShelf.Library.Audiobook do
 
       check_constraint :acquisition_kind,
                        "audiobooks_acquisition_kind_known",
-                       check: "acquisition_kind IN ('upload')",
+                       check: "acquisition_kind IN ('upload', 'hls')",
                        message: "must be a known acquisition kind"
+
+      # An upload keeps its source until it is ready. An HLS audiobook has no
+      # source until its recording is acquired, so it may start without one.
+      check_constraint :upload_path,
+                       "audiobooks_upload_path_retained",
+                       check: "acquisition_kind = 'hls' OR upload_path IS NOT NULL OR state = 'ready'",
+                       message: "must be kept until the audiobook is ready"
+
+      # The playlist URL belongs to an HLS audiobook and to nothing else.
+      check_constraint :playlist_url,
+                       "audiobooks_playlist_url_bounded",
+                       check: "playlist_url IS NULL OR length(playlist_url) <= 2048",
+                       message: "must be at most 2048 characters"
+
+      check_constraint :playlist_url,
+                       "audiobooks_playlist_url_kind",
+                       check: "(acquisition_kind = 'hls') = (playlist_url IS NOT NULL)",
+                       message: "must be set for an HLS audiobook and absent for an upload"
+
+      # An acquired source belongs to the audiobook that owns it.
+      check_constraint :upload_path,
+                       "audiobooks_hls_source_owned",
+                       check:
+                         "acquisition_kind <> 'hls' OR upload_path IS NULL OR left(upload_path, length(storage_directory) + 1) = storage_directory || '/'",
+                       message: "must be inside the audiobook directory"
 
       check_constraint :activity,
                        "audiobooks_activity_known",
@@ -229,6 +270,51 @@ defmodule SoundShelf.Library.Audiobook do
 
       # The import job is started inside the acceptance transaction.
       change {EnqueueImport, conflict_field: :staged_source}
+    end
+
+    create :accept_hls do
+      description "Accepts an approved HLS playlist and starts processing it."
+
+      # The record and its import job commit together.
+      transaction? true
+
+      accept [:title, :author, :series, :source_url, :cover_image_url, :playlist_url]
+
+      validate {CoverImageURL, []} do
+        where present(:cover_image_url)
+      end
+
+      # The playlist URL is checked for its syntax only. The playlist itself
+      # is requested later, by the producer, outside every transaction.
+      validate {PlaylistURL, []}
+
+      argument :reservation, :map do
+        allow_nil? false
+        public? false
+
+        description """
+        The reserved identity of the import, exactly as
+        `SoundShelf.Storage.reserve_audiobook/2` returned it: the reserved
+        `audiobook_id` and the reserved `storage_directory`. The action copies
+        these into the record's identity and its directory, so no ordinary
+        input can choose them.
+        """
+      end
+
+      argument :storage_root, :string do
+        allow_nil? true
+        public? false
+
+        description """
+        The storage root the rejection cleanup uses. Production leaves it
+        unset and uses the configured root.
+        """
+      end
+
+      change {AcceptHlsImport, []}
+
+      # The import job is started inside the acceptance transaction.
+      change {EnqueueImport, conflict_field: :id}
     end
 
     read :read do
@@ -371,6 +457,28 @@ defmodule SoundShelf.Library.Audiobook do
       change set_attribute(:cover_error, arg(:cover_error))
     end
 
+    update :record_hls_source do
+      description "Records the acquired source of an HLS audiobook."
+
+      public? false
+
+      argument :source_reference, :map do
+        allow_nil? false
+        public? false
+
+        description """
+        The neutral source reference of the acquired recording, exactly as
+        `SoundShelf.HLS.acquire/3` returned it: the `audiobook_id`, the
+        `storage_directory` and the relative `source_path` of the acquired
+        source. The action stores the source of this audiobook only.
+        """
+      end
+
+      validate {MustBeProcessing, []}
+
+      change {RecordHlsSource, []}
+    end
+
     action :execution_status, ExecutionStatus do
       description "Reads the transient execution status of an audiobook's import."
 
@@ -487,7 +595,11 @@ defmodule SoundShelf.Library.Audiobook do
     attribute :acquisition_kind, :atom do
       allow_nil? false
       default :upload
-      constraints one_of: [:upload]
+      constraints one_of: [:upload, :hls]
+    end
+
+    attribute :playlist_url, :string do
+      constraints max_length: 2048
     end
 
     attribute :upload_path, :string do

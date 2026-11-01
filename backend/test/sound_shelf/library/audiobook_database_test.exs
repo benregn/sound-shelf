@@ -19,6 +19,7 @@ defmodule SoundShelf.Library.AudiobookDatabaseTest do
     cover_image_url: nil,
     cover_path: nil,
     acquisition_kind: "upload",
+    playlist_url: nil,
     upload_path: "A. Writer/The Long Book/source.m4a",
     activity: nil,
     last_error: nil,
@@ -37,8 +38,11 @@ defmodule SoundShelf.Library.AudiobookDatabaseTest do
                "audiobooks_cover_image_url_bounded",
                "audiobooks_cover_path_owned",
                "audiobooks_cover_path_relative",
+               "audiobooks_hls_source_owned",
                "audiobooks_master_path_published",
                "audiobooks_master_path_relative",
+               "audiobooks_playlist_url_bounded",
+               "audiobooks_playlist_url_kind",
                "audiobooks_state_known",
                "audiobooks_storage_directory_relative",
                "audiobooks_title_not_blank",
@@ -47,9 +51,10 @@ defmodule SoundShelf.Library.AudiobookDatabaseTest do
              ]
     end
 
-    test "stores the optional supplied cover URL and adjacent cover reference" do
+    test "stores the optional playlist URL of an HLS audiobook" do
       columns = columns()
 
+      assert "playlist_url" in columns
       assert "cover_image_url" in columns
       assert "cover_path" in columns
     end
@@ -140,7 +145,7 @@ defmodule SoundShelf.Library.AudiobookDatabaseTest do
 
     test "rejects an unknown acquisition kind" do
       assert_raise Postgrex.Error, ~r/audiobooks_acquisition_kind_known/, fn ->
-        insert_row(%{acquisition_kind: "hls"})
+        insert_row(%{acquisition_kind: "streaming"})
       end
     end
 
@@ -204,6 +209,66 @@ defmodule SoundShelf.Library.AudiobookDatabaseTest do
       audiobook = Library.get_audiobook!(id)
       assert audiobook.state == :ready
       assert audiobook.upload_path == nil
+    end
+  end
+
+  describe "the acquisition kind" do
+    test "keeps an HLS audiobook without a source reference" do
+      id =
+        insert_row(%{
+          acquisition_kind: "hls",
+          playlist_url: "https://media.example.com/book/playlist.m3u8",
+          upload_path: nil
+        })
+
+      audiobook = Library.get_audiobook!(id)
+      assert audiobook.acquisition_kind == :hls
+      assert audiobook.state == :processing
+      assert audiobook.upload_path == nil
+    end
+
+    test "rejects an HLS audiobook without a playlist URL" do
+      assert_raise Postgrex.Error, ~r/audiobooks_playlist_url_kind/, fn ->
+        insert_row(%{acquisition_kind: "hls", upload_path: nil})
+      end
+    end
+
+    test "rejects an upload audiobook with a playlist URL" do
+      assert_raise Postgrex.Error, ~r/audiobooks_playlist_url_kind/, fn ->
+        insert_row(%{playlist_url: "https://media.example.com/book/playlist.m3u8"})
+      end
+    end
+
+    test "bounds a stored playlist URL" do
+      assert_raise Postgrex.Error, ~r/audiobooks_playlist_url_bounded/, fn ->
+        insert_row(%{
+          acquisition_kind: "hls",
+          playlist_url: String.duplicate("x", 2049),
+          upload_path: nil
+        })
+      end
+    end
+
+    test "rejects an HLS source outside the audiobook directory" do
+      assert_raise Postgrex.Error, ~r/audiobooks_hls_source_owned/, fn ->
+        insert_row(%{
+          acquisition_kind: "hls",
+          playlist_url: "https://media.example.com/book/playlist.m3u8",
+          upload_path: "A. Writer/Another Book/source.m4a"
+        })
+      end
+    end
+
+    test "keeps an HLS source inside the audiobook directory" do
+      id =
+        insert_row(%{
+          acquisition_kind: "hls",
+          playlist_url: "https://media.example.com/book/playlist.m3u8",
+          upload_path: "A. Writer/The Long Book/.source-1234/source.m4a"
+        })
+
+      audiobook = Library.get_audiobook!(id)
+      assert audiobook.upload_path == "A. Writer/The Long Book/.source-1234/source.m4a"
     end
   end
 
