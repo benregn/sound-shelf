@@ -56,14 +56,13 @@ defmodule SoundShelfWeb.ImportLive.New do
     socket =
       socket
       |> assign(:page_title, @page_title)
-      |> assign(:metadata, %{"playlist_url" => ""})
       |> assign(:mode, "upload")
       |> assign(:messages, [])
       |> assign(:status, nil)
       |> assign(:reselect, false)
       |> assign(:accepting, false)
       |> assign(:upload_limit, limit)
-      |> assign(:form, to_form(%{}, as: "import", errors: []))
+      |> put_form(%{"playlist_url" => ""}, [])
       |> allow_upload(@upload,
         accept: accepted_extensions(),
         max_entries: 1,
@@ -104,7 +103,7 @@ defmodule SoundShelfWeb.ImportLive.New do
     else
       mode = get_in(params, ["import", "mode"]) || socket.assigns.mode
       mode = if mode == "hls", do: "hls", else: "upload"
-      submit_mode(socket, params, mode)
+      socket |> assign(:mode, mode) |> submit_mode(params, mode)
     end
   end
 
@@ -562,10 +561,16 @@ defmodule SoundShelfWeb.ImportLive.New do
     |> put_form(metadata, field_errors)
   end
 
+  # The mode is part of the form's submitted parameters, not the retained
+  # metadata: the rendered select needs it to mark the active option, and
+  # without a selected option a DOM patch can silently reset the visible
+  # source back to the first one.
   defp put_form(socket, metadata, field_errors) do
+    params = Map.put(metadata, "mode", socket.assigns.mode)
+
     assign(socket,
       metadata: metadata,
-      form: to_form(metadata, as: "import", errors: field_errors)
+      form: to_form(params, as: "import", errors: field_errors)
     )
   end
 
