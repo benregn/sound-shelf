@@ -1,0 +1,90 @@
+backend/test/sound_shelf/library/hls_import_worker_failure_test.exs
+  s_5b8c12e57fb004::t_8633cb622b690d 1-358
+backend/test/sound_shelf/library/import_worker_test.exs
+  s_5b8c12e57fb004::t_74f3ec7b0c30ee 7-9
+  s_4f65361f72f19f::t_61c0c29b1f2009 176,188,195
+  s_4f65361f72f19f::t_444e6c7bbbc6d2 333-335
+  s_4f65361f72f19f::t_d5b4e6d1276522 222
+  s_4f65361f72f19f::t_be14b17a1ca00d 383-384
+  s_4f65361f72f19f::t_66e06e4eb97437 663-664,666
+backend/test/sound_shelf/library/import_worker_failure_test.exs
+  s_5b8c12e57fb004::t_8407511d385c4e 652-654
+  s_5b8c12e57fb004::t_24024c0181c696 1-35,37-42,44-51,53-68,75-85,93-651,655-674
+  s_4f65361f72f19f::t_9d2cc4edfb914b 36,43,52,69-74,86-90
+  s_4f65361f72f19f::t_1bb5d4e644077c 91-92
+backend/test/sound_shelf/library/hls_import_worker_test.exs
+  s_5b8c12e57fb004::t_d0061b2d6efe79 11-13
+backend/test/sound_shelf/media/probe_test.exs
+  s_4f65361f72f19f::t_32e8c4dba17bd9 165-172
+backend/docs/local-media.md
+  s_4f65361f72f19f::t_f80d6f0e915b27 335
+  s_4f65361f72f19f::t_0f7bf162561ebe 456
+  s_4f65361f72f19f::t_7eb242546bcd4f 462
+  s_4f65361f72f19f::t_58bd04101c792b 557
+  s_4f65361f72f19f::t_60f007e86a3e5d 348
+  s_4f65361f72f19f::t_8c7c97f5ad7858 559
+  s_4f65361f72f19f::t_7f14dd943da2a1 344
+backend/test/support/media_fixtures.ex
+  s_4f65361f72f19f::t_5a8341c05953a2 619-621
+  s_4f65361f72f19f::t_6546b8abda6694 696,700
+  s_4f65361f72f19f::t_0a65192410d9cf 570-601
+  s_4f65361f72f19f::t_9d5612b5fd8168 569
+backend/test/sound_shelf/media/master_test.exs
+  s_4f65361f72f19f::t_8fd22bb28cb963 2495-2527
+  s_4f65361f72f19f::t_24b48c47b20038 2691-2734,2743-2744,2746
+  s_4f65361f72f19f::t_fd6cac211bef86 241-243
+  s_4f65361f72f19f::t_fd9029e18a82e6 2345-2384
+  s_4f65361f72f19f::t_6b1091a18859e9 2254-2303
+  s_4f65361f72f19f::t_bb150226833011 2588-2646
+  s_4f65361f72f19f::t_205c54e1d5d305 2422-2463
+  s_4f65361f72f19f::t_5b8b5aef8d007c 198-240,244-262
+  s_4f65361f72f19f::t_49f8036238c915 3501-3515
+backend/lib/sound_shelf/media.ex
+  s_4f65361f72f19f::t_922b90d874a9b6 62-63
+  s_4f65361f72f19f::t_3e633b9958eaa4 152-156
+  s_4f65361f72f19f::t_b6036fa611c272 1035,1041,1043
+  s_4f65361f72f19f::t_8b696ad375ce4c 60-61
+  s_4f65361f72f19f::t_02c47ad03475fc 57-59
+  s_4f65361f72f19f::t_4cc288942c38e2 999
+  s_4f65361f72f19f::t_54059be9f3d822 1074
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d0f74d87d22bc398fd5ca8fd7e4f23dfbc4eb098",
+  "prompts": {},
+  "sessions": {
+    "s_4f65361f72f19f": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "wealthy-salt",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_5b8c12e57fb004": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "longhaired-cress",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_cc2b5f0f59634f": {
+      "agent_id": {
+        "tool": "devin",
+        "id": "s_cc2b5f0f59634f",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_f2f5f5b510b70a": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "second-virgo",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
