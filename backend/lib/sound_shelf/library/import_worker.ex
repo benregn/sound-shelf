@@ -79,7 +79,6 @@ defmodule SoundShelf.Library.ImportWorker do
   # An active job is one the queue still owns: available, scheduled,
   # executing, retryable or suspended. The period is infinite, so an active
   # job blocks a second one for as long as it is active.
-  # credo:disable-for-next-line Rbtz.CredoChecks.Warning.ObanUniqueOptions
   use Oban.Worker,
     queue: :imports,
     max_attempts: 3,
@@ -87,7 +86,7 @@ defmodule SoundShelf.Library.ImportWorker do
       fields: [:args, :queue, :worker],
       keys: [:audiobook_id],
       period: :infinity,
-      states: [:available, :scheduled, :executing, :retryable, :suspended]
+      states: :incomplete
     ]
 
   alias SoundShelf.HLS

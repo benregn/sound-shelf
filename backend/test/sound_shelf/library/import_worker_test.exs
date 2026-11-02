@@ -936,7 +936,7 @@ defmodule SoundShelf.Library.ImportWorkerTest do
              fields: [:args, :queue, :worker],
              keys: [:audiobook_id],
              period: :infinity,
-             states: [:available, :scheduled, :executing, :retryable, :suspended],
+             states: [:suspended, :available, :scheduled, :executing, :retryable],
              timestamp: :inserted_at
            }
   end
