@@ -54,13 +54,13 @@ defmodule SoundShelf.Media do
   The supported attached artwork is preserved explicitly as well. The encode
   maps the source's attached picture with an explicit `-map 0:v:0` and copies
   it with `-c:v copy`, so the picture reaches the candidate inside the same
-  single audio encode. Only the JPEG case is supported: a source that carries
-  one attached JPEG picture keeps it, and the candidate has to carry the same
-  picture as well. The comparison covers the presence of the picture, its
-  `attached_pic` disposition and the identity of its payload, so a candidate
-  that lost or replaced the picture fails with `:artwork_mismatch`. The
-  payload is measured with the MD5 muxer, which reads the picture without
-  writing a file.
+  single audio encode. Only the JPEG and PNG cases are supported: a source
+  that carries one attached JPEG or PNG picture keeps it, and the candidate
+  has to carry the same picture as well. The comparison covers the presence
+  of the picture, its `attached_pic` disposition and the identity of its
+  payload, so a candidate that lost or replaced the picture fails with
+  `:artwork_mismatch`. The payload is measured with the MD5 muxer, which
+  reads the picture without writing a file.
 
   An attached picture of any other codec is a genuine unsupported case: it is
   not mapped into the candidate, the audio stays usable and verified, and the
@@ -149,11 +149,11 @@ defmodule SoundShelf.Media do
   @preserved_tags ["album", "comment", "date", "genre", "composer"]
   # The order the tags are written in and compared in.
   @tag_order ["title", "artist"] ++ @preserved_tags
-  # The attached image codecs the candidate preserves. Only the JPEG case is
-  # proven by the generated fixtures, so any other attached picture takes the
-  # unsupported path and produces a separate warning instead of an unproven
-  # copy.
-  @supported_image_codecs ["mjpeg"]
+  # The attached image codecs the candidate preserves. Only the JPEG and PNG
+  # cases are proven by the generated fixtures, so any other attached picture
+  # takes the unsupported path and produces a separate warning instead of an
+  # unproven copy.
+  @supported_image_codecs ["mjpeg", "png"]
   # The safe warning a source with an unsupported attached picture produces.
   @unsupported_artwork_warning "attached artwork uses an unsupported image codec and was not preserved"
   # The sample rates libmp3lame accepts for MPEG audio.
@@ -996,7 +996,7 @@ defmodule SoundShelf.Media do
   end
 
   # The source's attached picture decides what the candidate has to carry. A
-  # single JPEG picture is supported: its payload is measured, so the
+  # single JPEG or PNG picture is supported: its payload is measured, so the
   # candidate can be compared with it. Any other picture is a genuine
   # unsupported case: it is not mapped into the candidate and it produces a
   # separate warning instead of an unproven copy.
@@ -1032,15 +1032,15 @@ defmodule SoundShelf.Media do
 
   defp supported_artwork(source, artwork, media, opts) do
     if supported_image?(artwork) do
-      measured_artwork(source, media, opts)
+      measured_artwork(source, artwork, media, opts)
     else
       {:ok, %{status: :unsupported, digest: nil}}
     end
   end
 
-  defp measured_artwork(source, media, opts) do
+  defp measured_artwork(source, artwork, media, opts) do
     with {:ok, digest} <- artwork_digest(source, media.container, opts) do
-      {:ok, %{status: :supported, digest: digest, codec: "mjpeg"}}
+      {:ok, %{status: :supported, digest: digest, codec: artwork["codec_name"]}}
     end
   end
 
@@ -1071,7 +1071,7 @@ defmodule SoundShelf.Media do
     # one picture with the `attached_pic` disposition.
     with [%{"codec_name" => codec}] <- media.artwork,
          {:ok, digest} <- artwork_digest(path, context.demuxer, opts) do
-      if codec == Map.get(context.expected_artwork, :codec, "mjpeg") and
+      if codec == context.expected_artwork.codec and
            digest == context.expected_artwork.digest do
         :ok
       else

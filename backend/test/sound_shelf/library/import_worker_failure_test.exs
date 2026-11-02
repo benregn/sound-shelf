@@ -33,14 +33,14 @@ defmodule SoundShelf.Library.ImportWorkerFailureTest do
     storage_root: storage_root
   } do
     test_pid = self()
-    cover = MediaFixtures.replacement_jpeg(tmp_dir)
+    cover = MediaFixtures.replacement_png(tmp_dir)
     bytes = File.read!(cover)
 
     Req.Test.stub(__MODULE__, fn conn ->
       send(test_pid, :cover_requested)
 
       conn
-      |> Plug.Conn.put_resp_header("content-type", "image/jpeg")
+      |> Plug.Conn.put_resp_header("content-type", "image/png")
       |> Plug.Conn.resp(:ok, bytes)
     end)
 
@@ -49,7 +49,7 @@ defmodule SoundShelf.Library.ImportWorkerFailureTest do
     source = MediaFixtures.decorated(tmp_dir, "m4a", "aac", measurable: true)
 
     {audiobook, reference} =
-      accept_upload(tmp_dir, storage_root, source, cover_image_url: "https://covers.example/rerun.jpg")
+      accept_upload(tmp_dir, storage_root, source, cover_image_url: "https://covers.example/rerun.png")
 
     Repo.query!("ALTER TABLE audiobooks ADD CONSTRAINT blocked_cover_ready CHECK (state <> 'ready')")
 
@@ -66,6 +66,12 @@ defmodule SoundShelf.Library.ImportWorkerFailureTest do
 
     assert_received :cover_requested
     assert source_exists?(storage_root, reference)
+
+    # the published master with the embedded PNG cover is already in place
+    assert {:ok, master_reference} = Storage.expected_master_path(reference, @title)
+    published = Path.join(storage_root, master_reference)
+    master_bytes = File.read!(published)
+
     Repo.query!("ALTER TABLE audiobooks DROP CONSTRAINT blocked_cover_ready")
 
     assert :ok =
@@ -77,7 +83,13 @@ defmodule SoundShelf.Library.ImportWorkerFailureTest do
 
     refute_received :cover_requested
     assert encode_count(log) == 1
-    assert Library.get_audiobook!(audiobook.id).state == :ready
+    assert File.read!(published) == master_bytes
+
+    ready = Library.get_audiobook!(audiobook.id)
+    assert ready.state == :ready
+    assert ready.cover_path == ready.storage_directory <> "/cover.png"
+    saved_cover = Path.join(storage_root, ready.cover_path)
+    assert File.read!(saved_cover) == bytes
   end
 
   test "recovers a published replacement when cover result and ready writes initially fail", %{
