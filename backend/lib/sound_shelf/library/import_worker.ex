@@ -346,7 +346,7 @@ defmodule SoundShelf.Library.ImportWorker do
         verify_existing_master(record, reference, metadata, nil, callback, opts)
 
       :error ->
-        case verification_cover_path(record, opts) do
+        case Cover.verification_path(record, opts) do
           {:error, :cover_unavailable} ->
             {:error, :cover_unavailable}
 
@@ -471,7 +471,7 @@ defmodule SoundShelf.Library.ImportWorker do
 
   defp prepare_and_publish(record, reference, metadata, opts) do
     with :ok <- record_activity(record, :preparing, opts),
-         cover <- fetch_cover(record, reference, opts),
+         cover <- Cover.obtain(record, reference, opts),
          :ok <- record_cover_result(record, cover, nil, opts),
          {:ok, prepared} <- prepare_source(record, reference, metadata, opts),
          {prepared, cover_warning} <-
@@ -515,27 +515,6 @@ defmodule SoundShelf.Library.ImportWorker do
   defp embed_cover(_record, _reference, prepared, _cover_result, _opts),
     do: {prepared, nil}
 
-  defp fetch_cover(%{cover_path: path} = record, _reference, _opts) when is_binary(path) do
-    {:ok, %{audiobook_id: record.id, storage_directory: record.storage_directory, cover_path: path}}
-  end
-
-  defp fetch_cover(%{cover_image_url: url} = record, reference, opts) when is_binary(url) do
-    case recover_adjacent_cover(record, opts) do
-      {:ok, cover} ->
-        {:ok, cover}
-
-      :missing ->
-        cover_options = storage_options(opts)
-
-        case Keyword.get(opts, :cover_test_plug) do
-          nil -> Cover.fetch(url, reference, cover_options)
-          plug -> Cover.fetch_test(url, reference, plug, cover_options)
-        end
-    end
-  end
-
-  defp fetch_cover(_record, _reference, _opts), do: {:ok, nil}
-
   defp cover_path({:ok, %{cover_path: _path} = cover}, opts) do
     case Storage.resolve_cover(cover, storage_options(opts)) do
       {:ok, absolute} -> absolute
@@ -544,62 +523,6 @@ defmodule SoundShelf.Library.ImportWorker do
   end
 
   defp cover_path(_result, _opts), do: nil
-
-  defp recover_adjacent_cover(
-         %{cover_path: nil, cover_image_url: url, cover_error: nil} = record,
-         opts
-       )
-       when is_binary(url) do
-    Enum.find_value(["jpg", "png"], :missing, fn extension ->
-      cover = cover_reference(record, record.storage_directory <> "/cover." <> extension)
-
-      case Storage.resolve_cover(cover, storage_options(opts)) do
-        {:ok, _absolute} -> {:ok, cover}
-        {:error, _reason} -> nil
-      end
-    end)
-  end
-
-  defp recover_adjacent_cover(_record, _opts), do: :missing
-
-  defp cover_reference(record, path) do
-    %{audiobook_id: record.id, storage_directory: record.storage_directory, cover_path: path}
-  end
-
-  defp saved_cover_path(%{cover_path: path, cover_error: nil} = record, opts)
-       when is_binary(path) do
-    cover = cover_reference(record, path)
-
-    case Storage.resolve_cover(cover, storage_options(opts)) do
-      {:ok, absolute} -> absolute
-      {:error, _reason} -> nil
-    end
-  end
-
-  defp saved_cover_path(%{cover_image_url: url, cover_error: nil} = record, opts)
-       when is_binary(url) do
-    case recover_adjacent_cover(record, opts) do
-      {:ok, cover} -> cover_path({:ok, cover}, opts)
-      :missing -> nil
-    end
-  end
-
-  defp saved_cover_path(_record, _opts), do: nil
-
-  defp verification_cover_path(%{cover_path: path, cover_error: nil} = record, opts)
-       when is_binary(path) do
-    case saved_cover_path(record, opts) do
-      nil -> {:error, :cover_unavailable}
-      path -> path
-    end
-  end
-
-  defp verification_cover_path(record, opts) do
-    case Keyword.get(opts, :cover_reference) do
-      %{audiobook_id: id} = cover when id == record.id -> cover_path({:ok, cover}, opts)
-      _none -> saved_cover_path(record, opts)
-    end
-  end
 
   defp persist_recovered_cover(
          %{cover_path: nil, cover_error: nil, cover_image_url: url} = record,
