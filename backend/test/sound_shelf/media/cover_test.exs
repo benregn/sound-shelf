@@ -281,4 +281,112 @@ defmodule SoundShelf.Media.CoverTest do
     cover_files = File.ls!(cover_directory)
     refute Enum.any?(cover_files, &String.starts_with?(&1, ".cover-"))
   end
+
+  test "obtains the recorded cover without recovering or fetching", %{
+    root: root,
+    reservation: reservation
+  } do
+    assert {:ok, %{cover_path: relative}} =
+             Storage.store_cover(reservation, @png, "image/png", root: root)
+
+    record = record(reservation, cover_path: relative)
+    Req.Test.stub(__MODULE__, fn _request -> flunk("requested") end)
+
+    assert {:ok, %{cover_path: ^relative}} =
+             Cover.obtain(record, reservation,
+               root: root,
+               cover_test_plug: {Req.Test, __MODULE__}
+             )
+
+    assert Cover.verification_path(record, root: root) == Path.join(root, relative)
+  end
+
+  test "recovers an eligible adjacent cover without fetching", %{
+    root: root,
+    reservation: reservation
+  } do
+    bytes = root |> MediaFixtures.replacement_jpeg() |> File.read!()
+
+    assert {:ok, %{cover_path: relative}} =
+             Storage.store_cover(reservation, bytes, "image/jpeg", root: root)
+
+    record = record(reservation, cover_image_url: "https://covers.example/book.jpg")
+    Req.Test.stub(__MODULE__, fn _request -> flunk("requested") end)
+
+    assert {:ok, %{cover_path: ^relative}} =
+             Cover.obtain(record, reservation,
+               root: root,
+               cover_test_plug: {Req.Test, __MODULE__}
+             )
+
+    assert Cover.verification_path(record, root: root) == Path.join(root, relative)
+  end
+
+  test "fails closed on a missing recorded cover and expects nothing without one", %{
+    root: root,
+    reservation: reservation
+  } do
+    missing = record(reservation, cover_path: reservation.storage_directory <> "/cover.jpg")
+    assert {:error, :cover_unavailable} = Cover.verification_path(missing, root: root)
+
+    unsupplied = record(reservation, [])
+    assert Cover.verification_path(unsupplied, root: root) == nil
+    assert {:ok, nil} = Cover.obtain(unsupplied, reservation, root: root)
+
+    pending = record(reservation, cover_image_url: "https://covers.example/book.jpg")
+    assert Cover.verification_path(pending, root: root) == nil
+  end
+
+  test "refuses foreign and symlinked adjacent covers", %{
+    root: root,
+    reservation: reservation
+  } do
+    foreign = MediaFixtures.replacement_jpeg(root)
+    book_directory = Path.join(root, reservation.storage_directory)
+    symlinked = Path.join(book_directory, "cover.jpg")
+    File.ln_s!(foreign, symlinked)
+
+    permissive = Path.join(book_directory, "cover.png")
+    File.write!(permissive, @png)
+    File.chmod!(permissive, 0o644)
+
+    record = record(reservation, cover_image_url: "https://covers.example/book.jpg")
+
+    # neither file is adopted: nothing is expected for the verification
+    assert Cover.verification_path(record, root: root) == nil
+
+    # the refusal falls through to the bounded fetch, which cannot
+    # overwrite the squatting symlink either
+    test_pid = self()
+
+    Req.Test.stub(__MODULE__, fn conn ->
+      send(test_pid, :cover_requested)
+
+      conn
+      |> Plug.Conn.put_resp_header("content-type", "image/jpeg")
+      |> Plug.Conn.resp(:ok, File.read!(foreign))
+    end)
+
+    assert {:error, :fetch_failed} =
+             Cover.obtain(record, reservation,
+               root: root,
+               cover_test_plug: {Req.Test, __MODULE__}
+             )
+
+    assert_received :cover_requested
+    assert File.lstat!(symlinked).type == :symlink
+  end
+
+  defp record(reservation, fields) do
+    Map.merge(
+      %{
+        id: reservation.audiobook_id,
+        storage_directory: reservation.storage_directory,
+        cover_path: nil,
+        cover_image_url: nil,
+        cover_error: nil
+      },
+      Map.new(fields)
+    )
+  end
 end

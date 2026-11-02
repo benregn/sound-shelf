@@ -1,9 +1,17 @@
 defmodule SoundShelf.Media.Cover do
   @moduledoc """
-  Small, bounded Req-based supplied-cover fetch helper.
+  Supplied-cover resolution, recovery and fetch boundary for the import
+  worker.
 
-  This is not connected to import jobs or HTTP/UI input.
+  `obtain/3` reuses a recorded cover, recovers an eligible adjacent
+  `cover.jpg`/`cover.png` or runs the bounded HTTPS fetch, in that order.
+  `verification_path/2` resolves the supplied cover a published master is
+  verified against without fetching. `SoundShelf.Storage` owns the
+  ownership, privacy and symlink checks; the worker owns every persistent
+  cover transition. The fetch is not connected to HTTP/UI input.
   """
+
+  alias SoundShelf.Storage
 
   @max_bytes 10 * 1_024 * 1_024
   @timeout 30_000
@@ -17,7 +25,7 @@ defmodule SoundShelf.Media.Cover do
     with {:ok, url} <- validate_url(url),
          {:ok, body, type} <- request_redirects(url, @max_redirects, opts),
          :ok <- validate_image(body, type),
-         {:ok, cover} <- SoundShelf.Storage.store_cover(reservation, body, type, opts) do
+         {:ok, cover} <- Storage.store_cover(reservation, body, type, opts) do
       {:ok, cover}
     else
       {:error, reason} when reason in @safe_errors -> {:error, reason}
@@ -35,6 +43,105 @@ defmodule SoundShelf.Media.Cover do
   @doc false
   def fetch_test(url, reservation, plug, opts \\ []) do
     fetch(url, reservation, Keyword.put(opts, :cover_test_plug, plug))
+  end
+
+  @doc """
+  Obtains the supplied cover for a new candidate: the recorded cover, an
+  eligible adjacent JPEG/PNG or the bounded fetch, in that order.
+  """
+  def obtain(record, reservation, opts \\ [])
+
+  def obtain(%{cover_path: path} = record, _reservation, _opts) when is_binary(path) do
+    {:ok, %{audiobook_id: record.id, storage_directory: record.storage_directory, cover_path: path}}
+  end
+
+  def obtain(%{cover_image_url: url} = record, reservation, opts) when is_binary(url) do
+    case recover_adjacent(record, opts) do
+      {:ok, cover} ->
+        {:ok, cover}
+
+      :missing ->
+        cover_options = storage_options(opts)
+
+        case Keyword.get(opts, :cover_test_plug) do
+          nil -> fetch(url, reservation, cover_options)
+          plug -> fetch_test(url, reservation, plug, cover_options)
+        end
+    end
+  end
+
+  def obtain(_record, _reservation, _opts), do: {:ok, nil}
+
+  @doc """
+  Resolves the supplied cover a master verification expects, without
+  fetching: the absolute path, `nil` when nothing is expected, or
+  `{:error, :cover_unavailable}` when a recorded cover cannot be resolved.
+  """
+  def verification_path(record, opts \\ [])
+
+  def verification_path(%{cover_path: path, cover_error: nil} = record, opts)
+      when is_binary(path) do
+    case saved_cover_path(record, opts) do
+      nil -> {:error, :cover_unavailable}
+      path -> path
+    end
+  end
+
+  def verification_path(record, opts) do
+    case Keyword.get(opts, :cover_reference) do
+      %{audiobook_id: id} = cover when id == record.id -> resolve_path(cover, opts)
+      _none -> saved_cover_path(record, opts)
+    end
+  end
+
+  defp saved_cover_path(%{cover_path: path, cover_error: nil} = record, opts)
+       when is_binary(path) do
+    resolve_path(cover_reference(record, path), opts)
+  end
+
+  defp saved_cover_path(%{cover_image_url: url, cover_error: nil} = record, opts)
+       when is_binary(url) do
+    case recover_adjacent(record, opts) do
+      {:ok, cover} -> resolve_path(cover, opts)
+      :missing -> nil
+    end
+  end
+
+  defp saved_cover_path(_record, _opts), do: nil
+
+  defp recover_adjacent(
+         %{cover_path: nil, cover_image_url: url, cover_error: nil} = record,
+         opts
+       )
+       when is_binary(url) do
+    Enum.find_value(["jpg", "png"], :missing, fn extension ->
+      cover = cover_reference(record, record.storage_directory <> "/cover." <> extension)
+
+      case Storage.resolve_cover(cover, storage_options(opts)) do
+        {:ok, _absolute} -> {:ok, cover}
+        {:error, _reason} -> nil
+      end
+    end)
+  end
+
+  defp recover_adjacent(_record, _opts), do: :missing
+
+  defp resolve_path(%{cover_path: _path} = cover, opts) do
+    case Storage.resolve_cover(cover, storage_options(opts)) do
+      {:ok, absolute} -> absolute
+      {:error, _reason} -> nil
+    end
+  end
+
+  defp cover_reference(record, path) do
+    %{audiobook_id: record.id, storage_directory: record.storage_directory, cover_path: path}
+  end
+
+  defp storage_options(opts) do
+    case Keyword.get(opts, :root) do
+      root when is_binary(root) -> [root: root]
+      _root -> []
+    end
   end
 
   defp request_redirects(url, remaining, opts) do
