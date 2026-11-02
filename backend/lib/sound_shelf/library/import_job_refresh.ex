@@ -8,16 +8,15 @@ defmodule SoundShelf.Library.ImportJobRefresh do
   `Ecto.Multi` is only committed later, and a rolled-back change announces
   nothing. So this relay does not announce at the span itself. It
   identifies the affected import jobs in the emitting process and hands a
-  minimal list of audiobook ids to the configured Oban notifier. The
-  notifier's `pg_notify` runs on the caller's connection, so PostgreSQL
-  delivers it only when the surrounding transaction commits.
+  minimal list of audiobook ids to the configured Oban notifier, whose
+  `pg_notify` runs on the caller's connection and is delivered only when
+  the surrounding transaction commits.
 
   The listener is a small supervised process. It registers on its own
-  notifier channel, receives the committed ids as
-  `{:notification, :import_refresh, %{"audiobook_ids" => ids}}` and asks
-  `SoundShelf.Library.Notifications` to broadcast `%{audiobook_id: id}` on
-  the topic of the audiobook and on the topic of the library. The payload
-  is a hint and never a truth: a reader re-reads the backend.
+  notifier channel and, for each committed id it receives, asks
+  `Notifications` to broadcast `%{audiobook_id: id}` on the topic of the
+  audiobook and on the topic of the library. The payload is a hint and
+  never a truth: a reader re-reads the backend.
 
   Only the configured Oban instance, the import worker and the `imports`
   queue are handled. A span that names full jobs is filtered on worker,
@@ -26,18 +25,17 @@ defmodule SoundShelf.Library.ImportJobRefresh do
   those are resolved with a targeted lookup of exactly the affected rows.
 
   A deleted job cannot be looked up afterwards, so the two deletion spans
-  take a small job id to audiobook id snapshot at span start, keyed by the
+  take a job id to audiobook id snapshot at span start, keyed by the
   span's `telemetry_span_context`, and the stop or the exception consumes
-  and drops it. A bulk delete intersects the snapshot with the ids the
-  engine actually deleted. A matching job inserted between the snapshot
-  and the delete can be deleted without an announcement; that is the
-  accepted best-effort limit of the administrative operation.
+  and drops it. A bulk delete announces only the ids it actually deleted.
+  A matching job inserted between the snapshot and the delete can be
+  deleted without an announcement; that is the accepted best-effort limit
+  of the administrative operation.
 
-  The spans do not change the job. Queue pauses and resumes are queue
-  signals, not job transitions, and there is no projection to keep. The
-  notifications themselves are refresh hints: no delivery is guaranteed,
-  nothing is persisted and a missed hint is only ever followed by the next
-  change or by a reopen of the page.
+  Queue pauses and resumes are queue signals, not job transitions, and
+  there is no projection to keep. The notifications are refresh hints: no
+  delivery is guaranteed, nothing is persisted and a missed hint is only
+  ever followed by the next change or by a reopen of the page.
   """
 
   use GenServer
@@ -128,7 +126,7 @@ defmodule SoundShelf.Library.ImportJobRefresh do
 
     :ok
   rescue
-    _exception -> failed(event)
+    _exception in [DBConnection.ConnectionError, Postgrex.Error] -> failed(event)
   end
 
   def handle_event([:oban, :engine, event, :start], _measurements, metadata, _config) do
@@ -140,7 +138,7 @@ defmodule SoundShelf.Library.ImportJobRefresh do
 
     :ok
   rescue
-    _exception -> failed(event)
+    _exception in [DBConnection.ConnectionError, Postgrex.Error] -> failed(event)
   end
 
   def handle_event([:oban, :engine, _event, :exception], _measurements, metadata, _config) do
@@ -270,10 +268,10 @@ defmodule SoundShelf.Library.ImportJobRefresh do
     end
   end
 
-  # A failure of the relay itself is bounded and never raised into the
-  # process that ran the job: the fixed event and nothing else. A missed
-  # hint is only a missed refresh, and the next change or a reopen reads
-  # the backend again.
+  # The relay's expected failures — a failed repo read or a refused
+  # `pg_notify` — stay bounded to the fixed warning: a missed hint is only
+  # a missed refresh, and the next change or a reopen reads the backend
+  # again. They are never raised into the process that ran the job.
   defp failed(event) do
     Logger.warning("import_job_refresh_failed event=import_job_refresh_failed span=#{event}")
   end
