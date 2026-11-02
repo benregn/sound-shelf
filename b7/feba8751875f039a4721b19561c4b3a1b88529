@@ -1,0 +1,26 @@
+backend/test/sound_shelf/library/hls_import_worker_failure_test.exs
+  s_5b8c12e57fb004::t_8633cb622b690d 1-358
+backend/test/sound_shelf/library/import_worker_test.exs
+  s_5b8c12e57fb004::t_74f3ec7b0c30ee 7-9
+backend/test/sound_shelf/library/import_worker_failure_test.exs
+  s_5b8c12e57fb004::t_8407511d385c4e 640-642
+  s_5b8c12e57fb004::t_24024c0181c696 1-639,643-662
+backend/test/sound_shelf/library/hls_import_worker_test.exs
+  s_5b8c12e57fb004::t_d0061b2d6efe79 11-13
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b7feba8751875f039a4721b19561c4b3a1b88529",
+  "prompts": {},
+  "sessions": {
+    "s_5b8c12e57fb004": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "longhaired-cress",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
