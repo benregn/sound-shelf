@@ -1,0 +1,23 @@
+backend/test/sound_shelf_web/live/import_live/new_test.exs
+  s_0f6a68c5569154::t_4f7bcdde0af840 320-345
+backend/lib/sound_shelf_web/live/import_live/new.ex
+  s_0f6a68c5569154::t_9c21807828c404 453
+  s_0f6a68c5569154::t_57ce4914fcadd7 434
+  s_0f6a68c5569154::t_c06d7c9a4d62da 60
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "31b089ef3a277f6a82c738f6a142e7dbb64f5e95",
+  "prompts": {},
+  "sessions": {
+    "s_0f6a68c5569154": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "orange-digit",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
