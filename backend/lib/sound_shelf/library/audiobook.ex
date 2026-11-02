@@ -280,6 +280,10 @@ defmodule SoundShelf.Library.Audiobook do
 
       accept [:title, :author, :series, :source_url, :cover_image_url, :playlist_url]
 
+      # The playlist URL is nullable only for uploads, so this action
+      # requires it without a stricter column.
+      require_attributes [:playlist_url]
+
       validate {CoverImageURL, []} do
         where present(:cover_image_url)
       end
