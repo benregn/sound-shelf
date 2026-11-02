@@ -1,0 +1,31 @@
+backend/test/sound_shelf/library/upload_retry_test.exs
+  s_3cd19e017a65bc::t_d8ab29f6a7280e 322,325
+  s_3cd19e017a65bc::t_55e35c5e48bcbc 348-359
+  s_3cd19e017a65bc::t_d9e349900d1cd7 77-81
+  s_3cd19e017a65bc::t_7e8aa97dcdd282 47-48
+backend/lib/sound_shelf/library/audiobook/changes/enqueue_import.ex
+  s_3cd19e017a65bc::t_44c3b9735d2b99 53
+backend/test/sound_shelf/library/import_worker_test.exs
+  s_3cd19e017a65bc::t_e08aa0e6746cec 921-943
+backend/lib/sound_shelf/library/import_worker.ex
+  s_3cd19e017a65bc::t_54e52c22b23d99 79-81,83-91
+  s_3cd19e017a65bc::t_ff08dc0a85b7bf 82
+backend/test/sound_shelf/library/execution_status_test.exs
+  s_3cd19e017a65bc::t_01ca764f1c1cd1 297-299,304-305
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "8d82c5d5ec4f09402f31cb221c9ffc4c368a567f",
+  "prompts": {},
+  "sessions": {
+    "s_3cd19e017a65bc": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "dull-skateboard",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
