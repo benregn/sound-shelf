@@ -1,0 +1,35 @@
+backend/test/sound_shelf_web/live/import_live/new_test.exs
+  s_0b17c888b0549d::t_50035cb8de1a91 836-852,860-865
+  s_0b17c888b0549d::t_c6699ea44fb894 835,866-867
+  s_0b17c888b0549d::t_27080b7bf1335c 994-1019
+  s_0b17c888b0549d::t_c7527b6cea74f3 1283-1428
+  s_0b17c888b0549d::t_4511dc9d03e7db 853-859
+backend/lib/sound_shelf_web/live/import_live/new.ex
+  s_0b17c888b0549d::t_2bdb42066df832 140,145,150,152,156-157
+  s_0b17c888b0549d::t_b971b38955946e 607,611-612
+  s_0b17c888b0549d::t_9c48aed31f568e 182-183,199,205-207
+  s_0b17c888b0549d::t_84a3966c3c5655 510,514-515
+  s_0b17c888b0549d::t_5598599cbeb4cd 640-642,644-651,656-660
+  s_0b17c888b0549d::t_8d9ddfb3ab4394 115,120-124
+  s_0b17c888b0549d::t_9135ec567f511c 250
+  s_0b17c888b0549d::t_09c2ddac5e38a2 260-263,269
+  s_0b17c888b0549d::t_8523c72a0188fd 125
+backend/docs/web-import-verification.md
+  s_0b17c888b0549d::t_4a11a320df9d3e 13,16
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d5ea33f629c181d6eca94e239c5ae6ca4e93fabd",
+  "prompts": {},
+  "sessions": {
+    "s_0b17c888b0549d": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "potent-clave",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
