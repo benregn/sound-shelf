@@ -55,10 +55,9 @@ defmodule SoundShelfWeb.ImportLive.New do
     options = upload_options(session)
     limit = upload_limit(options)
 
-    socket = put_in(socket.private[:upload_storage], options)
-
     socket =
       socket
+      |> assign(:upload_storage, options)
       |> assign(:page_title, @page_title)
       |> assign(:mode, "upload")
       |> assign(:messages, [])
@@ -432,7 +431,7 @@ defmodule SoundShelfWeb.ImportLive.New do
   # domain's own action. The temporary path never becomes a form value or
   # a job argument.
   defp accept(socket) do
-    options = socket.private[:upload_storage] || %{}
+    options = socket.assigns.upload_storage || %{}
 
     results =
       consume_uploaded_entries(socket, @upload, fn %{path: path}, entry ->
@@ -451,7 +450,7 @@ defmodule SoundShelfWeb.ImportLive.New do
   # The reservation and the acceptance use the same root, and the
   # acceptance cleans the reservation up when it is refused.
   defp accept_hls(socket) do
-    options = socket.private[:upload_storage] || %{}
+    options = socket.assigns.upload_storage || %{}
     accepted = socket.assigns.accepted
 
     case reserve(accepted, options) do

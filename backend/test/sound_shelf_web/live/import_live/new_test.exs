@@ -317,6 +317,32 @@ defmodule SoundShelfWeb.ImportLive.NewTest do
     end
   end
 
+  describe "the session upload options" do
+    test "are an assign of the mounted view and never reach the page", %{
+      conn: conn,
+      storage_root: storage_root
+    } do
+      session = visit(conn, "/imports/new")
+
+      # The options of the signed session are regular server state: an
+      # assign the view reads, not a private entry of the socket.
+      socket = live_socket(session)
+
+      assert socket.assigns.upload_storage == %{
+               root: Path.expand(storage_root),
+               max_upload_bytes: @byte_limit
+             }
+
+      refute Map.has_key?(socket.private, :upload_storage)
+
+      # The storage root is never rendered and never becomes a form input.
+      html = Phoenix.LiveViewTest.render(session.view)
+      refute html =~ storage_root
+      refute_has(session, "input[name='import[root]']")
+      refute_has(session, "input", value: storage_root)
+    end
+  end
+
   describe "an accepted upload" do
     test "accepts an uploaded MP3 and starts its import", %{conn: conn, tmp_dir: tmp_dir} do
       source = MediaFixtures.mono_mp3(tmp_dir, "book.mp3")
