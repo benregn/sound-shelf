@@ -5,6 +5,7 @@ defmodule SoundShelf.Library.AudiobookTest do
 
   alias SoundShelf.Library
   alias SoundShelf.Library.Audiobook
+  alias SoundShelf.Library.Notifications
 
   @master_path "A. Writer/The Long Book/The Long Book.m4a"
 
@@ -930,8 +931,9 @@ defmodule SoundShelf.Library.AudiobookTest do
     test "announces a committed change on the topic of the audiobook" do
       audiobook = generate(audiobook(title: "Announced Book"))
 
-      # the test listens to the topic of the audiobook
-      Phoenix.PubSub.subscribe(SoundShelf.PubSub, Library.audiobook_topic(audiobook.id))
+      # the test listens to the topic of the audiobook through the same
+      # subscription the pages use
+      Notifications.subscribe_audiobook(audiobook.id)
 
       assert {:ok, _updated} =
                Library.record_activity(audiobook, %{}, private_arguments: %{activity: :preparing})
@@ -941,8 +943,71 @@ defmodule SoundShelf.Library.AudiobookTest do
 
       # the announcement names the audiobook and its change, and it carries
       # nothing else: no file reference and no diagnostic
-      assert topic == Library.audiobook_topic(audiobook.id)
+      assert topic == Notifications.audiobook_topic(audiobook.id)
       assert event == "record_activity"
+      assert payload == %{audiobook_id: audiobook.id}
+    end
+
+    test "announces a committed create and update on the topic of the library" do
+      # the test listens to the topic of the whole library
+      Notifications.subscribe_library()
+
+      assert {:ok, audiobook} =
+               Library.accept_upload(
+                 %{title: "Library Book", author: "A. Writer"},
+                 private_arguments: %{staged_source: staged_reference()}
+               )
+
+      # the create is announced on the library topic; other tests may
+      # announce their own audiobooks there, so the id is pinned
+      id = audiobook.id
+
+      assert_receive %Phoenix.Socket.Broadcast{
+                       topic: topic,
+                       event: event,
+                       payload: %{audiobook_id: ^id} = payload
+                     },
+                     1_000
+
+      assert topic == Notifications.library_topic()
+      assert event == "accept_upload"
+      assert payload == %{audiobook_id: audiobook.id}
+
+      assert {:ok, _updated} =
+               Library.record_activity(audiobook, %{}, private_arguments: %{activity: :preparing})
+
+      # and so is a later update of the record
+      assert_receive %Phoenix.Socket.Broadcast{
+                       topic: update_topic,
+                       event: update_event,
+                       payload: %{audiobook_id: ^id}
+                     },
+                     1_000
+
+      assert update_topic == Notifications.library_topic()
+      assert update_event == "record_activity"
+    end
+
+    test "a change reaches only the topic of the changed audiobook" do
+      audiobook = generate(audiobook(title: "Own Book"))
+      other = generate(audiobook(title: "Foreign Book"))
+
+      # the test listens to the topic of the first audiobook only
+      Notifications.subscribe_audiobook(audiobook.id)
+
+      # a change of another audiobook is announced on its own topic, so it
+      # never reaches this subscription
+      assert {:ok, _updated} =
+               Library.record_activity(other, %{}, private_arguments: %{activity: :preparing})
+
+      refute_receive %Phoenix.Socket.Broadcast{}, 200
+
+      # a change of the audiobook itself does reach it
+      assert {:ok, _updated} =
+               Library.record_activity(audiobook, %{}, private_arguments: %{activity: :verifying})
+
+      assert_receive %Phoenix.Socket.Broadcast{topic: topic, payload: payload}, 1_000
+      assert topic == Notifications.audiobook_topic(audiobook.id)
       assert payload == %{audiobook_id: audiobook.id}
     end
 
@@ -953,7 +1018,7 @@ defmodule SoundShelf.Library.AudiobookTest do
                Library.mark_failed(audiobook, %{}, private_arguments: %{last_error: "boom"})
 
       # the test listens to the topic of the audiobook
-      Phoenix.PubSub.subscribe(SoundShelf.PubSub, Library.audiobook_topic(failed.id))
+      Notifications.subscribe_audiobook(failed.id)
 
       # a failed audiobook cannot become ready, so the change is rolled back
       assert {:error, _error} =

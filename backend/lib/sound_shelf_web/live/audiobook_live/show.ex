@@ -50,8 +50,8 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
   use SoundShelfWeb, :live_view
 
   alias SoundShelf.Library
+  alias SoundShelf.Library.Notifications
   alias SoundShelfWeb.AudiobookComponents
-  alias SoundShelfWeb.Endpoint
 
   # The interval of the live status.
   @poll_interval 2_000
@@ -65,9 +65,7 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
     # the backend, so a change that happens between the read and the
     # subscription cannot be missed.
     if connected?(socket) do
-      id
-      |> Library.audiobook_topic()
-      |> Endpoint.subscribe()
+      Notifications.subscribe_audiobook(id)
     end
 
     case Library.get_audiobook(id) do
@@ -136,7 +134,7 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
         %Phoenix.Socket.Broadcast{topic: topic, payload: %{audiobook_id: audiobook_id}},
         socket
       ) do
-    if topic == Library.audiobook_topic(socket.assigns.audiobook.id) and
+    if topic == Notifications.audiobook_topic(socket.assigns.audiobook.id) and
          audiobook_id == socket.assigns.audiobook.id do
       # The library announced a change of this audiobook. The page reads
       # the backend again: the read is the only truth the page shows.

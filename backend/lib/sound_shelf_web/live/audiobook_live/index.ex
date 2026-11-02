@@ -9,9 +9,8 @@ defmodule SoundShelfWeb.AudiobookLive.Index do
 
   use SoundShelfWeb, :live_view
 
-  alias SoundShelf.Library
+  alias SoundShelf.Library.Notifications
   alias SoundShelfWeb.AudiobookComponents
-  alias SoundShelfWeb.Endpoint
 
   @page_title "Audiobooks"
   @refresh_interval 15_000
@@ -21,7 +20,7 @@ defmodule SoundShelfWeb.AudiobookLive.Index do
     socket = assign(socket, :refresh_timer, nil)
 
     if connected?(socket) do
-      Endpoint.subscribe(Library.library_topic())
+      Notifications.subscribe_library()
       {:ok, schedule_refresh(socket)}
     else
       {:ok, socket}
@@ -45,7 +44,7 @@ defmodule SoundShelfWeb.AudiobookLive.Index do
   end
 
   def handle_info(%Phoenix.Socket.Broadcast{topic: topic}, socket) do
-    if topic == Library.library_topic() do
+    if topic == Notifications.library_topic() do
       {:noreply, Cinder.refresh_table(socket, "audiobooks")}
     else
       {:noreply, socket}

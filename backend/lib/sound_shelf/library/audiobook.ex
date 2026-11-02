@@ -79,9 +79,9 @@ defmodule SoundShelf.Library.Audiobook do
   Every update action on a record is announced. The resource publishes
   each lifecycle change on the topic of that audiobook, so a page that
   shows the audiobook can read the backend again as soon as the record changes.
-  The topic is the one the library names:
-  `SoundShelf.Library.audiobook_topic/1`. The announcement is a hint and
-  never a truth: the reader reads the record again.
+  The topic is the one the notifications boundary names:
+  `SoundShelf.Library.Notifications.audiobook_topic/1`. The announcement is
+  a hint and never a truth: the reader reads the record again.
 
   The announcement is published after the change committed. A change that
   rolled back announces nothing, so an uncommitted lifecycle is never
@@ -526,8 +526,9 @@ defmodule SoundShelf.Library.Audiobook do
   end
 
   # Every update action on a record is announced on the topic of that
-  # audiobook. The topic is the one the library names, so a page that
-  # shows one audiobook listens to that audiobook only.
+  # audiobook. The topic is the one `SoundShelf.Library.Notifications`
+  # names, so a page that shows one audiobook listens to that audiobook
+  # only.
   #
   # The announcement is published through the endpoint, so it uses the
   # PubSub the web layer already runs. The payload carries the id of the
