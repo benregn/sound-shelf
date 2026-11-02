@@ -1,0 +1,42 @@
+backend/test/sound_shelf/library/audiobook_test.exs
+  s_06ccebd579f1b3::t_aed898b09b7513 8
+  s_06ccebd579f1b3::t_78faa0c3d72dc6 934-936,946,951-960,970-982,984-1013,1021
+  s_06ccebd579f1b3::t_ba78adba71ba26 961-969,983
+backend/lib/sound_shelf/library/audiobook.ex
+  s_06ccebd579f1b3::t_58d849394321b7 82-84
+  s_06ccebd579f1b3::t_9e9c4acf093a1f 529-531
+backend/lib/sound_shelf_web/live/audiobook_live/show.ex
+  s_06ccebd579f1b3::t_01d41b728be1d1 53
+  s_06ccebd579f1b3::t_0b848205850260 137
+  s_06ccebd579f1b3::t_dec6b1886283bf 68
+backend/lib/sound_shelf_web/live/audiobook_live/index.ex
+  s_06ccebd579f1b3::t_69b7f57713371b 23
+  s_06ccebd579f1b3::t_3ef99ee4e516c7 47
+  s_06ccebd579f1b3::t_e802ea4561ff6e 12
+backend/test/sound_shelf_web/live/audiobook_live/show_test.exs
+  s_06ccebd579f1b3::t_aaf575454fad05 617
+  s_06ccebd579f1b3::t_f14d29be205806 698
+  s_06ccebd579f1b3::t_350bcf27aa5d61 724
+  s_06ccebd579f1b3::t_0f395f8ec8bc22 483-485,489
+  s_06ccebd579f1b3::t_96b22bd54d5b26 25
+  s_06ccebd579f1b3::t_eec106e562edfa 606
+backend/lib/sound_shelf/library/notifications.ex
+  s_06ccebd579f1b3::t_21fcd966ae82c4 1-40,42-46,48-49
+  s_06ccebd579f1b3::t_c1cfc882ef05cb 41,47
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "6b09a758a02a9ac07fecf65c562ee442a1bb7672",
+  "prompts": {},
+  "sessions": {
+    "s_06ccebd579f1b3": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "carpal-slicer",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
