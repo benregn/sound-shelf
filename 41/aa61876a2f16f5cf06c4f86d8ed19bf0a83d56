@@ -1,0 +1,59 @@
+backend/lib/sound_shelf_web/live/import_live/new.ex
+  s_db9e6d84262ce5::t_dfae706064b486 306
+  s_db9e6d84262ce5::t_b71934131b9391 576,588,593
+  s_db9e6d84262ce5::t_e793f24bbd6a82 450
+  s_db9e6d84262ce5::t_f569c65113675f 320,323,327-332,335-338
+  s_db9e6d84262ce5::t_9cd292e857dcfd 69
+  s_db9e6d84262ce5::t_f7de59c4e70eb9 570,572
+  s_db9e6d84262ce5::t_99d2b50fd8165c 498,503
+  s_db9e6d84262ce5::t_f7b10437c6cce8 37
+  s_db9e6d84262ce5::t_05c37b0f6d591c 257,260
+  s_db9e6d84262ce5::t_1cc4b40527b454 82,99
+  s_db9e6d84262ce5::t_860745f3292dbc 483-484
+  s_db9e6d84262ce5::t_45f8767fde39b9 123-124,126-127,135,139,145,151,155,161
+  s_db9e6d84262ce5::t_57b7792b23d89f 192-200,205,209-211,215,217-218,220,230-231,233-234,236-237,239-240,245-247,250-256,258-259,261-263,267,271-277,279-282,286-294,296-298,301-305,307-309,311-312,315-319,326,341-347,365-369,372-373,375-381,384-385,387-392,394-396,398-399
+  s_db9e6d84262ce5::t_20ce342dd0e294 466,468,470
+  s_db9e6d84262ce5::t_3318f30919cc8a 221,724,731-739,746-747,751
+  s_db9e6d84262ce5::t_0e6452236ce83f 212-214
+  s_db9e6d84262ce5::t_53abd4069ea3b9 216
+  s_db9e6d84262ce5::t_2ebad355829b73 219
+  s_db9e6d84262ce5::t_c118754ebdcc96 222
+backend/test/sound_shelf_web/live/import_live/new_test.exs
+  s_db9e6d84262ce5::t_828279a72f2267 218-220
+  s_db9e6d84262ce5::t_70ca161180924a 301-303
+  s_db9e6d84262ce5::t_6977bc6a74272f 914-920,923
+  s_db9e6d84262ce5::t_aec8cf34601f8e 803
+  s_db9e6d84262ce5::t_8170c9d97dd01b 1012
+  s_db9e6d84262ce5::t_05c37b0f6d591c 1127-1130
+  s_db9e6d84262ce5::t_8d8ea0a4a272f0 1107-1108,1116-1125,1135,1137-1147
+  s_db9e6d84262ce5::t_c68022c761b1f5 510
+  s_db9e6d84262ce5::t_989cae71db3427 479
+  s_db9e6d84262ce5::t_55b0c0cafdcd84 974,992
+  s_db9e6d84262ce5::t_fbb5ddcee40659 1230
+  s_db9e6d84262ce5::t_37c014d6d6a99b 1039
+  s_db9e6d84262ce5::t_3337b3fc9a2d32 1065
+  s_db9e6d84262ce5::t_731ae9611a8eea 1192-1195,1200,1208,1218-1220
+  s_db9e6d84262ce5::t_a2fc352f3c4057 439
+  s_db9e6d84262ce5::t_f7721532210364 1099
+  s_db9e6d84262ce5::t_08236dbf326c6b 1126
+backend/test/sound_shelf/library/hls_acceptance_test.exs
+  s_db9e6d84262ce5::t_49b9cdf1e46422 213-237
+backend/lib/sound_shelf/library/audiobook.ex
+  s_db9e6d84262ce5::t_b2e34dedcf162b 283-286
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "41aa61876a2f16f5cf06c4f86d8ed19bf0a83d56",
+  "prompts": {},
+  "sessions": {
+    "s_db9e6d84262ce5": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "seed-burn",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
