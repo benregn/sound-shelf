@@ -10,10 +10,10 @@ name, and the playlist values below are synthetic.
 
 Run from `backend/` with Postgres and FFmpeg/FFprobe 8.1.1 (mise):
 
-- `mix test test/sound_shelf_web/live/import_live/new_test.exs test/sound_shelf/library/hls_acceptance_test.exs` — 49 passed.
+- `mix test test/sound_shelf_web/live/import_live/new_test.exs test/sound_shelf/library/hls_acceptance_test.exs` — 55 passed.
 - `mix compile --warnings-as-errors` — clean.
 - `mix assets.build` — clean.
-- `mix ci` — 571 tests passed, format check, `credo --strict` (no issues),
+- `mix ci` — 577 tests passed, format check, `credo --strict` (no issues),
   `ex_dna --max-clones 0` and `reach.check --arch --smells` all passed.
 
 ## Browser evidence (verified in this environment)

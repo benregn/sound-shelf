@@ -832,6 +832,39 @@ defmodule SoundShelfWeb.ImportLive.NewTest do
       assert stored_files(storage_root) == []
     end
 
+    test "refuses a submission without a file and keeps the retained playlist", %{conn: conn} do
+      session =
+        conn
+        |> visit("/imports/new")
+        |> select("Source", option: "HLS playlist")
+        |> fill_in("Playlist URL", with: "https://media.example.com/book/playlist.m3u8")
+
+      # The playlist field is disabled in upload mode, so a browser never
+      # sends it; the mode switch and the submission are driven with the
+      # values a browser sends.
+      session =
+        unwrap(session, fn view ->
+          view
+          |> Phoenix.LiveViewTest.element("#import-form")
+          |> Phoenix.LiveViewTest.render_change(%{"import" => %{"mode" => "upload"}})
+        end)
+
+      html =
+        Phoenix.LiveViewTest.render_submit(session.view, :submit, %{
+          "import" => %{
+            "mode" => "upload",
+            "title" => "The Long Book",
+            "author" => "A. Writer"
+          }
+        })
+
+      assert element_text(html, "#import-messages") =~ "Choose one audio file to upload."
+
+      assert element_attribute(html, "input[name='import[playlist_url]']", "value") == [
+               "https://media.example.com/book/playlist.m3u8"
+             ]
+    end
+
     test "refuses a file type that is not accepted", %{conn: conn, tmp_dir: tmp_dir} do
       source = Path.join(tmp_dir, "book.wav")
       File.write!(source, "not audio")
@@ -958,6 +991,32 @@ defmodule SoundShelfWeb.ImportLive.NewTest do
   end
 
   describe "malformed metadata" do
+    test "refuses a malformed import envelope", %{conn: conn} do
+      session = visit(conn, "/imports/new")
+
+      html =
+        Phoenix.LiveViewTest.render_submit(session.view, :submit, %{
+          "import" => "not a form"
+        })
+
+      assert element_text(html, "#import-messages") =~ "The upload form could not be read."
+      assert Library.list_audiobooks!().results == []
+      assert Repo.aggregate(Oban.Job, :count) == 0
+    end
+
+    test "refuses a list import envelope", %{conn: conn} do
+      session = visit(conn, "/imports/new")
+
+      html =
+        Phoenix.LiveViewTest.render_submit(session.view, :submit, %{
+          "import" => ["not", "a", "form"]
+        })
+
+      assert element_text(html, "#import-messages") =~ "The upload form could not be read."
+      assert Library.list_audiobooks!().results == []
+      assert Repo.aggregate(Oban.Job, :count) == 0
+    end
+
     test "refuses a nested cover URL and keeps the field editable", %{conn: conn} do
       session = visit(conn, "/imports/new")
 
@@ -1218,6 +1277,152 @@ defmodule SoundShelfWeb.ImportLive.NewTest do
 
       assert element_text(rendered, "#import-messages") =~
                "That file could not be stored as an MP3 or M4A recording."
+    end
+  end
+
+  describe "a refused acceptance" do
+    test "shows the field error of a refused upload and asks for the file again", %{
+      conn: conn,
+      tmp_dir: tmp_dir,
+      storage_root: storage_root
+    } do
+      source = MediaFixtures.mono_mp3(tmp_dir, "book.mp3")
+
+      session =
+        conn
+        |> visit("/imports/new")
+        |> fill_in("Title", with: "The Long Book")
+        |> fill_in("Author", with: "A. Writer")
+        |> upload("Audio file", source)
+
+      socket = live_socket(session)
+
+      {:noreply, pending} =
+        New.handle_event(
+          "submit",
+          %{
+            "import" => %{
+              "mode" => "upload",
+              "title" => "The Long Book",
+              "author" => "A. Writer"
+            }
+          },
+          socket
+        )
+
+      # The acceptance was asked for once.
+      assert_received :accept_upload
+
+      # A controlled rejection after the acceptance started: the action
+      # refuses a cover URL of the approved snapshot.
+      tampered =
+        put_in(
+          pending.assigns.accepted[:cover_image_url],
+          "http://covers.example.invalid/book.jpg"
+        )
+
+      {:noreply, refused} = New.handle_info(:accept_upload, tampered)
+      page = page_of(conn, refused)
+
+      # The refusal lands on the field it names and in the summary.
+      assert_has(page, "#import-messages", text: "The upload was not accepted.")
+      assert_has(page, "#import-messages", text: "must be an HTTPS URL without credentials")
+
+      assert_has(
+        page,
+        "input[name='import[cover_image_url]'][aria-invalid='true']"
+      )
+
+      assert_has(
+        page,
+        "input[name='import[cover_image_url]'][aria-describedby='cover-url-guidance cover-url-error']"
+      )
+
+      assert_has(page, "#cover-url-error", text: "must be an HTTPS URL without credentials")
+
+      # The approved details stay editable.
+      assert_has(page, "input[name='import[title]']", value: "The Long Book")
+      assert_has(page, "input[name='import[author]']", value: "A. Writer")
+
+      # The file was consumed before the refusal, so it is asked for again.
+      assert_has(page, "#import-messages", text: "Select the file again and submit the upload.")
+
+      # Nothing was committed, and the staged source was cleaned up.
+      assert Library.list_audiobooks!().results == []
+      assert Repo.aggregate(Oban.Job, :count) == 0
+      assert stored_files(storage_root) == []
+    end
+
+    test "shows the playlist error of a refused import and keeps the values", %{
+      conn: conn,
+      storage_root: storage_root
+    } do
+      playlist = "https://media.example.com/book/playlist.m3u8"
+
+      session =
+        conn
+        |> visit("/imports/new")
+        |> fill_in("Title", with: "The Long Book")
+        |> fill_in("Author", with: "A. Writer")
+        |> select("Source", option: "HLS playlist")
+        |> fill_in("Playlist URL", with: playlist)
+
+      socket = live_socket(session)
+
+      {:noreply, pending} =
+        New.handle_event(
+          "submit",
+          %{
+            "import" => %{
+              "mode" => "hls",
+              "title" => "The Long Book",
+              "author" => "A. Writer",
+              "playlist_url" => playlist
+            }
+          },
+          socket
+        )
+
+      # The acceptance was asked for once.
+      assert_received :accept_hls
+
+      # A controlled rejection after the acceptance started: the action
+      # refuses a playlist URL of the approved snapshot.
+      tampered =
+        put_in(
+          pending.assigns.accepted[:playlist_url],
+          "http://media.example.com/book.m3u8"
+        )
+
+      {:noreply, refused} = New.handle_info(:accept_hls, tampered)
+      page = page_of(conn, refused)
+
+      # The refusal lands on the field it names and in the summary.
+      assert_has(page, "#import-messages", text: "The import was not accepted.")
+      assert_has(page, "#import-messages", text: "must be an HTTPS URL without credentials")
+
+      assert_has(page, "input[name='import[playlist_url]'][aria-invalid='true']")
+
+      assert_has(
+        page,
+        "input[name='import[playlist_url]'][aria-describedby='import_playlist_url-error-0']"
+      )
+
+      assert_has(
+        page,
+        "#import_playlist_url-error-0",
+        text: "must be an HTTPS URL without credentials"
+      )
+
+      # The approved details stay editable and no file is asked for.
+      assert_has(page, "input[name='import[title]']", value: "The Long Book")
+      assert_has(page, "input[name='import[author]']", value: "A. Writer")
+      refute_has(page, "#import-messages", text: "Select the file again")
+
+      # Nothing was committed, and the reserved directory was cleaned up.
+      assert Library.list_audiobooks!().results == []
+      assert Repo.aggregate(Oban.Job, :count) == 0
+      assert stored_files(storage_root) == []
     end
   end
 
