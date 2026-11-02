@@ -14,6 +14,7 @@ defmodule SoundShelfWeb.ImportLive.NewTest do
   alias SoundShelf.Library
   alias SoundShelf.MediaFixtures
   alias SoundShelf.Repo
+  alias SoundShelfWeb.ImportLive.New
 
   @moduletag :tmp_dir
   @byte_limit 1_073_741_824
@@ -107,7 +108,11 @@ defmodule SoundShelfWeb.ImportLive.NewTest do
       assert stored_files(storage_root) == []
     end
 
-    test "upload approval ignores an inactive invalid playlist", %{conn: conn, tmp_dir: tmp_dir} do
+    test "upload approval ignores an inactive invalid playlist", %{
+      conn: conn,
+      tmp_dir: tmp_dir,
+      storage_root: storage_root
+    } do
       source = MediaFixtures.mono_mp3(tmp_dir, "book.mp3")
 
       session = conn |> visit("/imports/new") |> upload("Audio file", source)
@@ -132,6 +137,14 @@ defmodule SoundShelfWeb.ImportLive.NewTest do
       assert [audiobook] = Library.list_audiobooks!().results
       assert audiobook.title == "Upload book"
       assert audiobook.playlist_url == nil
+
+      # the file was staged, so the inactive playlist blocked nothing
+      assert audiobook.upload_path != nil
+
+      assert storage_root
+             |> Path.join(audiobook.upload_path)
+             |> File.exists?()
+
       assert Repo.aggregate(Oban.Job, :count) == 1
     end
 
@@ -212,7 +225,25 @@ defmodule SoundShelfWeb.ImportLive.NewTest do
       assert Library.list_audiobooks!().results == []
       assert Repo.aggregate(Oban.Job, :count) == 0
       assert stored_files(storage_root) == []
-      assert File.exists?(source)
+
+      # The same file is still there to approve in its own mode, so the
+      # HLS refusal neither consumed nor staged it.
+      session =
+        session
+        |> select("Source", option: "Local upload")
+        |> submit()
+
+      assert_path(session, ~r{^/audiobooks/}, timeout: 2_000)
+
+      assert [audiobook] = Library.list_audiobooks!().results
+      assert audiobook.acquisition_kind == :upload
+      assert audiobook.upload_path != nil
+
+      assert storage_root
+             |> Path.join(audiobook.upload_path)
+             |> File.exists?()
+
+      assert Repo.aggregate(Oban.Job, :count) == 1
     end
 
     test "names every field and the accepted file types", %{conn: conn} do
@@ -499,6 +530,209 @@ defmodule SoundShelfWeb.ImportLive.NewTest do
 
       assert Library.list_audiobooks!().results == []
       assert Repo.aggregate(Oban.Job, :count) == 0
+    end
+  end
+
+  describe "the pending HLS acceptance" do
+    test "shows the pending acceptance and refuses a repeated activation", %{
+      conn: conn,
+      storage_root: storage_root
+    } do
+      playlist = "https://media.example.com/book/playlist.m3u8"
+
+      session =
+        conn
+        |> visit("/imports/new")
+        |> fill_in("Title", with: "The Long Book")
+        |> fill_in("Author", with: "A. Writer")
+        |> select("Source", option: "HLS playlist")
+        |> fill_in("Playlist URL", with: playlist)
+
+      socket = live_socket(session)
+
+      # The submission is handled in the test process, so the self message
+      # of the acceptance stays under the control of the test and the
+      # pending state can be observed.
+      {:noreply, pending} =
+        New.handle_event(
+          "submit",
+          %{
+            "import" => %{
+              "mode" => "hls",
+              "title" => "The Long Book",
+              "author" => "A. Writer",
+              "playlist_url" => playlist
+            }
+          },
+          socket
+        )
+
+      # The page says that the import is being accepted and refuses a
+      # second submission.
+      page = page_of(conn, pending)
+      assert_has(page, "#import-status[role='status']", text: "The import is being accepted.")
+      assert_has(page, "button[type='submit'][disabled]")
+
+      # Nothing was accepted yet.
+      assert Library.list_audiobooks!().results == []
+      assert Repo.aggregate(Oban.Job, :count) == 0
+      assert stored_files(storage_root) == []
+
+      # A repeated submission cannot start a second acceptance.
+      {:noreply, repeated} =
+        New.handle_event(
+          "submit",
+          %{
+            "import" => %{
+              "mode" => "hls",
+              "title" => "The Long Book",
+              "author" => "A. Writer",
+              "playlist_url" => playlist
+            }
+          },
+          pending
+        )
+
+      assert repeated.assigns.status == :pending
+      assert repeated.assigns.messages == []
+      assert repeated.assigns.metadata == pending.assigns.metadata
+
+      # The repeated activation started no acceptance and no job.
+      assert Library.list_audiobooks!().results == []
+      assert Repo.aggregate(Oban.Job, :count) == 0
+
+      # A changed mode and changed metadata cannot change the acceptance
+      # that is already running.
+      {:noreply, changed} =
+        New.handle_event(
+          "validate",
+          %{
+            "import" => %{
+              "mode" => "upload",
+              "title" => "Another Book",
+              "author" => "Another Writer"
+            }
+          },
+          pending
+        )
+
+      assert changed.assigns.mode == "hls"
+      assert changed.assigns.metadata == pending.assigns.metadata
+      assert changed.assigns.status == :pending
+
+      # Only one acceptance was asked for.
+      assert_received :accept_hls
+      refute_received :accept_hls
+
+      # The acceptance commits the record and its job, and the page leaves
+      # the form for that record.
+      {:noreply, accepted} = New.handle_info(:accept_hls, pending)
+
+      assert {:live, :redirect, %{to: to}} = accepted.redirected
+      assert [audiobook] = Library.list_audiobooks!().results
+      assert to == "/audiobooks/#{audiobook.id}"
+      assert audiobook.title == "The Long Book"
+      assert audiobook.author == "A. Writer"
+      assert audiobook.playlist_url == playlist
+      assert audiobook.acquisition_kind == :hls
+
+      assert [job] = Repo.all(Oban.Job)
+      assert job.worker == "SoundShelf.Library.ImportWorker"
+      assert job.args == %{"audiobook_id" => audiobook.id}
+    end
+  end
+
+  describe "an uncertain HLS acceptance" do
+    test "shows the unknown outcome and keeps the reservation", %{
+      conn: conn,
+      storage_root: storage_root
+    } do
+      playlist = "https://media.example.com/book/playlist.m3u8"
+
+      session =
+        conn
+        |> visit("/imports/new")
+        |> fill_in("Title", with: "The Long Book")
+        |> fill_in("Author", with: "A. Writer")
+        |> select("Source", option: "HLS playlist")
+        |> fill_in("Playlist URL", with: playlist)
+
+      socket = live_socket(session)
+
+      {:noreply, pending} =
+        New.handle_event(
+          "submit",
+          %{
+            "import" => %{
+              "mode" => "hls",
+              "title" => "The Long Book",
+              "author" => "A. Writer",
+              "playlist_url" => playlist
+            }
+          },
+          socket
+        )
+
+      # The acceptance was asked for once.
+      assert_received :accept_hls
+
+      # The record cannot be written, so the outcome of the acceptance
+      # cannot be read.
+      Repo.query!("ALTER TABLE audiobooks RENAME TO audiobooks_unreadable")
+
+      {:noreply, uncertain} = New.handle_info(:accept_hls, pending)
+
+      # The table is restored before anything is asserted, so a failed
+      # assertion cannot leave the suite without its table.
+      Repo.query!("ALTER TABLE audiobooks_unreadable RENAME TO audiobooks")
+
+      page = page_of(conn, uncertain)
+
+      # The page says that the outcome is unknown and where to look.
+      assert_has(page, "#import-status[role='alert']", text: "The outcome of the import is unknown.")
+
+      assert_has(page, "#import-status a[href='/audiobooks']", text: "Open the library")
+
+      assert_has(page, "#import-status", text: "The reserved identity was kept and nothing is retried on its own.")
+
+      # An unknown outcome is not a known refusal.
+      assert uncertain.assigns.messages == []
+      refute uncertain.assigns.reselect
+      refute_has(page, "#import-messages")
+
+      # The approved details stay editable.
+      assert_has(page, "input[name='import[title]']", value: "The Long Book")
+      assert_has(page, "input[name='import[author]']", value: "A. Writer")
+      assert_has(page, "input[name='import[playlist_url]']", value: playlist)
+
+      # Nothing was committed.
+      assert Library.list_audiobooks!().results == []
+      assert Repo.aggregate(Oban.Job, :count) == 0
+
+      # The uncertain outcome was not replayed on its own.
+      refute_received :accept_hls
+
+      # The reservation of the uncertain acceptance is kept, and it holds
+      # no media.
+      assert stored_files(storage_root) == [
+               Path.join([storage_root, "A. Writer", "The Long Book", ".sound-shelf-owner"])
+             ]
+
+      assert stored_media_files(storage_root) == []
+
+      # Reopening the page creates nothing and replays nothing.
+      conn
+      |> visit("/imports/new")
+      |> assert_has("h1", text: "New import")
+
+      assert Library.list_audiobooks!().results == []
+      assert Repo.aggregate(Oban.Job, :count) == 0
+
+      assert stored_files(storage_root) == [
+               Path.join([storage_root, "A. Writer", "The Long Book", ".sound-shelf-owner"])
+             ]
+
+      assert stored_media_files(storage_root) == []
     end
   end
 
@@ -983,6 +1217,33 @@ defmodule SoundShelfWeb.ImportLive.NewTest do
     Phoenix.ConnTest.init_test_session(conn, %{
       "upload_storage" => %{"root" => storage_root, "max_upload_bytes" => max_upload_bytes}
     })
+  end
+
+  # The socket of the running page, so an event can be handled in the test
+  # process and its self message stays under the control of the test.
+  defp live_socket(session) do
+    test = self()
+
+    session
+    |> unwrap(fn view ->
+      send(test, {:live_socket, :sys.get_state(view.pid).socket})
+      "socket"
+    end)
+
+    assert_receive {:live_socket, socket}
+    socket
+  end
+
+  # The page a socket would show, as a page the PhoenixTest assertions can
+  # read.
+  defp page_of(conn, socket) do
+    page = New.render(socket.assigns)
+    html = Phoenix.LiveViewTest.rendered_to_string(page)
+
+    with_type = Plug.Conn.put_resp_header(conn, "content-type", "text/html")
+    sent = %{with_type | state: :sent, status: 200, resp_body: html}
+
+    PhoenixTest.Static.build(sent)
   end
 
   # The text of the first element that the selector finds.
