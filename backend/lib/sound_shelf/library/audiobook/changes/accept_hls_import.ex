@@ -36,6 +36,7 @@ defmodule SoundShelf.Library.Audiobook.Changes.AcceptHlsImport do
 
   alias Ash.Error.Changes.InvalidArgument
   alias SoundShelf.Library.Audiobook.AcceptanceOutcome
+  alias SoundShelf.Library.Audiobook.ReservedIdentity
   alias SoundShelf.Storage
 
   require Logger
@@ -94,9 +95,7 @@ defmodule SoundShelf.Library.Audiobook.Changes.AcceptHlsImport do
 
     with true <- keys == @reference_keys,
          %{audiobook_id: audiobook_id, storage_directory: directory} <- reservation,
-         true <- is_binary(audiobook_id) and is_binary(directory),
-         true <- uuid_v7?(audiobook_id),
-         true <- reserved_directory?(directory) do
+         :ok <- ReservedIdentity.validate(reservation) do
       {:ok, %{audiobook_id: audiobook_id, storage_directory: directory}}
     else
       _invalid -> {:error, :invalid_reference}
@@ -104,21 +103,6 @@ defmodule SoundShelf.Library.Audiobook.Changes.AcceptHlsImport do
   end
 
   defp validate_reservation(_reservation), do: {:error, :invalid_reference}
-
-  # The reserved directory is an author and a book below the storage root.
-  defp reserved_directory?(directory) do
-    case String.split(directory, "/") do
-      [author, book] ->
-        author not in ["", ".", ".."] and book not in ["", ".", ".."] and
-          byte_size(directory) <= 1024
-
-      _other ->
-        false
-    end
-  end
-
-  defp uuid_v7?(identity),
-    do: match?({:ok, _uuid}, Ecto.UUID.dump(identity)) and String.at(identity, 14) == "7"
 
   defp invalid_reservation do
     InvalidArgument.exception(
@@ -140,7 +124,7 @@ defmodule SoundShelf.Library.Audiobook.Changes.AcceptHlsImport do
   # The reservation holds nothing but its owner marker, so an owned and empty
   # reservation is removed. A reservation that holds anything else is kept.
   defp remove_reservation(reservation, opts) do
-    case Storage.discard_reservation(reservation, storage_options(opts)) do
+    case Storage.discard_reservation(reservation, ReservedIdentity.storage_options(opts)) do
       :ok ->
         :ok
 
@@ -150,14 +134,6 @@ defmodule SoundShelf.Library.Audiobook.Changes.AcceptHlsImport do
         )
 
         {:error, reason}
-    end
-  end
-
-  # Production uses the configured storage root; a test may pass its own.
-  defp storage_options(opts) do
-    case Keyword.get(opts, :root) do
-      root when is_binary(root) -> [root: root]
-      _root -> []
     end
   end
 end
