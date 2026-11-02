@@ -1,6 +1,6 @@
 defmodule SoundShelfWeb.ImportLive.New do
   @moduledoc """
-  The explicit approval of one local upload.
+  The explicit approval of one audiobook import.
 
   The form asks for the approved metadata of one audiobook and for one
   audio file. Choosing a file never accepts anything: only an explicit
@@ -23,11 +23,18 @@ defmodule SoundShelfWeb.ImportLive.New do
 
   The source details are stored as text. Nothing in this view ever reads
   or fetches them.
+
+  The form approves an HLS import as well. The approved metadata and the
+  playlist URL are checked by the domain, the identity of the import is
+  reserved on the server, and the audiobook is accepted through the
+  domain's own action. Nothing in the form chooses the identity, the
+  directory or the storage of the import.
   """
 
   use SoundShelfWeb, :live_view
 
   alias SoundShelf.Library
+  alias SoundShelf.Library.Audiobook.Changes.AcceptHlsImport
   alias SoundShelf.Library.Audiobook.Changes.AcceptStagedUpload
   alias SoundShelf.Media.UploadFormats
   alias SoundShelf.Storage
@@ -35,8 +42,14 @@ defmodule SoundShelfWeb.ImportLive.New do
   @upload :audio
   @metadata_fields ~w(title author series source_url cover_image_url playlist_url)
   @required_fields ~w(title author)
-  @required_keys %{"title" => :title, "author" => :author}
+  # An HLS import needs its own playlist URL. The title, the author and the
+  # series keep the limits of the domain, and the URL rules are the ones of
+  # the domain as well.
+  @hls_required_fields ~w(title author playlist_url)
+  @required_keys %{"title" => :title, "author" => :author, "playlist_url" => :playlist_url}
   @optional_fields ~w(series source_url cover_image_url playlist_url)
+  @upload_fields ~w(title author series source_url cover_image_url)
+  @hls_fields ~w(title author series source_url cover_image_url playlist_url)
   @cover_host_pattern ~r/\A(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])\z/
   @default_byte_limit 1_073_741_824
   @page_title "New import"
@@ -76,18 +89,24 @@ defmodule SoundShelfWeb.ImportLive.New do
 
   @impl Phoenix.LiveView
   def handle_event("validate", %{"import" => params}, socket) do
-    mode = if params["mode"] == "hls", do: "hls", else: "upload"
-    prior = socket.assigns.metadata
+    # A pending acceptance keeps the snapshot it started with, so an edit
+    # that arrives while it runs cannot change what is accepted.
+    if socket.assigns.accepting do
+      {:noreply, socket}
+    else
+      mode = if params["mode"] == "hls", do: "hls", else: "upload"
+      prior = socket.assigns.metadata
 
-    submitted =
-      params
-      |> Map.take(@metadata_fields)
-      |> Enum.filter(fn {_key, value} -> is_binary(value) end)
-      |> Map.new()
+      submitted =
+        params
+        |> Map.take(@metadata_fields)
+        |> Enum.filter(fn {_key, value} -> is_binary(value) end)
+        |> Map.new()
 
-    metadata = Map.merge(prior, submitted)
+      metadata = Map.merge(prior, submitted)
 
-    {:noreply, socket |> assign(:mode, mode) |> put_form(metadata, [])}
+      {:noreply, socket |> assign(:mode, mode) |> put_form(metadata, [])}
+    end
   end
 
   def handle_event("validate", _params, socket) do
@@ -99,7 +118,7 @@ defmodule SoundShelfWeb.ImportLive.New do
     # The acceptance of an upload is pending, so a second submission is
     # refused instead of starting a second import.
     if socket.assigns.accepting do
-      {:noreply, refuse(socket, socket.assigns.metadata, [], ["An upload is already being accepted."])}
+      {:noreply, refuse(socket, socket.assigns.metadata, [], [accepting_message(socket.assigns.mode)])}
     else
       mode = get_in(params, ["import", "mode"]) || socket.assigns.mode
       mode = if mode == "hls", do: "hls", else: "upload"
@@ -117,13 +136,23 @@ defmodule SoundShelfWeb.ImportLive.New do
     end
   end
 
+  # An HLS import is accepted the same way an upload is: the submission is
+  # answered first, and the acceptance runs after it. The metadata of the
+  # snapshot is the approved input, and the file of the inactive upload
+  # mode is never read, consumed or staged.
   defp accept_mode(socket, metadata, "hls") do
-    {:noreply,
-     socket
-     |> assign(:metadata, metadata)
-     |> assign(:mode, "hls")
-     |> assign(:messages, [])
-     |> put_form(metadata, [])}
+    socket =
+      socket
+      |> assign(:metadata, metadata)
+      |> assign(:mode, "hls")
+      |> assign(:messages, [])
+      |> assign(:status, :pending)
+      |> assign(:reselect, false)
+      |> assign(:accepting, true)
+      |> put_form(metadata, [])
+
+    send(self(), :accept_hls)
+    {:noreply, socket}
   end
 
   defp accept_mode(socket, metadata, "upload") do
@@ -148,14 +177,30 @@ defmodule SoundShelfWeb.ImportLive.New do
         {:noreply, push_navigate(socket, to: ~p"/audiobooks/#{audiobook.id}")}
 
       {:error, outcome} ->
-        {:noreply,
-         socket
-         |> assign(:accepting, false)
-         |> assign(:status, outcome.status)
-         |> assign(:reselect, outcome.reselect)
-         |> put_form(socket.assigns.metadata, outcome.field_errors)
-         |> assign(:messages, outcome.messages)}
+        {:noreply, refused_acceptance(socket, outcome)}
     end
+  end
+
+  @impl Phoenix.LiveView
+  def handle_info(:accept_hls, socket) do
+    case accept_hls(socket) do
+      {:ok, audiobook} ->
+        {:noreply, push_navigate(socket, to: ~p"/audiobooks/#{audiobook.id}")}
+
+      {:error, outcome} ->
+        {:noreply, refused_acceptance(socket, outcome)}
+    end
+  end
+
+  # A refused acceptance keeps the metadata of the snapshot, so the form
+  # can be corrected without typing the approved details again.
+  defp refused_acceptance(socket, outcome) do
+    socket
+    |> assign(:accepting, false)
+    |> assign(:status, outcome.status)
+    |> assign(:reselect, outcome.reselect)
+    |> put_form(socket.assigns.metadata, outcome.field_errors)
+    |> assign(:messages, outcome.messages)
   end
 
   # The metadata and the file are checked before anything is staged, so a
@@ -223,48 +268,32 @@ defmodule SoundShelfWeb.ImportLive.New do
   end
 
   defp validate_prepared_metadata(metadata, mode) do
-    missing = missing_fields(metadata)
+    missing = missing_fields(metadata, mode)
     cover = valid_cover_url?(metadata["cover_image_url"])
-    playlist = valid_playlist?(metadata, mode)
 
-    case {missing, cover, playlist} do
-      {[], :ok, :ok} ->
+    case {missing, cover} do
+      {[], :ok} ->
         {:ok, metadata}
 
-      {[], _cover_result, _playlist_result} ->
-        metadata_errors(metadata, [], cover, playlist)
+      {[], _cover_result} ->
+        metadata_errors(metadata, [], cover)
 
-      {missing, _cover_result, _playlist_result} ->
-        metadata_errors(metadata, missing, cover, playlist)
+      {missing, _cover_result} ->
+        metadata_errors(metadata, missing, cover)
     end
   end
 
-  defp metadata_errors(metadata, missing, cover, playlist) do
+  defp metadata_errors(metadata, missing, cover) do
     errors =
       missing_errors(missing) ++
-        if(cover == :ok, do: [], else: [cover_url_error()]) ++
-        if(playlist == :ok, do: [], else: [playlist_url_error()])
+        if(cover == :ok, do: [], else: [cover_url_error()])
 
     messages =
       missing_messages(missing) ++
-        if(cover == :ok, do: [], else: [elem(cover, 1)]) ++
-        if(playlist == :ok, do: [], else: [elem(playlist, 1)])
+        if(cover == :ok, do: [], else: [elem(cover, 1)])
 
     {:error, metadata, errors, messages}
   end
-
-  defp valid_playlist?(_metadata, "upload"), do: :ok
-
-  defp valid_playlist?(metadata, "hls") do
-    url = metadata["playlist_url"] || ""
-    uri = URI.parse(url)
-
-    if String.trim(url) != "" and uri.scheme == "https" and is_binary(uri.host),
-      do: :ok,
-      else: {:error, "Enter an HTTPS playlist URL."}
-  end
-
-  defp playlist_url_error, do: {:playlist_url, {"Enter an HTTPS playlist URL.", []}}
 
   # A field that the form does not offer is refused, so the submitted keys
   # decide whether the form is known.
@@ -309,8 +338,12 @@ defmodule SoundShelfWeb.ImportLive.New do
     end)
   end
 
-  defp missing_fields(metadata) do
-    Enum.filter(@required_fields, &blank?(Map.get(metadata, &1)))
+  # The playlist URL is required for an HLS import. Its rules and its
+  # bounds are the ones of the domain, so the form only asks for it.
+  defp missing_fields(metadata, mode) do
+    fields = if mode == "hls", do: @hls_required_fields, else: @required_fields
+
+    Enum.filter(fields, &blank?(Map.get(metadata, &1)))
   end
 
   # The errors of the required fields use the keys of the form, so every
@@ -327,6 +360,7 @@ defmodule SoundShelfWeb.ImportLive.New do
 
   defp missing_message("title"), do: "A title is required."
   defp missing_message("author"), do: "An author is required."
+  defp missing_message("playlist_url"), do: "A playlist URL is required."
   defp missing_message(_field), do: "This field is required."
 
   defp cover_url_error do
@@ -388,6 +422,118 @@ defmodule SoundShelfWeb.ImportLive.New do
     end
   end
 
+  # An HLS import reserves its identity before the record is accepted, so
+  # the record owns a server-owned identity and a server-owned directory.
+  # The reservation and the acceptance use the same root, and the
+  # acceptance cleans the reservation up when it is refused.
+  defp accept_hls(socket) do
+    options = socket.private[:upload_storage] || %{}
+    metadata = socket.assigns.metadata
+
+    case reserve(metadata, options) do
+      {:ok, reservation} ->
+        case accept_hls_import(metadata, reservation, options) do
+          {:ok, audiobook} -> {:ok, audiobook}
+          {:error, error} -> {:error, hls_outcome(error, reservation, options)}
+        end
+
+      {:error, reason} ->
+        {:error, reservation_outcome(reason)}
+    end
+  end
+
+  # The reservation is made from the approved title and author, on the
+  # root of the session when it names one, and on the configured root
+  # otherwise.
+  defp reserve(metadata, options) do
+    labels = %{author: metadata["author"], title: metadata["title"]}
+
+    Storage.reserve_audiobook(labels, reserve_options(options))
+  end
+
+  defp reserve_options(options) do
+    case Map.get(options, :root) do
+      root when is_binary(root) -> [root: root]
+      _other -> []
+    end
+  end
+
+  # The audiobook is accepted through the domain's own action, with the
+  # reservation and the storage root as its private arguments.
+  defp accept_hls_import(metadata, reservation, options) do
+    arguments =
+      %{reservation: reservation}
+      |> maybe_put(:storage_root, Map.get(options, :root))
+
+    metadata
+    |> accepted_metadata(@hls_fields)
+    |> Library.accept_hls(private_arguments: arguments)
+  end
+
+  # A known rejection is refused input, so nothing was committed. The
+  # action removes the reservation for a rejection it reached. A rejection
+  # it never reached leaves the reservation behind, and the trusted caller
+  # runs the domain's one cleanup path for it. An unknown outcome keeps the
+  # reservation, so it is never replayed blindly.
+  defp hls_outcome(error, reservation, options) do
+    if uncertain?(error) do
+      %{
+        status: :uncertain,
+        field_errors: [],
+        messages: [],
+        reselect: false
+      }
+    else
+      cleanup_rejected_reservation(reservation, error, options)
+
+      %{
+        status: :rejected,
+        field_errors: acceptance_errors(error),
+        messages: acceptance_messages(error, "hls"),
+        reselect: false
+      }
+    end
+  end
+
+  # An argument that the action never received is refused before the
+  # action runs, so the action's own cleanup never reached the
+  # reservation.
+  defp cleanup_rejected_reservation(reservation, error, options) do
+    if rejected_before_action?(error) do
+      _result =
+        AcceptHlsImport.cleanup_rejected_reservation(reservation,
+          root: Map.get(options, :root)
+        )
+    end
+
+    :ok
+  end
+
+  # A storage that cannot hold the reservation is refused before the
+  # acceptance starts, so nothing was committed and no file was consumed.
+  defp reservation_outcome(reason) do
+    %{
+      status: :rejected,
+      field_errors: [],
+      messages: [reservation_message(reason)],
+      reselect: false
+    }
+  end
+
+  defp reservation_message(:storage_not_configured),
+    do: "Storage is not available on this server."
+
+  defp reservation_message(:unsafe_storage_root),
+    do: "Storage is not available on this server."
+
+  defp reservation_message(:invalid_metadata_labels),
+    do: "The title or the author cannot be used."
+
+  defp reservation_message(:reservation_exhausted),
+    do: "The import could not be reserved."
+
+  defp reservation_message(_reason), do: "The import could not be stored."
+
   defp stage_and_accept(path, client_name, metadata, options) do
     upload = %{path: path, filename: client_name}
     labels = %{title: metadata["title"], author: metadata["author"]}
@@ -412,17 +558,19 @@ defmodule SoundShelfWeb.ImportLive.New do
       |> maybe_put(:storage_root, Map.get(options, :root))
 
     metadata
-    |> accepted_metadata()
+    |> accepted_metadata(@upload_fields)
     |> Library.accept_upload(private_arguments: arguments)
   end
 
   # Only the approved metadata is ordinary input. The identity of the
-  # upload stays private.
-  defp accepted_metadata(metadata) do
-    %{"title" => metadata["title"], "author" => metadata["author"]}
-    |> maybe_put("series", metadata["series"])
-    |> maybe_put("source_url", metadata["source_url"])
-    |> maybe_put("cover_image_url", metadata["cover_image_url"])
+  # upload and the identity of an import stay private.
+  defp accepted_metadata(metadata, fields) do
+    Enum.reduce(fields, %{}, fn field, accepted ->
+      case Map.get(metadata, field) do
+        value when is_binary(value) and value != "" -> Map.put(accepted, field, value)
+        _absent -> accepted
+      end
+    end)
   end
 
   defp maybe_put(metadata, _field, nil), do: metadata
@@ -450,7 +598,7 @@ defmodule SoundShelfWeb.ImportLive.New do
       %{
         status: :rejected,
         field_errors: acceptance_errors(error),
-        messages: acceptance_messages(error),
+        messages: acceptance_messages(error, "upload"),
         reselect: true
       }
     end
@@ -483,7 +631,8 @@ defmodule SoundShelfWeb.ImportLive.New do
   defp acceptance_field_errors(%Ash.Error.Invalid{errors: errors}) do
     errors
     |> Enum.flat_map(fn
-      %{field: field} when field in [:title, :author, :series, :source_url, :cover_image_url] ->
+      %{field: field}
+      when field in [:title, :author, :series, :source_url, :cover_image_url, :playlist_url] ->
         [{field, acceptance_message(field)}]
 
       _error ->
@@ -500,9 +649,9 @@ defmodule SoundShelfWeb.ImportLive.New do
     |> Enum.map(fn {field, message} -> {field, {message, []}} end)
   end
 
-  defp acceptance_messages(error) do
+  defp acceptance_messages(error, mode) do
     case acceptance_field_errors(error) do
-      [] -> ["The upload was not accepted."]
+      [] -> [rejected_message(mode)]
       field_errors -> Enum.map(field_errors, fn {_field, message} -> message end)
     end
   end
@@ -512,6 +661,7 @@ defmodule SoundShelfWeb.ImportLive.New do
   defp acceptance_message(:series), do: "The series was not accepted."
   defp acceptance_message(:source_url), do: "The source details were not accepted."
   defp acceptance_message(:cover_image_url), do: "The cover URL was not accepted."
+  defp acceptance_message(:playlist_url), do: "The playlist URL was not accepted."
 
   # A file that could not be staged is refused with a fixed message. The
   # reason of the storage module never reaches the page. The file was
@@ -662,6 +812,28 @@ defmodule SoundShelfWeb.ImportLive.New do
   defp upload_error_text(:too_many_files), do: "Choose only one file."
   defp upload_error_text(_error), do: "That file could not be uploaded."
 
+  # The page names the source it works on, so an HLS import never speaks
+  # about an upload.
+  defp rejected_message("hls"), do: "The import was not accepted."
+  defp rejected_message(_mode), do: "The upload was not accepted."
+
+  defp accepting_message("hls"), do: "An import is already being accepted."
+  defp accepting_message(_mode), do: "An upload is already being accepted."
+
+  defp pending_text("hls"), do: "The import is being accepted. Keep this page open."
+  defp pending_text(_mode), do: "The upload is being accepted. Keep this page open."
+
+  defp uncertain_title("hls"), do: "The outcome of the import is unknown."
+  defp uncertain_title(_mode), do: "The outcome of the upload is unknown."
+
+  defp uncertain_text("hls"),
+    do:
+      "The reserved identity was kept and nothing is retried on its own. Check the library before submitting the import again."
+
+  defp uncertain_text(_mode),
+    do:
+      "The uploaded file was kept and nothing is retried on its own. Check the library before uploading the file again."
+
   defp blank?(nil), do: true
   defp blank?(text) when is_binary(text), do: String.trim(text) == ""
 
@@ -673,12 +845,13 @@ defmodule SoundShelfWeb.ImportLive.New do
 
       <h1 class="text-xl font-semibold">New import</h1>
       <p class="text-sm text-base-content/70">
-        Upload one audiobook file. Nothing is imported until you accept the upload.
+        Upload one audiobook file or approve one HLS playlist. Nothing is imported until you
+        accept it.
       </p>
 
       <div :if={@messages != []} id="import-messages" role="alert" class="alert alert-error">
         <div class="min-w-0">
-          <p class="font-medium">The upload was not accepted.</p>
+          <p class="font-medium">{rejected_message(@mode)}</p>
           <ul class="list-disc pl-4">
             <li :for={message <- @messages}>{message}</li>
           </ul>
@@ -692,16 +865,13 @@ defmodule SoundShelfWeb.ImportLive.New do
         role="status"
         class="text-sm text-base-content/70"
       >
-        The upload is being accepted. Keep this page open.
+        {pending_text(@mode)}
       </div>
 
       <div :if={@status == :uncertain} id="import-status" role="alert" class="alert alert-warning">
         <div class="min-w-0">
-          <p class="font-medium">The outcome of the upload is unknown.</p>
-          <p>
-            The uploaded file was kept and nothing is retried on its own. Check the library
-            before uploading the file again.
-          </p>
+          <p class="font-medium">{uncertain_title(@mode)}</p>
+          <p>{uncertain_text(@mode)}</p>
           <.link navigate={~p"/audiobooks"} class="link">Open the library</.link>
         </div>
       </div>
@@ -745,7 +915,8 @@ defmodule SoundShelfWeb.ImportLive.New do
             disabled={@mode != "hls"}
           />
           <p class="text-sm text-base-content/70">
-            The playlist URL is saved with the import request.
+            The playlist URL is saved with the import. The playlist itself is fetched only
+            after you accept the import.
           </p>
         </div>
 
@@ -775,7 +946,7 @@ defmodule SoundShelfWeb.ImportLive.New do
         </div>
 
         <.button type="submit" variant="primary" disabled={@accepting}>
-          {if @mode == "hls", do: "Save playlist details", else: "Accept upload"}
+          {if @mode == "hls", do: "Accept import", else: "Accept upload"}
         </.button>
       </.form>
     </Layouts.app>

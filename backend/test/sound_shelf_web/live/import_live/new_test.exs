@@ -202,41 +202,17 @@ defmodule SoundShelfWeb.ImportLive.NewTest do
           })
         )
 
+      # The domain refuses the playlist, so the import is refused with it.
+      assert_has(session, "#import-messages", text: "The playlist URL was not accepted.")
       assert_has(session, "input[name='import[playlist_url]']", value: "not a URL")
+
+      # The file of the inactive mode was not consumed.
+      assert_has(session, "p", text: "book.mp3")
+
       assert Library.list_audiobooks!().results == []
       assert Repo.aggregate(Oban.Job, :count) == 0
       assert stored_files(storage_root) == []
       assert File.exists?(source)
-    end
-
-    test "saving playlist details keeps the shared metadata and stages nothing", %{
-      conn: conn,
-      storage_root: storage_root
-    } do
-      playlist = "https://streams.example.invalid/book/playlist.m3u8"
-
-      session =
-        conn
-        |> visit("/imports/new")
-        |> fill_in("Title", with: "HLS book")
-        |> fill_in("Author", with: "A. Writer")
-        |> fill_in("Source details URL (optional)", with: "https://example.invalid/details")
-        |> select("Source", option: "HLS playlist")
-        |> fill_in("Playlist URL", with: playlist)
-        |> submit()
-
-      # The acceptance of an HLS source is a later task; saving the
-      # playlist only keeps the details, and every shared field is still
-      # shown.
-      session
-      |> assert_has("input[name='import[title]']", value: "HLS book")
-      |> assert_has("input[name='import[author]']", value: "A. Writer")
-      |> assert_has("input[name='import[source_url]']", value: "https://example.invalid/details")
-      |> assert_has("input[name='import[playlist_url]']", value: playlist)
-
-      assert Library.list_audiobooks!().results == []
-      assert Repo.aggregate(Oban.Job, :count) == 0
-      assert stored_files(storage_root) == []
     end
 
     test "names every field and the accepted file types", %{conn: conn} do
@@ -324,6 +300,205 @@ defmodule SoundShelfWeb.ImportLive.NewTest do
       assert audiobook.cover_image_url == nil
       assert [job] = Repo.all(Oban.Job)
       assert job.args == %{"audiobook_id" => audiobook.id}
+    end
+  end
+
+  describe "an approved HLS import" do
+    test "accepts the approved metadata and navigates to the audiobook", %{
+      conn: conn,
+      storage_root: storage_root
+    } do
+      playlist = "https://media.example.com/book/playlist.m3u8"
+
+      session =
+        conn
+        |> visit("/imports/new")
+        |> fill_in("Title", with: "The Long Book")
+        |> fill_in("Author", with: "A. Writer")
+        |> fill_in("Series (optional)", with: "The Long Series")
+        |> fill_in("Source details URL (optional)",
+          with: "https://example.com/books/the-long-book"
+        )
+        |> fill_in("Cover image URL (optional)", with: "https://covers.example.com/book.jpg")
+        |> select("Source", option: "HLS playlist")
+        |> fill_in("Playlist URL", with: playlist)
+        |> submit()
+
+      # the page only leaves the form once the acceptance was committed
+      assert_path(session, ~r{^/audiobooks/}, timeout: 2_000)
+
+      assert [audiobook] = Library.list_audiobooks!().results
+      assert audiobook.title == "The Long Book"
+      assert audiobook.author == "A. Writer"
+      assert audiobook.series == "The Long Series"
+
+      # the playlist and the source details are two different URLs
+      assert audiobook.playlist_url == playlist
+      assert audiobook.source_url == "https://example.com/books/the-long-book"
+      assert audiobook.cover_image_url == "https://covers.example.com/book.jpg"
+      assert audiobook.acquisition_kind == :hls
+      assert audiobook.state == :processing
+
+      # the recording is acquired later, so the record starts without one
+      assert audiobook.upload_path == nil
+
+      # the import starts with the record, and it carries nothing but the
+      # identity of the audiobook
+      assert [job] = Repo.all(Oban.Job)
+      assert job.worker == "SoundShelf.Library.ImportWorker"
+      assert job.args == %{"audiobook_id" => audiobook.id}
+
+      # the record owns the reserved directory of the import
+      assert storage_root
+             |> Path.join(audiobook.storage_directory)
+             |> File.exists?()
+
+      assert stored_media_files(storage_root) == []
+    end
+
+    test "refuses blank fields, keeps them editable and accepts the corrected input", %{
+      conn: conn,
+      storage_root: storage_root
+    } do
+      session =
+        conn
+        |> visit("/imports/new")
+        |> select("Source", option: "HLS playlist")
+        |> fill_in("Title", with: "  ")
+        |> submit()
+
+      assert_has(session, "#import-messages", text: "A title is required.")
+      assert_has(session, "#import-messages", text: "An author is required.")
+      assert_has(session, "#import-messages", text: "A playlist URL is required.")
+
+      # every field shows its own error and stays editable
+      assert_has(session, "input[name='import[title]'].input-error")
+      assert_has(session, "input[name='import[author]'].input-error")
+      assert_has(session, "input[name='import[playlist_url]'].input-error")
+
+      assert Library.list_audiobooks!().results == []
+      assert Repo.aggregate(Oban.Job, :count) == 0
+      assert stored_files(storage_root) == []
+
+      # the corrected input is accepted
+      session =
+        session
+        |> fill_in("Title", with: "The Long Book")
+        |> fill_in("Author", with: "A. Writer")
+        |> fill_in("Playlist URL", with: "https://media.example.com/book/playlist.m3u8")
+        |> submit()
+
+      assert_path(session, ~r{^/audiobooks/}, timeout: 2_000)
+
+      assert [audiobook] = Library.list_audiobooks!().results
+      assert audiobook.title == "The Long Book"
+      assert audiobook.playlist_url == "https://media.example.com/book/playlist.m3u8"
+      assert Repo.aggregate(Oban.Job, :count) == 1
+    end
+
+    test "refuses a playlist the domain refuses and keeps the values editable", %{
+      conn: conn,
+      storage_root: storage_root
+    } do
+      session =
+        conn
+        |> visit("/imports/new")
+        |> fill_in("Title", with: "The Long Book")
+        |> fill_in("Author", with: "A. Writer")
+        |> select("Source", option: "HLS playlist")
+        |> fill_in("Playlist URL", with: "http://media.example.com/book.m3u8")
+        |> submit()
+
+      assert_has(session, "#import-messages", text: "The playlist URL was not accepted.")
+      assert_has(session, "input[name='import[playlist_url]'].input-error")
+
+      # the approved details stay editable
+      assert_has(session, "input[name='import[playlist_url]']", value: "http://media.example.com/book.m3u8")
+
+      assert_has(session, "input[name='import[title]']", value: "The Long Book")
+      assert_has(session, "input[name='import[author]']", value: "A. Writer")
+
+      assert Library.list_audiobooks!().results == []
+      assert Repo.aggregate(Oban.Job, :count) == 0
+
+      # the refused acceptance left no reservation behind
+      assert stored_files(storage_root) == []
+    end
+
+    test "refuses a title the domain refuses and keeps it editable", %{
+      conn: conn,
+      storage_root: storage_root
+    } do
+      long_title = String.duplicate("a", 600)
+
+      session =
+        conn
+        |> visit("/imports/new")
+        |> fill_in("Title", with: long_title)
+        |> fill_in("Author", with: "A. Writer")
+        |> select("Source", option: "HLS playlist")
+        |> fill_in("Playlist URL", with: "https://media.example.com/book/playlist.m3u8")
+        |> submit()
+
+      assert_has(session, "#import-messages", text: "The title was not accepted.")
+      assert_has(session, "input[name='import[title]']", value: long_title)
+
+      assert Library.list_audiobooks!().results == []
+      assert Repo.aggregate(Oban.Job, :count) == 0
+      assert stored_files(storage_root) == []
+    end
+
+    test "ignores the file of the inactive upload mode", %{
+      conn: conn,
+      tmp_dir: tmp_dir,
+      storage_root: storage_root
+    } do
+      source = MediaFixtures.mono_mp3(tmp_dir, "book.mp3")
+
+      session = conn |> visit("/imports/new") |> upload("Audio file", source)
+
+      session =
+        session
+        |> select("Source", option: "HLS playlist")
+        |> fill_in("Title", with: "The Long Book")
+        |> fill_in("Author", with: "A. Writer")
+        |> fill_in("Playlist URL", with: "https://media.example.com/book/playlist.m3u8")
+        |> submit()
+
+      assert_path(session, ~r{^/audiobooks/}, timeout: 2_000)
+
+      assert [audiobook] = Library.list_audiobooks!().results
+      assert audiobook.acquisition_kind == :hls
+      assert Repo.aggregate(Oban.Job, :count) == 1
+
+      # the file of the inactive mode was never staged and never consumed
+      assert stored_media_files(storage_root) == []
+      assert File.exists?(source)
+    end
+
+    test "reports an unavailable storage without a record or a job", %{
+      conn: conn,
+      tmp_dir: tmp_dir
+    } do
+      # the storage root cannot be created, because its parent is a file
+      blocked = Path.join(tmp_dir, "blocked")
+      File.write!(blocked, "not a directory")
+      storage_root = Path.join(blocked, "storage")
+
+      session =
+        conn
+        |> upload_session(storage_root)
+        |> visit("/imports/new")
+        |> fill_in("Title", with: "The Long Book")
+        |> fill_in("Author", with: "A. Writer")
+        |> select("Source", option: "HLS playlist")
+        |> fill_in("Playlist URL", with: "https://media.example.com/book/playlist.m3u8")
+        |> submit()
+
+      assert_has(session, "#import-messages", text: "Storage is not available on this server.")
+
+      assert Library.list_audiobooks!().results == []
+      assert Repo.aggregate(Oban.Job, :count) == 0
     end
   end
 
@@ -832,5 +1007,14 @@ defmodule SoundShelfWeb.ImportLive.NewTest do
     |> Path.join("**")
     |> Path.wildcard(match_dot: true)
     |> Enum.filter(&File.regular?(&1))
+  end
+
+  # The stored files of the private storage root without the owner marker
+  # of a reservation, so a staged recording is told apart from a reserved
+  # directory.
+  defp stored_media_files(root) do
+    root
+    |> stored_files()
+    |> Enum.reject(&(Path.basename(&1) == ".sound-shelf-owner"))
   end
 end
