@@ -44,8 +44,8 @@ defmodule SoundShelf.Library.UploadRetryTest do
     {:ok, failed} =
       Library.mark_failed(audiobook, %{}, private_arguments: %{last_error: "the import failed"})
 
-    # the job of the first attempt is over, so the retry starts a new one
-    finish_old_job(failed.id)
+    # the job of the first attempt completed, so the retry starts a new one
+    finish_old_job(failed.id, "completed")
 
     assert {:ok, processing} = Library.retry(failed)
 
@@ -73,6 +73,11 @@ defmodule SoundShelf.Library.UploadRetryTest do
     assert job.attempt == 0
     assert job.attempted_at == nil
     assert job.state == "available"
+
+    # the completed job of the first attempt is kept as history beside the
+    # fresh one
+    assert [%Oban.Job{state: "completed", id: old_id}] = finished_jobs(processing.id)
+    refute old_id == job.id
 
     # the persisted record agrees with the returned one
     persisted = Library.get_audiobook!(processing.id)
@@ -314,10 +319,10 @@ defmodule SoundShelf.Library.UploadRetryTest do
 
   # The test owns the state of the job of the first attempt: a deliberate
   # retry needs the old job to be over.
-  defp finish_old_job(audiobook_id) do
+  defp finish_old_job(audiobook_id, state \\ "discarded") do
     query = from(job in Oban.Job, where: job.args["audiobook_id"] == ^audiobook_id)
 
-    Repo.update_all(query, set: [state: "discarded", attempted_at: DateTime.utc_now()])
+    Repo.update_all(query, set: [state: state, attempted_at: DateTime.utc_now()])
   end
 
   # The committed job of one audiobook.
@@ -335,6 +340,18 @@ defmodule SoundShelf.Library.UploadRetryTest do
     query =
       from(job in Oban.Job,
         where: job.args["audiobook_id"] == ^audiobook_id and job.state in ^@active_states
+      )
+
+    Repo.all(query)
+  end
+
+  # The finished jobs of one audiobook, kept as history.
+  defp finished_jobs(audiobook_id) do
+    query =
+      from(job in Oban.Job,
+        where:
+          job.args["audiobook_id"] == ^audiobook_id and
+            job.state in ["completed", "cancelled", "discarded"]
       )
 
     Repo.all(query)

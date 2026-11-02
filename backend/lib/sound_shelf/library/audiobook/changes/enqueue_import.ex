@@ -25,11 +25,6 @@ defmodule SoundShelf.Library.Audiobook.Changes.EnqueueImport do
 
   require Logger
 
-  # An active job is one the queue still owns: available, scheduled,
-  # executing, retryable or suspended. The period is infinite, so an active
-  # job blocks a second one for as long as it is active.
-  @unique_states [:available, :scheduled, :executing, :retryable, :suspended]
-
   @impl Ash.Resource.Change
   def change(changeset, opts, _context) do
     attach(changeset, opts)
@@ -55,15 +50,7 @@ defmodule SoundShelf.Library.Audiobook.Changes.EnqueueImport do
   # a failure. Both return an error, which rolls the action's own changes
   # back with the job.
   defp enqueue(record, opts) do
-    job =
-      ImportWorker.new(%{"audiobook_id" => record.id},
-        unique: [
-          fields: [:args, :queue, :worker],
-          keys: [:audiobook_id],
-          period: :infinity,
-          states: @unique_states
-        ]
-      )
+    job = ImportWorker.new(%{"audiobook_id" => record.id})
 
     case Oban.insert(job) do
       {:ok, %{conflict?: false}} -> {:ok, record}

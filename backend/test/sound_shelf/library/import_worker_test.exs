@@ -918,6 +918,29 @@ defmodule SoundShelf.Library.ImportWorkerTest do
     assert timeout == 20 * 60 * 60 * 1_000
   end
 
+  test "builds its job with the worker's own defaults" do
+    audiobook_id = Ecto.UUID.generate()
+    changeset = ImportWorker.new(%{"audiobook_id" => audiobook_id})
+
+    assert changeset.valid?
+
+    # the job carries nothing but the audiobook ID
+    assert changeset.changes.args == %{"audiobook_id" => audiobook_id}
+
+    # the queue, the attempts and the uniqueness policy are the worker's own
+    assert changeset.changes.queue == "imports"
+    assert changeset.changes.worker == "SoundShelf.Library.ImportWorker"
+    assert changeset.changes.max_attempts == 3
+
+    assert changeset.changes.unique == %{
+             fields: [:args, :queue, :worker],
+             keys: [:audiobook_id],
+             period: :infinity,
+             states: [:available, :scheduled, :executing, :retryable, :suspended],
+             timestamp: :inserted_at
+           }
+  end
+
   # -- helpers ------------------------------------------------------------
 
   # Accepts a real staged upload and returns the record and its reference.

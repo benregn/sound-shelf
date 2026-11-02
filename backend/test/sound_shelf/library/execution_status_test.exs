@@ -294,12 +294,15 @@ defmodule SoundShelf.Library.ExecutionStatusTest do
   # The job of an audiobook is over, so the queue does not own it any more.
   defp finished(audiobook_id), do: state(audiobook_id, "completed")
 
-  # A finished import of an audiobook, as the history keeps it.
+  # A finished import of an audiobook, as the history keeps it. The
+  # fabricated row is history beside an active job, never a real enqueue,
+  # so it skips the worker's own uniqueness.
   defp insert_finished_job(audiobook_id) do
     job =
       SoundShelf.Library.ImportWorker.new(%{"audiobook_id" => audiobook_id},
         state: "completed",
-        completed_at: DateTime.utc_now()
+        completed_at: DateTime.utc_now(),
+        unique: false
       )
 
     {:ok, job} = Oban.insert(job)
