@@ -1,0 +1,33 @@
+backend/lib/sound_shelf/library/import_job_refresh.ex
+  s_ece97878ee5e9a::t_c3c942c612cdf9 11-13,16-19
+  s_ece97878ee5e9a::t_6a94045c1be40e 271-274
+  s_ece97878ee5e9a::t_387031c20e7b1f 129,141
+  s_ece97878ee5e9a::t_c3404aca84da79 28,30-38
+backend/test/sound_shelf_web/live/audiobook_live/show_commit_test.exs
+  s_ece97878ee5e9a::t_82a8fa7f4c5537 30-32,35-38
+  s_fd04f049b21b7d::t_7da0b160116f2b 1-29,33-34,39-133
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d2a300b9bf12242179ebdf934faa0f289c6731d1",
+  "prompts": {},
+  "sessions": {
+    "s_ece97878ee5e9a": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "copy-spell",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_fd04f049b21b7d": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "half-barnyard",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
