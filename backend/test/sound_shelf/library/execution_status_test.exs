@@ -181,38 +181,80 @@ defmodule SoundShelf.Library.ExecutionStatusTest do
     assert status.activity == nil
   end
 
-  test "projects a visible page with one query bounded to its processing IDs" do
+  test "projects supplied records with one query bounded to their processing IDs" do
     visible = generate(audiobook(title: "Visible Processing"))
     ready = generate(audiobook(title: "Visible Ready"))
-    _not_visible = generate(audiobook(title: "Outside Page"))
+    _not_supplied = generate(audiobook(title: "Not Supplied"))
 
     {:ok, ready} = Library.mark_ready(ready, %{}, private_arguments: %{master_path: @master_path})
 
-    owner = self()
-    handler = "library-status-query-#{System.unique_integer([:positive])}"
-    event = Repo.config()[:telemetry_prefix] ++ [:query]
-
-    :ok =
-      :telemetry.attach(
-        handler,
-        event,
-        fn _event, _measurements, metadata, owner ->
-          if self() == owner and String.contains?(metadata.query, "oban_jobs") do
-            send(owner, {:visible_status_query, metadata.query, metadata.params})
-          end
-        end,
-        owner
-      )
-
-    on_exit(fn -> :telemetry.detach(handler) end)
-
-    statuses = ExecutionStatus.for_page([visible, ready])
+    {statuses, queries} =
+      capture_oban_queries(fn -> ExecutionStatus.for_records([visible, ready]) end)
 
     assert Enum.map(statuses, & &1.status) == [:queued, :ready]
-    assert_receive {:visible_status_query, query, params}
+    assert [{query, params}] = queries
     assert query =~ "DISTINCT ON"
-    assert inspect(params) =~ visible.id
-    refute_receive {:visible_status_query, _, _}
+    assert id_params(params) == [visible.id]
+  end
+
+  test "projects more than 50 supplied records in input order with one bounded query" do
+    head = for _index <- 1..32, do: generate(audiobook())
+    tail = for _index <- 1..31, do: generate(audiobook())
+    ready = generate(audiobook())
+    failed = generate(audiobook())
+
+    {:ok, ready} =
+      Library.mark_ready(ready, %{}, private_arguments: %{master_path: @master_path})
+
+    {:ok, failed} =
+      Library.mark_failed(failed, %{}, private_arguments: %{last_error: "The import ran out of time."})
+
+    records = head ++ [ready] ++ tail ++ [failed]
+
+    {statuses, queries} = capture_oban_queries(fn -> ExecutionStatus.for_records(records) end)
+
+    expected =
+      List.duplicate(:queued, 32) ++ [:ready] ++ List.duplicate(:queued, 31) ++ [:failed]
+
+    assert Enum.map(statuses, & &1.status) == expected
+
+    assert [{query, params}] = queries
+    assert query =~ "DISTINCT ON"
+
+    expected_ids =
+      [head, tail]
+      |> Enum.concat()
+      |> Enum.map(& &1.id)
+      |> Enum.sort()
+
+    queried_ids =
+      params
+      |> id_params()
+      |> Enum.sort()
+
+    assert queried_ids == expected_ids
+  end
+
+  test "an empty record list issues no job query" do
+    assert_no_oban_queries(fn ->
+      assert ExecutionStatus.for_records([]) == []
+    end)
+  end
+
+  test "records without a processing audiobook issue no job query" do
+    ready = generate(audiobook())
+    failed = generate(audiobook())
+
+    {:ok, ready} =
+      Library.mark_ready(ready, %{}, private_arguments: %{master_path: @master_path})
+
+    {:ok, failed} =
+      Library.mark_failed(failed, %{}, private_arguments: %{last_error: "The import ran out of time."})
+
+    assert_no_oban_queries(fn ->
+      statuses = ExecutionStatus.for_records([ready, failed])
+      assert Enum.map(statuses, & &1.status) == [:ready, :failed]
+    end)
   end
 
   test "an unknown audiobook is not found" do
@@ -246,6 +288,52 @@ defmodule SoundShelf.Library.ExecutionStatusTest do
     refute inspect(status) =~ "source.mp3"
     refute inspect(status) =~ "invalid data"
   end
+
+  # Runs fun and returns its result together with every oban_jobs query it
+  # issued, in the order the queries ran.
+  defp capture_oban_queries(fun) do
+    owner = self()
+    handler = "status-query-#{System.unique_integer([:positive])}"
+    event = Repo.config()[:telemetry_prefix] ++ [:query]
+
+    :ok =
+      :telemetry.attach(
+        handler,
+        event,
+        fn _event, _measurements, metadata, owner ->
+          if self() == owner and String.contains?(metadata.query, "oban_jobs") do
+            send(owner, {:oban_query, metadata.query, metadata.params})
+          end
+        end,
+        owner
+      )
+
+    try do
+      result = fun.()
+      {result, collect_oban_queries([])}
+    after
+      :telemetry.detach(handler)
+    end
+  end
+
+  defp collect_oban_queries(queries) do
+    receive do
+      {:oban_query, query, params} -> collect_oban_queries([{query, params} | queries])
+    after
+      0 -> Enum.reverse(queries)
+    end
+  end
+
+  # The bound audiobook IDs of an active-job query: the parameter that is a
+  # list of UUIDs.
+  defp id_params(params) do
+    Enum.find(params, fn
+      param when is_list(param) -> Enum.all?(param, &uuid?/1)
+      _param -> false
+    end)
+  end
+
+  defp uuid?(value), do: is_binary(value) and match?({:ok, _}, Ecto.UUID.cast(value))
 
   defp assert_no_oban_queries(fun) do
     owner = self()
