@@ -389,6 +389,26 @@ defmodule SoundShelfWeb.ImportLive.New do
   defp cover_url_describedby(%Phoenix.HTML.FormField{errors: []}), do: "cover-url-guidance"
   defp cover_url_describedby(_field), do: "cover-url-guidance cover-url-error"
 
+  # The errors of a field are rendered with the id of the field and the
+  # index of the error, so the field points at the messages that belong to
+  # it.
+  defp field_describedby(%Phoenix.HTML.FormField{id: id, errors: errors}) do
+    case Enum.with_index(errors) do
+      [] ->
+        nil
+
+      indexed ->
+        Enum.map_join(indexed, " ", fn {_error, index} -> "#{id}-error-#{index}" end)
+    end
+  end
+
+  defp field_describedby(_field), do: nil
+
+  # The invalid state is a word, so the browser reads it as the state it
+  # is and not as an empty attribute.
+  defp field_invalid(%Phoenix.HTML.FormField{errors: errors}) when errors != [], do: "true"
+  defp field_invalid(_field), do: "false"
+
   # The upload has to be complete before it can be accepted. A file that is
   # still being transferred is not accepted and never staged.
   defp validate_upload(socket) do
@@ -887,8 +907,20 @@ defmodule SoundShelfWeb.ImportLive.New do
           label="Source"
           options={[{"Local upload", "upload"}, {"HLS playlist", "hls"}]}
         />
-        <.input field={@form[:title]} label="Title" required />
-        <.input field={@form[:author]} label="Author" required />
+        <.input
+          field={@form[:title]}
+          label="Title"
+          required
+          aria-describedby={field_describedby(@form[:title])}
+          aria-invalid={field_invalid(@form[:title])}
+        />
+        <.input
+          field={@form[:author]}
+          label="Author"
+          required
+          aria-describedby={field_describedby(@form[:author])}
+          aria-invalid={field_invalid(@form[:author])}
+        />
         <.input field={@form[:series]} label="Series (optional)" />
         <.input field={@form[:source_url]} label="Source details URL (optional)" />
         <.input
@@ -898,10 +930,10 @@ defmodule SoundShelfWeb.ImportLive.New do
           maxlength="2048"
           error_id="cover-url-error"
           aria-describedby={cover_url_describedby(@form[:cover_image_url])}
-          aria-invalid={@form[:cover_image_url].errors != []}
+          aria-invalid={field_invalid(@form[:cover_image_url])}
         />
         <p id="cover-url-guidance" class="text-sm text-base-content/70">
-          Use an HTTPS image URL, up to 2048 characters. The image is fetched only after you accept the upload.
+          Use an HTTPS image URL, up to 2048 characters. The image is fetched only after you accept the import.
         </p>
 
         <div class="fieldset mb-2">
@@ -911,6 +943,8 @@ defmodule SoundShelfWeb.ImportLive.New do
             type="url"
             required={@mode == "hls"}
             disabled={@mode != "hls"}
+            aria-describedby={field_describedby(@form[:playlist_url])}
+            aria-invalid={field_invalid(@form[:playlist_url])}
           />
           <p class="text-sm text-base-content/70">
             The playlist URL is saved with the import. The playlist itself is fetched only
@@ -924,8 +958,11 @@ defmodule SoundShelfWeb.ImportLive.New do
             upload={@uploads.audio}
             class="file-input file-input-bordered w-full"
             disabled={@mode != "upload"}
+            aria-describedby="audio-file-guidance"
           />
-          <p class="text-sm text-base-content/70">{upload_guidance(@upload_limit)}</p>
+          <p id="audio-file-guidance" class="text-sm text-base-content/70">
+            {upload_guidance(@upload_limit)}
+          </p>
           <p
             :if={@mode == "hls" and @uploads.audio.entries != []}
             class="text-sm text-base-content/70"
