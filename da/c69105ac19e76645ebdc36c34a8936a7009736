@@ -1,0 +1,37 @@
+backend/test/sound_shelf_web/live/import_live/new_test.exs
+  s_5eccc079b594b3::t_c5759a8287a7fb 865-867,871-884
+  s_5eccc079b594b3::t_0996dcf528bb8a 519-547
+  s_5eccc079b594b3::t_c6f185a4aecafc 868-870
+backend/lib/sound_shelf/library/audiobook/validations/https_url.ex
+  s_5eccc079b594b3::t_3640d1882c8dc6 34-38
+  s_5eccc079b594b3::t_c06981c41e2215 1-33,39-64
+backend/test/sound_shelf/hls/client_test.exs
+  s_5eccc079b594b3::t_cabf1924cd7856 195-227
+backend/lib/sound_shelf/library/audiobook/validations/playlist_url.ex
+  s_5eccc079b594b3::t_2c2bdaa9d807e9 5-8,13,16-17
+backend/test/sound_shelf/library/audiobook_test.exs
+  s_5eccc079b594b3::t_94a325b1d732f7 284-300,307-310,324-364
+  s_5eccc079b594b3::t_69cd847cd8fab5 56-72,78-82
+  s_5eccc079b594b3::t_d9c06649a6bbf4 365
+backend/lib/sound_shelf/hls/client.ex
+  s_5eccc079b594b3::t_c5c2510eebdfa5 41
+  s_5eccc079b594b3::t_8139c5c381bc74 186-187,190-191
+backend/lib/sound_shelf/library/audiobook/validations/cover_image_url.ex
+  s_5eccc079b594b3::t_c997bcd695a653 5-6,11,14-15
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "dac69105ac19e76645ebdc36c34a8936a7009736",
+  "prompts": {},
+  "sessions": {
+    "s_5eccc079b594b3": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "bubbly-homegrown",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
