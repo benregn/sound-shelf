@@ -63,25 +63,21 @@ defmodule SoundShelf.Library.Audiobook.Actions.ExecutionStatus do
   end
 
   @doc false
-  @spec for_page([Ash.Resource.Record.t()]) :: [struct()]
-  def for_page(records) when is_list(records) do
-    if Enum.count_until(records, 51) <= 50 do
-      processing_ids =
-        records
-        |> Enum.filter(&(&1.state == :processing))
-        |> Enum.map(& &1.id)
+  @spec for_records([Ash.Resource.Record.t()]) :: [struct()]
+  def for_records(records) when is_list(records) do
+    processing_ids =
+      records
+      |> Enum.filter(&(&1.state == :processing))
+      |> Enum.map(& &1.id)
 
-      jobs_by_audiobook = active_jobs(processing_ids)
+    jobs_by_audiobook = active_jobs(processing_ids)
 
-      Enum.map(records, fn record ->
-        status_for(record, Map.get(jobs_by_audiobook, record.id))
-      end)
-    else
-      raise ArgumentError, "library status page cannot exceed 50 records"
-    end
+    Enum.map(records, fn record ->
+      status_for(record, Map.get(jobs_by_audiobook, record.id))
+    end)
   end
 
-  def for_page(_records), do: raise(ArgumentError, "library status page must be a list")
+  def for_records(_records), do: raise(ArgumentError, "execution status records must be a list")
 
   # The status of a known audiobook. A terminal audiobook reports its own
   # state, a processing one reports the job the queue owns.
@@ -132,8 +128,8 @@ defmodule SoundShelf.Library.Audiobook.Actions.ExecutionStatus do
     Repo.one(query)
   end
 
-  # A Cinder page already contains at most 50 visible records. Read all their
-  # active jobs with one bounded query; newest active job wins for each book.
+  # The active jobs of the supplied records, read with one bounded query;
+  # newest active job wins for each book.
   defp active_jobs([]), do: %{}
 
   defp active_jobs(audiobook_ids) do
