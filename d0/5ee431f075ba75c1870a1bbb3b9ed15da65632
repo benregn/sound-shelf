@@ -1,0 +1,46 @@
+backend/test/sound_shelf_web/live/import_live/new_test.exs
+  s_fc42c20ad885b4::t_29fdab3cf14947 280-281,287-288,294-295
+  s_fc42c20ad885b4::t_431a6ae2c77252 259,262,265-266,270-279,282-286,289-293,296-302
+  s_fc42c20ad885b4::t_5fef65d7540e6b 303-304
+backend/docs/web-import-verification.md
+  s_ff10e879b52556::t_1cb22af7480c34 1-37,41-62
+  s_ff10e879b52556::t_cd64ca0c7f7753 38-40
+backend/README.md
+  s_fc42c20ad885b4::t_9536a02e7f8a17 37,39,41
+backend/lib/sound_shelf_web/live/import_live/new.ex
+  s_83059814ea2d57::t_28c864c87e3fa8 401
+  s_fc42c20ad885b4::t_e70bbe5570340f 392-400,402-411,910-923,933,936,946-947,961
+  s_fc42c20ad885b4::t_29fdab3cf14947 963-965
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d05ee431f075ba75c1870a1bbb3b9ed15da65632",
+  "prompts": {},
+  "sessions": {
+    "s_83059814ea2d57": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a19b53-ae8e-77ed-9ffb-55f20b6575e9",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_fc42c20ad885b4": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a19966-e5a7-7269-9fe9-2e4b8ee38d9b",
+        "model": "MiniMax-M3.1-Flash"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_ff10e879b52556": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "branched-robe",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
