@@ -1,0 +1,74 @@
+backend/lib/sound_shelf_web/live/audiobook_live/show.ex
+  s_6482095aecddfa::t_49839388f922da 71
+  s_6482095aecddfa::t_7cacac19dece0c 214-215
+  s_6482095aecddfa::t_965646b8786aee 292
+  s_6482095aecddfa::t_7bcbed056ffae3 20-25,35-39
+  s_6482095aecddfa::t_1fda566bf9188f 129
+  s_6482095aecddfa::t_02725a4d7371f9 97,99
+  s_6482095aecddfa::t_f758ae324bade2 306
+backend/test/sound_shelf/library/import_job_refresh_commit_test.exs
+  s_6482095aecddfa::t_a5eeac22c68300 1-11,14-20,22-25,31-32,63-65,95-97,118-120,183-186,188-189,191,194-196
+  s_6482095aecddfa::t_efbafbe47f04c8 123,152-153
+  s_6482095aecddfa::t_9955fedf409564 33,66,98,121-122,155-164,181-182,190
+  s_6482095aecddfa::t_9124792d5c5517 21,26-30
+  s_6482095aecddfa::t_a4a15c967c4a8d 187,192-193
+  s_6482095aecddfa::t_c5d30711003a8b 12-13,34-62,67-94,99-117,124-151,154,165-180
+backend/test/sound_shelf/library/import_job_refresh_test.exs
+  s_6482095aecddfa::t_cf44529cf4cbc9 477
+  s_6482095aecddfa::t_56757b9683c8e8 370-372
+  s_6482095aecddfa::t_bc46c877947308 303-305,308,312-313
+  s_6482095aecddfa::t_b6496a0019a5b3 444
+  s_6482095aecddfa::t_f9276f34142587 470
+  s_6482095aecddfa::t_448fdeba181d12 21
+  s_6482095aecddfa::t_401e53c7b8ec7e 46
+  s_6482095aecddfa::t_96141cf4f463cf 501-503
+  s_6482095aecddfa::t_8c4cf4bd5aa7e8 97
+  s_6482095aecddfa::t_581c5bbcdc6b06 331,335
+  s_6482095aecddfa::t_adac3ff06a758f 445
+  s_6482095aecddfa::t_e90ec8370d4338 223
+  s_6482095aecddfa::t_3dff66dec0a6ed 58-61
+  s_6482095aecddfa::t_8e5bd6b7a2386f 487
+  s_6482095aecddfa::t_994a483ae746b1 332-334,336
+  s_6482095aecddfa::t_161733730e3cc8 1-20,22-45,47-57,62-96,98-222,224-302,306-307,309-311,314-330,337-369,373-384,388-443,446-455,457-469,471-476,478-486,488-500,504-547
+  s_6482095aecddfa::t_674320cf9dcfb2 385-387
+  s_6482095aecddfa::t_dc6338baa5a346 456
+backend/lib/sound_shelf/library/notifications.ex
+  s_6482095aecddfa::t_2fc0c1d5fcaf94 56-60
+  s_6482095aecddfa::t_b6b1bb5777417b 44-55,61-63
+backend/test/sound_shelf_web/live/audiobook_live/show_test.exs
+  s_6482095aecddfa::t_2c1824a0324f02 6-13,21
+  s_6482095aecddfa::t_69f10f40815336 143,167
+  s_6482095aecddfa::t_280f8024befe8d 337-340,344-346,348,350-351,354-355,357-358,360-363,365-366,369-371,373-374,376-378,380-381,384-386,389,391-393,395-396,475,480,495,499-533,538,542-543,547,550-558,560-566,568,571-579,583,586-587,593,598-599,601,603-605,607-608
+  s_6482095aecddfa::t_08f4103dd2673d 57
+  s_6482095aecddfa::t_0a562d26c0fa30 930-933
+backend/lib/sound_shelf/application.ex
+  s_6482095aecddfa::t_58f81a1c6a33c9 17-20,29-31
+backend/lib/sound_shelf/library/import_job_refresh.ex
+  s_6482095aecddfa::t_f9b3e882f5a9e5 45,50
+  s_6482095aecddfa::t_9184e4a17fa906 254-255
+  s_6482095aecddfa::t_9b7d76c5410a4e 1,280
+  s_6482095aecddfa::t_9e638f61e1937c 147
+  s_6482095aecddfa::t_0b456e0f87bd41 212,219-221
+  s_6482095aecddfa::t_581c5bbcdc6b06 84-85
+  s_6482095aecddfa::t_a83676fccc9047 2-44,46-49,51-83,86-135,139-146,148-211,213-218,222-242,244-253,256-279
+  s_6482095aecddfa::t_9338b07f9d3fb5 136-138
+  s_6482095aecddfa::t_b5457e563f3ef2 243
+backend/README.md
+  s_6482095aecddfa::t_5cebc501534348 31-35
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "20cba8cf146d84ca2a765280ba7ea8ac2e5df4ef",
+  "prompts": {},
+  "sessions": {
+    "s_6482095aecddfa": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "suave-phone",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
