@@ -1,0 +1,21 @@
+backend/lib/sound_shelf/library/import_worker.ex
+  s_895b4c19540b18::t_045443fb631f7b 89
+backend/test/sound_shelf/library/import_worker_test.exs
+  s_895b4c19540b18::t_04b07e4c2a7d15 939
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "36391a2f9abaf5a55bb3fc0078e28e285fcf92fd",
+  "prompts": {},
+  "sessions": {
+    "s_895b4c19540b18": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "false-hallway",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
