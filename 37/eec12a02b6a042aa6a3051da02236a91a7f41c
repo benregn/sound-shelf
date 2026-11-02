@@ -1,0 +1,30 @@
+backend/lib/sound_shelf/media/cover.ex
+  s_0e630f48d9c4a4::t_fee8d1ed0dd3d7 48-146
+  s_0e630f48d9c4a4::t_babf3ca3f505e3 3-4,6-11,14
+  s_0e630f48d9c4a4::t_a2edf04b5362a3 28
+  s_0e630f48d9c4a4::t_99c44eb9e29419 15
+backend/lib/sound_shelf/library/import_worker.ex
+  s_0e630f48d9c4a4::t_f40146654b3e8d 349
+  s_0e630f48d9c4a4::t_9a23ebe6964f96 474
+backend/docs/local-media.md
+  s_0e630f48d9c4a4::t_befba572438a9f 635-636
+backend/test/sound_shelf/media/cover_test.exs
+  s_0e630f48d9c4a4::t_407102ad236ed0 308
+  s_0e630f48d9c4a4::t_7b62dda76defb0 284-307,309-391
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "37eec12a02b6a042aa6a3051da02236a91a7f41c",
+  "prompts": {},
+  "sessions": {
+    "s_0e630f48d9c4a4": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "navy-walrus",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
