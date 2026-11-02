@@ -14,6 +14,10 @@ defmodule SoundShelf.Application do
     # recorded failure already has its persisted outcome.
     :ok = SoundShelf.Library.ImportJobEvents.attach()
 
+    # The refresh relay watches the same spans before the queue starts, so
+    # the first transition of the first job already announces.
+    :ok = SoundShelf.Library.ImportJobRefresh.attach()
+
     children = [
       SoundShelfWeb.Telemetry,
       SoundShelf.Repo,
@@ -22,8 +26,9 @@ defmodule SoundShelf.Application do
       {Oban, Application.fetch_env!(:sound_shelf, Oban)},
       {DNSCluster, query: Application.get_env(:sound_shelf, :dns_cluster_query) || :ignore},
       {Phoenix.PubSub, name: SoundShelf.PubSub},
-      # Start a worker by calling: SoundShelf.Worker.start_link(arg)
-      # {SoundShelf.Worker, arg},
+      # The refresh listener needs the Oban notifier it registers on and
+      # the PubSub it forwards to, so it starts after both.
+      SoundShelf.Library.ImportJobRefresh,
       # Start to serve requests, typically the last entry
       SoundShelfWeb.Endpoint
     ]

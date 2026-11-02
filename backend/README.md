@@ -28,7 +28,11 @@ Visit `http://localhost:4000`.
 
 `/audiobooks` lists audiobooks newest-first in fixed 20-item pages; the shared read action caps any requested page at 50 items. Visible rows show live upload execution labels and separate cover availability/warnings. One bounded status projection reads active jobs only for the records on the current Cinder page. `/audiobooks/:id` shows approved metadata and live import status, permits retry only for failed imports, and offers a download only for a ready master.
 
-The library subscribes to ID-only create/update notifications and periodically refreshes the current Cinder page while connected, preserving pagination and URL guards. A status label comes from the record and its active Oban job; stale activity alone never claims that a worker is running. Reconnect rebuilds the view from backend state. Recorded errors use bounded safe messages, and a cover warning never changes audio readiness or hides a ready download.
+The library subscribes to ID-only create/update notifications and periodically refreshes the current Cinder page while connected, preserving pagination and URL guards.
+
+The detail page re-reads its audiobook and its execution status whenever the audiobook's topic announces a change. Import job transitions are announced through a commit-aware relay on Oban's Postgres notifier: a change announces only after its transaction commits, a rolled-back change announces nothing, and the hint carries the audiobook ID and nothing else. Announcements are lossy refresh hints — the detail page polls nothing and delivery is not guaranteed — so a missed hint is reconciled only by the next announcement, a reconnect or a reload. One administrative limit is accepted: a bulk delete announces the jobs its span-start snapshot saw, and a matching job inserted between the snapshot and the delete can go unannounced.
+
+A status label comes from the record and its active Oban job; stale activity alone never claims that a worker is running. Reconnect rebuilds the view from backend state. Recorded errors use bounded safe messages, and a cover warning never changes audio readiness or hides a ready download.
 
 ## Downloading a master
 

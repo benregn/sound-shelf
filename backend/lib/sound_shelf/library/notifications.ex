@@ -41,6 +41,26 @@ defmodule SoundShelf.Library.Notifications do
     audiobook_id |> audiobook_topic() |> Endpoint.subscribe()
   end
 
+  @doc """
+  Announces that the import job of one audiobook changed.
+
+  The announcement is the same hint the library's own announcements
+  carry: the id of the audiobook and nothing else, no file reference and
+  no diagnostic. It is published on the topic of the audiobook and on the
+  topic of the library, so a subscriber reads the backend again.
+  """
+  @spec broadcast_refresh(String.t()) :: :ok
+  def broadcast_refresh(audiobook_id) when is_binary(audiobook_id) do
+    payload = %{audiobook_id: audiobook_id}
+
+    :ok =
+      audiobook_id
+      |> audiobook_topic()
+      |> Endpoint.broadcast("import_refresh", payload)
+
+    :ok = Endpoint.broadcast(library_topic(), "import_refresh", payload)
+  end
+
   @doc "Subscribes the calling process to the announcements of the whole library."
   @spec subscribe_library() :: :ok | {:error, term()}
   def subscribe_library do
