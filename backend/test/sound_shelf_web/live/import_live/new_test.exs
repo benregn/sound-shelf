@@ -516,6 +516,35 @@ defmodule SoundShelfWeb.ImportLive.NewTest do
 
       # the refused acceptance left no reservation behind
       assert stored_files(storage_root) == []
+
+      # a playlist with credentials and a non-default port is refused the
+      # same way, before anything is reserved
+      session =
+        session
+        |> fill_in("Playlist URL", with: "https://user:password@media.example.com:8443/book.m3u8")
+        |> submit()
+
+      assert_has(session, "#import-messages", text: "must be an HTTPS URL without credentials")
+
+      assert_has(
+        session,
+        "input[name='import[playlist_url]']",
+        value: "https://user:password@media.example.com:8443/book.m3u8"
+      )
+
+      assert Library.list_audiobooks!().results == []
+      assert Repo.aggregate(Oban.Job, :count) == 0
+      assert stored_files(storage_root) == []
+
+      # the corrected playlist is accepted
+      session
+      |> fill_in("Playlist URL", with: "https://media.example.com/book/playlist.m3u8")
+      |> submit()
+      |> assert_path(~r{^/audiobooks/}, timeout: 2_000)
+
+      assert [audiobook] = Library.list_audiobooks!().results
+      assert audiobook.playlist_url == "https://media.example.com/book/playlist.m3u8"
+      assert Repo.aggregate(Oban.Job, :count) == 1
     end
 
     test "refuses a title the domain refuses and keeps it editable", %{
@@ -829,6 +858,26 @@ defmodule SoundShelfWeb.ImportLive.NewTest do
       assert_has(session, "#cover-url-error", text: "must be an HTTPS URL without credentials")
 
       refute_has(session, "#import-messages", text: "Select the file again")
+      assert Library.list_audiobooks!().results == []
+      assert Repo.aggregate(Oban.Job, :count) == 0
+      assert stored_files(storage_root) == []
+
+      # a cover URL on a non-default port is refused before staging as well
+      session =
+        session
+        |> fill_in("Cover image URL (optional)",
+          with: "https://covers.example.invalid:8443/book.jpg"
+        )
+        |> submit()
+
+      assert_has(session, "#cover-url-error", text: "must be an HTTPS URL without credentials")
+
+      assert_has(
+        session,
+        "input[name='import[cover_image_url]']",
+        value: "https://covers.example.invalid:8443/book.jpg"
+      )
+
       assert Library.list_audiobooks!().results == []
       assert Repo.aggregate(Oban.Job, :count) == 0
       assert stored_files(storage_root) == []

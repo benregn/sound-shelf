@@ -53,11 +53,33 @@ defmodule SoundShelf.Library.AudiobookTest do
       assert audiobook.cover_path == nil
     end
 
+    test "accepts hostname, IPv4 and IPv6 cover URLs on the default port" do
+      for cover_url <- [
+            "https://covers.example.com/book.jpg",
+            "https://covers.example.com:443/book.jpg",
+            "https://203.0.113.10/book.jpg",
+            "https://[2001:db8::1]/book.jpg"
+          ] do
+        assert {:ok, audiobook} =
+                 Library.accept_upload(
+                   %{title: "The Long Book", author: "A. Writer", cover_image_url: cover_url},
+                   private_arguments: %{staged_source: staged_reference()}
+                 )
+
+        assert audiobook.cover_image_url == cover_url
+      end
+    end
+
     test "rejects unsafe or oversized cover URL syntax" do
       for cover_url <- [
             "http://covers.example.com/book.jpg",
             "https://user:password@covers.example.com/book.jpg",
             "https:///book.jpg",
+            "https://covers.example.com:8443/book.jpg",
+            "https://covers.example.com:bad/book.jpg",
+            "https://[unclosed",
+            "not a URL",
+            <<255>>,
             String.duplicate("x", 2049)
           ] do
         assert {:error, error} =
@@ -309,12 +331,33 @@ defmodule SoundShelf.Library.AudiobookTest do
       assert invalid_inputs(error) == [:playlist_url]
     end
 
+    test "accepts hostname, IPv4 and IPv6 playlist URLs on the default port" do
+      for playlist_url <- [
+            "https://media.example.com/book/playlist.m3u8",
+            "https://media.example.com:443/book/playlist.m3u8",
+            "https://203.0.113.10/book/playlist.m3u8",
+            "https://[2001:db8::1]/book/playlist.m3u8"
+          ] do
+        assert {:ok, audiobook} =
+                 Library.accept_hls(
+                   %{title: "The Long Book", author: "A. Writer", playlist_url: playlist_url},
+                   private_arguments: %{reservation: reservation()}
+                 )
+
+        assert audiobook.playlist_url == playlist_url
+      end
+    end
+
     test "rejects an unsafe playlist URL" do
       for playlist_url <- [
             "http://media.example.com/book/playlist.m3u8",
             "https://user:password@media.example.com/book/playlist.m3u8",
             "https://media.example.com:8443/book/playlist.m3u8",
             "https:///book/playlist.m3u8",
+            "https://media.example.com:bad/book/playlist.m3u8",
+            "https://[unclosed",
+            "not a URL",
+            <<255>>,
             String.duplicate("x", 2049)
           ] do
         assert {:error, error} =
@@ -326,6 +369,48 @@ defmodule SoundShelf.Library.AudiobookTest do
         assert %Ash.Error.Invalid{} = error
         assert invalid_inputs(error) == [:playlist_url]
       end
+    end
+
+    test "rejects an unsafe or oversized cover URL" do
+      for cover_image_url <- [
+            "http://covers.example.com/book.jpg",
+            "https://user:password@covers.example.com/book.jpg",
+            "https://covers.example.com:8443/book.jpg",
+            "https:///book.jpg",
+            "not a URL",
+            String.duplicate("x", 2049)
+          ] do
+        assert {:error, error} =
+                 Library.accept_hls(
+                   %{
+                     title: "The Long Book",
+                     author: "A. Writer",
+                     playlist_url: "https://media.example.com/book/playlist.m3u8",
+                     cover_image_url: cover_image_url
+                   },
+                   private_arguments: %{reservation: reservation()}
+                 )
+
+        assert %Ash.Error.Invalid{} = error
+        assert invalid_inputs(error) == [:cover_image_url]
+      end
+    end
+
+    test "accepts an optional cover URL on the default port" do
+      cover_url = "https://covers.example.com:443/book.jpg"
+
+      assert {:ok, audiobook} =
+               Library.accept_hls(
+                 %{
+                   title: "The Long Book",
+                   author: "A. Writer",
+                   playlist_url: "https://media.example.com/book/playlist.m3u8",
+                   cover_image_url: cover_url
+                 },
+                 private_arguments: %{reservation: reservation()}
+               )
+
+      assert audiobook.cover_image_url == cover_url
     end
 
     test "does not accept an ordinary identity, path, state, activity, master, error or kind" do

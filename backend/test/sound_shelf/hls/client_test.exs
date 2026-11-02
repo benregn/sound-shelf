@@ -192,6 +192,39 @@ defmodule SoundShelf.HLS.ClientTest do
     end
   end
 
+  test "checks one URL against the ordinary HTTPS rule without requesting it" do
+    requests = :atomics.new(1, [])
+
+    Req.Test.stub(self(), fn conn ->
+      :atomics.add(requests, 1, 1)
+      Req.Test.text(conn, "never")
+    end)
+
+    for url <- [
+          "https://media.test/v1/playlist",
+          "https://media.test:443/v1/playlist",
+          "https://203.0.113.10/v1/playlist",
+          "https://[2001:db8::1]/v1/playlist"
+        ] do
+      assert Client.validate_url(url) == :ok
+    end
+
+    for url <- [
+          "http://media.test/v1/playlist",
+          "https://user:pass@media.test/v1/playlist",
+          "https://media.test:444/v1/playlist",
+          "https:///v1/playlist",
+          "https://media.test:bad/v1/playlist",
+          "not a URL",
+          <<255>>,
+          nil
+        ] do
+      assert Client.validate_url(url) == {:error, :unsupported_url}
+    end
+
+    assert :atomics.get(requests, 1) == 0
+  end
+
   defp playlist(urls) do
     segments = Enum.map_join(urls, "", &"#EXTINF:1,\n#{&1}\n")
     "#EXTM3U\n#{segments}#EXT-X-ENDLIST\n"

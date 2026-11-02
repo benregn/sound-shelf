@@ -38,6 +38,7 @@ defmodule SoundShelf.HLS.Client do
   """
 
   alias HLS.Manifest
+  alias SoundShelf.Library.Audiobook.Validations.HTTPSURL
 
   @playlist_limit 2 * 1024 * 1024
   @segment_limit 64 * 1024 * 1024
@@ -182,24 +183,13 @@ defmodule SoundShelf.HLS.Client do
   an HTTPS URL with a nonempty host, no credentials and either no port or the
   default port 443. The check is on the URL alone.
 
-  The library accepts an approved playlist with the same rule, so both places
-  name one rule.
+  The library accepts an approved playlist with the same rule, so the
+  acceptance and this client share its one implementation.
   """
   @spec validate_url(term()) :: :ok | {:error, :unsupported_url}
-  def validate_url(url) when is_binary(url) do
-    case URI.parse(url) do
-      %URI{scheme: "https", host: host, port: port, userinfo: nil}
-      when is_binary(host) and host != "" and port in [nil, 443] ->
-        :ok
-
-      _uri ->
-        {:error, :unsupported_url}
-    end
-  rescue
-    _error -> {:error, :unsupported_url}
+  def validate_url(url) do
+    if HTTPSURL.https_url?(url), do: :ok, else: {:error, :unsupported_url}
   end
-
-  def validate_url(_url), do: {:error, :unsupported_url}
 
   defp fetch(url, limit) do
     into = fn {:data, data}, {request, response} ->
