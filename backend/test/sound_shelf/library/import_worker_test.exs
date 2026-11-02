@@ -173,7 +173,7 @@ defmodule SoundShelf.Library.ImportWorkerTest do
     tmp_dir: tmp_dir,
     storage_root: storage_root
   } do
-    replacement = MediaFixtures.replacement_jpeg(tmp_dir)
+    replacement = MediaFixtures.replacement_png(tmp_dir)
     bytes = File.read!(replacement)
     test_pid = self()
 
@@ -185,14 +185,14 @@ defmodule SoundShelf.Library.ImportWorkerTest do
         send(test_pid, :cover_requested)
 
         conn
-        |> Plug.Conn.put_resp_header("content-type", "image/jpeg")
+        |> Plug.Conn.put_resp_header("content-type", "image/png")
         |> Plug.Conn.resp(:ok, bytes)
       end)
 
       source = MediaFixtures.decorated(tmp_dir, extension, encoder, measurable: true)
 
       {audiobook, reference} =
-        accept_upload(tmp_dir, storage_root, source, cover_image_url: "https://covers.example/new-#{extension}.jpg")
+        accept_upload(tmp_dir, storage_root, source, cover_image_url: "https://covers.example/new-#{extension}.png")
 
       assert :ok =
                ImportWorker.import_audiobook(audiobook.id,
@@ -219,7 +219,7 @@ defmodule SoundShelf.Library.ImportWorkerTest do
       ready = Library.get_audiobook!(audiobook.id)
       master = Path.join(storage_root, ready.master_path)
       assert ready.state == :ready
-      assert ready.cover_path == ready.storage_directory <> "/cover.jpg"
+      assert ready.cover_path == ready.storage_directory <> "/cover.png"
       assert ready.cover_error == nil
       master_artwork = artwork_digest(master)
       source_artwork = artwork_digest(source)
@@ -330,7 +330,9 @@ defmodule SoundShelf.Library.ImportWorkerTest do
     for {extension, encoder} <- [{"mp3", "libmp3lame"}, {"m4a", "aac"}] do
       log = Path.join(tmp_dir, "invocations-#{extension}.log")
       capture = capture_executable(tmp_dir, log)
-      source = MediaFixtures.decorated(tmp_dir, extension, encoder, measurable: true)
+
+      source =
+        MediaFixtures.decorated(tmp_dir, extension, encoder, measurable: true, image: :png)
 
       {audiobook, reference} =
         accept_upload(tmp_dir, storage_root, source,
@@ -378,8 +380,8 @@ defmodule SoundShelf.Library.ImportWorkerTest do
       # the supported chapters are preserved
       assert chapter_titles(master) == chapter_titles(source_media)
 
-      # the supported attached picture is preserved with the same payload
-      assert [%{"codec_name" => "mjpeg"}] = master.artwork
+      # the supported attached PNG picture is preserved with the same payload
+      assert [%{"codec_name" => "png"}] = master.artwork
       assert facts.master_artwork == facts.source_artwork
       assert facts.master_artwork != nil
 
@@ -658,10 +660,10 @@ defmodule SoundShelf.Library.ImportWorkerTest do
     log = Path.join(tmp_dir, "invocations.log")
     capture = capture_executable(tmp_dir, log)
 
-    # A PNG attached picture is a genuine unsupported case: the JPEG picture
-    # is the supported one.
+    # A GIF attached picture is a genuine unsupported case: only the JPEG and
+    # PNG pictures are supported.
     source =
-      MediaFixtures.decorated(tmp_dir, "mp3", "libmp3lame", measurable: true, image: :png)
+      MediaFixtures.decorated(tmp_dir, "mp3", "libmp3lame", measurable: true, image: :gif)
 
     {audiobook, reference} = accept_upload(tmp_dir, storage_root, source)
 

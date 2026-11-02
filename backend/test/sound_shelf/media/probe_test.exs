@@ -162,6 +162,14 @@ defmodule SoundShelf.Media.ProbeTest do
     end
   end
 
+  test "probe reports a generated attached GIF picture with its own codec", %{tmp_dir: root} do
+    path = MediaFixtures.decorated(root, "mp3", "libmp3lame", image: :gif)
+    assert {:ok, media} = Probe.probe(path)
+
+    assert [%{"codec_name" => "gif", "disposition" => %{"attached_pic" => 1}}] =
+             media.artwork
+  end
+
   test "rejects MP3 audio wrapped in a WAV container", %{tmp_dir: root} do
     path = MediaFixtures.wav_wrapped_mp3(root)
 

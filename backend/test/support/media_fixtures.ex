@@ -567,6 +567,39 @@ defmodule SoundShelf.MediaFixtures do
   end
 
   @doc """
+  A real PNG picture with a payload of its own.
+
+  It differs from the decorated fixture's picture in color and size, so a
+  control can replace one attached picture with another picture of the same
+  codec and a different payload.
+  """
+  def replacement_png(root, name \\ "replacement.png") do
+    path = Path.join(root, name)
+
+    {_output, 0} =
+      System.cmd(
+        "ffmpeg",
+        [
+          "-nostdin",
+          "-v",
+          "error",
+          "-f",
+          "lavfi",
+          "-i",
+          "color=c=purple:s=40x40:d=0.04",
+          "-frames:v",
+          "1",
+          "-c:v",
+          "png",
+          path
+        ],
+        stderr_to_stdout: true
+      )
+
+    path
+  end
+
+  @doc """
   A real file with metadata, one chapter and an attached picture.
 
   By default the audio is a short tone that the frame limit truncates, so it
@@ -583,8 +616,9 @@ defmodule SoundShelf.MediaFixtures do
   can be exercised. The default keeps its 44,100 Hz.
 
   With `image: :png` the attached picture is encoded as a PNG instead of a
-  JPEG, so a source with an unsupported attached picture can be generated.
-  The default keeps its JPEG picture.
+  JPEG. With `image: :gif` it is encoded as a GIF, so a source with an
+  unsupported attached picture can be generated; the GIF picture only fits
+  the MP3 container. The default keeps its JPEG picture.
   """
   def decorated(root, extension, codec, opts \\ []) do
     measurable = Keyword.get(opts, :measurable, false)
@@ -659,9 +693,11 @@ defmodule SoundShelf.MediaFixtures do
 
   defp image_suffix(:jpeg), do: ""
   defp image_suffix(:png), do: "png"
+  defp image_suffix(:gif), do: "gif"
 
   defp image_codec(:jpeg), do: "mjpeg"
   defp image_codec(:png), do: "png"
+  defp image_codec(:gif), do: "gif"
 
   # The default keeps its single short chapter. The multiple variant gives
   # the chapter count and order something to compare, and its intervals fit
