@@ -112,6 +112,11 @@ defmodule SoundShelf.Library.AudiobookTest do
 
       assert %Ash.Error.Invalid{} = error
       assert invalid_inputs(error) == [:staged_source]
+
+      # the missing argument is the only rejection: nothing is committed,
+      # nothing is enqueued and no reservation is left behind
+      assert Library.list_audiobooks!().results == []
+      assert Repo.aggregate(Oban.Job, :count) == 0
     end
 
     test "does not accept ordinary cover paths or cover errors" do
@@ -217,6 +222,51 @@ defmodule SoundShelf.Library.AudiobookTest do
 
       assert %Ash.Error.Invalid{} = error
       assert invalid_inputs(error) == [:upload_path]
+    end
+
+    test "rejects a staged source whose identity is a valid non-v7 UUID" do
+      reference = staged_reference(%{audiobook_id: Ecto.UUID.generate()})
+
+      assert {:error, error} =
+               Library.accept_upload(
+                 %{title: "The Long Book", author: "A. Writer"},
+                 private_arguments: %{staged_source: reference}
+               )
+
+      assert %Ash.Error.Invalid{} = error
+      assert invalid_inputs(error) == [:staged_source]
+    end
+
+    test "rejects a staged source whose directory is not a reserved author and book" do
+      for directory <- [
+            # a book without its author
+            "The Long Book",
+            # more than an author and a book
+            "A. Writer/The Long Book/extra",
+            # a parent directory component
+            "A. Writer/..",
+            # an empty book component
+            "A. Writer/",
+            # past the reserved directory bound
+            "A. Writer/" <> String.duplicate("x", 1030)
+          ] do
+        # every source names its directory, so it passes the prefix rule and
+        # only the reservation shape can refuse it
+        reference =
+          staged_reference(%{
+            storage_directory: directory,
+            source_path: directory <> "/source.mp3"
+          })
+
+        assert {:error, error} =
+                 Library.accept_upload(
+                   %{title: "The Long Book", author: "A. Writer"},
+                   private_arguments: %{staged_source: reference}
+                 )
+
+        assert %Ash.Error.Invalid{} = error
+        assert invalid_inputs(error) == [:staged_source]
+      end
     end
   end
 
@@ -327,6 +377,23 @@ defmodule SoundShelf.Library.AudiobookTest do
       assert invalid_inputs(error) == [:reservation]
     end
 
+    test "requires the reservation" do
+      assert {:error, error} =
+               Library.accept_hls(%{
+                 title: "The Long Book",
+                 author: "A. Writer",
+                 playlist_url: "https://media.example.com/book/playlist.m3u8"
+               })
+
+      assert %Ash.Error.Invalid{} = error
+      assert invalid_inputs(error) == [:reservation]
+
+      # the missing argument is the only rejection: nothing is committed,
+      # nothing is enqueued and no reservation is left behind
+      assert Library.list_audiobooks!().results == []
+      assert Repo.aggregate(Oban.Job, :count) == 0
+    end
+
     test "rejects a reservation that is not exactly shaped" do
       for reservation <- [
             # an extra value
@@ -338,6 +405,53 @@ defmodule SoundShelf.Library.AudiobookTest do
             # an identity that is not a reserved one
             %{reservation() | audiobook_id: "not-an-identity"}
           ] do
+        assert {:error, error} =
+                 Library.accept_hls(
+                   %{
+                     title: "The Long Book",
+                     author: "A. Writer",
+                     playlist_url: "https://media.example.com/book/playlist.m3u8"
+                   },
+                   private_arguments: %{reservation: reservation}
+                 )
+
+        assert %Ash.Error.Invalid{} = error
+        assert invalid_inputs(error) == [:reservation]
+      end
+    end
+
+    test "rejects a reservation whose identity is a valid non-v7 UUID" do
+      reservation = %{reservation() | audiobook_id: Ecto.UUID.generate()}
+
+      assert {:error, error} =
+               Library.accept_hls(
+                 %{
+                   title: "The Long Book",
+                   author: "A. Writer",
+                   playlist_url: "https://media.example.com/book/playlist.m3u8"
+                 },
+                 private_arguments: %{reservation: reservation}
+               )
+
+      assert %Ash.Error.Invalid{} = error
+      assert invalid_inputs(error) == [:reservation]
+    end
+
+    test "rejects a reservation whose directory is not a reserved author and book" do
+      for directory <- [
+            # a book without its author
+            "The Long Book",
+            # more than an author and a book
+            "A. Writer/The Long Book/extra",
+            # a parent directory component
+            "A. Writer/..",
+            # an empty book component
+            "A. Writer/",
+            # past the reserved directory bound
+            "A. Writer/" <> String.duplicate("x", 1030)
+          ] do
+        reservation = %{reservation() | storage_directory: directory}
+
         assert {:error, error} =
                  Library.accept_hls(
                    %{

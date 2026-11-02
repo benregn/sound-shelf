@@ -41,6 +41,7 @@ defmodule SoundShelf.Library.Audiobook.Changes.AcceptStagedUpload do
 
   alias Ash.Error.Changes.InvalidArgument
   alias SoundShelf.Library.Audiobook.AcceptanceOutcome
+  alias SoundShelf.Library.Audiobook.ReservedIdentity
   alias SoundShelf.Storage
 
   require Logger
@@ -93,16 +94,17 @@ defmodule SoundShelf.Library.Audiobook.Changes.AcceptStagedUpload do
     end
   end
 
-  # The reference has to be exactly the three values of a staged source, and
-  # the source has to live inside the reserved directory.
+  # The reference has to be exactly the three values of a staged source on a
+  # valid reserved identity, and the source has to live inside the reserved
+  # directory.
   defp validate_reference(reference) when is_map(reference) do
     keys = reference |> Map.keys() |> Enum.sort()
 
     with true <- keys == @reference_keys,
          %{audiobook_id: audiobook_id, storage_directory: directory, source_path: source_path} <-
            reference,
-         true <- is_binary(audiobook_id) and is_binary(directory) and is_binary(source_path),
-         true <- uuid_v7?(audiobook_id) do
+         true <- is_binary(source_path),
+         :ok <- ReservedIdentity.validate(reference) do
       if String.starts_with?(source_path, directory <> "/") do
         {:ok, %{audiobook_id: audiobook_id, storage_directory: directory, source_path: source_path}}
       else
@@ -114,9 +116,6 @@ defmodule SoundShelf.Library.Audiobook.Changes.AcceptStagedUpload do
   end
 
   defp validate_reference(_reference), do: {:error, :invalid_reference}
-
-  defp uuid_v7?(identity),
-    do: match?({:ok, _uuid}, Ecto.UUID.dump(identity)) and String.at(identity, 14) == "7"
 
   defp invalid_reference(:invalid_source_path),
     do:
@@ -143,7 +142,7 @@ defmodule SoundShelf.Library.Audiobook.Changes.AcceptStagedUpload do
   end
 
   defp remove_staged_source(reference, opts) do
-    storage_opts = storage_options(opts)
+    storage_opts = ReservedIdentity.storage_options(opts)
 
     with {:ok, format} <- source_format(reference),
          :ok <- Storage.discard_source_attempt(reference, format, storage_opts),
@@ -164,14 +163,6 @@ defmodule SoundShelf.Library.Audiobook.Changes.AcceptStagedUpload do
       ".mp3" -> {:ok, :mp3}
       ".m4a" -> {:ok, :m4a}
       _extension -> {:error, :invalid_format}
-    end
-  end
-
-  # Production uses the configured storage root; a test may pass its own.
-  defp storage_options(opts) do
-    case Keyword.get(opts, :root) do
-      root when is_binary(root) -> [root: root]
-      _root -> []
     end
   end
 end
