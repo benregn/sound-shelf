@@ -1,0 +1,44 @@
+backend/test/sound_shelf/library/audiobook_test.exs
+  s_a84fe5ada4f613::t_2a5e7d44083cd8 115-119
+  s_a84fe5ada4f613::t_473a69febc27bb 226-270,455,463,465,467
+  s_a84fe5ada4f613::t_1ac94534d05ec2 380-396,423-454,468
+  s_a84fe5ada4f613::t_1ff143147b960d 456-458,460-462
+  s_a84fe5ada4f613::t_9b81d3bb27007e 464
+  s_a84fe5ada4f613::t_bb906f2bdee1c0 466
+  s_a84fe5ada4f613::t_10667dbd04175b 469
+  s_b0e0dc0cf5430b::t_a5ee3414bb90ae 459
+backend/lib/sound_shelf/library/audiobook/changes/accept_staged_upload.ex
+  s_a84fe5ada4f613::t_8acf0d77185a12 97-99,106-107
+  s_a84fe5ada4f613::t_e531f3c7217ab1 145
+  s_a84fe5ada4f613::t_22fd4848412abc 44
+backend/lib/sound_shelf/library/audiobook/reserved_identity.ex
+  s_a84fe5ada4f613::t_f13d5d2a840d68 1-66
+backend/lib/sound_shelf/library/audiobook/changes/accept_hls_import.ex
+  s_a84fe5ada4f613::t_a47f1733c78356 39
+  s_a84fe5ada4f613::t_e2ea39611254eb 98
+  s_a84fe5ada4f613::t_1ae05ce1de62b6 127
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "435dc37d0ee47de3a607643465542febdb160fbe",
+  "prompts": {},
+  "sessions": {
+    "s_a84fe5ada4f613": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "keen-vole",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_b0e0dc0cf5430b": {
+      "agent_id": {
+        "tool": "devin",
+        "id": "s_b0e0dc0cf5430b",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
