@@ -115,10 +115,11 @@ defmodule SoundShelfWeb.ImportLive.New do
 
   @impl Phoenix.LiveView
   def handle_event("submit", params, socket) do
-    # The acceptance of an upload is pending, so a second submission is
-    # refused instead of starting a second import.
+    # The acceptance is pending, so a second submission is ignored instead
+    # of starting a second import. The pending acceptance keeps its own
+    # status, so a repeated activation never looks like a refusal.
     if socket.assigns.accepting do
-      {:noreply, refuse(socket, socket.assigns.metadata, [], [accepting_message(socket.assigns.mode)])}
+      {:noreply, socket}
     else
       mode = get_in(params, ["import", "mode"]) || socket.assigns.mode
       mode = if mode == "hls", do: "hls", else: "upload"
@@ -816,9 +817,6 @@ defmodule SoundShelfWeb.ImportLive.New do
   # about an upload.
   defp rejected_message("hls"), do: "The import was not accepted."
   defp rejected_message(_mode), do: "The upload was not accepted."
-
-  defp accepting_message("hls"), do: "An import is already being accepted."
-  defp accepting_message(_mode), do: "An upload is already being accepted."
 
   defp pending_text("hls"), do: "The import is being accepted. Keep this page open."
   defp pending_text(_mode), do: "The upload is being accepted. Keep this page open."
