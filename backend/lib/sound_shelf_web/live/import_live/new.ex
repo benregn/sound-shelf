@@ -112,11 +112,16 @@ defmodule SoundShelfWeb.ImportLive.New do
     if socket.assigns.accepting do
       {:noreply, socket}
     else
-      mode = get_in(params, ["import", "mode"]) || socket.assigns.mode
-      mode = if mode == "hls", do: "hls", else: "upload"
+      mode = submitted_mode(params, socket.assigns.mode)
       socket |> assign(:mode, mode) |> submit_mode(params, mode)
     end
   end
+
+  # The mode is read only from a well-formed envelope; a malformed
+  # submission is refused by the metadata check, not crashed here.
+  defp submitted_mode(%{"import" => %{"mode" => "hls"}}, _default), do: "hls"
+  defp submitted_mode(%{"import" => %{"mode" => _other}}, _default), do: "upload"
+  defp submitted_mode(_params, default), do: default
 
   defp submit_mode(socket, params, mode) do
     case validate(socket, params, mode) do
@@ -132,37 +137,24 @@ defmodule SoundShelfWeb.ImportLive.New do
   # answered first, and the acceptance runs after it. The metadata of the
   # snapshot is the approved input, and the file of the inactive upload
   # mode is never read, consumed or staged.
-  defp accept_mode(socket, metadata, accepted, "hls") do
+  defp accept_mode(socket, metadata, accepted, mode) do
     socket =
       socket
       |> assign(:metadata, metadata)
       |> assign(:accepted, accepted)
-      |> assign(:mode, "hls")
+      |> assign(:mode, mode)
       |> assign(:messages, [])
       |> assign(:status, :pending)
       |> assign(:reselect, false)
       |> assign(:accepting, true)
-      |> put_form(metadata, "hls")
+      |> put_form(metadata, mode)
 
-    send(self(), :accept_hls)
+    send(self(), acceptance_message(mode))
     {:noreply, socket}
   end
 
-  defp accept_mode(socket, metadata, accepted, "upload") do
-    socket =
-      socket
-      |> assign(:metadata, metadata)
-      |> assign(:accepted, accepted)
-      |> assign(:mode, "upload")
-      |> assign(:messages, [])
-      |> assign(:status, :pending)
-      |> assign(:reselect, false)
-      |> assign(:accepting, true)
-      |> put_form(metadata, "upload")
-
-    send(self(), :accept_upload)
-    {:noreply, socket}
-  end
+  defp acceptance_message("hls"), do: :accept_hls
+  defp acceptance_message("upload"), do: :accept_upload
 
   @impl Phoenix.LiveView
   def handle_info(:accept_upload, socket) do
@@ -187,7 +179,8 @@ defmodule SoundShelfWeb.ImportLive.New do
   end
 
   # A refused acceptance keeps the metadata of the snapshot, so the form
-  # can be corrected without typing the approved details again.
+  # can be corrected without typing the approved details again. The summary
+  # is read from the form itself, so the fields and the summary always agree.
   defp refused_acceptance(socket, outcome) do
     mode = socket.assigns.mode
     params = Map.put(socket.assigns.metadata, "mode", mode)
@@ -203,21 +196,15 @@ defmodule SoundShelfWeb.ImportLive.New do
     |> assign(:status, outcome.status)
     |> assign(:reselect, outcome.reselect)
     |> assign(:form, to_form(form))
-    |> assign(:messages, outcome.messages)
+    |> assign(:messages, presented_messages(form) ++ outcome.messages)
   end
 
   # The field errors of a refused acceptance land on the fields they name,
   # so the fields and the summary of the page always agree.
   defp with_acceptance_errors(form, field_errors) do
-    Enum.reduce(field_errors, form, fn {field, message_vars}, form ->
-      changeset =
-        Ash.Changeset.add_error(form.source,
-          field: field,
-          message: elem(message_vars, 0)
-        )
-
-      %{form | source: changeset, errors: Map.put(form.errors, field, [message_vars])}
-    end)
+    field_errors
+    |> Enum.reverse()
+    |> Enum.reduce(form, &AshPhoenix.Form.add_error(&2, &1))
   end
 
   # The metadata and the file are checked before anything is staged, so a
@@ -260,7 +247,7 @@ defmodule SoundShelfWeb.ImportLive.New do
             {:error, display_metadata(merged), nil, ["The metadata of an upload must be text."]}
 
           true ->
-            validate_form(form, merged, active, mode)
+            validate_form(form, merged, mode)
         end
 
       _other ->
@@ -270,14 +257,16 @@ defmodule SoundShelfWeb.ImportLive.New do
 
   # The domain's own action casts and validates the public metadata. Its
   # one expected error before the approval is the private source argument
-  # it never received yet; any other error refuses the submission.
-  defp validate_form(form, merged, active, mode) do
+  # it never received yet; any other error refuses the submission. The full
+  # safe display is kept for rendering, so an inactive field is never
+  # erased; only the cast values of the action are executed.
+  defp validate_form(form, merged, mode) do
     {_action, expected} = import_action(mode)
     display = display_metadata(merged)
     validated = AshPhoenix.Form.validate(form, Map.put(display, "mode", mode))
 
     if expected_source_only?(validated, expected) do
-      {:ok, display_metadata(active), accepted_metadata(validated)}
+      {:ok, display, accepted_metadata(validated)}
     else
       {:error, display, validated, presented_messages(validated)}
     end
@@ -518,11 +507,12 @@ defmodule SoundShelfWeb.ImportLive.New do
       }
     else
       cleanup_rejected_reservation(reservation, error, options)
+      field_errors = acceptance_field_errors(error)
 
       %{
         status: :rejected,
-        field_errors: acceptance_errors(error),
-        messages: acceptance_messages(error, "hls"),
+        field_errors: field_errors,
+        messages: fallback_messages(field_errors, "hls"),
         reselect: false
       }
     end
@@ -614,11 +604,12 @@ defmodule SoundShelfWeb.ImportLive.New do
       }
     else
       cleanup_rejected(reference, error, options)
+      field_errors = acceptance_field_errors(error)
 
       %{
         status: :rejected,
-        field_errors: acceptance_errors(error),
-        messages: acceptance_messages(error, "upload"),
+        field_errors: field_errors,
+        messages: fallback_messages(field_errors, "upload"),
         reselect: true
       }
     end
@@ -646,42 +637,27 @@ defmodule SoundShelfWeb.ImportLive.New do
   defp uncertain?(%Ash.Error.Framework{}), do: true
   defp uncertain?(_error), do: false
 
-  # The errors of the accepted fields are derived once, so the fields of
-  # the form and the summary of the page always agree.
+  # Only the errors that name a public field of the form are the field
+  # errors of a refusal. An error that names no public field, such as the
+  # private source argument, never reaches the page.
   defp acceptance_field_errors(%Ash.Error.Invalid{errors: errors}) do
-    errors
-    |> Enum.flat_map(fn
-      %{field: field}
-      when field in [:title, :author, :series, :source_url, :cover_image_url, :playlist_url] ->
-        [{field, acceptance_message(field)}]
-
-      _error ->
-        []
-    end)
-    |> Enum.uniq()
+    Enum.filter(
+      errors,
+      &match?(
+        %{field: field}
+        when field in [:title, :author, :series, :source_url, :cover_image_url, :playlist_url],
+        &1
+      )
+    )
   end
 
   defp acceptance_field_errors(_error), do: []
 
-  defp acceptance_errors(error) do
-    error
-    |> acceptance_field_errors()
-    |> Enum.map(fn {field, message} -> {field, {message, []}} end)
-  end
-
-  defp acceptance_messages(error, mode) do
-    case acceptance_field_errors(error) do
-      [] -> [rejected_message(mode)]
-      field_errors -> Enum.map(field_errors, fn {_field, message} -> message end)
-    end
-  end
-
-  defp acceptance_message(:title), do: "The title was not accepted."
-  defp acceptance_message(:author), do: "The author was not accepted."
-  defp acceptance_message(:series), do: "The series was not accepted."
-  defp acceptance_message(:source_url), do: "The source details were not accepted."
-  defp acceptance_message(:cover_image_url), do: "The cover URL was not accepted."
-  defp acceptance_message(:playlist_url), do: "The playlist URL was not accepted."
+  # A rejection that names no public field is summarized by the source it
+  # came from; a rejection that names fields is summarized by the fields
+  # themselves.
+  defp fallback_messages([], mode), do: [rejected_message(mode)]
+  defp fallback_messages(_field_errors, _mode), do: []
 
   # A file that could not be staged is refused with a fixed message. The
   # reason of the storage module never reaches the page. The file was
