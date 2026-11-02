@@ -256,13 +256,50 @@ defmodule SoundShelfWeb.ImportLive.NewTest do
       |> assert_has("label[for='import_source_url']", text: "Source details URL (optional)")
       |> assert_has("label[for='import_cover_image_url']", text: "Cover image URL (optional)")
       |> assert_has("input[name='import[cover_image_url]'][aria-describedby='cover-url-guidance']")
+      |> assert_has("input[name='import[cover_image_url]'][aria-invalid='false']")
       |> refute_has("#cover-url-error")
       |> assert_has("p",
-        text: "Use an HTTPS image URL, up to 2048 characters. The image is fetched only after you accept the upload."
+        text: "Use an HTTPS image URL, up to 2048 characters. The image is fetched only after you accept the import."
       )
       |> assert_has("label", text: "Audio file")
-      |> assert_has("p", text: "Choose one MP3 or M4A file, up to 1 GB.")
+      |> assert_has("input[type='file'][aria-describedby='audio-file-guidance']")
+      |> assert_has("#audio-file-guidance", text: "Choose one MP3 or M4A file, up to 1 GB.")
       |> assert_has("button[type='submit']", text: "Accept upload")
+    end
+
+    test "names the error of every field for the field itself", %{conn: conn} do
+      session =
+        conn
+        |> visit("/imports/new")
+        |> select("Source", option: "HLS playlist")
+        |> submit()
+
+      # every field of the form points at its own error
+      assert_has(session, "input[name='import[title]'][aria-invalid='true']")
+
+      assert_has(
+        session,
+        "input[name='import[title]'][aria-describedby='import_title-error-0']"
+      )
+
+      assert_has(session, "input[name='import[author]'][aria-invalid='true']")
+
+      assert_has(
+        session,
+        "input[name='import[author]'][aria-describedby='import_author-error-0']"
+      )
+
+      assert_has(session, "input[name='import[playlist_url]'][aria-invalid='true']")
+
+      assert_has(
+        session,
+        "input[name='import[playlist_url]'][aria-describedby='import_playlist_url-error-0']"
+      )
+
+      # the errors themselves are the elements the fields point at
+      assert_has(session, "#import_title-error-0", text: "A title is required.")
+      assert_has(session, "#import_author-error-0", text: "An author is required.")
+      assert_has(session, "#import_playlist_url-error-0", text: "A playlist URL is required.")
     end
 
     test "choosing a file does not accept anything", %{conn: conn, tmp_dir: tmp_dir} do
