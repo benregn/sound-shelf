@@ -215,8 +215,9 @@ defmodule SoundShelfWeb.ImportLive.NewTest do
           })
         )
 
-      # The domain refuses the playlist, so the import is refused with it.
-      assert_has(session, "#import-messages", text: "The playlist URL was not accepted.")
+      # The playlist is refused before anything is reserved, so the
+      # import is refused with it.
+      assert_has(session, "#import-messages", text: "must be an HTTPS URL without credentials")
       assert_has(session, "input[name='import[playlist_url]']", value: "not a URL")
 
       # The file of the inactive mode was not consumed.
@@ -297,9 +298,9 @@ defmodule SoundShelfWeb.ImportLive.NewTest do
       )
 
       # the errors themselves are the elements the fields point at
-      assert_has(session, "#import_title-error-0", text: "A title is required.")
-      assert_has(session, "#import_author-error-0", text: "An author is required.")
-      assert_has(session, "#import_playlist_url-error-0", text: "A playlist URL is required.")
+      assert_has(session, "#import_title-error-0", text: "is required")
+      assert_has(session, "#import_author-error-0", text: "is required")
+      assert_has(session, "#import_playlist_url-error-0", text: "is required")
     end
 
     test "choosing a file does not accept anything", %{conn: conn, tmp_dir: tmp_dir} do
@@ -435,9 +436,7 @@ defmodule SoundShelfWeb.ImportLive.NewTest do
         |> fill_in("Title", with: "  ")
         |> submit()
 
-      assert_has(session, "#import-messages", text: "A title is required.")
-      assert_has(session, "#import-messages", text: "An author is required.")
-      assert_has(session, "#import-messages", text: "A playlist URL is required.")
+      assert_has(session, "#import-messages li", text: "is required", count: 3)
 
       # every field shows its own error and stays editable
       assert_has(session, "input[name='import[title]'].input-error")
@@ -477,7 +476,7 @@ defmodule SoundShelfWeb.ImportLive.NewTest do
         |> fill_in("Playlist URL", with: "http://media.example.com/book.m3u8")
         |> submit()
 
-      assert_has(session, "#import-messages", text: "The playlist URL was not accepted.")
+      assert_has(session, "#import-messages", text: "must be an HTTPS URL without credentials")
       assert_has(session, "input[name='import[playlist_url]'].input-error")
 
       # the approved details stay editable
@@ -508,7 +507,7 @@ defmodule SoundShelfWeb.ImportLive.NewTest do
         |> fill_in("Playlist URL", with: "https://media.example.com/book/playlist.m3u8")
         |> submit()
 
-      assert_has(session, "#import-messages", text: "The title was not accepted.")
+      assert_has(session, "#import-messages", text: "length must be less than or equal to 512")
       assert_has(session, "input[name='import[title]']", value: long_title)
 
       assert Library.list_audiobooks!().results == []
@@ -801,7 +800,7 @@ defmodule SoundShelfWeb.ImportLive.NewTest do
         "input[name='import[cover_image_url]'][aria-describedby='cover-url-guidance cover-url-error']"
       )
 
-      assert_has(session, "#cover-url-error", text: "Enter an HTTPS cover URL without credentials.")
+      assert_has(session, "#cover-url-error", text: "must be an HTTPS URL without credentials")
 
       refute_has(session, "#import-messages", text: "Select the file again")
       assert Library.list_audiobooks!().results == []
@@ -912,13 +911,16 @@ defmodule SoundShelfWeb.ImportLive.NewTest do
         |> fill_in("Title", with: "  ")
         |> submit()
 
-      assert_has(session, "#import-messages", text: "A title is required.")
-      assert_has(session, "#import-messages", text: "An author is required.")
-      assert_has(session, "input[name='import[title]']", value: "")
+      assert_has(session, "#import-messages li", text: "is required", count: 2)
+
+      assert element_attribute(
+               Phoenix.LiveViewTest.render(session.view),
+               "input[name='import[title]']",
+               "value"
+             ) == []
 
       # Every field shows its own error, not only the summary of the page.
-      assert_has(session, "p.text-error", text: "A title is required.")
-      assert_has(session, "p.text-error", text: "An author is required.")
+      assert_has(session, "p.text-error", text: "is required", count: 2)
       assert_has(session, "input[name='import[title]'].input-error")
       assert_has(session, "input[name='import[author]'].input-error")
 
@@ -969,7 +971,7 @@ defmodule SoundShelfWeb.ImportLive.NewTest do
         })
 
       assert element_text(html, "#import-messages") =~ "The metadata of an upload must be text."
-      assert element_attribute(html, "input[name='import[cover_image_url]']", "value") == [""]
+      assert element_attribute(html, "input[name='import[cover_image_url]']", "value") == []
       assert Library.list_audiobooks!().results == []
       assert Repo.aggregate(Oban.Job, :count) == 0
     end
@@ -987,7 +989,7 @@ defmodule SoundShelfWeb.ImportLive.NewTest do
         })
 
       assert element_text(html, "#import-messages") =~ "The metadata of an upload must be text."
-      assert element_attribute(html, "input[name='import[cover_image_url]']", "value") == [""]
+      assert element_attribute(html, "input[name='import[cover_image_url]']", "value") == []
       assert Library.list_audiobooks!().results == []
       assert Repo.aggregate(Oban.Job, :count) == 0
     end
@@ -1007,7 +1009,7 @@ defmodule SoundShelfWeb.ImportLive.NewTest do
         })
 
       assert element_text(html, "#import-messages") =~
-               "Enter an HTTPS cover URL without credentials."
+               "length must be less than or equal to 2048"
 
       assert Library.list_audiobooks!().results == []
       assert Repo.aggregate(Oban.Job, :count) == 0
@@ -1034,7 +1036,7 @@ defmodule SoundShelfWeb.ImportLive.NewTest do
 
       # The malformed value is not shown, and the known fields are still
       # editable.
-      assert element_attribute(html, "input[name='import[title]']", "value") == [""]
+      assert element_attribute(html, "input[name='import[title]']", "value") == []
       assert element_attribute(html, "input[name='import[author]']", "value") == ["A. Writer"]
 
       assert Library.list_audiobooks!().results == []
@@ -1060,7 +1062,7 @@ defmodule SoundShelfWeb.ImportLive.NewTest do
         })
 
       assert element_text(html, "#import-messages") =~ "The metadata of an upload must be text."
-      assert element_attribute(html, "input[name='import[title]']", "value") == [""]
+      assert element_attribute(html, "input[name='import[title]']", "value") == []
 
       assert Library.list_audiobooks!().results == []
       assert Repo.aggregate(Oban.Job, :count) == 0
@@ -1094,7 +1096,7 @@ defmodule SoundShelfWeb.ImportLive.NewTest do
       # empty.
       assert element_attribute(html, "input[name='import[title]']", "value") == ["The Long Book"]
       assert element_attribute(html, "input[name='import[author]']", "value") == ["A. Writer"]
-      assert element_attribute(html, "input[name='import[series]']", "value") == [""]
+      assert element_attribute(html, "input[name='import[series]']", "value") == []
 
       assert Library.list_audiobooks!().results == []
       assert Repo.aggregate(Oban.Job, :count) == 0
@@ -1102,8 +1104,8 @@ defmodule SoundShelfWeb.ImportLive.NewTest do
     end
   end
 
-  describe "a rejected upload" do
-    test "keeps the metadata, asks for the file again and leaves nothing behind", %{
+  describe "a refused submission" do
+    test "keeps the metadata and the file and leaves nothing behind", %{
       conn: conn,
       tmp_dir: tmp_dir,
       storage_root: storage_root
@@ -1111,24 +1113,38 @@ defmodule SoundShelfWeb.ImportLive.NewTest do
       source = MediaFixtures.mono_mp3(tmp_dir, "book.mp3")
       long_title = String.duplicate("a", 600)
 
-      conn
-      |> visit("/imports/new")
-      |> fill_in("Title", with: long_title)
-      |> fill_in("Author", with: "A. Writer")
-      |> upload("Audio file", source)
-      |> submit()
-      |> assert_has("#import-messages", text: "The upload was not accepted.")
-      |> assert_has("#import-messages", text: "The title was not accepted.")
-      |> assert_has("#import-messages", text: "Select the file again and submit the upload.")
-      |> assert_has("input[name='import[title]']", value: long_title)
+      session =
+        conn
+        |> visit("/imports/new")
+        |> fill_in("Title", with: long_title)
+        |> fill_in("Author", with: "A. Writer")
+        |> upload("Audio file", source)
+        |> submit()
+        |> assert_has("#import-messages", text: "The upload was not accepted.")
+        |> assert_has("#import-messages", text: "length must be less than or equal to 512")
+        |> assert_has("input[name='import[title]']", value: long_title)
+
+        # Bad metadata is refused before the file is consumed, so the file
+        # is never asked for again.
+        |> refute_has("#import-messages", text: "Select the file again")
+        |> assert_has("p", text: "book.mp3")
 
       assert Library.list_audiobooks!().results == []
       assert Repo.aggregate(Oban.Job, :count) == 0
 
-      # the rejected upload left no file behind
-      author_directory = Path.join(storage_root, "A. Writer")
+      # the refused submission left nothing behind
       assert stored_files(storage_root) == []
-      assert File.ls!(author_directory) == []
+
+      # the kept file is accepted once the metadata is corrected
+      session
+      |> fill_in("Title", with: "The Long Book")
+      |> submit()
+
+      assert_path(session, ~r{^/audiobooks/}, timeout: 2_000)
+
+      assert [audiobook] = Library.list_audiobooks!().results
+      assert audiobook.title == "The Long Book"
+      assert Repo.aggregate(Oban.Job, :count) == 1
     end
   end
 
@@ -1173,16 +1189,15 @@ defmodule SoundShelfWeb.ImportLive.NewTest do
       conn: conn,
       tmp_dir: tmp_dir
     } do
-      source = MediaFixtures.mono_mp3(tmp_dir, "book.mp3")
-
-      # The domain refuses this title, so the acceptance ends on the form
-      # instead of leaving it.
-      title = String.duplicate("a", 600)
+      # The file fails staging, so the acceptance ends on the form instead
+      # of leaving it.
+      source = Path.join(tmp_dir, "broken.mp3")
+      File.write!(source, "this is not an mp3 recording")
 
       session =
         conn
         |> visit("/imports/new")
-        |> fill_in("Title", with: title)
+        |> fill_in("Title", with: "The Long Book")
         |> fill_in("Author", with: "A. Writer")
         |> upload("Audio file", source)
 
@@ -1190,7 +1205,7 @@ defmodule SoundShelfWeb.ImportLive.NewTest do
       # pending state: the upload is not staged yet and the form is closed.
       html =
         Phoenix.LiveViewTest.render_submit(session.view, :submit, %{
-          "import" => %{"title" => title, "author" => "A. Writer"}
+          "import" => %{"title" => "The Long Book", "author" => "A. Writer"}
         })
 
       assert element_text(html, "#import-status") =~ "The upload is being accepted."
@@ -1200,6 +1215,9 @@ defmodule SoundShelfWeb.ImportLive.NewTest do
       # waits for it.
       rendered = Phoenix.LiveViewTest.render(session.view)
       assert element_text(rendered, "#import-messages") =~ "The upload was not accepted."
+
+      assert element_text(rendered, "#import-messages") =~
+               "That file could not be stored as an MP3 or M4A recording."
     end
   end
 
@@ -1209,7 +1227,7 @@ defmodule SoundShelfWeb.ImportLive.NewTest do
       |> visit("/imports/new")
       |> fill_in("Title", with: "<script>alert(1)</script>")
       |> submit()
-      |> assert_has("#import-messages", text: "An author is required.")
+      |> assert_has("#import-messages", text: "is required")
       |> assert_has("input[name='import[title]']", value: "<script>alert(1)</script>")
       |> refute_has("script")
     end

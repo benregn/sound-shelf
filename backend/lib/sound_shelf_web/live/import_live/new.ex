@@ -34,6 +34,7 @@ defmodule SoundShelfWeb.ImportLive.New do
   use SoundShelfWeb, :live_view
 
   alias SoundShelf.Library
+  alias SoundShelf.Library.Audiobook
   alias SoundShelf.Library.Audiobook.Changes.AcceptHlsImport
   alias SoundShelf.Library.Audiobook.Changes.AcceptStagedUpload
   alias SoundShelf.Media.UploadFormats
@@ -41,16 +42,6 @@ defmodule SoundShelfWeb.ImportLive.New do
 
   @upload :audio
   @metadata_fields ~w(title author series source_url cover_image_url playlist_url)
-  @required_fields ~w(title author)
-  # An HLS import needs its own playlist URL. The title, the author and the
-  # series keep the limits of the domain, and the URL rules are the ones of
-  # the domain as well.
-  @hls_required_fields ~w(title author playlist_url)
-  @required_keys %{"title" => :title, "author" => :author, "playlist_url" => :playlist_url}
-  @optional_fields ~w(series source_url cover_image_url playlist_url)
-  @upload_fields ~w(title author series source_url cover_image_url)
-  @hls_fields ~w(title author series source_url cover_image_url playlist_url)
-  @cover_host_pattern ~r/\A(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])\z/
   @default_byte_limit 1_073_741_824
   @page_title "New import"
 
@@ -75,7 +66,7 @@ defmodule SoundShelfWeb.ImportLive.New do
       |> assign(:reselect, false)
       |> assign(:accepting, false)
       |> assign(:upload_limit, limit)
-      |> put_form(%{"playlist_url" => ""}, [])
+      |> put_form(%{"playlist_url" => ""}, "upload")
       |> allow_upload(@upload,
         accept: accepted_extensions(),
         max_entries: 1,
@@ -88,7 +79,7 @@ defmodule SoundShelfWeb.ImportLive.New do
   end
 
   @impl Phoenix.LiveView
-  def handle_event("validate", %{"import" => params}, socket) do
+  def handle_event("validate", %{"import" => params}, socket) when is_map(params) do
     # A pending acceptance keeps the snapshot it started with, so an edit
     # that arrives while it runs cannot change what is accepted.
     if socket.assigns.accepting do
@@ -105,7 +96,7 @@ defmodule SoundShelfWeb.ImportLive.New do
 
       metadata = Map.merge(prior, submitted)
 
-      {:noreply, socket |> assign(:mode, mode) |> put_form(metadata, [])}
+      {:noreply, socket |> assign(:mode, mode) |> put_form(metadata, mode)}
     end
   end
 
@@ -129,11 +120,11 @@ defmodule SoundShelfWeb.ImportLive.New do
 
   defp submit_mode(socket, params, mode) do
     case validate(socket, params, mode) do
-      {:ok, metadata} ->
-        accept_mode(socket, metadata, mode)
+      {:ok, metadata, accepted} ->
+        accept_mode(socket, metadata, accepted, mode)
 
-      {:error, metadata, errors, messages} ->
-        {:noreply, refuse(socket, metadata, errors, messages)}
+      {:error, metadata, form, messages} ->
+        {:noreply, refuse(socket, metadata, form, messages)}
     end
   end
 
@@ -141,31 +132,33 @@ defmodule SoundShelfWeb.ImportLive.New do
   # answered first, and the acceptance runs after it. The metadata of the
   # snapshot is the approved input, and the file of the inactive upload
   # mode is never read, consumed or staged.
-  defp accept_mode(socket, metadata, "hls") do
+  defp accept_mode(socket, metadata, accepted, "hls") do
     socket =
       socket
       |> assign(:metadata, metadata)
+      |> assign(:accepted, accepted)
       |> assign(:mode, "hls")
       |> assign(:messages, [])
       |> assign(:status, :pending)
       |> assign(:reselect, false)
       |> assign(:accepting, true)
-      |> put_form(metadata, [])
+      |> put_form(metadata, "hls")
 
     send(self(), :accept_hls)
     {:noreply, socket}
   end
 
-  defp accept_mode(socket, metadata, "upload") do
+  defp accept_mode(socket, metadata, accepted, "upload") do
     socket =
       socket
       |> assign(:metadata, metadata)
+      |> assign(:accepted, accepted)
       |> assign(:mode, "upload")
       |> assign(:messages, [])
       |> assign(:status, :pending)
       |> assign(:reselect, false)
       |> assign(:accepting, true)
-      |> put_form(metadata, [])
+      |> put_form(metadata, "upload")
 
     send(self(), :accept_upload)
     {:noreply, socket}
@@ -196,12 +189,35 @@ defmodule SoundShelfWeb.ImportLive.New do
   # A refused acceptance keeps the metadata of the snapshot, so the form
   # can be corrected without typing the approved details again.
   defp refused_acceptance(socket, outcome) do
+    mode = socket.assigns.mode
+    params = Map.put(socket.assigns.metadata, "mode", mode)
+
+    form =
+      mode
+      |> import_form(params)
+      |> AshPhoenix.Form.validate(params)
+      |> with_acceptance_errors(outcome.field_errors)
+
     socket
     |> assign(:accepting, false)
     |> assign(:status, outcome.status)
     |> assign(:reselect, outcome.reselect)
-    |> put_form(socket.assigns.metadata, outcome.field_errors)
+    |> assign(:form, to_form(form))
     |> assign(:messages, outcome.messages)
+  end
+
+  # The field errors of a refused acceptance land on the fields they name,
+  # so the fields and the summary of the page always agree.
+  defp with_acceptance_errors(form, field_errors) do
+    Enum.reduce(field_errors, form, fn {field, message_vars}, form ->
+      changeset =
+        Ash.Changeset.add_error(form.source,
+          field: field,
+          message: elem(message_vars, 0)
+        )
+
+      %{form | source: changeset, errors: Map.put(form.errors, field, [message_vars])}
+    end)
   end
 
   # The metadata and the file are checked before anything is staged, so a
@@ -211,41 +227,115 @@ defmodule SoundShelfWeb.ImportLive.New do
     file_result = if mode == "upload", do: validate_upload(socket), else: :ok
 
     case {metadata_result, file_result} do
-      {{:ok, metadata}, :ok} ->
-        {:ok, metadata}
+      {{:ok, metadata, accepted}, :ok} ->
+        {:ok, metadata, accepted}
 
-      {{:error, metadata, errors, messages}, :ok} ->
-        {:error, metadata, errors, messages}
+      {{:ok, metadata, _accepted}, {:error, message}} ->
+        {:error, metadata, nil, [message]}
 
-      {{:ok, metadata}, {:error, message}} ->
-        {:error, metadata, [], [message]}
+      {{:error, metadata, form, messages}, :ok} ->
+        {:error, metadata, form, messages}
 
-      {{:error, metadata, errors, messages}, {:error, message}} ->
-        {:error, metadata, errors, messages ++ [message]}
+      {{:error, metadata, form, messages}, {:error, message}} ->
+        {:error, metadata, form, messages ++ [message]}
     end
   end
 
   # The submitted metadata is kept, so a refused form can be corrected
-  # without typing the approved details again.
+  # without typing the approved details again. The mode's own action casts
+  # and validates it; the private source of the acceptance stays absent
+  # until the explicit approval.
   defp validate_metadata(params, mode, retained) do
     case Map.get(params, "import", %{}) do
-      metadata when is_map(metadata) ->
-        retained_metadata =
-          metadata
-          |> Map.delete("mode")
-          |> then(&Map.merge(retained, &1))
+      submitted when is_map(submitted) ->
+        merged = Map.merge(retained, Map.delete(submitted, "mode"))
+        active = active_metadata(merged, mode)
+        form = import_form(mode)
 
-        case check_metadata(active_metadata(retained_metadata, mode), mode) do
-          {:ok, validated} ->
-            {:ok, validated}
+        cond do
+          unknown_fields?(active, form) ->
+            {:error, display_metadata(merged), nil, ["The form contained a field that is not part of an upload."]}
 
-          {:error, _filtered, errors, messages} ->
-            {:error, display_metadata(retained_metadata), errors, messages}
+          not text_fields?(active) ->
+            {:error, display_metadata(merged), nil, ["The metadata of an upload must be text."]}
+
+          true ->
+            validate_form(form, merged, active, mode)
         end
 
       _other ->
-        {:error, %{}, [], ["The upload form could not be read."]}
+        {:error, %{}, nil, ["The upload form could not be read."]}
     end
+  end
+
+  # The domain's own action casts and validates the public metadata. Its
+  # one expected error before the approval is the private source argument
+  # it never received yet; any other error refuses the submission.
+  defp validate_form(form, merged, active, mode) do
+    {_action, expected} = import_action(mode)
+    display = display_metadata(merged)
+    validated = AshPhoenix.Form.validate(form, Map.put(display, "mode", mode))
+
+    if expected_source_only?(validated, expected) do
+      {:ok, display_metadata(active), accepted_metadata(validated)}
+    else
+      {:error, display, validated, presented_messages(validated)}
+    end
+  end
+
+  # Only the required error of the private source argument is expected
+  # before the approval: the staged source or the reservation is supplied
+  # afterwards, so its absence is never a defect of the metadata.
+  defp expected_source_only?(form, expected) do
+    form.source.errors
+    |> List.wrap()
+    |> Enum.all?(fn
+      %Ash.Error.Changes.Required{resource: Audiobook, type: :argument, field: field} ->
+        field == expected
+
+      _error ->
+        false
+    end)
+  end
+
+  # The cast metadata of the action is the approved input: private
+  # arguments never come from the form, so the domain's own action gets
+  # exactly the attributes it accepts, with their cast values.
+  defp accepted_metadata(form) do
+    form.source.attributes
+    |> Map.take(public_attributes(form))
+    |> Enum.reject(fn {_field, value} -> is_nil(value) end)
+    |> Map.new()
+  end
+
+  defp presented_messages(form) do
+    form |> AshPhoenix.Form.errors() |> Enum.map(fn {_field, message} -> message end)
+  end
+
+  # The public inputs of the mode's action are the only fields the form
+  # accepts, so a submitted key that is not one of them is refused. Private
+  # arguments are never public input.
+  defp unknown_fields?(metadata, form) do
+    allowed = allowed_fields(form)
+
+    metadata
+    |> Map.keys()
+    |> Enum.any?(&(to_string(&1) not in allowed))
+  end
+
+  defp allowed_fields(form) do
+    arguments =
+      form
+      |> AshPhoenix.Form.arguments()
+      |> Enum.map(& &1.name)
+
+    Enum.map(public_attributes(form) ++ arguments ++ [:mode], &to_string/1)
+  end
+
+  defp public_attributes(form) do
+    form
+    |> AshPhoenix.Form.attributes()
+    |> Enum.map(& &1.name)
   end
 
   # The submitted keys decide whether the form is known, and only known text
@@ -254,73 +344,6 @@ defmodule SoundShelfWeb.ImportLive.New do
   # source: the other fields, the source details included, are shared.
   defp active_metadata(metadata, "upload"), do: Map.delete(metadata, "playlist_url")
   defp active_metadata(metadata, "hls"), do: metadata
-
-  defp check_metadata(metadata, mode) do
-    cond do
-      unknown_fields?(metadata) ->
-        {:error, display_metadata(metadata), [], ["The form contained a field that is not part of an upload."]}
-
-      not text_fields?(metadata) ->
-        {:error, display_metadata(metadata), [], ["The metadata of an upload must be text."]}
-
-      true ->
-        metadata |> prepare_metadata() |> validate_prepared_metadata(mode)
-    end
-  end
-
-  defp validate_prepared_metadata(metadata, mode) do
-    missing = missing_fields(metadata, mode)
-    cover = valid_cover_url?(metadata["cover_image_url"])
-
-    case {missing, cover} do
-      {[], :ok} ->
-        {:ok, metadata}
-
-      {[], _cover_result} ->
-        metadata_errors(metadata, [], cover)
-
-      {missing, _cover_result} ->
-        metadata_errors(metadata, missing, cover)
-    end
-  end
-
-  defp metadata_errors(metadata, missing, cover) do
-    errors =
-      missing_errors(missing) ++
-        if(cover == :ok, do: [], else: [cover_url_error()])
-
-    messages =
-      missing_messages(missing) ++
-        if(cover == :ok, do: [], else: [elem(cover, 1)])
-
-    {:error, metadata, errors, messages}
-  end
-
-  # A field that the form does not offer is refused, so the submitted keys
-  # decide whether the form is known.
-  defp unknown_fields?(metadata) do
-    metadata
-    |> Map.keys()
-    |> Enum.map(&to_string/1)
-    |> Enum.any?(&(&1 not in @metadata_fields))
-  end
-
-  # The values are trimmed and the empty optional details are dropped. The
-  # keys are kept as they arrived, so an unknown field is still refused.
-  defp prepare_metadata(metadata) do
-    metadata
-    |> Map.new(fn {key, value} -> {to_string(key), String.trim(value)} end)
-    |> drop_empty_optional_fields()
-  end
-
-  defp drop_empty_optional_fields(metadata) do
-    Enum.reduce(@optional_fields, metadata, fn field, reduced ->
-      case Map.get(reduced, field) do
-        "" -> Map.delete(reduced, field)
-        _value -> reduced
-      end
-    end)
-  end
 
   defp text_fields?(metadata) do
     Enum.all?(metadata, fn {_key, value} -> is_binary(value) end)
@@ -339,52 +362,43 @@ defmodule SoundShelfWeb.ImportLive.New do
     end)
   end
 
-  # The playlist URL is required for an HLS import. Its rules and its
-  # bounds are the ones of the domain, so the form only asks for it.
-  defp missing_fields(metadata, mode) do
-    fields = if mode == "hls", do: @hls_required_fields, else: @required_fields
-
-    Enum.filter(fields, &blank?(Map.get(metadata, &1)))
+  # The import form belongs to the mode's own action. Its private source
+  # argument stays absent until the explicit approval, so its one expected
+  # error is hidden from the page.
+  defp import_form(mode) do
+    import_form(mode, %{})
   end
 
-  # The errors of the required fields use the keys of the form, so every
-  # field shows its own error.
-  defp missing_errors(missing) do
-    Enum.map(missing, fn field ->
-      {Map.fetch!(@required_keys, field), {missing_message(field), []}}
-    end)
+  defp import_form(mode, params) do
+    {action, _expected} = import_action(mode)
+
+    Audiobook
+    |> AshPhoenix.Form.for_create(action,
+      domain: Library,
+      as: "import",
+      params: params,
+      transform_errors: &transform_metadata_error(&1, &2, mode)
+    )
   end
 
-  defp missing_messages(missing) do
-    Enum.map(missing, &missing_message/1)
-  end
+  defp import_action("hls"), do: {:accept_hls, :reservation}
+  defp import_action(_mode), do: {:accept_upload, :staged_source}
 
-  defp missing_message("title"), do: "A title is required."
-  defp missing_message("author"), do: "An author is required."
-  defp missing_message("playlist_url"), do: "A playlist URL is required."
-  defp missing_message(_field), do: "This field is required."
+  # The private source argument of the mode's action is required only at
+  # the acceptance itself. Before the approval its absence is expected, so
+  # the error never reaches the page; every other error keeps its own
+  # message.
+  defp transform_metadata_error(_source, error, mode) do
+    {_action, expected} = import_action(mode)
 
-  defp cover_url_error do
-    {:cover_image_url, {"Enter an HTTPS cover URL without credentials.", []}}
-  end
+    case error do
+      %Ash.Error.Changes.Required{resource: Audiobook, type: :argument, field: ^expected} ->
+        []
 
-  defp valid_cover_url?(nil), do: :ok
-
-  defp valid_cover_url?(url) when is_binary(url) do
-    uri = URI.parse(url)
-
-    if String.length(url) <= 2048 and uri.scheme == "https" and is_binary(uri.host) and
-         uri.userinfo == nil and Regex.match?(@cover_host_pattern, uri.host) do
-      :ok
-    else
-      {:error, "Enter an HTTPS cover URL without credentials."}
+      error ->
+        error
     end
-  rescue
-    _exception -> {:error, "Enter an HTTPS cover URL without credentials."}
   end
-
-  defp valid_cover_url?(_url),
-    do: {:error, "Enter an HTTPS cover URL without credentials."}
 
   defp cover_url_describedby(%Phoenix.HTML.FormField{errors: []}), do: "cover-url-guidance"
   defp cover_url_describedby(_field), do: "cover-url-guidance cover-url-error"
@@ -433,7 +447,7 @@ defmodule SoundShelfWeb.ImportLive.New do
 
     results =
       consume_uploaded_entries(socket, @upload, fn %{path: path}, entry ->
-        {:ok, stage_and_accept(path, entry.client_name, socket.assigns.metadata, options)}
+        {:ok, stage_and_accept(path, entry.client_name, socket.assigns.accepted, options)}
       end)
 
     case results do
@@ -449,11 +463,11 @@ defmodule SoundShelfWeb.ImportLive.New do
   # acceptance cleans the reservation up when it is refused.
   defp accept_hls(socket) do
     options = socket.private[:upload_storage] || %{}
-    metadata = socket.assigns.metadata
+    accepted = socket.assigns.accepted
 
-    case reserve(metadata, options) do
+    case reserve(accepted, options) do
       {:ok, reservation} ->
-        case accept_hls_import(metadata, reservation, options) do
+        case accept_hls_import(accepted, reservation, options) do
           {:ok, audiobook} -> {:ok, audiobook}
           {:error, error} -> {:error, hls_outcome(error, reservation, options)}
         end
@@ -466,8 +480,8 @@ defmodule SoundShelfWeb.ImportLive.New do
   # The reservation is made from the approved title and author, on the
   # root of the session when it names one, and on the configured root
   # otherwise.
-  defp reserve(metadata, options) do
-    labels = %{author: metadata["author"], title: metadata["title"]}
+  defp reserve(accepted, options) do
+    labels = %{author: accepted[:author], title: accepted[:title]}
 
     Storage.reserve_audiobook(labels, reserve_options(options))
   end
@@ -481,14 +495,12 @@ defmodule SoundShelfWeb.ImportLive.New do
 
   # The audiobook is accepted through the domain's own action, with the
   # reservation and the storage root as its private arguments.
-  defp accept_hls_import(metadata, reservation, options) do
+  defp accept_hls_import(accepted, reservation, options) do
     arguments =
       %{reservation: reservation}
       |> maybe_put(:storage_root, Map.get(options, :root))
 
-    metadata
-    |> accepted_metadata(@hls_fields)
-    |> Library.accept_hls(private_arguments: arguments)
+    Library.accept_hls(accepted, private_arguments: arguments)
   end
 
   # A known rejection is refused input, so nothing was committed. The
@@ -555,13 +567,13 @@ defmodule SoundShelfWeb.ImportLive.New do
 
   defp reservation_message(_reason), do: "The import could not be stored."
 
-  defp stage_and_accept(path, client_name, metadata, options) do
+  defp stage_and_accept(path, client_name, accepted, options) do
     upload = %{path: path, filename: client_name}
-    labels = %{title: metadata["title"], author: metadata["author"]}
+    labels = %{title: accepted[:title], author: accepted[:author]}
 
     case Storage.stage_upload(upload, labels, storage_options(options)) do
       {:ok, reference} ->
-        case accept_upload(metadata, reference, options) do
+        case accept_upload(accepted, reference, options) do
           {:ok, audiobook} -> {:ok, audiobook}
           {:error, error} -> {:error, acceptance_outcome(error, reference, options)}
         end
@@ -573,25 +585,12 @@ defmodule SoundShelfWeb.ImportLive.New do
 
   # The audiobook is accepted through the domain's own action, with the
   # staged reference as its private argument.
-  defp accept_upload(metadata, reference, options) do
+  defp accept_upload(accepted, reference, options) do
     arguments =
       %{staged_source: reference}
       |> maybe_put(:storage_root, Map.get(options, :root))
 
-    metadata
-    |> accepted_metadata(@upload_fields)
-    |> Library.accept_upload(private_arguments: arguments)
-  end
-
-  # Only the approved metadata is ordinary input. The identity of the
-  # upload and the identity of an import stay private.
-  defp accepted_metadata(metadata, fields) do
-    Enum.reduce(fields, %{}, fn field, accepted ->
-      case Map.get(metadata, field) do
-        value when is_binary(value) and value != "" -> Map.put(accepted, field, value)
-        _absent -> accepted
-      end
-    end)
+    Library.accept_upload(accepted, private_arguments: arguments)
   end
 
   defp maybe_put(metadata, _field, nil), do: metadata
@@ -722,26 +721,34 @@ defmodule SoundShelfWeb.ImportLive.New do
     %{status: :rejected, field_errors: field_errors, messages: messages, reselect: false}
   end
 
-  defp refuse(socket, metadata, field_errors, messages) do
+  defp refuse(socket, metadata, form, messages) do
     socket
     |> assign(:status, :rejected)
     |> assign(:messages, messages)
     # The file of the form was not consumed, so it does not have to be
     # chosen again.
     |> assign(:reselect, false)
-    |> put_form(metadata, field_errors)
+    |> put_refused_form(metadata, form)
+  end
+
+  defp put_refused_form(socket, metadata, nil) do
+    put_form(socket, metadata, socket.assigns.mode)
+  end
+
+  defp put_refused_form(socket, metadata, %AshPhoenix.Form{} = form) do
+    assign(socket, metadata: metadata, form: to_form(form))
   end
 
   # The mode is part of the form's submitted parameters, not the retained
   # metadata: the rendered select needs it to mark the active option, and
   # without a selected option a DOM patch can silently reset the visible
   # source back to the first one.
-  defp put_form(socket, metadata, field_errors) do
-    params = Map.put(metadata, "mode", socket.assigns.mode)
+  defp put_form(socket, metadata, mode) do
+    params = Map.put(metadata, "mode", mode)
 
     assign(socket,
       metadata: metadata,
-      form: to_form(params, as: "import", errors: field_errors)
+      form: to_form(import_form(mode, params))
     )
   end
 
@@ -851,9 +858,6 @@ defmodule SoundShelfWeb.ImportLive.New do
   defp uncertain_text(_mode),
     do:
       "The uploaded file was kept and nothing is retried on its own. Check the library before uploading the file again."
-
-  defp blank?(nil), do: true
-  defp blank?(text) when is_binary(text), do: String.trim(text) == ""
 
   @impl Phoenix.LiveView
   def render(assigns) do

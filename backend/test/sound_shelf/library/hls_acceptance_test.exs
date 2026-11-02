@@ -210,6 +210,31 @@ defmodule SoundShelf.Library.HLSAcceptanceTest do
     refute reservation?(storage_root, reservation)
   end
 
+  test "rejects a missing playlist URL and removes the reservation", %{
+    storage_root: storage_root
+  } do
+    reservation = reserve(storage_root)
+
+    assert {:error, error} =
+             Library.accept_hls(
+               %{title: "The Long Book", author: "A. Writer"},
+               private_arguments: %{reservation: reservation, storage_root: storage_root}
+             )
+
+    assert %Ash.Error.Invalid{errors: errors} = error
+
+    assert Enum.any?(
+             errors,
+             &match?(%Ash.Error.Changes.Required{field: :playlist_url}, &1)
+           )
+
+    assert Library.list_audiobooks!().results == []
+    assert Repo.aggregate(Oban.Job, :count) == 0
+
+    # the rejected acceptance cleaned the reservation itself
+    refute reservation?(storage_root, reservation)
+  end
+
   test "removes the reservation through the caller path when the action never ran", %{
     storage_root: storage_root
   } do
