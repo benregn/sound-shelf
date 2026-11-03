@@ -1,0 +1,458 @@
+defmodule SoundShelf.MasterHelpers do
+  @moduledoc """
+  The shared checks and FFmpeg wrappers of the master tests.
+
+  Both master test modules stage real fixtures, record the FFmpeg
+  invocations and compare the decoded media, so they import these helpers.
+  """
+
+  import ExUnit.Assertions
+
+  alias SoundShelf.Storage
+
+  # Publishes the prepared candidate as the book's master and removes the
+  # candidate link, so the book holds only the source and the master.
+  def publish_master!(storage_root, reference, title, prepared) do
+    publish_reference = Map.merge(reference, %{candidate_reference: prepared.candidate_reference})
+
+    assert {:ok, %{master_path: master_path}} =
+             Storage.publish_master(publish_reference, title, root: storage_root)
+
+    attempt =
+      Map.merge(reference, %{attempt_directory: Path.dirname(prepared.candidate_reference)})
+
+    assert :ok = Storage.discard_candidate_attempt(attempt, root: storage_root)
+
+    master_path
+  end
+
+  def assert_only_source(book_path, reference) do
+    source_directory = reference.source_path |> Path.dirname() |> Path.basename()
+
+    assert book_path |> File.ls!() |> Enum.sort() == [
+             ".sound-shelf-owner",
+             source_directory
+           ]
+  end
+
+  def stage!(storage_root, source, filename, title \\ "The Long Book") do
+    assert {:ok, reference} =
+             Storage.stage_upload(
+               %{path: source, filename: filename},
+               %{author: "A. Writer", title: title},
+               root: storage_root,
+               max_upload_bytes: 10_000_000
+             )
+
+    reference
+  end
+
+  # A test-owned wrapper that records every argument array FFmpeg receives.
+  def capture_executable(root, log), do: capture_tool(root, log, "ffmpeg")
+
+  # A test-owned wrapper that records every argument array the tool receives.
+  def capture_tool(root, log, tool) do
+    path = Path.join(root, "capture-#{tool}")
+    real = System.find_executable(tool)
+
+    File.write!(path, """
+    #!/bin/sh
+    {
+      printf 'invocation\\n'
+      for arg in "$@"; do printf '%s\\n' "$arg"; done
+    } >> '#{log}'
+    exec '#{real}' "$@"
+    """)
+
+    File.chmod!(path, 0o700)
+    path
+  end
+
+  # A test-owned wrapper that records every invocation, knows the stage it
+  # runs and copies the encoded candidate aside before a control changes it.
+  # The candidate controls act at the verification stage, so the real encode
+  # has already produced the candidate they change.
+  def candidate_wrapper(root, log, snippet, extension \\ "mp3") do
+    path = Path.join(root, "candidate-ffmpeg")
+    ffmpeg = System.find_executable("ffmpeg")
+    encoded = Path.join(root, "encoded-candidate.#{extension}")
+
+    File.write!(path, """
+    #!/bin/sh
+    {
+      printf 'invocation\\n'
+      for arg in "$@"; do printf '%s\\n' "$arg"; done
+    } >> '#{log}'
+    stage=measurement
+    input=""
+    previous=""
+    for arg in "$@"; do
+      case "$arg" in
+        libmp3lame|-n) stage=encode ;;
+        -xerror) stage=verification ;;
+      esac
+      if [ "$previous" = "-i" ]; then input="$arg"; fi
+      previous="$arg"
+    done
+    if [ "$stage" = "verification" ]; then
+      cp "$input" '#{encoded}'
+      #{snippet}
+      '#{ffmpeg}' "$@"
+      status=$?
+      # The disguise control leaves a sibling symlink behind. It is test
+      # owned, so the wrapper removes it again.
+      rm -f "$(dirname "$input")/sentinel"
+      exit $status
+    fi
+    exec '#{ffmpeg}' "$@"
+    """)
+
+    File.chmod!(path, 0o700)
+    {path, encoded}
+  end
+
+  # Replace the encoded candidate with another real recording.
+  def replace_candidate(path) do
+    """
+    cp '#{path}' "$input"
+    """
+  end
+
+  def invocations(log) do
+    log
+    |> File.read!()
+    |> String.split("invocation\n", trim: true)
+    |> Enum.map(&String.split(&1, "\n", trim: true))
+  end
+
+  # The pipeline stages the recorded invocations really ran, in order.
+  def stages(log), do: log |> invocations() |> Enum.map(&stage/1)
+
+  def stage(arguments) do
+    cond do
+      "md5" in arguments -> :artwork
+      "-xerror" in arguments -> :verification
+      Enum.any?(arguments, &(&1 in ["libmp3lame", "-n"])) -> :encode
+      true -> :measurement
+    end
+  end
+
+  # The candidate the real encode produced before a control changed it.
+  def assert_real_candidate(path, title, author, demuxer \\ "mp3", rate \\ 44_100, channels \\ 1) do
+    facts = probe_facts(path, demuxer)
+    codec = if demuxer == "mov", do: "aac", else: "mp3"
+    sample_rate = Integer.to_string(rate)
+
+    assert [%{"codec_name" => ^codec, "sample_rate" => ^sample_rate, "channels" => ^channels}] =
+             facts["streams"] |> Enum.filter(&Map.has_key?(&1, "sample_rate"))
+
+    assert_in_delta String.to_float(facts["format"]["duration"]), 12.0, 0.1
+    assert facts["format"]["tags"]["title"] == title
+    assert facts["format"]["tags"]["artist"] == author
+  end
+
+  # The same input restrictions the production passes use, applied to the
+  # independent probe and decode checks.
+  def input_restrictions("mp3"), do: ["-protocol_whitelist", "file", "-f", "mp3"]
+
+  def input_restrictions("mov"),
+    do: [
+      "-protocol_whitelist",
+      "file",
+      "-f",
+      "mov",
+      "-enable_drefs",
+      "0",
+      "-use_absolute_path",
+      "0"
+    ]
+
+  def assert_decodes(path, demuxer) do
+    {output, 0} =
+      System.cmd(
+        "ffmpeg",
+        ["-nostdin", "-v", "error", "-xerror"] ++
+          input_restrictions(demuxer) ++ ["-i", path, "-f", "null", "-"],
+        stderr_to_stdout: true
+      )
+
+    assert output == ""
+  end
+
+  # A control that drops the attached picture of the encoded candidate and
+  # changes nothing else: the audio, the tags and the chapters are copied.
+  # The timestamps are copied as well, so the copied chapters keep their
+  # times and only the picture is missing.
+  def strip_artwork do
+    """
+    case "$input" in
+      *.m4a) demuxer=mov; muxer=ipod ;;
+      *) demuxer=mp3; muxer=mp3 ;;
+    esac
+    stripped="$input.stripped"
+    '#{System.find_executable("ffmpeg")}' -nostdin -v error -y -copyts -protocol_whitelist file -f "$demuxer" -i "$input" -map 0:a:0 -c copy -map_metadata 0 -map_chapters 0 -f "$muxer" "$stripped"
+    mv "$stripped" "$input"
+    """
+  end
+
+  # Drops the attached picture of a real file and keeps its audio, its tags
+  # and its chapters.
+  def strip_artwork!(path) do
+    demuxer = if Path.extname(path) == ".m4a", do: "mov", else: "mp3"
+    muxer = if demuxer == "mov", do: "ipod", else: "mp3"
+    stripped = path <> ".stripped"
+    ffmpeg = System.find_executable("ffmpeg")
+
+    {_output, 0} =
+      System.cmd(
+        ffmpeg,
+        [
+          "-nostdin",
+          "-v",
+          "error",
+          "-y",
+          "-copyts",
+          "-protocol_whitelist",
+          "file",
+          "-f",
+          demuxer,
+          "-i",
+          path,
+          "-map",
+          "0:a:0",
+          "-c",
+          "copy",
+          "-map_metadata",
+          "0",
+          "-map_chapters",
+          "0",
+          "-f",
+          muxer,
+          stripped
+        ],
+        stderr_to_stdout: true
+      )
+
+    contents = File.read!(stripped)
+    File.write!(path, contents)
+    File.rm!(stripped)
+  end
+
+  # A control that replaces the attached picture of the encoded candidate with
+  # a different picture of the same codec and changes nothing else: the
+  # audio, the tags and the chapters are copied. The replaced file is copied
+  # aside, so the test can inspect what the control did.
+  def replace_artwork(replacement, replaced) do
+    """
+    case "$input" in
+      *.m4a) demuxer=mov; muxer=ipod ;;
+      *) demuxer=mp3; muxer=mp3 ;;
+    esac
+    swapped="$input.swapped"
+    '#{System.find_executable("ffmpeg")}' -nostdin -v error -y -copyts -protocol_whitelist file -f "$demuxer" -i "$input" -protocol_whitelist file -f image2 -i '#{replacement}' -map 0:a:0 -map 1:v:0 -c copy -map_metadata 0 -map_chapters 0 -disposition:v:0 attached_pic -f "$muxer" "$swapped"
+    mv "$swapped" "$input"
+    cp "$input" '#{replaced}'
+    """
+  end
+
+  # Replaces the attached picture of a real file with a different picture of
+  # the same codec and keeps its audio, its tags and its chapters.
+  def replace_artwork!(path, replacement) do
+    demuxer = if Path.extname(path) == ".m4a", do: "mov", else: "mp3"
+    muxer = if demuxer == "mov", do: "ipod", else: "mp3"
+    swapped = path <> ".swapped"
+    ffmpeg = System.find_executable("ffmpeg")
+
+    {_output, 0} =
+      System.cmd(
+        ffmpeg,
+        [
+          "-nostdin",
+          "-v",
+          "error",
+          "-y",
+          "-copyts",
+          "-protocol_whitelist",
+          "file",
+          "-f",
+          demuxer,
+          "-i",
+          path,
+          "-protocol_whitelist",
+          "file",
+          "-f",
+          "image2",
+          "-i",
+          replacement,
+          "-map",
+          "0:a:0",
+          "-map",
+          "1:v:0",
+          "-c",
+          "copy",
+          "-map_metadata",
+          "0",
+          "-map_chapters",
+          "0",
+          "-disposition:v:0",
+          "attached_pic",
+          "-f",
+          muxer,
+          swapped
+        ],
+        stderr_to_stdout: true
+      )
+
+    contents = File.read!(swapped)
+    File.write!(path, contents)
+    File.rm!(swapped)
+  end
+
+  def option(args, name) do
+    case Enum.find_index(args, &(&1 == name)) do
+      nil -> nil
+      index -> Enum.at(args, index + 1)
+    end
+  end
+
+  def options(args, name) do
+    args
+    |> Enum.chunk_every(2, 1, :discard)
+    |> Enum.filter(fn [flag, _value] -> flag == name end)
+    |> Enum.map(fn [_flag, value] -> value end)
+  end
+
+  def probe_facts(path, demuxer \\ "mp3") do
+    {output, 0} =
+      System.cmd(
+        "ffprobe",
+        ["-v", "error"] ++
+          input_restrictions(demuxer) ++
+          [
+            "-show_entries",
+            "format=duration:format_tags=title,artist,major_brand:stream=codec_name,sample_rate,channels",
+            "-of",
+            "json",
+            path
+          ],
+        stderr_to_stdout: true
+      )
+
+    Jason.decode!(output)
+  end
+
+  def format_tags(path, demuxer \\ "mp3") do
+    {output, 0} =
+      System.cmd(
+        "ffprobe",
+        ["-v", "error"] ++
+          input_restrictions(demuxer) ++
+          ["-show_entries", "format_tags", "-of", "json", path],
+        stderr_to_stdout: true
+      )
+
+    Jason.decode!(output)["format"]["tags"] || %{}
+  end
+
+  def chapters(path, demuxer \\ "mp3") do
+    {output, 0} =
+      System.cmd(
+        "ffprobe",
+        ["-v", "error"] ++
+          input_restrictions(demuxer) ++
+          [
+            "-show_entries",
+            "chapter=id,start_time,end_time:chapter_tags=title",
+            "-of",
+            "json",
+            path
+          ],
+        stderr_to_stdout: true
+      )
+
+    output
+    |> Jason.decode!()
+    |> Map.get("chapters", [])
+    |> Enum.map(fn chapter ->
+      %{
+        start: String.to_float(chapter["start_time"]),
+        end: String.to_float(chapter["end_time"]),
+        title: get_in(chapter, ["tags", "title"])
+      }
+    end)
+  end
+
+  # The attached picture of a real file, with its disposition.
+  def attached_picture(path, demuxer \\ "mp3") do
+    {output, 0} =
+      System.cmd(
+        "ffprobe",
+        ["-v", "error"] ++
+          input_restrictions(demuxer) ++
+          [
+            "-show_entries",
+            "stream=codec_name,codec_type:stream_disposition=attached_pic",
+            "-of",
+            "json",
+            path
+          ],
+        stderr_to_stdout: true
+      )
+
+    output
+    |> Jason.decode!()
+    |> Map.get("streams", [])
+    |> Enum.find(&(&1["codec_type"] == "video"))
+  end
+
+  # The payload of the audio stream, measured the same way the media module
+  # measures the picture payload.
+  def audio_digest(path, demuxer) do
+    {output, 0} =
+      System.cmd(
+        "ffmpeg",
+        ["-nostdin", "-v", "error"] ++
+          input_restrictions(demuxer) ++
+          ["-i", path, "-map", "0:a:0", "-c", "copy", "-f", "md5", "-"],
+        stderr_to_stdout: true
+      )
+
+    output |> String.trim() |> String.replace_prefix("MD5=", "")
+  end
+
+  # The payload of the attached picture, measured the same way the media
+  # module measures it.
+  def artwork_digest(path, demuxer) do
+    {output, 0} =
+      System.cmd(
+        "ffmpeg",
+        ["-nostdin", "-v", "error"] ++
+          input_restrictions(demuxer) ++
+          ["-i", path, "-map", "0:v:0", "-c", "copy", "-f", "md5", "-"],
+        stderr_to_stdout: true
+      )
+
+    output |> String.trim() |> String.replace_prefix("MD5=", "")
+  end
+
+  def loudness_facts(path, demuxer \\ "mp3") do
+    {output, 0} =
+      System.cmd(
+        "ffmpeg",
+        ["-nostdin", "-v", "info"] ++
+          input_restrictions(demuxer) ++
+          ["-i", path, "-af", "ebur128=peak=true", "-f", "null", "-"],
+        stderr_to_stdout: true
+      )
+
+    [_match, loudness] = last_match(output, ~r/I:\s+(-?[\d.]+) LUFS/)
+    [_match, true_peak] = last_match(output, ~r/Peak:\s+(-?[\d.]+) dBFS/)
+    {String.to_float(loudness), String.to_float(true_peak)}
+  end
+
+  def last_match(output, regex) do
+    regex
+    |> Regex.scan(output)
+    |> List.last()
+  end
+end

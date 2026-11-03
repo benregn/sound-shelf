@@ -619,13 +619,19 @@ defmodule SoundShelf.MediaFixtures do
   JPEG. With `image: :gif` it is encoded as a GIF, so a source with an
   unsupported attached picture can be generated; the GIF picture only fits
   the MP3 container. The default keeps its JPEG picture.
+
+  With `duration:` the measurable audio runs that many seconds instead of
+  the default twelve, so a test that does not need full-length audio pays
+  less for generation, measurement and encoding. The chapter times stay
+  fixed, so a shorter duration only fits the single-chapter variant.
   """
   def decorated(root, extension, codec, opts \\ []) do
     measurable = Keyword.get(opts, :measurable, false)
     chapters = Keyword.get(opts, :chapters, :single)
     rate = Keyword.get(opts, :rate, 44_100)
     image = Keyword.get(opts, :image, :jpeg)
-    name = decorated_name(measurable, chapters, rate, image)
+    duration = Keyword.get(opts, :duration, 12)
+    name = decorated_name(measurable, chapters, rate, image, duration)
     metadata = Path.join(root, "chapters-#{name}-#{extension}.txt")
 
     File.write!(metadata, decorated_metadata(chapters, measurable))
@@ -644,7 +650,7 @@ defmodule SoundShelf.MediaFixtures do
           "-f",
           "lavfi",
           "-i",
-          decorated_audio(measurable, rate),
+          decorated_audio(measurable, rate, duration),
           "-f",
           "lavfi",
           "-i",
@@ -677,8 +683,8 @@ defmodule SoundShelf.MediaFixtures do
 
   # Each variant keeps its own file name, so several decorated fixtures can
   # exist in one directory.
-  defp decorated_name(measurable, chapters, rate, image) do
-    [base(chapters, measurable), suffix(rate), image_suffix(image)]
+  defp decorated_name(measurable, chapters, rate, image, duration) do
+    [base(chapters, measurable), duration_suffix(duration), suffix(rate), image_suffix(image)]
     |> Enum.reject(&(&1 == ""))
     |> Enum.join("-")
   end
@@ -687,6 +693,9 @@ defmodule SoundShelf.MediaFixtures do
   defp base(:single, false), do: "decorated"
   defp base(:multiple, true), do: "decorated-chapters-measurable"
   defp base(:multiple, false), do: "decorated-chapters"
+
+  defp duration_suffix(12), do: ""
+  defp duration_suffix(duration), do: "#{duration}s"
 
   defp suffix(44_100), do: ""
   defp suffix(rate), do: "#{rate}"
@@ -750,11 +759,11 @@ defmodule SoundShelf.MediaFixtures do
 
   # The measurable audio is the same varying-level signal the plain audio
   # fixtures use, so its loudness can be measured.
-  defp decorated_audio(true, rate) do
-    "aevalsrc=exprs=0.15*sin(440*2*PI*t)*(0.6+0.4*sin(2*PI*t/4)):d=12:s=#{rate}"
+  defp decorated_audio(true, rate, duration) do
+    "aevalsrc=exprs=0.15*sin(440*2*PI*t)*(0.6+0.4*sin(2*PI*t/4)):d=#{duration}:s=#{rate}"
   end
 
-  defp decorated_audio(false, _rate), do: "sine=duration=1"
+  defp decorated_audio(false, _rate, _duration), do: "sine=duration=1"
 
   # Replace the self-contained MOV data reference with a real QuickTime alias.
   # moov is after mdat, so increasing its size doesn't invalidate sample offsets.
