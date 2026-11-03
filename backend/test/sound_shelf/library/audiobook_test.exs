@@ -5,7 +5,7 @@ defmodule SoundShelf.Library.AudiobookTest do
 
   alias SoundShelf.Library
   alias SoundShelf.Library.Audiobook
-  alias SoundShelf.Library.Notifications
+  alias SoundShelfWeb.Endpoint
 
   @master_path "A. Writer/The Long Book/The Long Book.m4a"
 
@@ -1152,7 +1152,9 @@ defmodule SoundShelf.Library.AudiobookTest do
 
       # the test listens to the topic of the audiobook through the same
       # subscription the pages use
-      Notifications.subscribe_audiobook(audiobook.id)
+      audiobook.id
+      |> Library.audiobook_topic!()
+      |> Endpoint.subscribe()
 
       assert {:ok, _updated} =
                Library.record_activity(audiobook, %{}, private_arguments: %{activity: :preparing})
@@ -1169,7 +1171,7 @@ defmodule SoundShelf.Library.AudiobookTest do
 
     test "announces a committed create and update on the topic of the library" do
       # the test listens to the topic of the whole library
-      Notifications.subscribe_library()
+      Endpoint.subscribe(Library.library_topic!())
 
       assert {:ok, audiobook} =
                Library.accept_upload(
@@ -1212,7 +1214,9 @@ defmodule SoundShelf.Library.AudiobookTest do
       other = generate(audiobook(title: "Foreign Book"))
 
       # the test listens to the topic of the first audiobook only
-      Notifications.subscribe_audiobook(audiobook.id)
+      audiobook.id
+      |> Library.audiobook_topic!()
+      |> Endpoint.subscribe()
 
       # a change of another audiobook is announced on its own topic, so it
       # never reaches this subscription
@@ -1237,7 +1241,9 @@ defmodule SoundShelf.Library.AudiobookTest do
                Library.mark_failed(audiobook, %{}, private_arguments: %{last_error: "boom"})
 
       # the test listens to the topic of the audiobook
-      Notifications.subscribe_audiobook(failed.id)
+      failed.id
+      |> Library.audiobook_topic!()
+      |> Endpoint.subscribe()
 
       # a failed audiobook cannot become ready, so the change is rolled back
       assert {:error, _error} =

@@ -50,8 +50,8 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
   use SoundShelfWeb, :live_view
 
   alias SoundShelf.Library
-  alias SoundShelf.Library.Notifications
   alias SoundShelfWeb.AudiobookComponents
+  alias SoundShelfWeb.Endpoint
 
   # The interval of the live status.
   @poll_interval 2_000
@@ -64,8 +64,16 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
     # The page listens to the topic of its own audiobook before it reads
     # the backend, so a change that happens between the read and the
     # subscription cannot be missed.
+    #
+    # The topic is named by the resource's own action, so the page and the
+    # announcement always name the same topic. An id that names no
+    # audiobook is not subscribed: the naming action refuses it and the
+    # read below answers with the not-found response.
     if connected?(socket) do
-      Notifications.subscribe_audiobook(id)
+      case Library.audiobook_topic(id) do
+        {:ok, topic} -> Endpoint.subscribe(topic)
+        {:error, _error} -> :ok
+      end
     end
 
     case Library.get_audiobook(id) do
