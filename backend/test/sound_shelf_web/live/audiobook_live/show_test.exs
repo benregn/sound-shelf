@@ -22,7 +22,6 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
   import SoundShelf.Generator
 
   alias SoundShelf.Library
-  alias SoundShelf.Library.Notifications
   alias SoundShelf.Repo
   alias SoundShelfWeb.AudiobookLive.Show
 
@@ -481,12 +480,12 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
 
       # the connected page is subscribed to the topic of its own audiobook
       assert [{pid, _meta}] =
-               Registry.lookup(SoundShelf.PubSub, Notifications.audiobook_topic(book.id))
+               Registry.lookup(SoundShelf.PubSub, Library.audiobook_topic!(book.id))
 
       assert pid == session.view.pid
 
       # and to no other audiobook's topic
-      assert [] = Registry.lookup(SoundShelf.PubSub, Notifications.audiobook_topic(other.id))
+      assert [] = Registry.lookup(SoundShelf.PubSub, Library.audiobook_topic!(other.id))
     end
 
     test "a terminal failed page follows another client's retry through the announcement", %{
@@ -603,7 +602,7 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
       socket = live_socket(session)
 
       announcement = %Phoenix.Socket.Broadcast{
-        topic: Notifications.audiobook_topic(other.id),
+        topic: Library.audiobook_topic!(other.id),
         event: "mark_ready",
         payload: %{audiobook_id: other.id}
       }
@@ -614,7 +613,7 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
       # on this page's topic
       announcement = %{
         announcement
-        | topic: Notifications.audiobook_topic(book.id)
+        | topic: Library.audiobook_topic!(book.id)
       }
 
       {:noreply, still_unchanged} = Show.handle_info(announcement, unchanged)
@@ -695,7 +694,7 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
       # the change announces, but its read fails; the terminal record arms
       # one bounded recovery chain
       failed.id
-      |> Notifications.audiobook_topic()
+      |> Library.audiobook_topic!()
       |> SoundShelfWeb.Endpoint.broadcast("record_activity", %{audiobook_id: failed.id})
 
       assert_has(session, "#import-status", text: "Status unavailable", timeout: 1_000)
@@ -721,7 +720,7 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
       Repo.query!("ALTER TABLE audiobooks RENAME COLUMN last_error_unreadable TO last_error")
 
       failed.id
-      |> Notifications.audiobook_topic()
+      |> Library.audiobook_topic!()
       |> SoundShelfWeb.Endpoint.broadcast("record_activity", %{audiobook_id: failed.id})
 
       assert_has(session, "#import-status p.font-medium",

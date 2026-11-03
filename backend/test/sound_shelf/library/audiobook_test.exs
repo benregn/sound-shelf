@@ -927,6 +927,26 @@ defmodule SoundShelf.Library.AudiobookTest do
     end
   end
 
+  describe "the announcement topics" do
+    test "the audiobook topic is the publication prefix, the id and the delimiter" do
+      audiobook = generate(audiobook())
+
+      assert Library.audiobook_topic(audiobook.id) == {:ok, "audiobook:" <> audiobook.id}
+      assert Library.audiobook_topic!(audiobook.id) == "audiobook:" <> audiobook.id
+    end
+
+    test "the library topic is the publication prefix, the literal and the delimiter" do
+      assert Library.library_topic() == {:ok, "audiobook:library"}
+      assert Library.library_topic!() == "audiobook:library"
+    end
+
+    test "the audiobook topic refuses a missing or unparseable id" do
+      assert {:error, %Ash.Error.Invalid{}} = Library.audiobook_topic(nil)
+      assert {:error, %Ash.Error.Invalid{}} = Library.audiobook_topic("not-an-id")
+      assert_raise Ash.Error.Invalid, fn -> Library.audiobook_topic!("not-an-id") end
+    end
+  end
+
   describe "the announcement of a change" do
     test "announces a committed change on the topic of the audiobook" do
       audiobook = generate(audiobook(title: "Announced Book"))
@@ -943,7 +963,7 @@ defmodule SoundShelf.Library.AudiobookTest do
 
       # the announcement names the audiobook and its change, and it carries
       # nothing else: no file reference and no diagnostic
-      assert topic == Notifications.audiobook_topic(audiobook.id)
+      assert topic == Library.audiobook_topic!(audiobook.id)
       assert event == "record_activity"
       assert payload == %{audiobook_id: audiobook.id}
     end
@@ -969,7 +989,7 @@ defmodule SoundShelf.Library.AudiobookTest do
                      },
                      1_000
 
-      assert topic == Notifications.library_topic()
+      assert topic == Library.library_topic!()
       assert event == "accept_upload"
       assert payload == %{audiobook_id: audiobook.id}
 
@@ -984,7 +1004,7 @@ defmodule SoundShelf.Library.AudiobookTest do
                      },
                      1_000
 
-      assert update_topic == Notifications.library_topic()
+      assert update_topic == Library.library_topic!()
       assert update_event == "record_activity"
     end
 
@@ -1007,7 +1027,7 @@ defmodule SoundShelf.Library.AudiobookTest do
                Library.record_activity(audiobook, %{}, private_arguments: %{activity: :verifying})
 
       assert_receive %Phoenix.Socket.Broadcast{topic: topic, payload: payload}, 1_000
-      assert topic == Notifications.audiobook_topic(audiobook.id)
+      assert topic == Library.audiobook_topic!(audiobook.id)
       assert payload == %{audiobook_id: audiobook.id}
     end
 
@@ -1528,23 +1548,33 @@ defmodule SoundShelf.Library.AudiobookTest do
                :record_artwork_warning,
                :record_hls_source,
                :execution_status,
-               :master_download
+               :master_download,
+               :audiobook_topic,
+               :library_topic
              ]
 
       # the only generic actions read the transient execution status and the
-      # owned ready master by ID; they write nothing and destroy nothing
+      # owned ready master by ID and name the announcement topics; they
+      # write nothing and destroy nothing
       generic = Enum.filter(actions, &(&1.type == :action))
 
-      assert Enum.map(generic, & &1.name) == [:execution_status, :master_download]
+      assert Enum.map(generic, & &1.name) == [
+               :execution_status,
+               :master_download,
+               :audiobook_topic,
+               :library_topic
+             ]
 
-      # Each generic action takes the audiobook ID and nothing else a caller
-      # could choose. The master action also takes the trusted storage root,
-      # which is a private argument.
+      # The generic actions take the audiobook ID or nothing at all, and
+      # nothing else a caller could choose. The master action also takes the
+      # trusted storage root, which is a private argument.
       assert Enum.map(generic, fn action ->
                {action.name, Enum.map(action.arguments, &{&1.name, &1.public?})}
              end) == [
                {:execution_status, [{:audiobook_id, true}]},
-               {:master_download, [{:audiobook_id, true}, {:storage_root, false}]}
+               {:master_download, [{:audiobook_id, true}, {:storage_root, false}]},
+               {:audiobook_topic, [{:audiobook_id, true}]},
+               {:library_topic, []}
              ]
 
       refute Enum.any?(actions, &(&1.type == :destroy))

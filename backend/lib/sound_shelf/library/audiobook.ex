@@ -79,9 +79,9 @@ defmodule SoundShelf.Library.Audiobook do
   Every update action on a record is announced. The resource publishes
   each lifecycle change on the topic of that audiobook, so a page that
   shows the audiobook can read the backend again as soon as the record changes.
-  The topic is the one the notifications boundary names:
-  `SoundShelf.Library.Notifications.audiobook_topic/1`. The announcement is
-  a hint and never a truth: the reader reads the record again.
+  The topic is the one this resource's `audiobook_topic` action names.
+  The announcement is a hint and never a truth: the reader reads the
+  record again.
 
   The announcement is published after the change committed. A change that
   rolled back announces nothing, so an uncommitted lifecycle is never
@@ -104,6 +104,7 @@ defmodule SoundShelf.Library.Audiobook do
     extensions: [AshStateMachine],
     notifiers: [Ash.Notifier.PubSub]
 
+  alias Ash.Notifier.PubSub.Info
   alias SoundShelf.Library.Audiobook.Actions.ExecutionStatus
   alias SoundShelf.Library.Audiobook.Actions.MasterDownload
   alias SoundShelf.Library.Audiobook.Calculations.LibraryExecutionStatus
@@ -523,11 +524,41 @@ defmodule SoundShelf.Library.Audiobook do
         MasterDownload.resolve(input.arguments.audiobook_id, input.arguments[:storage_root])
       end
     end
+
+    action :audiobook_topic, :string do
+      description "Names the topic that announces committed changes of one audiobook."
+
+      argument :audiobook_id, :uuid_v7 do
+        allow_nil? false
+
+        description """
+        The ID of the audiobook whose topic is named. The topic is the
+        resource's publication prefix and this ID, joined with the
+        publication delimiter.
+        """
+      end
+
+      run fn input, _context ->
+        {:ok,
+         Enum.join(
+           [Info.prefix(__MODULE__), input.arguments.audiobook_id],
+           Info.delimiter(__MODULE__)
+         )}
+      end
+    end
+
+    action :library_topic, :string do
+      description "Names the topic that announces a created or updated library record."
+
+      run fn _input, _context ->
+        {:ok, Enum.join([Info.prefix(__MODULE__), "library"], Info.delimiter(__MODULE__))}
+      end
+    end
   end
 
   # Every update action on a record is announced on the topic of that
-  # audiobook. The topic is the one `SoundShelf.Library.Notifications`
-  # names, so a page that shows one audiobook listens to that audiobook
+  # audiobook. The topic is the one the `audiobook_topic` action names,
+  # so a page that shows one audiobook listens to that audiobook
   # only.
   #
   # The announcement is published through the endpoint, so it uses the
