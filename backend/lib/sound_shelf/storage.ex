@@ -585,10 +585,25 @@ defmodule SoundShelf.Storage do
 
   defp private_mode?(mode), do: Bitwise.band(mode, 0o077) == 0
 
+  # The UID the application runs under is fixed for the life of the VM — no
+  # code switches privileges — so a parsed success is memoized for every
+  # later check. A failed lookup stays fail-closed and is never cached.
   defp current_uid do
+    case :persistent_term.get({__MODULE__, :application_uid}, :unresolved) do
+      :unresolved -> resolve_uid()
+      uid -> uid
+    end
+  end
+
+  defp resolve_uid do
     case System.cmd("/usr/bin/id", ["-u"], stderr_to_stdout: true) do
-      {uid, 0} -> uid |> String.trim() |> String.to_integer()
-      _failed_command -> -1
+      {uid, 0} ->
+        parsed = uid |> String.trim() |> String.to_integer()
+        :persistent_term.put({__MODULE__, :application_uid}, parsed)
+        parsed
+
+      _failed_command ->
+        -1
     end
   end
 
