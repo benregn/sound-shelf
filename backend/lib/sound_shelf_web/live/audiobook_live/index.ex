@@ -9,6 +9,7 @@ defmodule SoundShelfWeb.AudiobookLive.Index do
 
   use SoundShelfWeb, :live_view
 
+  alias SoundShelf.Library
   alias SoundShelf.Library.Notifications
   alias SoundShelfWeb.AudiobookComponents
 
@@ -44,7 +45,7 @@ defmodule SoundShelfWeb.AudiobookLive.Index do
   end
 
   def handle_info(%Phoenix.Socket.Broadcast{topic: topic}, socket) do
-    if topic == Notifications.library_topic() do
+    if topic == Library.library_topic!() do
       {:noreply, Cinder.refresh_table(socket, "audiobooks")}
     else
       {:noreply, socket}

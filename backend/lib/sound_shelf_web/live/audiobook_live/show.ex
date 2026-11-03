@@ -134,7 +134,7 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
         %Phoenix.Socket.Broadcast{topic: topic, payload: %{audiobook_id: audiobook_id}},
         socket
       ) do
-    if topic == Notifications.audiobook_topic(socket.assigns.audiobook.id) and
+    if topic == Library.audiobook_topic!(socket.assigns.audiobook.id) and
          audiobook_id == socket.assigns.audiobook.id do
       # The library announced a change of this audiobook. The page reads
       # the backend again: the read is the only truth the page shows.
