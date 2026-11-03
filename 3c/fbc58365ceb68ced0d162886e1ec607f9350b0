@@ -1,0 +1,29 @@
+backend/test/sound_shelf/media/master_tags_artwork_test.exs
+  s_b83139bd017ecf::t_39c6872f609c38 1-399,408-500,506-581,590-659,665-758,766-866,875-920,926-970
+  s_b83139bd017ecf::t_1722eab8aa920c 400-407,501-505,582-589,660-664,759-765,867-874,921-925
+backend/test/support/media_fixtures.ex
+  s_b83139bd017ecf::t_8eaa432c345461 622-626,633-634,653
+  s_b83139bd017ecf::t_181f1721026100 762-763,766
+  s_b83139bd017ecf::t_1dca605b7fe2a2 686-687,697-698
+  s_b83139bd017ecf::t_532687b2053b9d 699
+backend/test/support/master_helpers.ex
+  s_b83139bd017ecf::t_39c6872f609c38 1-458
+backend/test/sound_shelf/media/master_test.exs
+  s_b83139bd017ecf::t_39c6872f609c38 6,1873-1877,1879-1890
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "3cfbc58365ceb68ced0d162886e1ec607f9350b0",
+  "prompts": {},
+  "sessions": {
+    "s_b83139bd017ecf": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "short-front",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
