@@ -540,6 +540,32 @@ defmodule SoundShelf.StorageTest do
     assert File.regular?(source)
   end
 
+  test "the memoized application UID keeps foreign leaf checks live", %{tmp_dir: root} do
+    :persistent_term.erase({Storage, :application_uid})
+    input = MediaFixtures.audio(root, "mp3", "libmp3lame")
+    storage_root = Path.join(root, "storage")
+
+    assert {:ok, reference} =
+             Storage.stage_upload(
+               %{path: input, filename: "book.mp3"},
+               %{author: "Author", title: "Book"},
+               root: storage_root,
+               max_upload_bytes: 1_000_000
+             )
+
+    assert :persistent_term.get({Storage, :application_uid}) == File.stat!(root).uid
+
+    source = Path.join(storage_root, reference.source_path)
+    current_uid = File.stat!(source).uid
+    unrelated_uid = if current_uid == 0, do: 12_345, else: current_uid + 1
+    stat_fun = stat_overrides(%{source => %{uid: unrelated_uid, mode: File.lstat!(source).mode}})
+
+    assert {:error, :invalid_reference} =
+             Storage.resolve_source(reference, root: storage_root, stat_fun: stat_fun)
+
+    assert {:ok, ^source} = Storage.resolve_source(reference, root: storage_root)
+  end
+
   test "rejects a symlink storage root without touching its target", %{tmp_dir: root} do
     input = MediaFixtures.audio(root, "mp3", "libmp3lame")
     target = Path.join(root, "outside")
