@@ -20,6 +20,8 @@ These are specification boundaries inside one application, not services or a gen
 
 Build order: `audiobook-backend` → `web-library` → `extension-import`. The two clients may be developed independently after the backend contract exists.
 
+The next API milestone is backend-only: expose HLS submission, individual audiobook status, and failed-import retry through AshJsonApi using native JSON:API conventions. Include automated tests and documented contracts. Do not expose library listing, uploads, metadata updates, deletion, or internal lifecycle actions over this API. Extension implementation/integration remains a separate step; the extension spec describes that later consumer.
+
 ## Scope and deferred work
 
 The initial workflows are capture an audiobook URL, approve acquisition/preparation, and return to a stored master that can be exported locally; local-file uploads use the same preparation pipeline. The basic library, activity, errors, retries, and downloads remain in scope. All audiobook sources use the same preparation policy rather than source-specific processing pipelines.
@@ -36,7 +38,7 @@ Later work, not deliverables of this initiative:
 ## Implementation constraints
 
 - Extend the existing Elixir/Phoenix/Ash application with Postgres and local disk. FFmpeg and FFprobe are external executables. Do not regenerate either project.
-- Retain AshStateMachine and add Oban for durable jobs and PhoenixTest for LiveView tests. Approval authorizes these required dependencies, not arbitrary dependencies or upgrades.
+- Retain AshStateMachine and add Oban for durable jobs and PhoenixTest for LiveView tests. Use AshJsonApi to expose the approved Ash actions through native JSON:API requests, resource responses, and errors rather than a custom plain-JSON adapter. Approval authorizes these required dependencies, including AshJsonApi, not arbitrary dependencies or upgrades.
 - Retain WXT, Svelte 5, TypeScript, pnpm, Vitest, and jsdom in `extension/`. Tool versions belong to `mise.toml`; dependency versions belong to each project's lockfile.
 - Follow applicable `AGENTS.md` instructions and existing formatter/linter configuration. Persistent business rules belong in Ash actions, not controllers, workers, or service-layer wrappers; technical media/storage operations remain separate.
 
@@ -44,7 +46,7 @@ Later work, not deliverables of this initiative:
 
 - Every numbered module acceptance case needs automated coverage; one case may require several tests.
 - Use ExUnit/Postgres integration tests, Oban test helpers, isolated temporary storage, real short media fixtures, PhoenixTest, and extension Vitest/jsdom tests as appropriate.
-- Also perform real completed-HLS import, local-file upload, web-browser, and installed-Chrome-extension verification. Record observed results without private URLs, session data, or credentials.
+- Also perform real completed-HLS import, local-file upload, web-browser, and installed-Chrome-extension verification. Record observed results without private URLs, session data, or credentials. These remain full-initiative checks; installed-extension submission verification belongs to the later extension milestone and must not be claimed complete by backend API tests.
 - No numerical coverage threshold is required. Passing builds or mocks alone do not establish end-to-end success.
 
 ## Boundaries
