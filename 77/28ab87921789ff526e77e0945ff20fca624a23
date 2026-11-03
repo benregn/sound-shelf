@@ -1,0 +1,21 @@
+backend/lib/sound_shelf/storage.ex
+  s_b83139bd017ecf::t_de93143f37ad9a 588-590,592-598,600-606
+backend/test/sound_shelf/storage_test.exs
+  s_b83139bd017ecf::t_0c8be606379719 543-568
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "7728ab87921789ff526e77e0945ff20fca624a23",
+  "prompts": {},
+  "sessions": {
+    "s_b83139bd017ecf": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "short-front",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
