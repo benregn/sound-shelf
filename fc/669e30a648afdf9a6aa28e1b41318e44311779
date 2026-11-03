@@ -1,0 +1,19 @@
+backend/docs/local-media.md
+  s_66fd2fd341eec1::t_72f38afd600d50 258
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "fc669e30a648afdf9a6aa28e1b41318e44311779",
+  "prompts": {},
+  "sessions": {
+    "s_66fd2fd341eec1": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "lace-vibraphone",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
