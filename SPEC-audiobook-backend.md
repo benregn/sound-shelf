@@ -11,7 +11,9 @@ Accept approved completed-HLS recordings and local audiobook uploads, process th
 
 ## Tech stack
 
-Use the existing Phoenix/Ash/Postgres application, AshStateMachine, and external FFmpeg/FFprobe. Expose APIs through Ash packages. Add Oban for durable execution in the same application.
+Use the existing Phoenix/Ash/Postgres application, AshStateMachine, and external FFmpeg/FFprobe. Expose the approved Ash actions with AshJsonApi and its native JSON:API conventions. Add Oban for durable execution in the same application.
+
+API design references: [AshJsonApi getting started](https://ash-json-api.hexdocs.pm/getting-started-with-ash-json-api.md), [domain routing DSL](https://ash-json-api.hexdocs.pm/dsl-ashjsonapi-domain.md), and [JSON:API errors](https://ash-json-api.hexdocs.pm/errors.md). Configure the domain/resource extensions and explicitly allowlisted routes; retain business rules in the shared Ash actions. Do not add a parallel plain-JSON controller contract.
 
 ## Provider contracts
 
@@ -34,42 +36,99 @@ Keep one backend-owned allowlist for validation and web upload guidance. Do not 
 
 ### Extension HTTP boundary
 
-`POST /api/audiobooks` accepts JSON for HLS imports only:
+This backend-only milestone exposes exactly three operations through AshJsonApi:
 
-```json
-{
-  "title": "The Long Book",
-  "author": "A. Writer",
-  "series": null,
-  "source_url": "https://example.com/books/the-long-book",
-  "cover_image_url": null,
-  "playlist_url": "https://media.example.com/book/playlist.m3u8"
-}
-```
+- `POST /api/audiobooks`: accept an approved HLS import through the HLS acceptance action.
+- `GET /api/audiobooks/:id`: read one audiobook and its operational status through the shared read action.
+- `PATCH /api/audiobooks/:id/retry`: invoke the existing guarded retry action on a failed audiobook, not a general update action.
 
-Missing optional fields and explicit null both mean absent. `playlist_url` is distinct from the source details page. No filename, state, acquisition-kind selector, or filesystem path is accepted. HLS is implied by this operation.
+Do not expose an index/list route, uploads, metadata editing, deletion, or internal activity/publication/failure transitions. The web library may continue using domain actions directly. This milestone includes backend tests and contract documentation, not extension code or installed-extension submission verification.
 
-On committed acceptance, return HTTP 202 with JSON:
+Use JSON:API resource type `audiobooks`, string UUIDv7 `data.id`, snake_case attribute names, and `application/vnd.api+json` for request bodies and responses. Clients send `Accept: application/vnd.api+json`. This replaces the previous custom plain-JSON request/response/error format and its 202-only acceptance rule; no compatibility adapter is required.
+
+#### HLS submission
+
+`POST /api/audiobooks` accepts a JSON:API resource document:
 
 ```json
 {
   "data": {
-    "audiobook_id": "<uuidv7>",
-    "state": "processing",
-    "web_path": "/audiobooks/<uuidv7>"
+    "type": "audiobooks",
+    "attributes": {
+      "title": "The Long Book",
+      "author": "A. Writer",
+      "series": null,
+      "source_url": "https://example.com/books/the-long-book",
+      "cover_image_url": null,
+      "playlist_url": "https://media.example.com/book/playlist.m3u8"
+    }
   }
 }
 ```
 
-`web_path` is a same-application relative path. Acceptance means the audiobook and runnable Oban job committed, not that remote access or processing succeeded. Invalid/live/inaccessible sources discovered during acquisition become visible import failures.
+Missing optional fields and explicit null both mean absent. `playlist_url` is distinct from the source details page. No client-selected ID, filename, state, acquisition-kind selector, or filesystem path is accepted. HLS is implied by this operation. Reject unknown or privileged action inputs rather than permitting general resource creation.
 
-API errors use one shape: `{"error":{"code":"validation_failed","message":"Check the import fields.","fields":{"title":["is required"]}}}`. `fields` is optional. Use 400 for malformed JSON, 403 for rejected request origins/protections, 415 for unsupported content type, 422 for invalid input, 503 for temporary acceptance failure, and 500 for unexpected failure. Never return raw exceptions, command output containing credentials, or absolute storage paths.
+On committed acceptance, use AshJsonApi's native creation response, HTTP 201, with the created resource. The following shows the required identity, initial state, and web link; the shared safe status attributes described below may also be returned:
 
-Creation is not idempotent: a repeated approval may create another library entry. Do not advertise an idempotency key or automatically replay a timed-out request. Clients must distinguish explicit rejection from unknown acceptance and direct the user to the library before submitting again. Manual processing retries are a separate operation on the existing audiobook.
+```json
+{
+  "data": {
+    "type": "audiobooks",
+    "id": "<uuidv7>",
+    "attributes": {
+      "state": "processing",
+      "web_path": "/audiobooks/<uuidv7>"
+    }
+  }
+}
+```
+
+`web_path` is a same-application relative path identifying this audiobook, not a storage or download path. HTTP 201 means the audiobook and runnable Oban job committed, not that remote access or processing succeeded. Invalid/live/inaccessible sources discovered during acquisition become visible import failures.
+
+Creation is not idempotent: a repeated approval may create another library entry. Do not advertise an idempotency key or automatically replay a timed-out request. Clients must distinguish explicit rejection from unknown acceptance and direct the user to the web library before submitting again. There is no API listing endpoint for resolving an unknown creation outcome.
+
+#### Individual status
+
+`GET /api/audiobooks/:id` returns HTTP 200 with one JSON:API audiobook resource. Include these safe read-only attributes:
+
+- `state`: `processing`, `ready`, or `failed`.
+- `execution_status`: queued, running, or retry-wait information derived from actual Oban execution, not inferred from activity alone. Document the exact serialized values in the implementation contract; use null when no execution information is available, including after job pruning. Do not expose raw job records, arguments, or history.
+- `activity`: acquiring, preparing, or verifying when applicable; it must not imply that queued/retry-wait work is currently running.
+- `audio_error`: bounded, sanitized audio failure details, or null.
+- `cover_warning`: bounded, sanitized cover warning independent of audio success, or null.
+- `web_path`: the same-application relative audiobook page path.
+
+These are the API projection of shared domain state/execution information, not a second status store or workflow. Do not serialize storage/master/staging paths, signed source/playlist/cover URLs, subprocess output, or private execution data. Explicitly restrict readable fields; default response field selection alone must not let clients request sensitive attributes using JSON:API sparse fieldsets or includes. Unknown IDs return 404.
+
+#### Failed-import retry
+
+`PATCH /api/audiobooks/:id/retry` uses the native JSON:API update envelope with `data.type: "audiobooks"`, `data.id` matching the path ID, and an empty `data.attributes` object. Accept no metadata, URL, state, path, or execution changes. A successful HTTP 200 response returns the same audiobook resource with its updated status; it means the failed → processing transition and new job insertion committed, not that processing completed.
+
+Use the existing transactional retry rules: preserve identity, approved metadata and directory; allow retry only for failed items; prevent concurrent requests from creating duplicate active jobs. Reject unknown IDs, type/ID mismatches, extra action inputs, and retries of non-failed items with JSON:API errors and no mutation. Retry is an explicit user action, not automatic resubmission; after an uncertain retry response, read this audiobook's status before approving another retry. Do not introduce idempotency infrastructure.
+
+#### Errors
+
+Use AshJsonApi's native top-level `errors` array, with safe `status`, `code`, `title`, `detail`, and field `source.pointer` where applicable. For example:
+
+```json
+{
+  "errors": [
+    {
+      "status": "422",
+      "code": "invalid_attribute",
+      "title": "InvalidAttribute",
+      "detail": "is required",
+      "source": {"pointer": "/data/attributes/title"}
+    }
+  ]
+}
+```
+
+Use the package's native error mappings for invalid JSON:API documents, field validation, resource lookup, and action failures; document and test actual status/code mappings for all three routes rather than adding a competing error envelope. Boundary failures use 400 for malformed JSON, 403 for rejected request origins/protections, 415 for unsupported content type, 503 for recognized temporary acceptance failure, and 500 for unexpected failure, with JSON:API error documents. Do not expose raised exceptions, raw command output, signed URLs, credentials, or absolute storage paths in errors or logs.
 
 ### Browser-request protection
 
-Keep Phoenix CSRF/session protections for web mutations and LiveView connections. The JSON import endpoint must require `Content-Type: application/json` and a non-simple header `X-Sound-Shelf-Client: extension`. Reject supplied origins outside an explicitly configured set of trusted extension origins; do not reflect arbitrary origins or allow wildcard CORS. Preflight must not authorize untrusted websites. If Chrome omits Origin on a privileged extension request, permit only the protected non-simple request shape, never simple cross-site form submissions. Header/origin checks prevent website-triggered requests; they are not credentials or a replacement for the external network boundary.
+Keep Phoenix CSRF/session protections for web mutations and LiveView connections. The API retains the existing private-network access boundary: do not add accounts, API keys, tokens, or another authentication system. Require the non-simple header `X-Sound-Shelf-Client: extension` on all three API operations and `Content-Type: application/vnd.api+json` on submission and retry requests. Apply the same trusted-origin and preflight rules to all three routes; the status GET has no request body. Reject supplied origins outside an explicitly configured set of trusted extension origins; do not reflect arbitrary origins or allow wildcard CORS. Preflight must not authorize untrusted websites. If Chrome omits Origin on a privileged extension request, permit only the protected non-simple request shape, never simple cross-site form submissions. Header/origin checks prevent website-triggered requests; they are not credentials or a replacement for the external network boundary.
 
 The configured extension ID/origin and base URL are local configuration, not a public account system. Prove the actual installed Chrome request behavior and test hostile-origin, absent-origin simple-request, and preflight cases.
 
@@ -158,9 +217,11 @@ Automated tests must cover every case below:
 5. **B5 — Covers:** Existing artwork is preserved where practical, and successful supplied artwork replaces it. Download/embedding failure retains usable audio/cover candidates, records a separate warning, and does not consume whole-import retries.
 6. **B6 — Storage:** Traversal/symlink/ownership attacks and name collisions cannot overwrite or expose another book. Relative readable paths are reused on retry. Only verified masters can be downloaded by audiobook ID.
 7. **B7 — Retry and cleanup:** Ordinary failures exhaust bounded retries and become failed; concurrent manual retries cannot start duplicate active jobs. A rerun after publication verifies/reuses the owned master without reacquisition/encoding. Cleanup failure leaves the audiobook ready and the job successful; upload references clear only after successful deletion/already-absent confirmation. Rare hard-crash intervention is documented, not an automatic-repair guarantee; test the guarded lifecycle actions used by that procedure.
-8. **B8 — Request protection:** Input/error contracts, content-type/header/origin checks, CORS preflight, unsafe website submissions, and privileged-action isolation behave as specified. Rejected acceptance has no side effects; unknown acceptance is not advertised as safely replayable.
+8. **B8 — API contract and request protection:** Exercise actual AshJsonApi routes for HLS submission, individual status, and retry, including native media type/envelopes, resource type/identity, 201 creation, 200 reads/retries, field error pointers, malformed/unknown/privileged inputs, type/ID mismatches, missing resources, and safe errors. Status distinguishes queued/running/retry-wait from activity and exposes safe failures/cover warnings without leaking sensitive fields, including through sparse fieldsets/includes. Retry preserves identity/metadata/directory, rejects non-failed items, and concurrent retry requests cannot enqueue duplicate active jobs. Content-type/header/origin checks, CORS preflight, unsafe website submissions, and privileged-action isolation behave as specified. No list, upload, general update, delete, or internal lifecycle route is exposed. Rejected acceptance has no side effects; unknown acceptance/retry is not advertised as safely replayable.
 9. **B9 — Fetch policy:** A playlist, key or segment URL that is not an ordinary HTTPS URL — a non-HTTPS scheme, a URL with credentials, a URL with a port other than 443 or a URL without a hostname — is refused before a request is made, while an ordinary HTTPS URL on any host is accepted. The ordinary certificate and hostname verification of the `Req`/`Mint` stack applies to every request that is made. No address-level, mixed-DNS or rebinding control is claimed or tested. Supplied covers test the personal-use image profile above, including its URL/redirect checks, normal TLS settings, response limits, safe storage and separate warnings.
 10. **B10 — Limits and isolation:** Oversize/invalid uploads/images, finite timeouts, nonzero subprocess exits, malformed probe output, secret redaction, and malicious media references fail safely without shell execution or unauthorized reads/fetches. Supplied-cover image checks follow the accepted basic-validation profile above, not exhaustive malformed-image rejection or aggregate decoder-memory isolation.
+
+For the API milestone, document executable submission/status/retry examples, configuration, safe response fields, and observed success/error status codes. Verify the three HTTP operations against the running backend without changing the extension or saving private URLs. Installed-extension request behavior remains a required later integration check, not something mocked API tests establish.
 
 Also verify a real completed HLS audiobook and a real supported local upload end-to-end, inspect/play/download the resulting masters, and document observed metadata, chapters when available, normalization, and errors.
 
