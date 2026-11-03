@@ -10,8 +10,8 @@ defmodule SoundShelfWeb.AudiobookLive.Index do
   use SoundShelfWeb, :live_view
 
   alias SoundShelf.Library
-  alias SoundShelf.Library.Notifications
   alias SoundShelfWeb.AudiobookComponents
+  alias SoundShelfWeb.Endpoint
 
   @page_title "Audiobooks"
   @refresh_interval 15_000
@@ -21,7 +21,9 @@ defmodule SoundShelfWeb.AudiobookLive.Index do
     socket = assign(socket, :refresh_timer, nil)
 
     if connected?(socket) do
-      Notifications.subscribe_library()
+      # The topic is named by the resource's own action, so the page and
+      # the announcement always name the same topic.
+      Endpoint.subscribe(Library.library_topic!())
       {:ok, schedule_refresh(socket)}
     else
       {:ok, socket}
@@ -139,8 +141,8 @@ defmodule SoundShelfWeb.AudiobookLive.Index do
   end
 
   # The Cinder collection remains the owner of pagination and URL state.
-  # Notifications and the single fallback timer ask its documented API to
-  # refresh the current page without rebuilding or duplicating its query.
+  # The announcement and the single fallback timer ask its documented API
+  # to refresh the current page without rebuilding or duplicating its query.
   defp refresh_library(socket), do: Cinder.refresh_table(socket, "audiobooks")
 
   defp schedule_refresh(%{assigns: %{refresh_timer: nil}} = socket) do

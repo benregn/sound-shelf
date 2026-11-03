@@ -168,6 +168,22 @@ defmodule SoundShelfWeb.AudiobookLive.IndexTest do
     end
   end
 
+  describe "the library announcements" do
+    test "the connected page listens to the topic of the whole library only", %{conn: conn} do
+      book = generate(audiobook(title: "Announced Book"))
+
+      session = visit(conn, "/audiobooks")
+
+      # the connected page is subscribed to the topic of the whole library
+      subscribers = Registry.lookup(SoundShelf.PubSub, Library.library_topic!())
+
+      assert Enum.any?(subscribers, fn {pid, _meta} -> pid == session.view.pid end)
+
+      # and to no topic of a single audiobook
+      assert [] = Registry.lookup(SoundShelf.PubSub, Library.audiobook_topic!(book.id))
+    end
+  end
+
   describe "pagination" do
     test "keeps twenty audiobooks per page and moves between pages asynchronously", %{conn: conn} do
       books = for n <- 1..21, do: generate(audiobook(title: "Paged Book #{n}"))
