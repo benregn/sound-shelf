@@ -1,0 +1,22 @@
+backend/docs/web-import-verification.md
+  s_977c839be59d76::t_0305a4f249d47f 116-119,156-158,186-189
+  s_977c839be59d76::t_c783fc46db3936 68-115,122-155,159-185
+  s_977c839be59d76::t_c4121df09b4724 50-54
+  s_977c839be59d76::t_0a8b1a566b1228 120-121
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d21a259b48b2110a0735a18c3174d9e897677f36",
+  "prompts": {},
+  "sessions": {
+    "s_977c839be59d76": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a1a06b-3550-7272-a283-eec74ec6641b",
+        "model": "MiniMax-M3.1-Flash"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
