@@ -1,0 +1,14 @@
+.pi/prompts/orchestrator.md
+  h_9889e896d9694b 1-46
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "43c797fd4418771fe8abe331ad8402667c8d0c65",
+  "prompts": {},
+  "humans": {
+    "h_9889e896d9694b": {
+      "author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
