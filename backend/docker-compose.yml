@@ -40,9 +40,12 @@ services:
       db:
         condition: service_healthy
     environment:
-      # The database of the compose network. The password of the connection is
-      # the password of the database, written URL encoded.
-      DATABASE_URL: "${DATABASE_URL:?Set DATABASE_URL in the environment or in an env file}"
+      # The database of the compose network. The connection takes the password
+      # of the database from the environment file, so the password is written
+      # once and the two never drift apart. The connection writes the password
+      # into a URL, so the password of the environment file is best kept to
+      # letters, digits, dots, dashes and underscores.
+      DATABASE_URL: "${DATABASE_URL:-ecto://sound_shelf:${POSTGRES_PASSWORD}@db:5432/sound_shelf}"
       # The database is on the private network of the compose project, so the
       # connection uses no TLS. A database outside this network sets
       # DATABASE_SSL to "true".
