@@ -22,6 +22,17 @@ end
 
 config :sound_shelf, SoundShelfWeb.Endpoint, http: [port: String.to_integer(System.get_env("PORT", "4000"))]
 
+# The sha of the commit the deployment was built from, reported by the health
+# endpoint. The image build supplies it through the COMMIT_SHA build
+# argument; a build that did not name one reports "unknown".
+commit_sha =
+  case System.get_env("COMMIT_SHA") do
+    sha when is_binary(sha) and byte_size(sha) > 0 -> sha
+    _other -> "unknown"
+  end
+
+config :sound_shelf, :commit_sha, commit_sha
+
 # Plug writes the temporary files of an upload into this directory, so it
 # holds private media. The storage module refuses an upload whose path runs
 # through a symbolic link, and the temporary directory of macOS does, so the

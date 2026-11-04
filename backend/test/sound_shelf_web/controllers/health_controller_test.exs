@@ -3,10 +3,19 @@ defmodule SoundShelfWeb.HealthControllerTest do
 
   alias SoundShelf.Repo
 
-  test "GET /health answers ok when the database answers", %{conn: conn} do
+  test "GET /health answers ok with the commit sha when the database answers", %{conn: conn} do
     conn = get(conn, ~p"/health")
 
-    assert response(conn, :ok) == "ok"
+    assert json_response(conn, :ok) == %{
+             "status" => "ok",
+             "commit" => Application.get_env(:sound_shelf, :commit_sha, "unknown")
+           }
+  end
+
+  test "GET /health reports unknown when the build named no commit", %{conn: conn} do
+    conn = get(conn, ~p"/health")
+
+    assert json_response(conn, :ok)["commit"] == "unknown"
   end
 
   test "GET /health answers unavailable when the database cannot answer", %{conn: conn} do
@@ -25,7 +34,10 @@ defmodule SoundShelfWeb.HealthControllerTest do
 
     conn = get(conn, ~p"/health")
 
-    assert response(conn, :service_unavailable) == "unavailable"
+    assert json_response(conn, :service_unavailable) == %{
+             "status" => "unavailable",
+             "commit" => Application.get_env(:sound_shelf, :commit_sha, "unknown")
+           }
   end
 
   test "GET /health sets no session cookie", %{conn: conn} do

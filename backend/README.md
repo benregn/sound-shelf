@@ -93,9 +93,14 @@ and the deployment is described by [`docker-compose.yml`](docker-compose.yml).
 ```sh
 cd backend
 cp .env.example .env   # then fill in the values
-docker compose up -d --build
+COMMIT_SHA=$(git rev-parse HEAD) docker compose up -d --build
 docker compose ps
 ```
+
+The `COMMIT_SHA` build argument names the sha of the commit the image is
+built from. The health endpoint reports it, so a deployment can be checked
+against the commit it was built from. A build without the argument reports
+`unknown`.
 
 The application is published on `http://127.0.0.1:4119`. The port comes from
 `APP_PORT` in the environment file. Only the loopback of the machine reaches
@@ -130,6 +135,7 @@ missing or invalid value stops the release with a readable error.
 | `BIND_IP` | no | The address the endpoint binds to. The default is `0.0.0.0`. |
 | `POOL_SIZE` | no | The size of the connection pool of the database. The default is `10`. |
 | `PHX_SERVER` | no | `true` starts the web server. The start script of the release sets it. |
+| `COMMIT_SHA` | no | The sha of the commit the image was built from, reported by `GET /health`. The image build supplies it through the `COMMIT_SHA` build argument; the default is `unknown`. |
 | `SOUND_SHELF_STORAGE_ROOT` | yes | The private directory of the library, `/var/lib/sound-shelf/library` in the container. |
 | `PLUG_TMPDIR` | yes | The private directory of the temporary upload files, `/var/lib/sound-shelf/uploads` in the container. |
 
@@ -173,10 +179,14 @@ same queue.
 
 ### Health and logs
 
-`GET /health` answers `200` with `ok` when the database answers and `503`
-with `unavailable` when it does not. The endpoint sits outside the browser
-pipeline, so it needs no session and no token. The container image uses it
-for its own health check, and the compose file uses the same answer.
+`GET /health` answers `200` with `{"status":"ok","commit":"<sha>"}` when the
+database answers and `503` with `{"status":"unavailable","commit":"<sha>"}`
+when it does not. The commit is the sha of the source the image was built
+from, or `unknown` when the build did not name one, so a deployment can be
+checked against the commit it was built from. The endpoint sits outside the
+browser pipeline, so it needs no session and no token. The container image
+uses it for its own health check, and the compose file checks the same
+answer.
 
 ```sh
 docker compose logs -f app
