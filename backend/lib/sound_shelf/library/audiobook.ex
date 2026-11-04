@@ -101,7 +101,7 @@ defmodule SoundShelf.Library.Audiobook do
   use Ash.Resource,
     domain: SoundShelf.Library,
     data_layer: AshPostgres.DataLayer,
-    extensions: [AshStateMachine],
+    extensions: [AshStateMachine, AshJsonApi.Resource],
     notifiers: [Ash.Notifier.PubSub]
 
   alias Ash.Notifier.PubSub.Info
@@ -230,6 +230,10 @@ defmodule SoundShelf.Library.Audiobook do
       transition(:mark_failed, from: [:processing], to: [:failed])
       transition(:retry, from: [:failed], to: [:processing])
     end
+  end
+
+  json_api do
+    type "audiobooks"
   end
 
   actions do
