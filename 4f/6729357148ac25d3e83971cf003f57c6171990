@@ -1,0 +1,28 @@
+backend/rel/overlays/bin/migrate.bat
+  s_1d8ea0821c2e63::t_ee08bd9defa0e9 1
+backend/rel/overlays/bin/server.bat
+  s_1d8ea0821c2e63::t_ca0a15fcac42fe 7
+backend/docker-compose.yml
+  s_1d8ea0821c2e63::t_ade80f851a5389 43-47
+  s_1d8ea0821c2e63::t_80734c4a6bdd5c 48
+backend/.env.example
+  s_1d8ea0821c2e63::t_39e2cfe67ad733 4-9
+backend/README.md
+  s_1d8ea0821c2e63::t_bef7533605fc49 106-110
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "4f6729357148ac25d3e83971cf003f57c6171990",
+  "prompts": {},
+  "sessions": {
+    "s_1d8ea0821c2e63": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a1a71a-ffef-7338-bb6f-d61e8408e4b0",
+        "model": "MiniMax-M3.1-Flash"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
