@@ -1,0 +1,19 @@
+backend/lib/sound_shelf/audio.ex
+  s_efa63cf20258df::t_2d3d056637b97e 34,38,42,46
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "a69ef1f4fc75ff26bc6aecf7607fe9ef109bb388",
+  "prompts": {},
+  "sessions": {
+    "s_efa63cf20258df": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "pool-steel",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
