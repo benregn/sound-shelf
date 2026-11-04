@@ -38,7 +38,7 @@ defmodule SoundShelf.HLS.Client do
   """
 
   alias HLS.Manifest
-  alias SoundShelf.Library.Audiobook.Validations.HTTPSURL
+  alias SoundShelf.HTTPSURL
 
   @playlist_limit 2 * 1024 * 1024
   @segment_limit 64 * 1024 * 1024
@@ -184,7 +184,7 @@ defmodule SoundShelf.HLS.Client do
   default port 443. The check is on the URL alone.
 
   The library accepts an approved playlist with the same rule, so the
-  acceptance and this client share its one implementation.
+  acceptance and this client share `SoundShelf.HTTPSURL.https_url?/1`.
   """
   @spec validate_url(term()) :: :ok | {:error, :unsupported_url}
   def validate_url(url) do
