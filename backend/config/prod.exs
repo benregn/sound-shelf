@@ -14,7 +14,9 @@ config :sound_shelf, SoundShelfWeb.Endpoint,
   force_ssl: [
     rewrite_on: [:x_forwarded_proto],
     exclude: [
-      # paths: ["/health"],
+      # The readiness probe answers without a redirect, so a probe from
+      # another host reaches the endpoint.
+      paths: ["/health"],
       hosts: ["localhost", "127.0.0.1"]
     ]
   ]

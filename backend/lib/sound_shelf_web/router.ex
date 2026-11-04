@@ -14,6 +14,12 @@ defmodule SoundShelfWeb.Router do
     plug :accepts, ["json"]
   end
 
+  # The readiness probe of a deployment. It sits outside the browser
+  # pipeline, so it needs no session and no CSRF token.
+  scope "/", SoundShelfWeb do
+    get "/health", HealthController, :show
+  end
+
   scope "/", SoundShelfWeb do
     pipe_through :browser
 

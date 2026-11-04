@@ -99,12 +99,22 @@ if config_env() == :prod do
 
   maybe_ipv6 = if System.get_env("ECTO_IPV6") in ~w(true 1), do: [:inet6], else: []
 
+  # The database connection uses TLS when DATABASE_SSL is "true". Postgrex
+  # then verifies the certificate of the server and its hostname, so the
+  # connection fails closed against a database with an untrusted or
+  # mismatched certificate. A database on the private network of the same
+  # machine sets DATABASE_SSL to "false" instead.
+  database_ssl =
+    case System.get_env("DATABASE_SSL", "true") do
+      "true" -> true
+      "false" -> false
+      other -> raise "DATABASE_SSL must be true or false, got: #{inspect(other)}"
+    end
+
   config :sound_shelf, SoundShelf.Repo,
-    # ssl: true,
     url: database_url,
     pool_size: String.to_integer(System.get_env("POOL_SIZE") || "10"),
-    # For machines with several cores, consider starting multiple pools of `pool_size`
-    # pool_count: 4,
+    ssl: database_ssl,
     socket_options: maybe_ipv6
 
   # The secret key base is used to sign/encrypt cookies and other secrets.
@@ -119,18 +129,52 @@ if config_env() == :prod do
       You can generate one by calling: mix phx.gen.secret
       """
 
-  host = System.get_env("PHX_HOST") || "example.com"
+  host =
+    System.get_env("PHX_HOST") ||
+      raise """
+      environment variable PHX_HOST is missing.
+      It is the hostname the browser uses to reach the server.
+      """
+
+  # The scheme and the port of the browser. The defaults describe a server
+  # that terminates TLS itself. A server behind a plain HTTP port sets
+  # PHX_SCHEME to "http" and PHX_PORT to the published port.
+  scheme = System.get_env("PHX_SCHEME") || "https"
+
+  unless scheme in ["http", "https"] do
+    raise "PHX_SCHEME must be http or https, got: #{inspect(scheme)}"
+  end
+
+  default_url_port = if scheme == "http", do: 80, else: 443
+
+  url_port =
+    case Integer.parse(System.get_env("PHX_PORT") || to_string(default_url_port)) do
+      {value, ""} ->
+        value
+
+      _other ->
+        raise "PHX_PORT must be a port number, got: #{inspect(System.get_env("PHX_PORT"))}"
+    end
+
+  # The address the server binds to. The default accepts the traffic of the
+  # network of the machine.
+  bind_ip =
+    case :inet.parse_address(String.to_charlist(System.get_env("BIND_IP", "0.0.0.0"))) do
+      {:ok, address} ->
+        address
+
+      {:error, _reason} ->
+        raise "BIND_IP must be an IP address, got: #{inspect(System.get_env("BIND_IP"))}"
+    end
 
   config :sound_shelf, :dns_cluster_query, System.get_env("DNS_CLUSTER_QUERY")
 
   config :sound_shelf, SoundShelfWeb.Endpoint,
-    url: [host: host, port: 443, scheme: "https"],
+    url: [host: host, port: url_port, scheme: scheme],
     http: [
-      # Enable IPv6 and bind on all interfaces.
-      # Set it to  {0, 0, 0, 0, 0, 0, 0, 1} for local network only access.
-      # See the documentation on https://bandit.hexdocs.pm/Bandit.html#t:options/0
-      # for details about using IPv6 vs IPv4 and loopback vs public addresses.
-      ip: {0, 0, 0, 0, 0, 0, 0, 0}
+      # Bind on the address of BIND_IP, so the server listens on the network
+      # of the machine.
+      ip: bind_ip
     ],
     secret_key_base: secret_key_base
 

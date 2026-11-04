@@ -1,0 +1,81 @@
+# The local deployment of the backend: the application, its database and the
+# media of the library.
+#
+# Copy `.env.example` to `.env` and fill in the values before the first
+# start. The file is ignored by git, so the secrets stay on the machine.
+#
+#   docker compose up -d --build
+#   docker compose ps
+#   docker compose logs -f app
+#
+# The application applies the pending migrations when it starts, so a first
+# start needs no other command. Stop the project with `docker compose stop`
+# or `docker compose down`. A `down` keeps the named volumes, so the
+# database and the media of the library survive an update.
+
+name: sound-shelf
+
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: sound_shelf
+      POSTGRES_DB: sound_shelf
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the environment or in an env file}"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sound_shelf -d sound_shelf"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  app:
+    build:
+      context: .
+    image: sound-shelf-backend:local
+    init: true
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      # The database of the compose network. The password of the connection is
+      # the password of the database, written URL encoded.
+      DATABASE_URL: "${DATABASE_URL:?Set DATABASE_URL in the environment or in an env file}"
+      # The database is on the private network of the compose project, so the
+      # connection uses no TLS. A database outside this network sets
+      # DATABASE_SSL to "true".
+      DATABASE_SSL: "false"
+      SECRET_KEY_BASE: "${SECRET_KEY_BASE:?Set SECRET_KEY_BASE in the environment or in an env file}"
+      # The hostname, the scheme and the port the browser uses.
+      PHX_HOST: "${PHX_HOST:-localhost}"
+      PHX_SCHEME: "${PHX_SCHEME:-http}"
+      PHX_PORT: "${APP_PORT:-4119}"
+      # The port the endpoint listens on inside the container, and the size of
+      # the connection pool of the database.
+      PORT: "4000"
+      POOL_SIZE: "${POOL_SIZE:-10}"
+      # The server runs as the application user of the image.
+      PHX_SERVER: "true"
+      # The private directories of the media, below the volume of the project.
+      SOUND_SHELF_STORAGE_ROOT: /var/lib/sound-shelf/library
+      PLUG_TMPDIR: /var/lib/sound-shelf/uploads
+    ports:
+      # Only the loopback of the machine reaches the application, because the
+      # application has no authentication of its own.
+      - "127.0.0.1:${APP_PORT:-4119}:4000"
+    volumes:
+      - media_data:/var/lib/sound-shelf
+    healthcheck:
+      test: ["CMD-SHELL", "curl --fail --silent --max-time 3 http://127.0.0.1:4000/health > /dev/null"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
+    stop_grace_period: 60s
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  media_data:
