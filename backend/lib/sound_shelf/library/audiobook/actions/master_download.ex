@@ -33,7 +33,7 @@ defmodule SoundShelf.Library.Audiobook.Actions.MasterDownload do
 
   use Ash.TypedStruct
 
-  alias SoundShelf.Audio.Formats
+  alias SoundShelf.Audio
   alias SoundShelf.Library.Audiobook
   alias SoundShelf.Storage
 
@@ -169,7 +169,7 @@ defmodule SoundShelf.Library.Audiobook.Actions.MasterDownload do
   # The media type comes from the backend's own allowlist, so a master of an
   # unsupported format is never served.
   defp media_type(master_path) do
-    case Formats.for_path(master_path) do
+    case Audio.format_for_path(master_path) do
       {:ok, format} -> {:ok, format.media_type}
       {:error, _reason} -> {:error, :invalid_master}
     end

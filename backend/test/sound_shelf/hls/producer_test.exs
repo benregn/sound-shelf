@@ -11,7 +11,7 @@ defmodule SoundShelf.HLS.ProducerTest do
 
   import ExUnit.CaptureLog
 
-  alias SoundShelf.Audio.Probe
+  alias SoundShelf.Audio
   alias SoundShelf.HLS
   alias SoundShelf.HLS.Client
   alias SoundShelf.Media
@@ -41,7 +41,7 @@ defmodule SoundShelf.HLS.ProducerTest do
 
     assert reference.source_path =~ ~r{\.source-[0-9a-f-]+/source\.mp3$}
     assert {:ok, source} = Storage.resolve_source(reference, root: storage_root)
-    assert {:ok, media} = Probe.probe(source)
+    assert {:ok, media} = Audio.probe(source)
     assert media.codec == "mp3"
     assert media.container == "mp3"
   end
@@ -63,7 +63,7 @@ defmodule SoundShelf.HLS.ProducerTest do
 
     assert reference.source_path =~ ~r{\.source-[0-9a-f-]+/source\.m4a$}
     assert {:ok, source} = Storage.resolve_source(reference, root: storage_root)
-    assert {:ok, media} = Probe.probe(source)
+    assert {:ok, media} = Audio.probe(source)
     assert media.codec == "aac"
     assert media.container == "mov"
   end

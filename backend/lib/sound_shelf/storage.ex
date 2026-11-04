@@ -21,8 +21,7 @@ defmodule SoundShelf.Storage do
   one inode.
   """
 
-  alias SoundShelf.Audio.Formats
-  alias SoundShelf.Audio.Probe
+  alias SoundShelf.Audio
 
   require Logger
 
@@ -110,7 +109,7 @@ defmodule SoundShelf.Storage do
          :ok <- trusted_regular_file(source, stat_fun),
          :ok <- File.chmod(source, 0o600),
          :ok <- regular_private_file(source, stat_fun),
-         {:ok, media} <- Probe.probe(source, Keyword.get(opts, :probe, [])),
+         {:ok, media} <- Audio.probe(source, Keyword.get(opts, :probe, [])),
          :ok <- validate_source_media(media, format),
          :ok <- sync_file(source),
          :ok <- sync_directory_check(sync_fun, attempt_path) do
@@ -423,7 +422,7 @@ defmodule SoundShelf.Storage do
 
   defp submitted_format(filename) when is_binary(filename) do
     if valid_submitted_filename?(filename) do
-      Formats.for_path(filename)
+      Audio.format_for_path(filename)
     else
       {:error, :invalid_filename}
     end

@@ -12,7 +12,7 @@ defmodule SoundShelf.Library.HLSImportWorkerTest do
   # HLSImportWorkerFailureTest, so these tests run beside other tests.
   use SoundShelf.DataCase, async: true
 
-  alias SoundShelf.Audio.Probe
+  alias SoundShelf.Audio
   alias SoundShelf.HLS.Client
   alias SoundShelf.Library
   alias SoundShelf.Library.ImportJobEvents
@@ -440,7 +440,7 @@ defmodule SoundShelf.Library.HLSImportWorkerTest do
   end
 
   defp probe(path) do
-    assert {:ok, media} = Probe.probe(path)
+    assert {:ok, media} = Audio.probe(path)
     media
   end
 

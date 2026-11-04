@@ -89,7 +89,7 @@ defmodule SoundShelf.Library.ImportWorker do
       states: :incomplete
     ]
 
-  alias SoundShelf.Audio.Probe
+  alias SoundShelf.Audio
   alias SoundShelf.HLS
   alias SoundShelf.Library
   alias SoundShelf.Media
@@ -463,7 +463,7 @@ defmodule SoundShelf.Library.ImportWorker do
 
   defp source_has_artwork?(reference, opts) do
     with {:ok, source} <- Storage.resolve_source(reference, storage_options(opts)),
-         {:ok, %{artwork: [_picture | _rest]}} <- Probe.probe(source) do
+         {:ok, %{artwork: [_picture | _rest]}} <- Audio.probe(source) do
       true
     else
       _no_source_artwork -> false

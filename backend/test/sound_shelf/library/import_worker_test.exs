@@ -10,8 +10,7 @@ defmodule SoundShelf.Library.ImportWorkerTest do
 
   import ExUnit.CaptureLog
 
-  alias SoundShelf.Audio.Probe
-  alias SoundShelf.Audio.Runner
+  alias SoundShelf.Audio
   alias SoundShelf.HLS.Client
   alias SoundShelf.Library
   alias SoundShelf.Library.ImportWorker
@@ -991,7 +990,7 @@ defmodule SoundShelf.Library.ImportWorkerTest do
     master = Path.join(storage_root, record.master_path)
     source = Path.join(storage_root, record.upload_path)
 
-    case {Probe.probe(master), Probe.probe(source)} do
+    case {Audio.probe(master), Audio.probe(source)} do
       {{:ok, master_media}, {:ok, source_media}} ->
         %{
           master_path: master,
@@ -1018,7 +1017,7 @@ defmodule SoundShelf.Library.ImportWorkerTest do
   end
 
   defp probe(path) do
-    assert {:ok, media} = Probe.probe(path)
+    assert {:ok, media} = Audio.probe(path)
     media
   end
 
@@ -1056,7 +1055,7 @@ defmodule SoundShelf.Library.ImportWorkerTest do
   # The payload of the attached picture, measured the way the media module
   # measures it.
   defp artwork_digest(path) do
-    case Probe.probe(path) do
+    case Audio.probe(path) do
       {:ok, %{artwork: [_picture]}} -> digest(path)
       _other -> nil
     end
@@ -1069,7 +1068,7 @@ defmodule SoundShelf.Library.ImportWorkerTest do
       ["-nostdin", "-v", "error", "-protocol_whitelist", "file", "-f", demuxer(path)] ++
         ["-i", path, "-map", "0:v:0", "-c", "copy", "-f", "md5", "-"]
 
-    case Runner.run(executable, arguments, timeout: 60_000) do
+    case Audio.run(executable, arguments, timeout: 60_000) do
       {:ok, %{stdout: stdout}} -> stdout |> String.trim() |> String.replace_prefix("MD5=", "")
       _failed -> nil
     end
@@ -1094,7 +1093,7 @@ defmodule SoundShelf.Library.ImportWorkerTest do
           "-"
         ]
 
-    assert {:ok, %{stdout: stdout}} = Runner.run(executable, arguments, timeout: 120_000)
+    assert {:ok, %{stdout: stdout}} = Audio.run(executable, arguments, timeout: 120_000)
 
     stats = Jason.decode!(stdout)
     {String.to_float(stats["input_i"]), String.to_float(stats["input_tp"])}
@@ -1108,7 +1107,7 @@ defmodule SoundShelf.Library.ImportWorkerTest do
       ["-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "file", "-f", demuxer(path)] ++
         ["-i", path, "-map", "0:a:0", "-f", "null", "-"]
 
-    case Runner.run(executable, arguments, timeout: 120_000) do
+    case Audio.run(executable, arguments, timeout: 120_000) do
       {:ok, %{stderr: stderr}} -> stderr == ""
       _failed -> false
     end
