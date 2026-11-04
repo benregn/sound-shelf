@@ -67,7 +67,8 @@ defmodule SoundShelf.MixProject do
   defp deps do
     [
       {:ex_slop, "~> 0.4", only: [:dev, :test], runtime: false},
-      {:reach, "~> 2.0", only: [:dev, :test], runtime: false},
+      {:reach, "~> 2.8", only: [:dev, :test], runtime: false},
+      {:ex_ast, "~> 0.16", only: [:dev, :test], runtime: false, override: true},
       {:ex_dna, "~> 1.0", only: [:dev, :test], runtime: false},
       {:credo, "~> 1.0", only: [:dev, :test], runtime: false},
       {:rbtz_credo_checks, "~> 0.1", only: [:dev, :test], runtime: false},
