@@ -1,0 +1,21 @@
+backend/docs/deployment.md
+  s_9c239e2529e04b::t_31eeae72e9f687 1-132
+backend/README.md
+  s_9c239e2529e04b::t_fbbfc6fe34b03c 88-90
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ca04d02adefaee1b9ca9d72ae4dadd73e6117d7a",
+  "prompts": {},
+  "sessions": {
+    "s_9c239e2529e04b": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "forested-fountain",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
