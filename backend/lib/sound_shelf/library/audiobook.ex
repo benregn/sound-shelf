@@ -105,6 +105,7 @@ defmodule SoundShelf.Library.Audiobook do
     notifiers: [Ash.Notifier.PubSub]
 
   alias Ash.Notifier.PubSub.Info
+  alias SoundShelf.Library.Audiobook.Actions.CleanupOutcome
   alias SoundShelf.Library.Audiobook.Actions.ExecutionStatus
   alias SoundShelf.Library.Audiobook.Actions.MasterDownload
   alias SoundShelf.Library.Audiobook.Calculations.LibraryExecutionStatus
@@ -320,6 +321,78 @@ defmodule SoundShelf.Library.Audiobook do
 
       # The import job is started inside the acceptance transaction.
       change {EnqueueImport, conflict_field: :id}
+    end
+
+    action :cleanup_rejected_upload, CleanupOutcome do
+      description "Removes the staged source of an upload rejected before its acceptance transaction."
+
+      public? false
+
+      argument :reference, :map do
+        allow_nil? false
+        public? false
+
+        description """
+        The staged reservation of the upload, exactly as
+        `SoundShelf.Storage.stage_upload/3` returned it. The cleanup is
+        skipped when a committed audiobook owns the source.
+        """
+      end
+
+      argument :storage_root, :string do
+        allow_nil? true
+        public? false
+
+        description """
+        The storage root the cleanup uses. Production leaves it unset and
+        uses the configured root.
+        """
+      end
+
+      run fn input, _context ->
+        outcome =
+          input.arguments.reference
+          |> AcceptStagedUpload.cleanup_rejected_source(root: input.arguments[:storage_root])
+          |> CleanupOutcome.from_result()
+
+        {:ok, outcome}
+      end
+    end
+
+    action :cleanup_rejected_hls, CleanupOutcome do
+      description "Removes the empty reservation of an HLS import rejected before its acceptance transaction."
+
+      public? false
+
+      argument :reservation, :map do
+        allow_nil? false
+        public? false
+
+        description """
+        The reserved identity of the import, exactly as
+        `SoundShelf.Storage.reserve_audiobook/2` returned it. The cleanup is
+        skipped when a committed audiobook owns the reservation.
+        """
+      end
+
+      argument :storage_root, :string do
+        allow_nil? true
+        public? false
+
+        description """
+        The storage root the cleanup uses. Production leaves it unset and
+        uses the configured root.
+        """
+      end
+
+      run fn input, _context ->
+        outcome =
+          input.arguments.reservation
+          |> AcceptHlsImport.cleanup_rejected_reservation(root: input.arguments[:storage_root])
+          |> CleanupOutcome.from_result()
+
+        {:ok, outcome}
+      end
     end
 
     read :read do

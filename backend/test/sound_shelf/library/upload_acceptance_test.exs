@@ -15,7 +15,7 @@ defmodule SoundShelf.Library.UploadAcceptanceTest do
 
   alias SoundShelf.Library
   alias SoundShelf.Library.Audiobook
-  alias SoundShelf.Library.Audiobook.Changes.AcceptStagedUpload
+  alias SoundShelf.Library.Audiobook.Actions.CleanupOutcome
   alias SoundShelf.MediaFixtures
   alias SoundShelf.Storage
 
@@ -175,7 +175,8 @@ defmodule SoundShelf.Library.UploadAcceptanceTest do
     assert Library.list_audiobooks!().results == []
     assert {:ok, _source} = Storage.resolve_source(reference, root: storage_root)
 
-    assert :ok = AcceptStagedUpload.cleanup_rejected_source(reference, root: storage_root)
+    assert {:ok, %CleanupOutcome{outcome: :cleaned}} =
+             Library.cleanup_rejected_upload(private_arguments: %{reference: reference, storage_root: storage_root})
 
     assert {:error, :invalid_reference} = Storage.resolve_source(reference, root: storage_root)
     refute reservation?(storage_root, reference)
@@ -299,8 +300,8 @@ defmodule SoundShelf.Library.UploadAcceptanceTest do
 
     log =
       capture_log(fn ->
-        assert {:error, :not_owned} =
-                 AcceptStagedUpload.cleanup_rejected_source(reference, root: storage_root)
+        assert {:ok, %CleanupOutcome{outcome: :refused, reason: :not_owned}} =
+                 Library.cleanup_rejected_upload(private_arguments: %{reference: reference, storage_root: storage_root})
       end)
 
     assert log =~ "upload_acceptance_cleanup_refused"
