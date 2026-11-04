@@ -1,0 +1,57 @@
+backend/lib/sound_shelf_web/live/import_live/new.ex
+  s_efa63cf20258df::t_3b71434ec8620e 32
+  s_efa63cf20258df::t_0359832e307ed5 68,679
+backend/test/sound_shelf/library/import_worker_failure_test.exs
+  s_efa63cf20258df::t_86154e67038dca 13,508,545,558,572
+backend/lib/sound_shelf/audio.ex
+  s_efa63cf20258df::t_afefe693950104 1-47
+backend/test/sound_shelf/library/upload_retry_test.exs
+  s_efa63cf20258df::t_86154e67038dca 18,290
+backend/lib/sound_shelf/hls.ex
+  s_efa63cf20258df::t_0359832e307ed5 185,214
+  s_efa63cf20258df::t_c151b8c067373a 60
+backend/lib/sound_shelf/storage.ex
+  s_efa63cf20258df::t_d0a26f1299a5aa 24
+  s_efa63cf20258df::t_0359832e307ed5 112,425
+backend/test/sound_shelf/library/import_queue_test.exs
+  s_efa63cf20258df::t_86154e67038dca 26,119
+backend/test/sound_shelf/storage_test.exs
+  s_efa63cf20258df::t_86154e67038dca 6,60,125,793
+backend/lib/sound_shelf/library/import_worker.ex
+  s_efa63cf20258df::t_74823081e67af1 92
+  s_efa63cf20258df::t_0359832e307ed5 466
+backend/test/sound_shelf/media/master_test.exs
+  s_efa63cf20258df::t_86154e67038dca 8,956,2047,2060
+backend/.reach.exs
+  s_efa63cf20258df::t_95858e911876cf 47,49,54
+  s_efa63cf20258df::t_b19fd080f39c3f 29
+  s_efa63cf20258df::t_204c875b6f4eca 16-19
+backend/lib/sound_shelf/media.ex
+  s_efa63cf20258df::t_83f5e4dae6a75b 117
+  s_efa63cf20258df::t_0359832e307ed5 356,360,421,456,586,671,797,816,1090,1270
+backend/lib/sound_shelf/library/audiobook/actions/master_download.ex
+  s_efa63cf20258df::t_59342ad405b34f 36
+  s_efa63cf20258df::t_0359832e307ed5 172
+backend/test/sound_shelf/library/hls_import_worker_test.exs
+  s_efa63cf20258df::t_86154e67038dca 15,443
+backend/test/sound_shelf/hls/producer_test.exs
+  s_efa63cf20258df::t_86154e67038dca 14,44,66
+backend/test/sound_shelf/library/import_worker_test.exs
+  s_efa63cf20258df::t_86154e67038dca 13,993,1020,1058,1071,1096,1110
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "bea973791fa96e804c4998effc6dc50d8ece5c98",
+  "prompts": {},
+  "sessions": {
+    "s_efa63cf20258df": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "pool-steel",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
