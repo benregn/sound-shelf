@@ -35,3 +35,9 @@ sound_shelf-*.tar
 npm-debug.log
 /assets/node_modules/
 
+# The environment of a local deployment holds the secrets of the deployment.
+# The example file holds placeholders only and stays in the repository.
+/.env
+/.env.*
+!/.env.example
+

@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+
+cd -P -- "$(dirname -- "$0")"
+
+# Every start applies the pending migrations first. A failed migration stops
+# the start, so the server never serves traffic against an outdated schema.
+./migrate
+
+PHX_SERVER=true exec ./sound_shelf start
