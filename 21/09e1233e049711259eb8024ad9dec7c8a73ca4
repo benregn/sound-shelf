@@ -1,0 +1,38 @@
+backend/README.md
+  s_9c239e2529e04b::t_60867955e6b8bb 96,100-103
+  s_9c239e2529e04b::t_9e970cce22b191 138
+  s_9c239e2529e04b::t_bd31df849ec69d 182-189
+  s_9c239e2529e04b::t_6e255c9ea7e626 104
+backend/Dockerfile
+  s_9c239e2529e04b::t_2cf65baac3caa3 134-139
+  s_9c239e2529e04b::t_d5190a69dd0970 150-151,153
+backend/lib/sound_shelf_web/controllers/health_controller.ex
+  s_9c239e2529e04b::t_0dac4d0997d9b1 23-24,26-32
+  s_9c239e2529e04b::t_025583314f8700 6-12
+backend/config/runtime.exs
+  s_9c239e2529e04b::t_b5faa94c7fe032 25-27,35
+  s_9c239e2529e04b::t_c9f2b528d45791 28-34
+backend/docker-compose.yml
+  s_9c239e2529e04b::t_6f26d2ef9e4db8 37-42
+  s_9c239e2529e04b::t_6caedebdb7c903 80-84
+backend/test/sound_shelf_web/controllers/health_controller_test.exs
+  s_9c239e2529e04b::t_c2d1223566418e 11,18,39
+  s_9c239e2529e04b::t_fb6267ae2c6b52 6,9-10,12-15,37-38,40
+  s_9c239e2529e04b::t_42a5157cebfbda 16-17
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "2109e1233e049711259eb8024ad9dec7c8a73ca4",
+  "prompts": {},
+  "sessions": {
+    "s_9c239e2529e04b": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "forested-fountain",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
