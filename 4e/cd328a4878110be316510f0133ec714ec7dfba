@@ -1,0 +1,19 @@
+backend/mix.lock
+  s_509f4c31890add::t_067732e0f6ad69 6,8,53
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "4ecd328a4878110be316510f0133ec714ec7dfba",
+  "prompts": {},
+  "sessions": {
+    "s_509f4c31890add": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a1a69b-5e83-7020-9883-bb99be26688a",
+        "model": "MiniMax-M3.1-Flash"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
