@@ -5,7 +5,7 @@ defmodule SoundShelf.Media.MasterTest do
   import ExUnit.CaptureLog
   import SoundShelf.MasterHelpers
 
-  alias SoundShelf.Audio.Runner
+  alias SoundShelf.Audio
   alias SoundShelf.Media
   alias SoundShelf.MediaFixtures
   alias SoundShelf.Storage
@@ -953,7 +953,7 @@ defmodule SoundShelf.Media.MasterTest do
     assert {:error, :command_failed} =
              "ffprobe"
              |> System.find_executable()
-             |> Runner.run(
+             |> Audio.run(
                [
                  "-v",
                  "error",
@@ -2044,7 +2044,7 @@ defmodule SoundShelf.Media.MasterTest do
     assert {:error, :timeout} =
              "ffmpeg"
              |> System.find_executable()
-             |> Runner.run(
+             |> Audio.run(
                ["-v", "error", "-f", "concat", "-i", hostile, "-f", "null", "-"],
                timeout: 500
              )
@@ -2057,7 +2057,7 @@ defmodule SoundShelf.Media.MasterTest do
     assert {:error, :timeout} =
              "ffprobe"
              |> System.find_executable()
-             |> Runner.run(
+             |> Audio.run(
                [
                  "-v",
                  "error",

@@ -15,7 +15,7 @@ defmodule SoundShelf.Library.UploadRetryTest do
   import ExUnit.CaptureLog
   import SoundShelf.Generator
 
-  alias SoundShelf.Audio.Probe
+  alias SoundShelf.Audio
   alias SoundShelf.Library
   alias SoundShelf.Library.ImportWorker
   alias SoundShelf.MediaFixtures
@@ -287,7 +287,7 @@ defmodule SoundShelf.Library.UploadRetryTest do
     master = Path.join(storage_root, ready.master_path)
     assert File.regular?(master)
 
-    assert {:ok, media} = Probe.probe(master)
+    assert {:ok, media} = Audio.probe(master)
     assert media.codec == "mp3"
     assert media.tags["title"] == @title
     assert media.tags["artist"] == @author

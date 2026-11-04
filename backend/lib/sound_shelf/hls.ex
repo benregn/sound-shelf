@@ -57,7 +57,7 @@ defmodule SoundShelf.HLS do
   `SoundShelf.Media.prepare_source/3`.
   """
 
-  alias SoundShelf.Audio.Runner
+  alias SoundShelf.Audio
   alias SoundShelf.HLS.Client
   alias SoundShelf.Storage
 
@@ -182,7 +182,7 @@ defmodule SoundShelf.HLS do
   # recording with no single supported audio stream is refused.
   defp probe_input(path, settings) do
     with {:ok, output} <-
-           Runner.run(settings.ffprobe, probe_arguments(path), runner_options(settings)),
+           Audio.run(settings.ffprobe, probe_arguments(path), runner_options(settings)),
          {:ok, data} <- Jason.decode(output.stdout),
          {:ok, format} <- audio_format(data) do
       {:ok, format}
@@ -211,7 +211,7 @@ defmodule SoundShelf.HLS do
     output = Path.join(attempt.absolute_directory, "source." <> extension(format))
 
     with {:ok, _result} <-
-           Runner.run(
+           Audio.run(
              settings.ffmpeg,
              remux_arguments(scratch, output, format),
              runner_options(settings)

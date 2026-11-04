@@ -13,9 +13,10 @@
 #   shared  -> (nothing)
 #
 # `audio` is the FFmpeg/FFprobe substrate: bounded process execution, probing
-# and the supported-format allowlist. `media` is the audiobook preparation
-# policy on top of it, `storage` owns the local files, and `shared` holds the
-# pure rules the domain and HLS both use.
+# and the supported-format allowlist. `SoundShelf.Audio` is its only entry
+# point, `media` is the audiobook preparation policy on top of it, `storage`
+# owns the local files, and `shared` holds the pure rules the domain and HLS
+# both use.
 [
   layers: [
     app: ["SoundShelf", "SoundShelf.Application", "SoundShelf.Mailer"],
@@ -25,7 +26,7 @@
     data: ["SoundShelf.Repo"],
     media: ["SoundShelf.Media", "SoundShelf.Media.*"],
     storage: ["SoundShelf.Storage", "SoundShelf.UploadTempDir"],
-    audio: ["SoundShelf.Audio.*"],
+    audio: ["SoundShelf.Audio", "SoundShelf.Audio.*"],
     shared: ["SoundShelf.HTTPSURL"]
   ],
   deps: [
@@ -43,12 +44,14 @@
     ]
   ],
   boundaries: [
-    public: ["SoundShelf.Library", "SoundShelf.Library.Audiobook"],
+    public: ["SoundShelf.Audio", "SoundShelf.Library", "SoundShelf.Library.Audiobook"],
     internal: [
+      "SoundShelf.Audio.*",
       "SoundShelf.Library.Audiobook.*",
       "SoundShelf.Library.ImportJobEvents"
     ],
     internal_callers: [
+      {"SoundShelf.Audio.*", ["SoundShelf.Audio", "SoundShelf.Audio.*"]},
       {"SoundShelf.Library.Audiobook.*",
        [
          "SoundShelf.Library.Audiobook",

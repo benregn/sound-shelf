@@ -3,7 +3,7 @@ defmodule SoundShelf.StorageTest do
 
   import ExUnit.CaptureLog
 
-  alias SoundShelf.Audio.Probe
+  alias SoundShelf.Audio
   alias SoundShelf.MediaFixtures
   alias SoundShelf.Storage
 
@@ -57,7 +57,7 @@ defmodule SoundShelf.StorageTest do
       marker = resolved |> Path.dirname() |> Path.dirname() |> Path.join(".sound-shelf-owner")
       assert File.stat!(marker).mode |> Bitwise.band(0o077) == 0
 
-      assert {:ok, media} = Probe.probe(resolved)
+      assert {:ok, media} = Audio.probe(resolved)
       assert media.codec == codec
       assert {:ok, ^resolved} = Storage.resolve_source(reference, root: storage_root)
     end
@@ -122,7 +122,7 @@ defmodule SoundShelf.StorageTest do
     assert reason in [:normal, :noproc]
     File.rm!(input)
     assert {:ok, path} = Storage.resolve_source(reference, root: storage_root)
-    assert {:ok, %{codec: "mp3"}} = Probe.probe(path)
+    assert {:ok, %{codec: "mp3"}} = Audio.probe(path)
   end
 
   test "enforces the byte cap during streaming and accepts exact-cap input", %{tmp_dir: root} do
@@ -790,7 +790,7 @@ defmodule SoundShelf.StorageTest do
       assert File.stat!(output).mode |> Bitwise.band(0o777) == 0o600
       assert File.read!(output) == input_bytes
       assert {:ok, ^output} = Storage.resolve_source(reference, root: storage_root)
-      assert {:ok, %{codec: ^codec}} = Probe.probe(output)
+      assert {:ok, %{codec: ^codec}} = Audio.probe(output)
     end
   end
 

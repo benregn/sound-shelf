@@ -10,8 +10,7 @@ defmodule SoundShelf.Library.ImportWorkerFailureTest do
 
   import ExUnit.CaptureLog
 
-  alias SoundShelf.Audio.Probe
-  alias SoundShelf.Audio.Runner
+  alias SoundShelf.Audio
   alias SoundShelf.Library
   alias SoundShelf.Library.ImportWorker
   alias SoundShelf.Media
@@ -506,7 +505,7 @@ defmodule SoundShelf.Library.ImportWorkerFailureTest do
     master = Path.join(storage_root, record.master_path)
     source = Path.join(storage_root, record.upload_path)
 
-    case {Probe.probe(master), Probe.probe(source)} do
+    case {Audio.probe(master), Audio.probe(source)} do
       {{:ok, master_media}, {:ok, source_media}} ->
         %{
           master_path: master,
@@ -543,7 +542,7 @@ defmodule SoundShelf.Library.ImportWorkerFailureTest do
   # The payload of the attached picture, measured the way the media module
   # measures it.
   defp artwork_digest(path) do
-    case Probe.probe(path) do
+    case Audio.probe(path) do
       {:ok, %{artwork: [_picture]}} -> digest(path)
       _other -> nil
     end
@@ -556,7 +555,7 @@ defmodule SoundShelf.Library.ImportWorkerFailureTest do
       ["-nostdin", "-v", "error", "-protocol_whitelist", "file", "-f", demuxer(path)] ++
         ["-i", path, "-map", "0:v:0", "-c", "copy", "-f", "md5", "-"]
 
-    case Runner.run(executable, arguments, timeout: 60_000) do
+    case Audio.run(executable, arguments, timeout: 60_000) do
       {:ok, %{stdout: stdout}} -> stdout |> String.trim() |> String.replace_prefix("MD5=", "")
       _failed -> nil
     end
@@ -570,7 +569,7 @@ defmodule SoundShelf.Library.ImportWorkerFailureTest do
       ["-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "file", "-f", demuxer(path)] ++
         ["-i", path, "-map", "0:a:0", "-f", "null", "-"]
 
-    case Runner.run(executable, arguments, timeout: 120_000) do
+    case Audio.run(executable, arguments, timeout: 120_000) do
       {:ok, %{stderr: stderr}} -> stderr == ""
       _failed -> false
     end

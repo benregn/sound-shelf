@@ -114,8 +114,7 @@ defmodule SoundShelf.Media do
   argument or a registered stage.
   """
 
-  alias SoundShelf.Audio.Probe
-  alias SoundShelf.Audio.Runner
+  alias SoundShelf.Audio
   alias SoundShelf.Storage
 
   require Logger
@@ -354,11 +353,11 @@ defmodule SoundShelf.Media do
           {:ok, Prepared.t()} | {:error, atom()}
   def embed_cover(reference, %Prepared{} = prepared, cover_path, opts \\ []) do
     with {:ok, source} <- resolve(reference, opts),
-         {:ok, source_media} <- Probe.probe(source, probe_options(opts)),
+         {:ok, source_media} <- Audio.probe(source, probe_options(opts)),
          {:ok, format} <- supported_format(source_media),
          {:ok, cover_art} <- supplied_artwork(cover_path, opts),
          {:ok, candidate, temporary} <- candidate_remux_paths(reference, prepared, opts),
-         {:ok, candidate_media} <- Probe.probe(candidate, probe_options(opts)) do
+         {:ok, candidate_media} <- Audio.probe(candidate, probe_options(opts)) do
       try do
         with :ok <- remux_cover(candidate, temporary, format, cover_path, opts),
              context =
@@ -419,7 +418,7 @@ defmodule SoundShelf.Media do
          {:ok, master_path, master_reference} <-
            resolve_published_master(reference, metadata.title, opts),
          {:ok, source} <- resolve(reference, opts),
-         {:ok, media} <- Probe.probe(source, probe_options(opts)),
+         {:ok, media} <- Audio.probe(source, probe_options(opts)),
          {:ok, format} <- supported_format(media),
          {:ok, artwork} <- expected_artwork(source, media, opts),
          {:ok, measurement} <- measure(source, format, opts),
@@ -454,7 +453,7 @@ defmodule SoundShelf.Media do
   defp prepare(reference, supplied, opts) do
     with {:ok, metadata} <- metadata(supplied),
          {:ok, source} <- resolve(reference, opts),
-         {:ok, media} <- Probe.probe(source, probe_options(opts)),
+         {:ok, media} <- Audio.probe(source, probe_options(opts)),
          {:ok, format} <- supported_format(media),
          {:ok, artwork} <- expected_artwork(source, media, opts),
          {:ok, measurement} <- measure(source, format, opts) do
@@ -584,7 +583,7 @@ defmodule SoundShelf.Media do
   defp measure(source, format, opts) do
     with {:ok, executable} <- executable(opts),
          {:ok, output} <-
-           Runner.run(
+           Audio.run(
              executable,
              measurement_arguments(source, format),
              runner_options(opts)
@@ -669,7 +668,7 @@ defmodule SoundShelf.Media do
       )
 
     with {:ok, executable} <- executable(opts),
-         {:ok, output} <- Runner.run(executable, arguments, runner_options(opts)),
+         {:ok, output} <- Audio.run(executable, arguments, runner_options(opts)),
          true <- candidate_written?(attempt.candidate_path) do
       harden(attempt.candidate_path)
       {:ok, encode_stats(output.stdout)}
@@ -795,7 +794,7 @@ defmodule SoundShelf.Media do
   defp decode_candidate(path, demuxer, opts) do
     with {:ok, executable} <- executable(opts),
          {:ok, output} <-
-           Runner.run(
+           Audio.run(
              executable,
              verification_arguments(path, demuxer),
              runner_options(opts)
@@ -814,7 +813,7 @@ defmodule SoundShelf.Media do
   end
 
   defp probe_candidate(path, opts) do
-    case Probe.probe(path, probe_options(opts)) do
+    case Audio.probe(path, probe_options(opts)) do
       {:ok, media} -> {:ok, media}
       {:error, :timeout} -> {:error, :timeout}
       {:error, :output_limit} -> {:error, :output_limit}
@@ -1088,7 +1087,7 @@ defmodule SoundShelf.Media do
   defp artwork_digest(path, demuxer, opts) do
     with {:ok, executable} <- executable(opts),
          {:ok, output} <-
-           Runner.run(executable, digest_arguments(path, demuxer), runner_options(opts)),
+           Audio.run(executable, digest_arguments(path, demuxer), runner_options(opts)),
          {:ok, digest} <- parse_digest(output.stdout) do
       {:ok, digest}
     else
@@ -1268,7 +1267,7 @@ defmodule SoundShelf.Media do
         ]
 
     with {:ok, executable} <- executable(opts),
-         {:ok, _output} <- Runner.run(executable, arguments, runner_options(opts)),
+         {:ok, _output} <- Audio.run(executable, arguments, runner_options(opts)),
          {:ok, %File.Stat{type: :regular}} <- File.lstat(temporary),
          :ok <- File.chmod(temporary, 0o600) do
       :ok
