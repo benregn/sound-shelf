@@ -1,0 +1,31 @@
+backend/lib/sound_shelf/hls/client.ex
+  s_efa63cf20258df::t_7ec017ff23c081 41
+  s_efa63cf20258df::t_81b396f917d47d 187
+backend/lib/sound_shelf/https_url.ex
+  s_efa63cf20258df::t_1b57cfa8a8f670 1-38
+backend/lib/sound_shelf/library.ex
+  s_efa63cf20258df::t_e2bc93b541f8c2 16-17
+  s_efa63cf20258df::t_34b7d1ee6aa7e6 18
+  s_efa63cf20258df::t_facffc55010d61 40-63
+backend/.reach.exs
+  s_efa63cf20258df::t_d0f59ab08515fd 55-60
+  s_efa63cf20258df::t_a2e831dee017a8 1-54,61-99
+backend/lib/sound_shelf/library/audiobook/validations/https_url.ex
+  s_efa63cf20258df::t_728d28312e7131 3,5-7,16-17,29
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "32561362f953200dc1697c0d036bc159dc26a186",
+  "prompts": {},
+  "sessions": {
+    "s_efa63cf20258df": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "pool-steel",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}

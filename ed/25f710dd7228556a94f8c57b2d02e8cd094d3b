@@ -1,0 +1,16 @@
+backend/mix.exs
+  h_9889e896d9694b 70-71
+backend/mix.lock
+  h_9889e896d9694b 65
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ed25f710dd7228556a94f8c57b2d02e8cd094d3b",
+  "prompts": {},
+  "humans": {
+    "h_9889e896d9694b": {
+      "author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
