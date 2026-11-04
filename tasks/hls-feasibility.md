@@ -192,7 +192,7 @@ peer-class check in the tested invocation is the observed fact.
   `m3u8_hold_counters`); segment retry count; a default nested protocol whitelist that excludes
   `file:`.
 - *Caller-enforceable, available but **not exercised here*:* an overall deadline and output caps
-  through the existing `SoundShelf.Media.Runner` (it implements deadlines and termination; the
+  through the existing `SoundShelf.Audio.Runner` (it implements deadlines and termination; the
   backend dependencies needed to run it are unavailable), an explicit protocol allowlist to
   exclude plaintext, and redaction of diagnostics.
 - *Untested and unresolved:* peer/public-destination policy; TLS trust propagation to nested HLS
@@ -255,7 +255,7 @@ have to exclude.
 HLS source (not authorized, not accessed — no supported subset chosen); a positive public-HTTPS
 run (no controlled public endpoint available); mixed DNS answers and rebinding; the IPv4-mapped
 literal peer outcome; nested key / nested expiry / nested hostname-mismatch placements; whether
-an explicit protocol allowlist excludes plaintext in practice; production `Media.Runner`
+an explicit protocol allowlist excludes plaintext in practice; production `Audio.Runner`
 behaviour under these loads; any byte/request/deadline budget mechanism (proposals only).
 
 ---

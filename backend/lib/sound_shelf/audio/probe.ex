@@ -1,4 +1,4 @@
-defmodule SoundShelf.Media.Probe do
+defmodule SoundShelf.Audio.Probe do
   @moduledoc """
   Probe a trusted staged local path after autodetection restricted to its one
   approved demuxer (1 MiB format probe, 5 MB/5 second analysis), then probe it
@@ -10,10 +10,10 @@ defmodule SoundShelf.Media.Probe do
   Paths must already belong to the caller's storage boundary (T2).
   """
 
-  alias SoundShelf.Media.Probe.Result
-  alias SoundShelf.Media.Probe.Stream
-  alias SoundShelf.Media.Runner
-  alias SoundShelf.Media.UploadFormats
+  alias SoundShelf.Audio.Formats
+  alias SoundShelf.Audio.Probe.Result
+  alias SoundShelf.Audio.Probe.Stream
+  alias SoundShelf.Audio.Runner
 
   @tags Zoi.map(Zoi.string(), Zoi.string())
   @positive_float Zoi.intersection([Zoi.string(), Zoi.positive(Zoi.float(coerce: true))])
@@ -61,7 +61,7 @@ defmodule SoundShelf.Media.Probe do
 
   @spec probe(String.t(), keyword()) :: {:ok, t()} | {:error, atom()}
   def probe(path, opts \\ []) do
-    with {:ok, format} <- UploadFormats.for_path(path),
+    with {:ok, format} <- Formats.for_path(path),
          executable when is_binary(executable) <-
            Keyword.get(opts, :executable, System.find_executable("ffprobe")),
          :ok <- detect_container(executable, path, format, runner_options(opts)),

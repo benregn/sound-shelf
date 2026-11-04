@@ -1,7 +1,7 @@
-defmodule SoundShelf.Media.Probe.Result do
-  @moduledoc "Validated, normalized results returned by `SoundShelf.Media.Probe`."
+defmodule SoundShelf.Audio.Probe.Result do
+  @moduledoc "Validated, normalized results returned by `SoundShelf.Audio.Probe`."
 
-  alias SoundShelf.Media.Probe.Stream
+  alias SoundShelf.Audio.Probe.Stream
 
   @json_object Zoi.map(Zoi.string(), Zoi.any())
   @schema Zoi.struct(

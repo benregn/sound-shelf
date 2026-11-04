@@ -2,16 +2,20 @@
 #
 # The layer graph is acyclic at this granularity:
 #
-#   app    -> web, domain, data, media
-#   web    -> domain, media
-#   domain -> hls, shared, data, media
-#   hls    -> shared, media
-#   data   -> (nothing)
-#   media  -> (nothing)
-#   shared -> (nothing)
+#   app     -> web, domain, data, storage
+#   web     -> domain, storage, audio
+#   domain  -> hls, shared, data, media, storage, audio
+#   hls     -> shared, storage, audio
+#   data    -> (nothing)
+#   media   -> storage, audio
+#   storage -> audio
+#   audio   -> (nothing)
+#   shared  -> (nothing)
 #
-# `Media` and `Storage` stay in one `media` layer because they call each
-# other. Split them only after the shared audio primitives are extracted.
+# `audio` is the FFmpeg/FFprobe substrate: bounded process execution, probing
+# and the supported-format allowlist. `media` is the audiobook preparation
+# policy on top of it, `storage` owns the local files, and `shared` holds the
+# pure rules the domain and HLS both use.
 [
   layers: [
     app: ["SoundShelf", "SoundShelf.Application", "SoundShelf.Mailer"],
@@ -19,23 +23,22 @@
     domain: ["SoundShelf.Library", "SoundShelf.Library.*"],
     hls: ["SoundShelf.HLS", "SoundShelf.HLS.*"],
     data: ["SoundShelf.Repo"],
-    media: [
-      "SoundShelf.Media",
-      "SoundShelf.Media.*",
-      "SoundShelf.Storage",
-      "SoundShelf.UploadTempDir"
-    ],
+    media: ["SoundShelf.Media", "SoundShelf.Media.*"],
+    storage: ["SoundShelf.Storage", "SoundShelf.UploadTempDir"],
+    audio: ["SoundShelf.Audio.*"],
     shared: ["SoundShelf.HTTPSURL"]
   ],
   deps: [
     mode: :allowlist,
     allowed: [
-      app: [:web, :domain, :data, :media],
-      web: [:domain, :media],
-      domain: [:hls, :shared, :data, :media],
-      hls: [:shared, :media],
+      app: [:web, :domain, :data, :storage],
+      web: [:domain, :storage, :audio],
+      domain: [:hls, :shared, :data, :media, :storage, :audio],
+      hls: [:shared, :storage, :audio],
       data: [],
-      media: [],
+      media: [:storage, :audio],
+      storage: [:audio],
+      audio: [],
       shared: []
     ]
   ],
@@ -75,13 +78,13 @@
       # The web layer must not invoke FFmpeg/HLS plumbing directly.
       {["SoundShelfWeb", "SoundShelfWeb.*"],
        [
-         "SoundShelf.Media.Probe",
-         "SoundShelf.Media.Probe.*",
-         "SoundShelf.Media.Runner",
+         "SoundShelf.Audio.Probe",
+         "SoundShelf.Audio.Probe.*",
+         "SoundShelf.Audio.Runner",
          "SoundShelf.HLS",
          "SoundShelf.HLS.*"
        ]},
-      # External processes stay behind Media/HLS/Storage.
+      # External processes stay behind Audio/HLS/Storage.
       {["SoundShelfWeb", "SoundShelfWeb.*"], ["System.cmd"]},
       {["SoundShelf.Library", "SoundShelf.Library.*"], ["System.cmd"]}
     ]
@@ -91,6 +94,7 @@
       {"lib/sound_shelf_web/**", ["test/sound_shelf_web"]},
       {"lib/sound_shelf/library/**", ["test/sound_shelf/library"]},
       {"lib/sound_shelf/media/**", ["test/sound_shelf/media"]},
+      {"lib/sound_shelf/audio/**", ["test/sound_shelf/audio"]},
       {"lib/sound_shelf/hls/**", ["test/sound_shelf/hls"]},
       {"lib/sound_shelf/storage.ex", ["test/sound_shelf/storage_test.exs"]}
     ]

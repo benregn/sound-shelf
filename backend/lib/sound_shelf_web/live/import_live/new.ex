@@ -29,9 +29,9 @@ defmodule SoundShelfWeb.ImportLive.New do
 
   use SoundShelfWeb, :live_view
 
+  alias SoundShelf.Audio.Formats
   alias SoundShelf.Library
   alias SoundShelf.Library.Audiobook
-  alias SoundShelf.Media.UploadFormats
   alias SoundShelf.Storage
 
   @upload :audio
@@ -65,7 +65,7 @@ defmodule SoundShelfWeb.ImportLive.New do
      |> assign(:metadata, metadata)
      |> assign(:form, to_form(import_form("upload", metadata)))
      |> allow_upload(@upload,
-       accept: Enum.map(UploadFormats.all(), & &1.extension),
+       accept: Enum.map(Formats.all(), & &1.extension),
        max_entries: 1,
        max_file_size: limit
      )}
@@ -676,7 +676,7 @@ defmodule SoundShelfWeb.ImportLive.New do
   defp upload_guidance(limit) do
     formats =
       Enum.map_join(
-        UploadFormats.all(),
+        Formats.all(),
         " or ",
         &(&1.extension |> String.trim_leading(".") |> String.upcase())
       )

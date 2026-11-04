@@ -10,12 +10,12 @@ defmodule SoundShelf.Library.ImportWorkerTest do
 
   import ExUnit.CaptureLog
 
+  alias SoundShelf.Audio.Probe
+  alias SoundShelf.Audio.Runner
   alias SoundShelf.HLS.Client
   alias SoundShelf.Library
   alias SoundShelf.Library.ImportWorker
   alias SoundShelf.Media
-  alias SoundShelf.Media.Probe
-  alias SoundShelf.Media.Runner
   alias SoundShelf.MediaFixtures
   alias SoundShelf.Storage
 

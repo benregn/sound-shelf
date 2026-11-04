@@ -11,10 +11,10 @@ defmodule SoundShelf.HLS.ProducerTest do
 
   import ExUnit.CaptureLog
 
+  alias SoundShelf.Audio.Probe
   alias SoundShelf.HLS
   alias SoundShelf.HLS.Client
   alias SoundShelf.Media
-  alias SoundShelf.Media.Probe
   alias SoundShelf.MediaFixtures
   alias SoundShelf.Storage
 

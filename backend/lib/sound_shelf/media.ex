@@ -114,8 +114,8 @@ defmodule SoundShelf.Media do
   argument or a registered stage.
   """
 
-  alias SoundShelf.Media.Probe
-  alias SoundShelf.Media.Runner
+  alias SoundShelf.Audio.Probe
+  alias SoundShelf.Audio.Runner
   alias SoundShelf.Storage
 
   require Logger

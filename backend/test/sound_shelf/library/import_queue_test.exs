@@ -23,9 +23,9 @@ defmodule SoundShelf.Library.ImportQueueTest do
 
   import Ecto.Query
 
+  alias SoundShelf.Audio.Probe
   alias SoundShelf.Library
   alias SoundShelf.Library.ImportQueueTestWorker
-  alias SoundShelf.Media.Probe
   alias SoundShelf.MediaFixtures
   alias SoundShelf.Storage
 
