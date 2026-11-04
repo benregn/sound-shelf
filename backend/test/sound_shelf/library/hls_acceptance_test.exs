@@ -16,7 +16,7 @@ defmodule SoundShelf.Library.HLSAcceptanceTest do
 
   alias SoundShelf.Library
   alias SoundShelf.Library.Audiobook
-  alias SoundShelf.Library.Audiobook.Changes.AcceptHlsImport
+  alias SoundShelf.Library.Audiobook.Actions.CleanupOutcome
   alias SoundShelf.Storage
 
   @moduletag :tmp_dir
@@ -253,7 +253,8 @@ defmodule SoundShelf.Library.HLSAcceptanceTest do
     assert Library.list_audiobooks!().results == []
     assert reservation?(storage_root, reservation)
 
-    assert :ok = AcceptHlsImport.cleanup_rejected_reservation(reservation, root: storage_root)
+    assert {:ok, %CleanupOutcome{outcome: :cleaned}} =
+             Library.cleanup_rejected_hls(private_arguments: %{reservation: reservation, storage_root: storage_root})
 
     refute reservation?(storage_root, reservation)
   end
@@ -346,8 +347,10 @@ defmodule SoundShelf.Library.HLSAcceptanceTest do
 
     log =
       capture_log(fn ->
-        assert {:error, :not_owned} =
-                 AcceptHlsImport.cleanup_rejected_reservation(reservation, root: storage_root)
+        assert {:ok, %CleanupOutcome{outcome: :refused, reason: :not_owned}} =
+                 Library.cleanup_rejected_hls(
+                   private_arguments: %{reservation: reservation, storage_root: storage_root}
+                 )
       end)
 
     assert log =~ "hls_acceptance_cleanup_refused"

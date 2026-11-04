@@ -48,7 +48,6 @@
     internal_callers: [
       {"SoundShelf.Library.Audiobook.*",
        [
-         "SoundShelf.Library",
          "SoundShelf.Library.Audiobook",
          "SoundShelf.Library.Audiobook.*"
        ]},

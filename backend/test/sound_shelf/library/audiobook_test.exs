@@ -1741,6 +1741,8 @@ defmodule SoundShelf.Library.AudiobookTest do
       assert Enum.map(actions, & &1.name) == [
                :accept_upload,
                :accept_hls,
+               :cleanup_rejected_upload,
+               :cleanup_rejected_hls,
                :read,
                :list,
                :record_activity,
@@ -1758,12 +1760,14 @@ defmodule SoundShelf.Library.AudiobookTest do
                :library_topic
              ]
 
-      # the only generic actions read the transient execution status and the
-      # owned ready master by ID and name the announcement topics; they
-      # write nothing and destroy nothing
+      # The generic actions read the transient execution status and the owned
+      # ready master by ID, name the announcement topics, and clean up a
+      # rejected acceptance through its private reference or reservation.
       generic = Enum.filter(actions, &(&1.type == :action))
 
       assert Enum.map(generic, & &1.name) == [
+               :cleanup_rejected_upload,
+               :cleanup_rejected_hls,
                :execution_status,
                :master_download,
                :audiobook_topic,
@@ -1771,11 +1775,14 @@ defmodule SoundShelf.Library.AudiobookTest do
              ]
 
       # The generic actions take the audiobook ID or nothing at all, and
-      # nothing else a caller could choose. The master action also takes the
-      # trusted storage root, which is a private argument.
+      # nothing else a caller could choose. The master and cleanup actions
+      # also take the trusted storage root, and the cleanup actions take the
+      # private reference or reservation, which are private arguments.
       assert Enum.map(generic, fn action ->
                {action.name, Enum.map(action.arguments, &{&1.name, &1.public?})}
              end) == [
+               {:cleanup_rejected_upload, [{:reference, false}, {:storage_root, false}]},
+               {:cleanup_rejected_hls, [{:reservation, false}, {:storage_root, false}]},
                {:execution_status, [{:audiobook_id, true}]},
                {:master_download, [{:audiobook_id, true}, {:storage_root, false}]},
                {:audiobook_topic, [{:audiobook_id, true}]},
