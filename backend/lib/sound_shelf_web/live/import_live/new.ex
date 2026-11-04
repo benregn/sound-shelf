@@ -57,25 +57,25 @@ defmodule SoundShelfWeb.ImportLive.New do
     # The accepted file types and the upload limit come from the backend's own
     # upload allowlist and its configured limit.
     limit = upload_limit(options)
+    metadata = %{"playlist_url" => ""}
 
-    socket =
-      socket
-      |> assign(:upload_storage, options)
-      |> assign(:page_title, @page_title)
-      |> assign(:mode, "upload")
-      |> assign(:messages, [])
-      |> assign(:status, nil)
-      |> assign(:reselect, false)
-      |> assign(:accepting, false)
-      |> assign(:upload_limit, limit)
-      |> put_form(%{"playlist_url" => ""}, "upload")
-      |> allow_upload(@upload,
-        accept: Enum.map(UploadFormats.all(), & &1.extension),
-        max_entries: 1,
-        max_file_size: limit
-      )
-
-    {:ok, socket}
+    {:ok,
+     socket
+     |> assign(:upload_storage, options)
+     |> assign(:page_title, @page_title)
+     |> assign(:mode, "upload")
+     |> assign(:messages, [])
+     |> assign(:status, nil)
+     |> assign(:reselect, false)
+     |> assign(:accepting, false)
+     |> assign(:upload_limit, limit)
+     |> assign(:metadata, metadata)
+     |> assign(:form, to_form(import_form("upload", metadata)))
+     |> allow_upload(@upload,
+       accept: Enum.map(UploadFormats.all(), & &1.extension),
+       max_entries: 1,
+       max_file_size: limit
+     )}
   end
 
   @impl Phoenix.LiveView
@@ -96,7 +96,11 @@ defmodule SoundShelfWeb.ImportLive.New do
 
       metadata = Map.merge(prior, submitted)
 
-      {:noreply, socket |> assign(:mode, mode) |> put_form(metadata, mode)}
+      {:noreply,
+       socket
+       |> assign(:mode, mode)
+       |> assign(:metadata, metadata)
+       |> assign(:form, to_form(import_form(mode, metadata)))}
     end
   end
 
@@ -122,6 +126,7 @@ defmodule SoundShelfWeb.ImportLive.New do
         end
 
       accept_message = if mode == "hls", do: :accept_hls, else: :accept_upload
+      socket = assign(socket, :mode, mode)
 
       # The metadata and the file are checked before anything is staged, so
       # a refused submission never leaves a file behind.
@@ -136,12 +141,11 @@ defmodule SoundShelfWeb.ImportLive.New do
             socket
             |> assign(:metadata, metadata)
             |> assign(:accepted, accepted)
-            |> assign(:mode, mode)
             |> assign(:messages, [])
             |> assign(:status, :pending)
             |> assign(:reselect, false)
             |> assign(:accepting, true)
-            |> put_form(metadata, mode)
+            |> assign(:form, to_form(import_form(mode, metadata)))
 
           send(self(), accept_message)
           {:noreply, socket}
@@ -151,7 +155,7 @@ defmodule SoundShelfWeb.ImportLive.New do
           # corrected without typing the approved details again. The file
           # of the form was not consumed, so it does not have to be chosen
           # again.
-          form = form || import_form(mode, Map.put(metadata, "mode", mode))
+          form = form || import_form(mode, metadata)
 
           {:noreply,
            socket
@@ -290,11 +294,12 @@ defmodule SoundShelfWeb.ImportLive.New do
   # is read from the form itself, so the fields and the summary always agree.
   defp refused_acceptance(socket, outcome) do
     mode = socket.assigns.mode
-    params = Map.put(socket.assigns.metadata, "mode", mode)
+    metadata = socket.assigns.metadata
+    params = Map.put(metadata, "mode", mode)
 
     form =
       mode
-      |> import_form(params)
+      |> import_form(metadata)
       |> AshPhoenix.Form.validate(params)
 
     # The field errors of a refused acceptance land on the fields they name,
@@ -451,8 +456,14 @@ defmodule SoundShelfWeb.ImportLive.New do
   # The import form belongs to the mode's own action. Its private source
   # argument stays absent until the explicit approval, so its one expected
   # error is hidden from the page.
-  defp import_form(mode, params \\ %{}) do
+  defp import_form(mode, metadata \\ %{}) do
     {action, _expected} = import_action(mode)
+
+    # The mode is part of the form's submitted parameters, not the retained
+    # metadata: the rendered select needs it to mark the active option, and
+    # without a selected option a DOM patch can silently reset the visible
+    # source back to the first one.
+    params = Map.put(metadata, "mode", mode)
 
     Audiobook
     |> AshPhoenix.Form.for_create(action,
@@ -643,19 +654,6 @@ defmodule SoundShelfWeb.ImportLive.New do
 
   defp maybe_put(metadata, _field, nil), do: metadata
   defp maybe_put(metadata, field, value), do: Map.put(metadata, field, value)
-
-  # The mode is part of the form's submitted parameters, not the retained
-  # metadata: the rendered select needs it to mark the active option, and
-  # without a selected option a DOM patch can silently reset the visible
-  # source back to the first one.
-  defp put_form(socket, metadata, mode) do
-    params = Map.put(metadata, "mode", mode)
-
-    assign(socket,
-      metadata: metadata,
-      form: to_form(import_form(mode, params))
-    )
-  end
 
   # The upload options are one narrow entry of the signed session. Without
   # the entry the view uses the configured storage and the configured limit.

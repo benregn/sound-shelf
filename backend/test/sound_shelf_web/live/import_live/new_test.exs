@@ -108,6 +108,25 @@ defmodule SoundShelfWeb.ImportLive.NewTest do
       assert stored_files(storage_root) == []
     end
 
+    test "a refused submission renders the mode it was submitted in", %{conn: conn} do
+      # The submission names a mode the last change event never set, so the
+      # socket still holds the upload mode of the mount.
+      session =
+        conn
+        |> visit("/imports/new")
+        |> unwrap(
+          &Phoenix.LiveViewTest.render_submit(&1, :submit, %{
+            "import" => %{"mode" => "hls"}
+          })
+        )
+
+      assert_has(session, "select[name='import[mode]']", selected: "HLS playlist")
+      refute_has(session, "input#import_playlist_url[disabled]")
+      assert_has(session, "input[type='file'][disabled]")
+      assert_has(session, "button[type='submit']", text: "Accept import")
+      assert_has(session, "#import-messages", text: "The import was not accepted.")
+    end
+
     test "upload approval ignores an inactive invalid playlist", %{
       conn: conn,
       tmp_dir: tmp_dir,
