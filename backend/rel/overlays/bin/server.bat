@@ -4,4 +4,4 @@ call "%~dp0\migrate.bat"
 if errorlevel 1 exit /b 1
 
 set PHX_SERVER=true
-call "%~dp0\sound_shelf" start
+call "%~dp0\sound_shelf.bat" start

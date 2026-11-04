@@ -103,6 +103,11 @@ it, because the application has no authentication of its own: put it behind
 the access control of the machine, or behind a reverse proxy that terminates
 TLS, before it reaches a network.
 
+The image has no TLS listener: the container answers plain HTTP. A machine
+that reaches the application from anything other than the loopback needs a
+reverse proxy that terminates TLS in front of it, because the application
+redirects a plain request to `https`, and nothing listens there.
+
 Stop the deployment with `docker compose stop` or `docker compose down`. Both
 keep the named volumes, so the database and the media of the library survive
 an update. `docker compose down --volumes` deletes them and is not part of an

@@ -1,1 +1,1 @@
-call "%~dp0\sound_shelf" eval SoundShelf.Release.migrate
+call "%~dp0\sound_shelf.bat" eval SoundShelf.Release.migrate
