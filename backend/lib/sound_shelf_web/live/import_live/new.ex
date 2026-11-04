@@ -31,8 +31,6 @@ defmodule SoundShelfWeb.ImportLive.New do
 
   alias SoundShelf.Library
   alias SoundShelf.Library.Audiobook
-  alias SoundShelf.Library.Audiobook.Changes.AcceptHlsImport
-  alias SoundShelf.Library.Audiobook.Changes.AcceptStagedUpload
   alias SoundShelf.Media.UploadFormats
   alias SoundShelf.Storage
 
@@ -507,10 +505,11 @@ defmodule SoundShelfWeb.ImportLive.New do
       # action runs, so the action's own cleanup never reached the staged
       # source.
       if rejected_before_action?(error) do
-        _result =
-          AcceptStagedUpload.cleanup_rejected_source(reference,
-            root: Map.get(options, :root)
-          )
+        arguments =
+          %{reference: reference}
+          |> maybe_put(:storage_root, Map.get(options, :root))
+
+        _result = Library.cleanup_rejected_upload(private_arguments: arguments)
       end
 
       field_errors = acceptance_field_errors(error)
@@ -537,10 +536,11 @@ defmodule SoundShelfWeb.ImportLive.New do
       # action runs, so the action's own cleanup never reached the
       # reservation.
       if rejected_before_action?(error) do
-        _result =
-          AcceptHlsImport.cleanup_rejected_reservation(reservation,
-            root: Map.get(options, :root)
-          )
+        arguments =
+          %{reservation: reservation}
+          |> maybe_put(:storage_root, Map.get(options, :root))
+
+        _result = Library.cleanup_rejected_hls(private_arguments: arguments)
       end
 
       field_errors = acceptance_field_errors(error)

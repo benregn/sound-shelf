@@ -13,6 +13,9 @@ defmodule SoundShelf.Library do
 
   use Ash.Domain
 
+  alias SoundShelf.Library.Audiobook.Changes.AcceptHlsImport
+  alias SoundShelf.Library.Audiobook.Changes.AcceptStagedUpload
+
   resources do
     resource SoundShelf.Library.Audiobook do
       define :accept_upload, action: :accept_upload
@@ -33,5 +36,29 @@ defmodule SoundShelf.Library do
       define :audiobook_topic, action: :audiobook_topic, args: [:audiobook_id]
       define :library_topic, action: :library_topic
     end
+  end
+
+  @doc """
+  Removes the staged source of a rejected upload.
+
+  This is the trusted caller's cleanup path for a rejection that Ash found
+  before the acceptance transaction, so the action's own cleanup never ran.
+  It is the same cleanup as `AcceptStagedUpload.cleanup_rejected_source/2`.
+  """
+  @spec cleanup_rejected_upload(map(), keyword()) :: :ok | {:error, atom()}
+  def cleanup_rejected_upload(reference, opts \\ []) do
+    AcceptStagedUpload.cleanup_rejected_source(reference, opts)
+  end
+
+  @doc """
+  Removes the empty reservation of a rejected HLS import.
+
+  This is the trusted caller's cleanup path for a rejection that Ash found
+  before the acceptance transaction, so the action's own cleanup never ran.
+  It is the same cleanup as `AcceptHlsImport.cleanup_rejected_reservation/2`.
+  """
+  @spec cleanup_rejected_hls(map(), keyword()) :: :ok | {:error, atom()}
+  def cleanup_rejected_hls(reservation, opts \\ []) do
+    AcceptHlsImport.cleanup_rejected_reservation(reservation, opts)
   end
 end
