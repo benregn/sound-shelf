@@ -131,6 +131,12 @@ WORKDIR "/app"
 ENV MIX_ENV="prod"
 ENV HOME="/app"
 
+# The sha of the commit the release was built from. The health endpoint
+# reports it, so a deployment can be checked against its source. The build
+# supplies it as a build argument; a build that does not reports "unknown".
+ARG COMMIT_SHA=unknown
+ENV COMMIT_SHA="${COMMIT_SHA}"
+
 # Only copy the final release from the build stage
 COPY --from=builder --chown=${APP_UID}:${APP_GID} /app/_build/${MIX_ENV}/rel/sound_shelf ./
 
@@ -141,8 +147,9 @@ USER ${APP_UID}:${APP_GID}
 EXPOSE 4000
 
 # The readiness probe of the container. It uses the port of the endpoint, so
-# a deployment that changes PORT keeps a working probe.
+# a deployment that changes PORT keeps a working probe. The answer of the
+# endpoint is JSON, and only the status field decides the health.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
-  CMD curl --fail --silent --max-time 5 "http://127.0.0.1:${PORT:-4000}/health" > /dev/null || exit 1
+  CMD curl --fail --silent --max-time 5 "http://127.0.0.1:${PORT:-4000}/health" | grep -q '"status":"ok"' || exit 1
 
 CMD ["/app/bin/server"]

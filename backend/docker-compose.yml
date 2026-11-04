@@ -34,6 +34,12 @@ services:
   app:
     build:
       context: .
+      args:
+        # The sha of the commit the image is built from. The health endpoint
+        # reports it, so a deployment can be checked against its source:
+        #
+        #   COMMIT_SHA=$(git rev-parse HEAD) docker compose up -d --build
+        COMMIT_SHA: "${COMMIT_SHA:-unknown}"
     image: sound-shelf-backend:local
     init: true
     depends_on:
@@ -71,7 +77,11 @@ services:
     volumes:
       - media_data:/var/lib/sound-shelf
     healthcheck:
-      test: ["CMD-SHELL", "curl --fail --silent --max-time 3 http://127.0.0.1:4000/health > /dev/null"]
+      test:
+        [
+          "CMD-SHELL",
+          "curl --fail --silent --max-time 3 http://127.0.0.1:4000/health | grep -q '\"status\":\"ok\"'"
+        ]
       interval: 30s
       timeout: 5s
       start_period: 60s
