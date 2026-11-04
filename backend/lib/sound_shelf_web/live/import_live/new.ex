@@ -12,10 +12,6 @@ defmodule SoundShelfWeb.ImportLive.New do
   so the temporary path of the upload never reaches the form parameters or
   the import job.
 
-  The submission is answered before the file is staged, so the page can
-  show that the upload is being accepted and can refuse a second
-  submission while one is pending.
-
   A rejected upload keeps its metadata and asks for the file again. An
   uncertain outcome keeps the uploaded file and links to the library,
   because an unknown outcome is never replayed on its own and is never
@@ -67,7 +63,6 @@ defmodule SoundShelfWeb.ImportLive.New do
      |> assign(:messages, [])
      |> assign(:status, nil)
      |> assign(:reselect, false)
-     |> assign(:accepting, false)
      |> assign(:upload_limit, limit)
      |> assign(:metadata, metadata)
      |> assign(:form, to_form(import_form("upload", metadata)))
@@ -80,28 +75,22 @@ defmodule SoundShelfWeb.ImportLive.New do
 
   @impl Phoenix.LiveView
   def handle_event("validate", %{"import" => params}, socket) when is_map(params) do
-    # A pending acceptance keeps the snapshot it started with, so an edit
-    # that arrives while it runs cannot change what is accepted.
-    if socket.assigns.accepting do
-      {:noreply, socket}
-    else
-      mode = if params["mode"] == "hls", do: "hls", else: "upload"
-      prior = socket.assigns.metadata
+    mode = if params["mode"] == "hls", do: "hls", else: "upload"
+    prior = socket.assigns.metadata
 
-      submitted =
-        params
-        |> Map.take(@metadata_fields)
-        |> Enum.filter(fn {_key, value} -> is_binary(value) end)
-        |> Map.new()
+    submitted =
+      params
+      |> Map.take(@metadata_fields)
+      |> Enum.filter(fn {_key, value} -> is_binary(value) end)
+      |> Map.new()
 
-      metadata = Map.merge(prior, submitted)
+    metadata = Map.merge(prior, submitted)
 
-      {:noreply,
-       socket
-       |> assign(:mode, mode)
-       |> assign(:metadata, metadata)
-       |> assign(:form, to_form(import_form(mode, metadata)))}
-    end
+    {:noreply,
+     socket
+     |> assign(:mode, mode)
+     |> assign(:metadata, metadata)
+     |> assign(:form, to_form(import_form(mode, metadata)))}
   end
 
   def handle_event("validate", _params, socket) do
@@ -110,101 +99,130 @@ defmodule SoundShelfWeb.ImportLive.New do
 
   @impl Phoenix.LiveView
   def handle_event("submit", params, socket) do
-    # The acceptance is pending, so a second submission is ignored instead
-    # of starting a second import. The pending acceptance keeps its own
-    # status, so a repeated activation never looks like a refusal.
-    if socket.assigns.accepting do
-      {:noreply, socket}
-    else
-      # The mode is read only from a well-formed envelope; a malformed
-      # submission is refused by the metadata check, not crashed here.
-      mode =
-        case params do
-          %{"import" => %{"mode" => "hls"}} -> "hls"
-          %{"import" => %{"mode" => _other}} -> "upload"
-          _params -> socket.assigns.mode
-        end
-
-      accept_message = if mode == "hls", do: :accept_hls, else: :accept_upload
-      socket = assign(socket, :mode, mode)
-
-      # The metadata and the file are checked before anything is staged, so
-      # a refused submission never leaves a file behind.
-      case validate(socket, params, mode) do
-        {:ok, metadata, accepted} ->
-          # An HLS import is accepted the same way an upload is: the
-          # submission is answered first, and the acceptance runs after it.
-          # The metadata of the snapshot is the approved input, and the
-          # file of the inactive upload mode is never read, consumed or
-          # staged.
-          socket =
-            socket
-            |> assign(:metadata, metadata)
-            |> assign(:accepted, accepted)
-            |> assign(:messages, [])
-            |> assign(:status, :pending)
-            |> assign(:reselect, false)
-            |> assign(:accepting, true)
-            |> assign(:form, to_form(import_form(mode, metadata)))
-
-          send(self(), accept_message)
-          {:noreply, socket}
-
-        {:error, metadata, form, messages} ->
-          # A refused submission keeps its metadata, so the form can be
-          # corrected without typing the approved details again. The file
-          # of the form was not consumed, so it does not have to be chosen
-          # again.
-          form = form || import_form(mode, metadata)
-
-          {:noreply,
-           socket
-           |> assign(:metadata, metadata)
-           |> assign(:form, to_form(form))
-           |> assign(:status, :rejected)
-           |> assign(:messages, messages)
-           |> assign(:reselect, false)}
+    # The mode is read only from a well-formed envelope; a malformed
+    # submission is refused by the metadata check, not crashed here.
+    mode =
+      case params do
+        %{"import" => %{"mode" => "hls"}} -> "hls"
+        %{"import" => %{"mode" => _other}} -> "upload"
+        _params -> socket.assigns.mode
       end
+
+    socket = assign(socket, :mode, mode)
+
+    # The metadata and the file are checked before anything is staged, so
+    # a refused submission never leaves a file behind.
+    case validate(socket, params, mode) do
+      {:ok, metadata, accepted} ->
+        accept_submission(socket, mode, metadata, accepted)
+
+      {:error, metadata, form, messages} ->
+        # A refused submission keeps its metadata, so the form can be
+        # corrected without typing the approved details again. The file
+        # of the form was not consumed, so it does not have to be chosen
+        # again.
+        form = form || import_form(mode, metadata)
+
+        {:noreply,
+         socket
+         |> assign(:metadata, metadata)
+         |> assign(:form, to_form(form))
+         |> assign(:status, :rejected)
+         |> assign(:messages, messages)
+         |> assign(:reselect, false)}
     end
   end
 
-  @impl Phoenix.LiveView
-  def handle_info(:accept_upload, socket) do
+  # The metadata of the snapshot is the approved input, and the file of the
+  # inactive upload mode is never read, consumed or staged.
+  defp accept_submission(socket, mode, metadata, accepted) do
     options = socket.assigns.upload_storage || %{}
-    accepted = socket.assigns.accepted
+    socket = assign(socket, :metadata, metadata)
+
+    case accept(socket, mode, accepted, options) do
+      {:ok, audiobook} ->
+        {:noreply, push_navigate(socket, to: ~p"/audiobooks/#{audiobook.id}")}
+
+      {:error, outcome} ->
+        {:noreply, refused_acceptance(socket, outcome)}
+    end
+  end
+
+  # An HLS import has no upload to consume.
+  defp accept(_socket, "hls", accepted, options) do
+    accept_hls(accepted, options)
+  end
+
+  # The upload is consumed in the submission itself, where the temporary
+  # path of the upload is known. The temporary path never becomes a form
+  # value or a job argument.
+  defp accept(socket, _upload, accepted, options) do
+    with {:ok, reference} <- consume_upload(socket, accepted, options) do
+      accept_upload(accepted, reference, options)
+    end
+  end
+
+  defp consume_upload(socket, accepted, options) do
+    labels = %{title: accepted[:title], author: accepted[:author]}
+
+    # The staging uses the root of the session when it names one, and the
+    # configured root otherwise.
+    storage_options =
+      [root: Map.get(options, :root), max_upload_bytes: upload_limit(options)]
+      |> Enum.reject(fn {_key, value} -> is_nil(value) end)
 
     # The file is staged in the trusted upload callback, where the temporary
-    # path of the upload is known, and the audiobook is accepted through the
-    # domain's own action. The temporary path never becomes a form value or
-    # a job argument.
+    # path of the upload is known.
     results =
       consume_uploaded_entries(socket, @upload, fn %{path: path}, entry ->
-        {:ok, stage_and_accept(path, entry.client_name, accepted, options)}
+        upload = %{path: path, filename: entry.client_name}
+        {:ok, Storage.stage_upload(upload, labels, storage_options)}
       end)
 
     case results do
-      [{:ok, audiobook}] ->
-        {:noreply, push_navigate(socket, to: ~p"/audiobooks/#{audiobook.id}")}
+      [{:ok, reference}] ->
+        {:ok, reference}
 
-      [{:error, outcome}] ->
-        {:noreply, refused_acceptance(socket, outcome)}
+      [{:error, reason}] ->
+        # A file that could not be staged is refused with a fixed message.
+        # The reason of the storage module never reaches the page. The file
+        # was already consumed, so it has to be chosen again.
+        {:error,
+         %{
+           status: :rejected,
+           field_errors: [],
+           messages: [staging_message(reason)],
+           reselect: true
+         }}
 
       [] ->
-        {:noreply,
-         refused_acceptance(socket, %{
+        {:error,
+         %{
            status: :rejected,
            field_errors: [],
            messages: ["Choose one audio file to upload."],
            reselect: false
-         })}
+         }}
     end
   end
 
-  @impl Phoenix.LiveView
-  def handle_info(:accept_hls, socket) do
-    options = socket.assigns.upload_storage || %{}
-    accepted = socket.assigns.accepted
+  defp accept_upload(accepted, reference, options) do
+    # The audiobook is accepted through the domain's own action, with the
+    # staged reference as its private argument.
+    arguments =
+      %{staged_source: reference}
+      |> maybe_put(:storage_root, Map.get(options, :root))
 
+    case Library.accept_upload(accepted, private_arguments: arguments) do
+      {:ok, audiobook} ->
+        {:ok, audiobook}
+
+      {:error, error} ->
+        {:error, acceptance_outcome(error, reference, options)}
+    end
+  end
+
+  defp accept_hls(accepted, options) do
     # The reservation is made from the approved title and author, on the
     # root of the session when it names one, and on the configured root
     # otherwise.
@@ -230,61 +248,21 @@ defmodule SoundShelfWeb.ImportLive.New do
 
         case Library.accept_hls(accepted, private_arguments: arguments) do
           {:ok, audiobook} ->
-            {:noreply, push_navigate(socket, to: ~p"/audiobooks/#{audiobook.id}")}
+            {:ok, audiobook}
 
           {:error, error} ->
-            {:noreply, refused_acceptance(socket, hls_outcome(error, reservation, options))}
+            {:error, hls_outcome(error, reservation, options)}
         end
 
       {:error, reason} ->
         # A storage that cannot hold the reservation is refused before the
         # acceptance starts, so nothing was committed and no file was consumed.
-        {:noreply,
-         refused_acceptance(socket, %{
-           status: :rejected,
-           field_errors: [],
-           messages: [reservation_message(reason)],
-           reselect: false
-         })}
-    end
-  end
-
-  defp stage_and_accept(path, client_name, accepted, options) do
-    upload = %{path: path, filename: client_name}
-    labels = %{title: accepted[:title], author: accepted[:author]}
-
-    # The staging uses the root of the session when it names one, and the
-    # configured root otherwise.
-    storage_options =
-      [root: Map.get(options, :root), max_upload_bytes: upload_limit(options)]
-      |> Enum.reject(fn {_key, value} -> is_nil(value) end)
-
-    case Storage.stage_upload(upload, labels, storage_options) do
-      {:ok, reference} ->
-        # The audiobook is accepted through the domain's own action, with the
-        # staged reference as its private argument.
-        arguments =
-          %{staged_source: reference}
-          |> maybe_put(:storage_root, Map.get(options, :root))
-
-        case Library.accept_upload(accepted, private_arguments: arguments) do
-          {:ok, audiobook} ->
-            {:ok, audiobook}
-
-          {:error, error} ->
-            {:error, acceptance_outcome(error, reference, options)}
-        end
-
-      {:error, reason} ->
-        # A file that could not be staged is refused with a fixed message.
-        # The reason of the storage module never reaches the page. The file
-        # was already consumed, so it has to be chosen again.
         {:error,
          %{
            status: :rejected,
            field_errors: [],
-           messages: [staging_message(reason)],
-           reselect: true
+           messages: [reservation_message(reason)],
+           reselect: false
          }}
     end
   end
@@ -308,7 +286,6 @@ defmodule SoundShelfWeb.ImportLive.New do
     form = Enum.reduce(field_errors, form, &AshPhoenix.Form.add_error(&2, &1))
 
     socket
-    |> assign(:accepting, false)
     |> assign(:status, outcome.status)
     |> assign(:reselect, outcome.reselect)
     |> assign(:form, to_form(form))
@@ -726,9 +703,6 @@ defmodule SoundShelfWeb.ImportLive.New do
   defp rejected_message("hls"), do: "The import was not accepted."
   defp rejected_message(_mode), do: "The upload was not accepted."
 
-  defp pending_text("hls"), do: "The import is being accepted. Keep this page open."
-  defp pending_text(_mode), do: "The upload is being accepted. Keep this page open."
-
   defp uncertain_title("hls"), do: "The outcome of the import is unknown."
   defp uncertain_title(_mode), do: "The outcome of the upload is unknown."
 
@@ -760,15 +734,6 @@ defmodule SoundShelfWeb.ImportLive.New do
           </ul>
           <p :if={@reselect}>Select the file again and submit the upload.</p>
         </div>
-      </div>
-
-      <div
-        :if={@status == :pending}
-        id="import-status"
-        role="status"
-        class="text-sm text-base-content/70"
-      >
-        {pending_text(@mode)}
       </div>
 
       <div :if={@status == :uncertain} id="import-status" role="alert" class="alert alert-warning">
@@ -867,7 +832,7 @@ defmodule SoundShelfWeb.ImportLive.New do
           </div>
         </div>
 
-        <.button type="submit" variant="primary" disabled={@accepting}>
+        <.button type="submit" variant="primary">
           {if @mode == "hls", do: "Accept import", else: "Accept upload"}
         </.button>
       </.form>
