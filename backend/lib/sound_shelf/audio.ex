@@ -31,17 +31,17 @@ defmodule SoundShelf.Audio do
 
   @doc "Runs one trusted executable with a literal argument array and finite limits."
   @spec run(String.t(), [String.t()], keyword()) :: {:ok, map()} | {:error, atom()}
-  def run(executable, args, opts \\ []), do: Runner.run(executable, args, opts)
+  defdelegate run(executable, args, opts \\ []), to: Runner
 
   @doc "Probes one trusted local path with the approved demuxer of its format."
   @spec probe(String.t(), keyword()) :: {:ok, probe_result()} | {:error, atom()}
-  def probe(path, opts \\ []), do: Probe.probe(path, opts)
+  defdelegate probe(path, opts \\ []), to: Probe
 
   @doc "Returns the supported source formats."
   @spec formats() :: [map()]
-  def formats, do: Formats.all()
+  defdelegate formats(), to: Formats, as: :all
 
   @doc "Resolves the supported source format of a filename."
   @spec format_for_path(String.t()) :: {:ok, map()} | {:error, :unsupported_format}
-  def format_for_path(path), do: Formats.for_path(path)
+  defdelegate format_for_path(path), to: Formats, as: :for_path
 end
