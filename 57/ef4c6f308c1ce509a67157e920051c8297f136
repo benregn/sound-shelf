@@ -1,0 +1,28 @@
+backend/lib/sound_shelf/library.ex
+  s_5dfbf866ee0c9a::t_cebdd5477e33f8 14
+backend/lib/sound_shelf/library/audiobook.ex
+  s_5dfbf866ee0c9a::t_7d11aed4c37188 235-238
+  s_5dfbf866ee0c9a::t_c5e5f0f985d8a7 104
+backend/mix.exs
+  s_5dfbf866ee0c9a::t_375e19de647756 83
+backend/config/config.exs
+  s_5dfbf866ee0c9a::t_2022077f4c0aa3 137-144
+backend/mix.lock
+  s_5dfbf866ee0c9a::t_235b0f1c92a038 4,14,43,89
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "57ef4c6f308c1ce509a67157e920051c8297f136",
+  "prompts": {},
+  "sessions": {
+    "s_5dfbf866ee0c9a": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "axiomatic-timimus",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
