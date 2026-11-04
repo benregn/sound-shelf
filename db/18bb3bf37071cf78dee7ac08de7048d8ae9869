@@ -1,0 +1,40 @@
+backend/test/sound_shelf_web/live/import_live/new_test.exs
+  s_b18dc2b979becd::t_f878f80e7aeffe 1258
+  s_b18dc2b979becd::t_3920048ae20e62 664
+  s_b18dc2b979becd::t_53a43b4eb1ca58 671-677,679-683,685-686
+backend/lib/sound_shelf_web/live/import_live/new.ex
+  s_b18dc2b979becd::t_d88ca59ed3a0d3 835
+  s_b18dc2b979becd::t_5a3f7a7b7d4221 117
+  s_b18dc2b979becd::t_72ef5d0e62e677 154-156,162-164,166-172,184,187-196,199-200,205,209-218,220-225,251,254
+  s_b18dc2b979becd::t_d4ac9c6411777b 165,175,178-179
+  s_b18dc2b979becd::t_9e31d5f66abff6 78-93
+  s_b18dc2b979becd::t_70035bd6256e9f 183,186
+  s_b18dc2b979becd::t_df4e41b1a07c09 102-108,110-116,119-132,151-153,157-161
+  s_b18dc2b979becd::t_5ca58127ea154c 136-138,140-150
+  s_b18dc2b979becd::t_605f6336fe315f 118
+  s_e97812af9fdfa4::t_a1661882e6058c 264-265
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "db18bb3bf37071cf78dee7ac08de7048d8ae9869",
+  "prompts": {},
+  "sessions": {
+    "s_b18dc2b979becd": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "unexpected-hygienic",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_e97812af9fdfa4": {
+      "agent_id": {
+        "tool": "devin",
+        "id": "s_e97812af9fdfa4",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
