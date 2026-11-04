@@ -1,0 +1,21 @@
+docs/ui-library-evaluation.md
+  s_1e036f0e920c86::t_58bfcc004bf03e 295,298-337,341-359,361-364,377-379
+  s_1e036f0e920c86::t_48e2f4ca91cfc0 4-6,18-25,35-36,43-45,51-55,58-59,64-67,73,75,81-87,119,130-132,136-139,150-152,161,171-173,177,179-181,193-195,207,217-220,222-227,229,243-248,254,263-265,267-272,281-285
+  s_1e036f0e920c86::t_45f6a5c9503982 296-297
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "bcb8a53f091c6c8172b7a8bd3819ad6f30102be9",
+  "prompts": {},
+  "sessions": {
+    "s_1e036f0e920c86": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a1a7b3-f5c5-7333-920f-780d72166db7",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
