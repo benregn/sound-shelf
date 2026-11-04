@@ -1,0 +1,69 @@
+backend/test/sound_shelf/storage_test.exs
+  s_efa63cf20258df::t_f232bcefc7d0af 6
+backend/test/sound_shelf/media/master_test.exs
+  s_efa63cf20258df::t_f232bcefc7d0af 8
+backend/lib/sound_shelf/audio/runner.ex
+  s_efa63cf20258df::t_a6277d146a1de5 1
+backend/lib/sound_shelf/audio/formats.ex
+  s_efa63cf20258df::t_e8fcc83411e648 1
+backend/test/sound_shelf/library/import_worker_test.exs
+  s_efa63cf20258df::t_0e8a609d08075f 13-14
+backend/test/sound_shelf/library/hls_import_worker_test.exs
+  s_efa63cf20258df::t_3ffc7132c248a0 15
+backend/lib/sound_shelf/audio/probe/stream.ex
+  s_efa63cf20258df::t_239b560cd1fa75 1
+backend/lib/sound_shelf/audio/probe.ex
+  s_efa63cf20258df::t_3f79d082beb815 1
+  s_efa63cf20258df::t_1655ef0da1d16b 13-16
+  s_efa63cf20258df::t_79416fdff9707c 64
+backend/test/sound_shelf/audio/probe_test.exs
+  s_efa63cf20258df::t_f232bcefc7d0af 1-567
+backend/test/sound_shelf/library/upload_retry_test.exs
+  s_efa63cf20258df::t_69e46e4e752d5a 18
+backend/test/sound_shelf/hls/producer_test.exs
+  s_efa63cf20258df::t_0445d47707dd4d 14
+backend/lib/sound_shelf/storage.ex
+  s_efa63cf20258df::t_5f2d1372fcbc3f 25
+  s_efa63cf20258df::t_f232bcefc7d0af 24,426
+backend/lib/sound_shelf/library/audiobook/actions/master_download.ex
+  s_efa63cf20258df::t_f232bcefc7d0af 36,172
+backend/test/sound_shelf/library/import_worker_failure_test.exs
+  s_efa63cf20258df::t_3202d2c1752347 13-14
+backend/lib/sound_shelf_web/live/import_live/new.ex
+  s_efa63cf20258df::t_f232bcefc7d0af 68,679
+  s_efa63cf20258df::t_b6375e04030642 32
+tasks/hls-feasibility.md
+  s_efa63cf20258df::t_7df4528d989427 258
+  s_efa63cf20258df::t_43ee737145625f 195
+backend/docs/local-media.md
+  s_efa63cf20258df::t_bcb20d17266b48 223
+  s_efa63cf20258df::t_404bbc90ba90eb 227
+backend/lib/sound_shelf/media.ex
+  s_efa63cf20258df::t_f232bcefc7d0af 117-118
+backend/.reach.exs
+  s_efa63cf20258df::t_002d81a8aabd42 5-13,15-18,26-28,34-37,39-41,81-83,87,97
+backend/lib/sound_shelf/audio/probe/result.ex
+  s_efa63cf20258df::t_5de2d892c4ed7c 1-4
+backend/lib/sound_shelf/library/import_worker.ex
+  s_efa63cf20258df::t_ed7b9f79c74549 92
+backend/lib/sound_shelf/hls.ex
+  s_efa63cf20258df::t_f232bcefc7d0af 60
+backend/test/sound_shelf/library/import_queue_test.exs
+  s_efa63cf20258df::t_61b2f8f53bd5d3 26
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b6a5a6be53aeea311d0cfd4a647258557ad2c460",
+  "prompts": {},
+  "sessions": {
+    "s_efa63cf20258df": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "pool-steel",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
