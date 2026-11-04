@@ -1,0 +1,20 @@
+backend/lib/sound_shelf_web/live/import_live/new.ex
+  s_b18dc2b979becd::t_53d72b51e9b967 843-845
+  s_b18dc2b979becd::t_47eceb7b934a33 78
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "791e6944d29a7278ef87edb0d6d1949ba7f4ba12",
+  "prompts": {},
+  "sessions": {
+    "s_b18dc2b979becd": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "unexpected-hygienic",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
