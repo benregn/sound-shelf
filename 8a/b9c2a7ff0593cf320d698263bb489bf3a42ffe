@@ -1,0 +1,22 @@
+backend/test/sound_shelf_web/controllers/health_controller_test.exs
+  s_1d8ea0821c2e63::t_8b8df537e176a6 4-5,12-28
+  s_1d8ea0821c2e63::t_0303bc5a6ecdd6 29-30
+backend/rel/overlays/bin/server.bat
+  s_1d8ea0821c2e63::t_271579b3bb3adc 1-5
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "8ab9c2a7ff0593cf320d698263bb489bf3a42ffe",
+  "prompts": {},
+  "sessions": {
+    "s_1d8ea0821c2e63": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a1a71a-ffef-7338-bb6f-d61e8408e4b0",
+        "model": "MiniMax-M3.1-Flash"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
