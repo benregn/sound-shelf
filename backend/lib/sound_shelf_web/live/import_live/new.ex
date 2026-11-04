@@ -75,9 +75,7 @@ defmodule SoundShelfWeb.ImportLive.New do
         max_file_size: limit
       )
 
-    # The reference of the upload names its file input, so the label of the
-    # file field points at the input.
-    {:ok, assign(socket, :upload_ref, socket.assigns.uploads[@upload].ref)}
+    {:ok, socket}
   end
 
   @impl Phoenix.LiveView
@@ -842,7 +840,9 @@ defmodule SoundShelfWeb.ImportLive.New do
         </div>
 
         <div class="fieldset mb-2">
-          <label for={@upload_ref}>Audio file</label>
+          <%!-- The reference of the upload names its file input, so the label
+                of the file field points at the input. --%>
+          <label for={@uploads.audio.ref}>Audio file</label>
           <.live_file_input
             upload={@uploads.audio}
             class="file-input file-input-bordered w-full"
