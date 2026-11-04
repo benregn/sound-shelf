@@ -11,7 +11,7 @@ defmodule SoundShelf.Library do
   trusted callers can supply.
   """
 
-  use Ash.Domain
+  use Ash.Domain, extensions: [AshJsonApi.Domain]
 
   resources do
     resource SoundShelf.Library.Audiobook do
