@@ -1,4 +1,4 @@
-defmodule SoundShelf.Media.Runner do
+defmodule SoundShelf.Audio.Runner do
   @moduledoc """
   Bounded, shell-free execution of trusted executable paths and argument arrays.
 

@@ -1,4 +1,4 @@
-defmodule SoundShelf.Media.Probe.Stream do
+defmodule SoundShelf.Audio.Probe.Stream do
   @moduledoc "One normalized stream reported by a media probe."
 
   @schema Zoi.struct(

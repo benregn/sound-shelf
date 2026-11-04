@@ -5,8 +5,8 @@ defmodule SoundShelf.Media.MasterTest do
   import ExUnit.CaptureLog
   import SoundShelf.MasterHelpers
 
+  alias SoundShelf.Audio.Runner
   alias SoundShelf.Media
-  alias SoundShelf.Media.Runner
   alias SoundShelf.MediaFixtures
   alias SoundShelf.Storage
 

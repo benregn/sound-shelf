@@ -15,9 +15,9 @@ defmodule SoundShelf.Library.UploadRetryTest do
   import ExUnit.CaptureLog
   import SoundShelf.Generator
 
+  alias SoundShelf.Audio.Probe
   alias SoundShelf.Library
   alias SoundShelf.Library.ImportWorker
-  alias SoundShelf.Media.Probe
   alias SoundShelf.MediaFixtures
   alias SoundShelf.Storage
 

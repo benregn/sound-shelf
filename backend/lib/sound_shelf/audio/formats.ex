@@ -1,4 +1,4 @@
-defmodule SoundShelf.Media.UploadFormats do
+defmodule SoundShelf.Audio.Formats do
   @moduledoc "The single supported local-upload codec/container allowlist."
 
   @formats [

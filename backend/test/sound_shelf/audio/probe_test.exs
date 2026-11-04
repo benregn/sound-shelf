@@ -1,8 +1,8 @@
-defmodule SoundShelf.Media.ProbeTest do
+defmodule SoundShelf.Audio.ProbeTest do
   use ExUnit.Case, async: true
 
-  alias SoundShelf.Media.Probe
-  alias SoundShelf.Media.Runner
+  alias SoundShelf.Audio.Probe
+  alias SoundShelf.Audio.Runner
   alias SoundShelf.MediaFixtures
 
   @moduletag :tmp_dir

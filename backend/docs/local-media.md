@@ -220,11 +220,11 @@ Accepted pairs are MP3 audio in MP3 files and AAC audio in approved MPEG-4/M4A c
 
 Probing first autodetects with `-format_whitelist` restricted to the one approved demuxer, then runs a forced-demuxer probe. The independent check rejects wrappers such as WAV containing MP3 audio. FFmpeg rejects disallowed demuxers before their header parser runs ([source](https://github.com/FFmpeg/FFmpeg/blob/n8.1.1/libavformat/demux.c#L286-L323)). Both invocations permit only file protocols and disable MOV external/absolute references. Codec, MPEG-4 brand, output shape and chapter ordering are checked.
 
-`Probe.Stream.sample_rate` is a positive integer for audio, or `nil` for streams without a rate. FFprobe's raw audio rate must still be a positive numeric string, coerced once. Raw chapter maps are preserved; reversed intervals are rejected and equal start/end times are allowed. The probe reports the attached pictures separately in `media.artwork`, and a video stream without the `attached_pic` disposition is refused as invalid media.
+`Audio.Probe.Stream.sample_rate` is a positive integer for audio, or `nil` for streams without a rate. FFprobe's raw audio rate must still be a positive numeric string, coerced once. Raw chapter maps are preserved; reversed intervals are rejected and equal start/end times are allowed. The probe reports the attached pictures separately in `media.artwork`, and a video stream without the `attached_pic` disposition is refused as invalid media.
 
 ## Execution limits
 
-The detection pass uses a 1 MiB format-probe limit, a 5,000,000-byte analysis probe and a 5,000,000-microsecond analysis duration. Each invocation defaults to a 30-second deadline, a 1 MiB stdout limit and a 262,144-byte diagnostic limit. The two sequential invocations each have their own budget and possible termination wait; 30 seconds is not a total `Probe.probe/2` deadline. Failure diagnostics do not escape through the result.
+The detection pass uses a 1 MiB format-probe limit, a 5,000,000-byte analysis probe and a 5,000,000-microsecond analysis duration. Each invocation defaults to a 30-second deadline, a 1 MiB stdout limit and a 262,144-byte diagnostic limit. The two sequential invocations each have their own budget and possible termination wait; 30 seconds is not a total `Audio.Probe.probe/2` deadline. Failure diagnostics do not escape through the result.
 
 The runner invokes trusted executables with argument arrays, no shell interpolation and null stdin. On timeout, output overflow or caller exit, it signals the managed direct child, waits up to one second after TERM, then up to three seconds after KILL. Missing termination acknowledgement returns a safe runner failure. Linked-owner death cleanup is eventual.
 

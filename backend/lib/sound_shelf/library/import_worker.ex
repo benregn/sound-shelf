@@ -89,11 +89,11 @@ defmodule SoundShelf.Library.ImportWorker do
       states: :incomplete
     ]
 
+  alias SoundShelf.Audio.Probe
   alias SoundShelf.HLS
   alias SoundShelf.Library
   alias SoundShelf.Media
   alias SoundShelf.Media.Cover
-  alias SoundShelf.Media.Probe
   alias SoundShelf.Storage
 
   require Logger

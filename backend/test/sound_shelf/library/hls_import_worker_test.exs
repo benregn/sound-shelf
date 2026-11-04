@@ -12,11 +12,11 @@ defmodule SoundShelf.Library.HLSImportWorkerTest do
   # HLSImportWorkerFailureTest, so these tests run beside other tests.
   use SoundShelf.DataCase, async: true
 
+  alias SoundShelf.Audio.Probe
   alias SoundShelf.HLS.Client
   alias SoundShelf.Library
   alias SoundShelf.Library.ImportJobEvents
   alias SoundShelf.Library.ImportWorker
-  alias SoundShelf.Media.Probe
   alias SoundShelf.MediaFixtures
   alias SoundShelf.Storage
 

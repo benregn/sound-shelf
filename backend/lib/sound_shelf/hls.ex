@@ -57,8 +57,8 @@ defmodule SoundShelf.HLS do
   `SoundShelf.Media.prepare_source/3`.
   """
 
+  alias SoundShelf.Audio.Runner
   alias SoundShelf.HLS.Client
-  alias SoundShelf.Media.Runner
   alias SoundShelf.Storage
 
   require Logger

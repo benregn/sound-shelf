@@ -21,8 +21,8 @@ defmodule SoundShelf.Storage do
   one inode.
   """
 
-  alias SoundShelf.Media.Probe
-  alias SoundShelf.Media.UploadFormats
+  alias SoundShelf.Audio.Formats
+  alias SoundShelf.Audio.Probe
 
   require Logger
 
@@ -423,7 +423,7 @@ defmodule SoundShelf.Storage do
 
   defp submitted_format(filename) when is_binary(filename) do
     if valid_submitted_filename?(filename) do
-      UploadFormats.for_path(filename)
+      Formats.for_path(filename)
     else
       {:error, :invalid_filename}
     end

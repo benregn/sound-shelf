@@ -3,7 +3,7 @@ defmodule SoundShelf.StorageTest do
 
   import ExUnit.CaptureLog
 
-  alias SoundShelf.Media.Probe
+  alias SoundShelf.Audio.Probe
   alias SoundShelf.MediaFixtures
   alias SoundShelf.Storage
 
