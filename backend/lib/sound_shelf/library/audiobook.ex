@@ -115,6 +115,7 @@ defmodule SoundShelf.Library.Audiobook do
   alias SoundShelf.Library.Audiobook.Changes.AcceptStagedUpload
   alias SoundShelf.Library.Audiobook.Changes.EnqueueImport
   alias SoundShelf.Library.Audiobook.Changes.RecordHlsSource
+  alias SoundShelf.Library.Audiobook.Changes.ReserveHlsIdentity
   alias SoundShelf.Library.Audiobook.Validations.CoverImageURL
   alias SoundShelf.Library.Audiobook.Validations.MustBeProcessing
   alias SoundShelf.Library.Audiobook.Validations.MustBeReady
@@ -338,6 +339,84 @@ defmodule SoundShelf.Library.Audiobook do
         unset and uses the configured root.
         """
       end
+
+      change {AcceptHlsImport, []}
+
+      # The import job is started inside the acceptance transaction.
+      change {EnqueueImport, conflict_field: :id}
+    end
+
+    create :accept_hls_submission do
+      description "Accepts an approved HLS playlist submitted through the JSON:API route and starts processing it."
+
+      # The record and its import job commit together.
+      transaction? true
+
+      # The submission is itself the trusted caller of the HLS acceptance:
+      # the approved metadata arrives as public arguments, never as accepted
+      # attributes, and the reservation is made on the server from the
+      # approved title and author. Accepted attributes stay empty, so no
+      # ordinary input can name an identity, a state or a directory. The
+      # copies below keep every acceptance rule on the attributes
+      # themselves.
+      argument :title, :string do
+        allow_nil? false
+
+        description "The approved title of the audiobook."
+      end
+
+      argument :author, :string do
+        allow_nil? false
+
+        description "The approved author of the audiobook."
+      end
+
+      argument :series, :string do
+        description "The approved series of the audiobook."
+      end
+
+      argument :source_url, :string do
+        description "The approved details page of the audiobook."
+      end
+
+      argument :cover_image_url, :string do
+        description "The approved cover URL of the audiobook."
+      end
+
+      argument :playlist_url, :string do
+        allow_nil? false
+
+        description "The approved HLS playlist URL of the import."
+      end
+
+      argument :reservation, :map do
+        allow_nil? true
+        public? false
+
+        description """
+        The reserved identity of the import, made on the server by
+        `ReserveHlsIdentity` from the approved title and author. It is never
+        ordinary input.
+        """
+      end
+
+      change set_attribute(:title, arg(:title), set_when_nil?: false)
+      change set_attribute(:author, arg(:author), set_when_nil?: false)
+      change set_attribute(:series, arg(:series), set_when_nil?: false)
+      change set_attribute(:source_url, arg(:source_url), set_when_nil?: false)
+      change set_attribute(:cover_image_url, arg(:cover_image_url), set_when_nil?: false)
+      change set_attribute(:playlist_url, arg(:playlist_url), set_when_nil?: false)
+
+      validate {CoverImageURL, []} do
+        where present(:cover_image_url)
+      end
+
+      # The playlist URL is checked for its syntax only, as in `accept_hls`.
+      validate {PlaylistURL, []}
+
+      # The reservation is made only for an already-valid submission, so a
+      # refused submission never leaves a directory behind.
+      change {ReserveHlsIdentity, []}, only_when_valid?: true
 
       change {AcceptHlsImport, []}
 

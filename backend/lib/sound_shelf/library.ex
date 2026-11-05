@@ -17,6 +17,7 @@ defmodule SoundShelf.Library do
     routes do
       base_route "/audiobooks", SoundShelf.Library.Audiobook do
         get(:read)
+        post(:accept_hls_submission)
       end
     end
   end

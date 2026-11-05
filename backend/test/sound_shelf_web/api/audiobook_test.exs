@@ -126,16 +126,16 @@ defmodule SoundShelfWeb.Api.AudiobookTest do
     assert error["status"] == "404"
   end
 
-  test "only the individual read is exposed", %{conn: conn} do
+  test "no other operation is exposed", %{conn: conn} do
     audiobook = generate(audiobook())
 
-    # Plain strings for the paths that deliberately do not exist.
-    # credo:disable-for-next-line Rbtz.CredoChecks.Readability.PreferVerifiedRoutes
-    assert get(conn, "/api/audiobooks").status == 404
-    # credo:disable-for-next-line Rbtz.CredoChecks.Readability.PreferVerifiedRoutes
-    assert get(conn, "/api/audiobooks/#{audiobook.id}/download").status == 404
-    # credo:disable-for-next-line Rbtz.CredoChecks.Readability.PreferVerifiedRoutes
-    assert post(conn, "/api/audiobooks").status == 404
+    # The routed operations are named exactly, so a new route fails here
+    # before any probe has to.
+    assert exposed_operations() == [
+             {"GET", "/audiobooks/:id"},
+             {"POST", "/audiobooks"}
+           ]
+
     assert patch(conn, ~p"/api/audiobooks/#{audiobook.id}").status == 404
     assert delete(conn, ~p"/api/audiobooks/#{audiobook.id}").status == 404
   end
@@ -146,5 +146,14 @@ defmodule SoundShelfWeb.Api.AudiobookTest do
     assert get(conn, ~p"/").status == 200
     assert get(conn, ~p"/audiobooks").status == 200
     assert get(conn, ~p"/audiobooks/#{audiobook.id}").status == 200
+  end
+
+  defp exposed_operations do
+    SoundShelf.Library
+    |> AshJsonApi.Domain.Info.routes()
+    |> Enum.map(fn %{method: method, route: route} ->
+      {method |> to_string() |> String.upcase(), route}
+    end)
+    |> Enum.sort()
   end
 end

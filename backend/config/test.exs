@@ -18,6 +18,15 @@ config :sound_shelf, SoundShelf.Repo,
 # job stays unexecuted until a test explicitly drains it.
 config :sound_shelf, Oban, testing: :manual
 
+# The storage root for paths that cannot take one — the JSON:API HLS
+# submission reserves on the configured root, so the test root lives in the
+# configuration. Each test partition gets its own directory. It lives under
+# the project tmp directory like the ExUnit tmp dirs: the storage module
+# refuses a root whose ancestors run through a symbolic link, which the
+# system temporary directory does on macOS.
+config :sound_shelf, SoundShelf.Storage,
+  root: Path.expand("../tmp/test-storage-#{System.get_env("MIX_TEST_PARTITION") || "0"}", __DIR__)
+
 # We don't run a server during test. If one is required,
 # you can enable the server option below.
 config :sound_shelf, SoundShelfWeb.Endpoint,
