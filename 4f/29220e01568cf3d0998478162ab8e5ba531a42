@@ -1,0 +1,76 @@
+backend/lib/sound_shelf_web/plugs/extension_request_protection.ex
+  s_a1177fedcf4452::t_e1ede58ab48966 28
+  s_a1177fedcf4452::t_ac2afadcc97f62 74-78
+  s_a1177fedcf4452::t_9eee249e39aeb9 133-134
+  s_a1177fedcf4452::t_aff2b09eb7a7e2 1-27,29,31-32,34-37,41,43-57,67-73,79-90,92-100,103-104,117-123,130-132,135-145,147-155,164-165,167,173-184,193-227
+  s_a1177fedcf4452::t_c6d75034b39dad 91,101-102,106-116,124-128
+  s_a1177fedcf4452::t_8d8ce9a8eecd20 188-192
+  s_a1177fedcf4452::t_275f8dc616d6bb 156-158,160,166
+  s_a1177fedcf4452::t_77d1996bff7165 159
+  s_a1177fedcf4452::t_e439f62c4c5e5e 129
+  s_a1177fedcf4452::t_bbe28eca464180 38-40,42
+  s_a1177fedcf4452::t_9aad39da8bc7d8 30,33
+  s_a1177fedcf4452::t_d52842cf6827a6 146
+  s_a1177fedcf4452::t_fecf2482168d28 58-66
+  s_a1177fedcf4452::t_75ab1f4a7fd988 168-172
+  s_a1177fedcf4452::t_7cec0e79331e00 161-163
+  s_a1177fedcf4452::t_2fd2bed6521985 185-187
+  s_a1177fedcf4452::t_420e4b0a598637 105
+backend/lib/sound_shelf_web/endpoint.ex
+  s_a1177fedcf4452::t_020e813699d0f1 51-55,61-74,76-92
+  s_a1177fedcf4452::t_c0968a94c6fcda 75
+backend/test/sound_shelf_web/api/request_protection_test.exs
+  s_a1177fedcf4452::t_5e15b7083dc098 1027
+  s_a1177fedcf4452::t_5e0e6a1b4b5c4b 1061
+  s_a1177fedcf4452::t_657f9d9d8054a7 838,1142,1144-1147
+  s_a1177fedcf4452::t_423be3cca9c1ce 338-346
+  s_a1177fedcf4452::t_a19b45155e2fdc 1021
+  s_a1177fedcf4452::t_6e92ecececa982 832
+  s_a1177fedcf4452::t_4f8b773675c8f2 436
+  s_a1177fedcf4452::t_b2779a73e4e641 1019
+  s_a1177fedcf4452::t_34397c77585f46 22
+  s_a1177fedcf4452::t_c22f9bc89c77d4 279-318
+  s_a1177fedcf4452::t_aeff302a6a3399 45
+  s_a1177fedcf4452::t_feccbed09a55f7 1066-1070
+  s_a1177fedcf4452::t_246b6cc17facd0 416-419
+  s_a1177fedcf4452::t_89aa8d67858e53 1-21,23-34,36-44,46-261,263-278,319-337,347-383,385-415,420-423,429-431,435,437-473,475-514,542-665,671-741,743-762,764-777,779-791,793-810,819-831,833-834,837,926-970,974-979,982-993,995,998-1018,1020,1025-1026,1028-1035,1037-1060,1062-1065,1071-1141,1143,1148-1149
+  s_a1177fedcf4452::t_c477c45d152095 35
+  s_a1177fedcf4452::t_e7382331e2a207 666-670
+  s_a1177fedcf4452::t_28068743d8fe34 813-817
+  s_a1177fedcf4452::t_147e37bf6d3ce4 971-973,980-981,994,996-997
+  s_a1177fedcf4452::t_811578e928f6ab 1022-1024
+  s_a1177fedcf4452::t_71cd8912065d96 515-541
+  s_a1177fedcf4452::t_51f9d4c4e5a157 742,763
+  s_a1177fedcf4452::t_390e5bc007cc71 835-836,840-925
+  s_a1177fedcf4452::t_7cec0e79331e00 262,384,432-434,474,778,792,811-812,818
+  s_a1177fedcf4452::t_fc0eea80526c1b 424-428
+  s_a1177fedcf4452::t_cedb81deb625e5 1036
+  s_a1177fedcf4452::t_a8d393ee38f1c4 839
+backend/lib/sound_shelf_web/router.ex
+  s_a1177fedcf4452::t_b1bc9946351826 23-27
+backend/README.md
+  s_a1177fedcf4452::t_4c38d01ba31c17 79-86
+backend/config/test.exs
+  s_a1177fedcf4452::t_01b98db607332f 28-30,34
+  s_a1177fedcf4452::t_7cec0e79331e00 31-33
+backend/config/runtime.exs
+  s_a1177fedcf4452::t_55e9ffb52b70d9 86-116
+backend/lib/sound_shelf_web/json_api_router.ex
+  s_a1177fedcf4452::t_2f3ad2a30f3461 1-14
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "4f29220e01568cf3d0998478162ab8e5ba531a42",
+  "prompts": {},
+  "sessions": {
+    "s_a1177fedcf4452": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "smiling-addition",
+        "model": "unknown"
+      },
+      "human_author": null
+    }
+  }
+}
