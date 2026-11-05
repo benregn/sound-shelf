@@ -874,11 +874,9 @@ describe("content script connection lifetime", () => {
     const uuid = "2d084d9b-6665-432c-bce8-06dc65688d44";
     contentExtractor = async () => {
       await Promise.resolve();
-      history.pushState(
-        {},
-        "",
-        `${location.pathname}${location.search}&modal=player-modal-${uuid}`
-      );
+      const modalUrl = new URL(window.location.href);
+      modalUrl.searchParams.set("modal", `player-modal-${uuid}`);
+      history.pushState({}, "", modalUrl.toString());
       addLivePlayerModalDescription(uuid);
       return {
         ...createResult(uuid),
