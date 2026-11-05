@@ -81,7 +81,6 @@ const getActivationQuarantineState = (): ActivationQuarantineState => {
 
 const quarantineActivation = (
   state: ActivationQuarantineState,
-  doc: Document,
   log: Logger
 ) => {
   if (!state.activationInFlight) {
@@ -184,7 +183,7 @@ export const initializeContentScript = (
   // context reinitialization cannot forget site work that is still pending.
   const activationQuarantine = getActivationQuarantineState();
   if (activationQuarantine.activationInFlight) {
-    quarantineActivation(activationQuarantine, document, log);
+    quarantineActivation(activationQuarantine, log);
   }
   type RuntimePort = Parameters<
     Parameters<typeof browser.runtime.onConnect.addListener>[0]
@@ -346,7 +345,7 @@ export const initializeContentScript = (
       }
 
       if (activationQuarantine.activationInFlight) {
-        quarantineActivation(activationQuarantine, document, log);
+        quarantineActivation(activationQuarantine, log);
       }
       if (activationQuarantine.quarantined) {
         const response = {
@@ -389,7 +388,7 @@ export const initializeContentScript = (
           superseded = true;
           logAbortReason("replacement");
           controller?.abort();
-          quarantineActivation(activationQuarantine, document, log);
+          quarantineActivation(activationQuarantine, log);
           cleanupRequest();
         },
         disconnect: (reason) => {
@@ -397,7 +396,7 @@ export const initializeContentScript = (
           invalidated = reason === "invalidation";
           logAbortReason(reason);
           controller?.abort();
-          quarantineActivation(activationQuarantine, document, log);
+          quarantineActivation(activationQuarantine, log);
           cleanupRequest();
         },
       };
@@ -472,19 +471,19 @@ export const initializeContentScript = (
           }
           checkLocation();
           if (!resultStillMatchesVisibleCandidate(data, log)) {
-            quarantineActivation(activationQuarantine, document, log);
+            quarantineActivation(activationQuarantine, log);
             postError("page-access", PAGE_CHANGED_MESSAGE);
             return;
           }
           if (controller.signal.aborted || navigationDetected) {
-            quarantineActivation(activationQuarantine, document, log);
+            quarantineActivation(activationQuarantine, log);
             postError("page-access", PAGE_CHANGED_MESSAGE);
             return;
           }
           if (
             data.sourcePageUrl !== normalizePlayerModalUrl(window.location.href)
           ) {
-            quarantineActivation(activationQuarantine, document, log);
+            quarantineActivation(activationQuarantine, log);
             postError("page-access", PAGE_CHANGED_MESSAGE);
             return;
           }
@@ -503,14 +502,14 @@ export const initializeContentScript = (
                 thrownKind:
                   error instanceof Error ? "error-object" : "non-error-value",
               });
-              quarantineActivation(activationQuarantine, document, log);
+              quarantineActivation(activationQuarantine, log);
             }
           }
         } catch (error: unknown) {
           if (isRequestStale()) {
             return;
           }
-          quarantineActivation(activationQuarantine, document, log);
+          quarantineActivation(activationQuarantine, log);
           if (navigationDetected) {
             log.error("navigation extraction failed", {
               stage: "navigation-extraction",
