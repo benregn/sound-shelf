@@ -1,0 +1,41 @@
+backend/lib/sound_shelf/library.ex
+  s_e491a54ac62f47::t_23c0d76b6c9d5f 20
+backend/lib/sound_shelf/library/audiobook/changes/reserve_hls_identity.ex
+  s_e491a54ac62f47::t_817dd611ea484e 49,54
+  s_e491a54ac62f47::t_fac86166ec7829 1-33,35-48,50-53,55-61
+  s_e491a54ac62f47::t_e0a3bc0330940e 34
+backend/test/sound_shelf_web/api/audiobook_test.exs
+  s_e491a54ac62f47::t_1036417cd236ea 129
+backend/lib/sound_shelf/library/audiobook.ex
+  s_e491a54ac62f47::t_35f9d927b65fc1 349-392,394-419
+  s_e491a54ac62f47::t_326468344f652d 393
+  s_e491a54ac62f47::t_e90898a79a029e 420-422
+  s_e491a54ac62f47::t_35c435152937b3 118
+  s_e491a54ac62f47::t_d4bb98be3565d6 423-425
+backend/test/sound_shelf_web/api/hls_submission_test.exs
+  s_e491a54ac62f47::t_f86b08947d54c8 1-21,25-26,28,31-132,134-139,169,172,174,176-195,197-198
+  s_e491a54ac62f47::t_22c394213cf1af 133,140-141,144-145,147-153,156-157,160-168,170-171,173,175
+  s_e491a54ac62f47::t_a34a48c0b54168 146
+  s_e491a54ac62f47::t_817dd611ea484e 154-155,158-159
+  s_e491a54ac62f47::t_96d24418531867 196
+  s_e491a54ac62f47::t_6f2958c9fd21fb 22-24,27,29-30
+  s_e491a54ac62f47::t_719bf1bc5f37c3 142-143
+backend/test/sound_shelf/library/audiobook_test.exs
+  s_e491a54ac62f47::t_1c9edd4d4c1384 1744
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "0ff7f2d8925d509733f7feb81c8e905872f642bf",
+  "prompts": {},
+  "sessions": {
+    "s_e491a54ac62f47": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "ginger-blackberry",
+        "model": "unknown"
+      },
+      "human_author": null
+    }
+  }
+}
