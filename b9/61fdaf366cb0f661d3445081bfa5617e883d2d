@@ -1,0 +1,21 @@
+backend/config/runtime.exs
+  s_742bb408ad779c::t_0296047e6ee106 82-85
+backend/test/sound_shelf_web/api/hls_submission_test.exs
+  s_742bb408ad779c::t_c0f7357f043cb3 19-28,30-38
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b961fdaf366cb0f661d3445081bfa5617e883d2d",
+  "prompts": {},
+  "sessions": {
+    "s_742bb408ad779c": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a1a8cb-bae2-72b0-822a-72c50063dbe2",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
