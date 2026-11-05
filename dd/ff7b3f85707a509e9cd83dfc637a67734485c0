@@ -1,0 +1,65 @@
+backend/README.md
+  s_a1177fedcf4452::t_4c38d01ba31c17 79-86
+backend/lib/sound_shelf_web/json_api_router.ex
+  s_a1177fedcf4452::t_2f3ad2a30f3461 1-14
+backend/test/sound_shelf_web/api/request_protection_test.exs
+  s_a1177fedcf4452::t_a19b45155e2fdc 864
+  s_a1177fedcf4452::t_feccbed09a55f7 909-913
+  s_a1177fedcf4452::t_657f9d9d8054a7 985,987-990
+  s_a1177fedcf4452::t_6e92ecececa982 761,765
+  s_a1177fedcf4452::t_c477c45d152095 35
+  s_a1177fedcf4452::t_7cec0e79331e00 262,344,388-390,430,707,721,740-741,747
+  s_a1177fedcf4452::t_5e0e6a1b4b5c4b 904
+  s_a1177fedcf4452::t_423be3cca9c1ce 298-306
+  s_a1177fedcf4452::t_fc0eea80526c1b 380-384
+  s_a1177fedcf4452::t_89aa8d67858e53 1-21,23-34,36-44,46-261,263-297,307-343,345-379,385-387,391,393-429,431-594,600-670,672-691,693-706,708-720,722-739,748-760,762-764,766-813,817-822,825-836,838,841-861,863,868-869,871-878,880-903,905-908,914-984,986,991-993,995-996
+  s_a1177fedcf4452::t_aeff302a6a3399 45
+  s_a1177fedcf4452::t_28068743d8fe34 742-746
+  s_a1177fedcf4452::t_34397c77585f46 22
+  s_a1177fedcf4452::t_5e15b7083dc098 870
+  s_a1177fedcf4452::t_cedb81deb625e5 879
+  s_a1177fedcf4452::t_51f9d4c4e5a157 671,692
+  s_a1177fedcf4452::t_811578e928f6ab 865-867
+  s_a1177fedcf4452::t_147e37bf6d3ce4 814-816,823-824,837,839-840
+  s_a1177fedcf4452::t_39aa4ef49f5fff 994
+  s_a1177fedcf4452::t_b2779a73e4e641 862
+  s_a1177fedcf4452::t_4f8b773675c8f2 392
+  s_a1177fedcf4452::t_e7382331e2a207 595-599
+backend/config/test.exs
+  s_a1177fedcf4452::t_7cec0e79331e00 31-33
+  s_a1177fedcf4452::t_01b98db607332f 28-30,34
+backend/lib/sound_shelf_web/router.ex
+  s_a1177fedcf4452::t_b1bc9946351826 23-27
+backend/lib/sound_shelf_web/endpoint.ex
+  s_a1177fedcf4452::t_020e813699d0f1 51-55,61-74,76-92
+  s_a1177fedcf4452::t_c0968a94c6fcda 75
+backend/config/runtime.exs
+  s_a1177fedcf4452::t_55e9ffb52b70d9 86-116
+backend/lib/sound_shelf_web/plugs/extension_request_protection.ex
+  s_a1177fedcf4452::t_ac2afadcc97f62 70-74
+  s_a1177fedcf4452::t_275f8dc616d6bb 140-142,144,150
+  s_a1177fedcf4452::t_7cec0e79331e00 145-147
+  s_a1177fedcf4452::t_75ab1f4a7fd988 152-156
+  s_a1177fedcf4452::t_aff2b09eb7a7e2 1-28,30-31,33-37,39-53,63-69,75-116,119-129,131-139,148-149,151,157-204
+  s_a1177fedcf4452::t_d52842cf6827a6 130
+  s_a1177fedcf4452::t_fecf2482168d28 54-62
+  s_a1177fedcf4452::t_9eee249e39aeb9 117-118
+  s_a1177fedcf4452::t_9aad39da8bc7d8 29,32,38
+  s_a1177fedcf4452::t_77d1996bff7165 143
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ddff7b3f85707a509e9cd83dfc637a67734485c0",
+  "prompts": {},
+  "sessions": {
+    "s_a1177fedcf4452": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "smiling-addition",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
