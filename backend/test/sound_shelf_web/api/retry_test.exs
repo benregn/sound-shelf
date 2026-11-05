@@ -2,9 +2,9 @@ defmodule SoundShelfWeb.Api.RetryTest do
   @moduledoc """
   `PATCH /api/audiobooks/:id/retry` — the JSON:API retry of a failed import.
 
-  The envelope is the native update document — `data.id` names the same
-  audiobook as the path and `data.attributes` is empty — and a refusal
-  changes nothing and enqueues nothing.
+  The route is the package's native patch route on the resource the path
+  names: it runs the existing guarded retry action, and the request
+  document is accepted or refused by the package's own validation.
   """
 
   use SoundShelfWeb.ConnCase, async: true
@@ -85,24 +85,21 @@ defmodule SoundShelfWeb.Api.RetryTest do
     assert Repo.aggregate(Oban.Job, :count) == 1
   end
 
-  test "the envelope must name the path's id and carry empty attributes", %{conn: _conn} do
+  test "documents the package cannot read are refused natively", %{conn: _conn} do
     audiobook = failed_audiobook()
-
     resource_data = resource(audiobook.id)
 
     refused_documents = [
-      # an `id` that is not the path's
-      %{"data" => Map.put(resource_data, "id", Ash.UUIDv7.generate())},
-      # no `id` at all
-      %{"data" => %{"type" => "audiobooks", "attributes" => %{}}},
-      # no `type` at all
-      %{"data" => %{"id" => audiobook.id, "attributes" => %{}}},
-      # an `id` beside attributes
-      %{"data" => Map.put(resource_data, "attributes", %{"title" => "chosen"})},
-      # a `null` where the empty object belongs
-      %{"data" => Map.put(resource_data, "attributes", nil)},
       # a type that is not the resource's
-      %{"data" => Map.put(resource_data, "type", "imports")}
+      %{"data" => Map.put(resource_data, "type", "imports")},
+      # attributes the package does not accept
+      %{"data" => Map.put(resource_data, "attributes", %{"title" => "chosen"})},
+      %{"data" => Map.put(resource_data, "attributes", nil)},
+      # an `id` that is not a string
+      %{"data" => Map.put(resource_data, "id", 42)},
+      # `data` missing or not an object
+      %{},
+      %{"data" => "not an object"}
     ]
 
     for document <- refused_documents do
@@ -116,21 +113,18 @@ defmodule SoundShelfWeb.Api.RetryTest do
       assert %{"errors" => [_error | _rest]} = Jason.decode!(refused.resp_body)
     end
 
-    # the parser accepts the media type however its case is spelled, so the
-    # envelope check cannot depend on the header's spelling either
-    for document <- [
-          %{"data" => Map.put(resource_data, "id", Ash.UUIDv7.generate())},
-          %{"data" => %{"type" => "audiobooks", "attributes" => %{}}}
-        ] do
-      refused =
-        build_conn()
-        |> put_req_header("content-type", "Application/Vnd.Api+Json")
-        |> put_req_header("accept", "application/vnd.api+json")
-        |> patch(~p"/api/audiobooks/#{audiobook.id}/retry", Jason.encode!(document))
+    # an unknown path id is the native not-found
+    unknown =
+      build_conn()
+      |> put_req_header("content-type", "application/vnd.api+json")
+      |> put_req_header("accept", "application/vnd.api+json")
+      |> patch(
+        ~p"/api/audiobooks/#{Ash.UUIDv7.generate()}/retry",
+        Jason.encode!(%{"data" => resource_data})
+      )
 
-      assert refused.status in 400..499, "#{inspect(document)} was not refused"
-      assert %{"errors" => [_error | _rest]} = Jason.decode!(refused.resp_body)
-    end
+    assert unknown.status == 404
+    assert %{"errors" => [%{"code" => "not_found"} | _rest]} = Jason.decode!(unknown.resp_body)
 
     # nothing changed and nothing was enqueued
     persisted = Library.get_audiobook!(audiobook.id)
@@ -138,19 +132,31 @@ defmodule SoundShelfWeb.Api.RetryTest do
     assert persisted.last_error == "the import failed"
     assert jobs(audiobook.id, @active_states) == []
     assert Repo.aggregate(Oban.Job, :count) == 1
+  end
 
-    # an absent `attributes` is the empty object: the document without it
-    # is the same valid envelope and retries as usual
-    allowed =
+  test "a sparse document retries the record the path names", %{conn: _conn} do
+    audiobook = failed_audiobook()
+
+    # The package's update validation checks only the document's shape:
+    # `data.id` is never compared to the path — the record the path names
+    # is the one retried — and its schema requires nothing inside `data`,
+    # so even `{"data":{}}` is a valid document. The document here carries
+    # those deviations at once.
+    sparse = %{"data" => %{"id" => Ash.UUIDv7.generate()}}
+
+    conn =
       build_conn()
       |> put_req_header("content-type", "application/vnd.api+json")
       |> put_req_header("accept", "application/vnd.api+json")
-      |> patch(
-        ~p"/api/audiobooks/#{audiobook.id}/retry",
-        Jason.encode!(%{"data" => Map.delete(resource_data, "attributes")})
-      )
+      |> patch(~p"/api/audiobooks/#{audiobook.id}/retry", Jason.encode!(sparse))
 
-    assert allowed.status == 200
+    assert conn.status == 200
+
+    %{"data" => data} = Jason.decode!(conn.resp_body)
+    assert data["type"] == "audiobooks"
+    assert data["id"] == audiobook.id
+    assert data["attributes"]["state"] == "processing"
+
     assert Library.get_audiobook!(audiobook.id).state == :processing
     assert [%Oban.Job{}] = jobs(audiobook.id, @active_states)
   end
