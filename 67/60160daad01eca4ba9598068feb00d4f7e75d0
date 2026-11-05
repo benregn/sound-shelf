@@ -1,0 +1,20 @@
+backend/lib/sound_shelf_web/json_api_router.ex
+  s_072f3c60d3b1b8::t_de44ac8f23c9aa 35-41
+  s_072f3c60d3b1b8::t_3c038e314d2416 15-22,25,27,31,34,42-44,55-70,73-80,82
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "6760160daad01eca4ba9598068feb00d4f7e75d0",
+  "prompts": {},
+  "sessions": {
+    "s_072f3c60d3b1b8": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "conscious-caravan",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
