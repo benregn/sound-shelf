@@ -135,6 +135,21 @@ const setFieldValue = (id: string, value: string) => {
   input.dispatchEvent(new Event("input", { bubbles: true }));
 };
 
+const spyOnConsole = () => ({
+  debug: vi.spyOn(console, "debug").mockImplementation(() => {}),
+  error: vi.spyOn(console, "error").mockImplementation(() => {}),
+  info: vi.spyOn(console, "info").mockImplementation(() => {}),
+  warn: vi.spyOn(console, "warn").mockImplementation(() => {}),
+});
+
+const allLoggedText = (spies: ReturnType<typeof spyOnConsole>): string =>
+  JSON.stringify([
+    ...spies.debug.mock.calls,
+    ...spies.error.mock.calls,
+    ...spies.info.mock.calls,
+    ...spies.warn.mock.calls,
+  ]);
+
 beforeEach(() => {
   port = createFakePort();
   vi.stubGlobal("browser", {
@@ -387,5 +402,109 @@ describe("App", () => {
       "The page changed during extraction."
     );
     expect(port.postedMessages).toEqual([{ type: "extract" }]);
+  });
+
+  it.each([
+    { expected: "Dune 3", series: { name: "Dune", number: "3" } },
+    { expected: "Dune", series: { name: "Dune", number: null } },
+    { expected: "12", series: { name: null, number: "12" } },
+    { expected: "", series: null },
+    { expected: "", series: { name: null, number: null } },
+  ])(
+    "fills the series draft from series case %#",
+    async ({ expected, series }) => {
+      await mountApp();
+      await deliverResult({ ...completeResult, series });
+
+      expect(field("series-field").value).toBe(expected);
+    }
+  );
+
+  it("logs only safe facts and no payload values for a successful result", async () => {
+    const spies = spyOnConsole();
+    await mountApp();
+    await deliverResult();
+
+    const loggedText = allLoggedText(spies);
+    expect(loggedText).toContain("extraction result received");
+    expect(loggedText).toContain('"hasAuthor":true');
+    for (const sensitive of [
+      uuid,
+      "playlist.m3u8",
+      "dune-messiah.jpg",
+      "synthetic",
+      "Dune Messiah",
+      "Frank Herbert",
+      "Dune",
+      "work-of:example",
+    ]) {
+      expect(loggedText).not.toContain(sensitive);
+    }
+  });
+
+  it("logs only safe facts and no payload values when a clipboard write fails", async () => {
+    const spies = spyOnConsole();
+    const writeText = stubClipboard();
+    writeText.mockRejectedValue(new Error("denied"));
+    await mountApp();
+    await deliverResult();
+
+    buttonByText("Copy URL").click();
+    await vi.waitFor(() => {
+      expect(target?.querySelector(".copy-status")?.textContent).toContain(
+        "Copy failed. Try Copy URL again."
+      );
+    });
+
+    const loggedText = allLoggedText(spies);
+    expect(loggedText).toContain("clipboard write failed");
+    expect(loggedText).toContain('"stage":"clipboard-write"');
+    for (const sensitive of [
+      uuid,
+      "playlist.m3u8",
+      "dune-messiah.jpg",
+      "Dune Messiah",
+      "denied",
+    ]) {
+      expect(loggedText).not.toContain(sensitive);
+    }
+  });
+
+  it("shows the page-access message and logs no payload for a malformed message", async () => {
+    const spies = spyOnConsole();
+    await mountApp();
+    port.emit({ data: { note: "sentinel-payload" }, type: "result" });
+    await tick();
+
+    expect(target?.querySelector('[role="alert"]')?.textContent).toContain(
+      "The page could not be read. Reload the page and try again."
+    );
+    const loggedText = allLoggedText(spies);
+    expect(loggedText).toContain("rejected malformed extraction message");
+    expect(loggedText).not.toContain("sentinel-payload");
+  });
+
+  it("shows the identifier message and logs no payload for an invalid stream URL", async () => {
+    const spies = spyOnConsole();
+    await mountApp();
+    await deliverResult({ ...completeResult, url: "https://invalid.test/x" });
+
+    expect(target?.querySelector('[role="alert"]')?.textContent).toContain(
+      "The stream identifier could not be extracted."
+    );
+    const loggedText = allLoggedText(spies);
+    expect(loggedText).toContain("rejected invalid stream URL");
+    expect(loggedText).not.toContain("invalid.test");
+  });
+
+  it("disconnects the content-script port when unmounted", async () => {
+    const mounted = await mountApp();
+    await deliverResult();
+    expect(port.disconnect).not.toHaveBeenCalled();
+
+    await unmount(mounted);
+    app = undefined;
+
+    expect(port.disconnect).toHaveBeenCalledTimes(1);
   });
 });
