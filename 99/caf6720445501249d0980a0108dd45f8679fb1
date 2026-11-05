@@ -1,0 +1,19 @@
+extension/src/entrypoints/content.ts
+  s_2b2040a3170ec7::t_4d97113279de3f 186,348,391,399,474,479,486,505,512
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "99caf6720445501249d0980a0108dd45f8679fb1",
+  "prompts": {},
+  "sessions": {
+    "s_2b2040a3170ec7": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "beaded-zucchini",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
