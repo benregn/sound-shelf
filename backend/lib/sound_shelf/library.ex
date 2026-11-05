@@ -13,6 +13,14 @@ defmodule SoundShelf.Library do
 
   use Ash.Domain, extensions: [AshJsonApi.Domain]
 
+  json_api do
+    routes do
+      base_route "/audiobooks", SoundShelf.Library.Audiobook do
+        get(:read)
+      end
+    end
+  end
+
   resources do
     resource SoundShelf.Library.Audiobook do
       define :accept_upload, action: :accept_upload

@@ -108,6 +108,8 @@ defmodule SoundShelf.Library.Audiobook do
   alias SoundShelf.Library.Audiobook.Actions.CleanupOutcome
   alias SoundShelf.Library.Audiobook.Actions.ExecutionStatus
   alias SoundShelf.Library.Audiobook.Actions.MasterDownload
+  alias SoundShelf.Library.Audiobook.Calculations.AudioError
+  alias SoundShelf.Library.Audiobook.Calculations.CoverWarning
   alias SoundShelf.Library.Audiobook.Calculations.LibraryExecutionStatus
   alias SoundShelf.Library.Audiobook.Changes.AcceptHlsImport
   alias SoundShelf.Library.Audiobook.Changes.AcceptStagedUpload
@@ -232,8 +234,24 @@ defmodule SoundShelf.Library.Audiobook do
     end
   end
 
+  # The fixed projection of the status API: nothing else can be selected,
+  # not even through a JSON:API `fields` parameter.
+  @status_fields [
+    :state,
+    :activity,
+    :audio_error,
+    :cover_warning,
+    :library_execution_status,
+    :web_path
+  ]
+
   json_api do
     type "audiobooks"
+
+    show_fields(@status_fields)
+    default_fields(@status_fields)
+
+    field_names library_execution_status: :execution_status
   end
 
   actions do
@@ -721,6 +739,7 @@ defmodule SoundShelf.Library.Audiobook do
 
     attribute :activity, :atom do
       constraints one_of: [:acquiring, :preparing, :verifying]
+      public? true
     end
 
     attribute :last_error, :string do
@@ -746,7 +765,18 @@ defmodule SoundShelf.Library.Audiobook do
 
   calculations do
     calculate :library_execution_status, ExecutionStatus, LibraryExecutionStatus,
+      public?: true,
       description: "Reads the transient execution status for a bounded library page."
+
+    calculate :audio_error, :string, AudioError, public?: true
+
+    calculate :cover_warning, :string, CoverWarning, public?: true
+
+    calculate :web_path, :string, fn records, _context ->
+      Enum.map(records, &"/audiobooks/#{&1.id}")
+    end do
+      public? true
+    end
   end
 
   identities do

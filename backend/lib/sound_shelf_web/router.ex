@@ -30,10 +30,9 @@ defmodule SoundShelfWeb.Router do
     live "/imports/new", ImportLive.New
   end
 
-  # Other scopes may use custom stacks.
-  # scope "/api", SoundShelfWeb do
-  #   pipe_through :api
-  # end
+  # The JSON:API boundary sits outside the browser pipeline entirely: no
+  # session, no CSRF, no secure-browser headers.
+  forward "/api", SoundShelfWeb.JsonApiRouter
 
   # Enable LiveDashboard and Swoosh mailbox preview in development
   if Application.compile_env(:sound_shelf, :dev_routes) do
