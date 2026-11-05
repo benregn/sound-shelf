@@ -1,0 +1,90 @@
+backend/mix.exs
+  s_742bb408ad779c::t_311a39affdbd73 84
+backend/mix.lock
+  s_742bb408ad779c::t_15d4ec2ef2b74b 53
+backend/lib/sound_shelf/library/audiobook/changes/reserve_hls_identity.ex
+  s_e491a54ac62f47::t_e0a3bc0330940e 34
+  s_e491a54ac62f47::t_817dd611ea484e 49,54
+  s_e491a54ac62f47::t_fac86166ec7829 1-33,35-48,50-53,55-61
+backend/test/sound_shelf/library/audiobook_test.exs
+  s_e491a54ac62f47::t_1c9edd4d4c1384 1744
+backend/lib/sound_shelf/library.ex
+  s_e491a54ac62f47::t_23c0d76b6c9d5f 20
+  s_072f3c60d3b1b8::t_dd24d6a1c5b273 21
+backend/test/sound_shelf_web/api/audiobook_test.exs
+  s_e491a54ac62f47::t_dc6e237aaa1845 151-159
+  s_e491a54ac62f47::t_1036417cd236ea 129
+  s_e491a54ac62f47::t_cf50c01ad0985d 132-135,137-139
+  s_742bb408ad779c::t_3d5667452aa6cd 136
+backend/lib/sound_shelf/library/audiobook.ex
+  s_e491a54ac62f47::t_d4bb98be3565d6 423-425
+  s_e491a54ac62f47::t_35c435152937b3 118
+  s_e491a54ac62f47::t_35f9d927b65fc1 349-392,394-419
+  s_e491a54ac62f47::t_326468344f652d 393
+  s_e491a54ac62f47::t_e90898a79a029e 420-422
+  s_e491a54ac62f47::t_5c2b0312b84799 426
+backend/test/sound_shelf_web/api/hls_submission_test.exs
+  s_e491a54ac62f47::t_719bf1bc5f37c3 147-148
+  s_e491a54ac62f47::t_817dd611ea484e 159-160,163-164
+  s_e491a54ac62f47::t_eeba891888fabd 29
+  s_e491a54ac62f47::t_96d24418531867 201
+  s_e491a54ac62f47::t_22c394213cf1af 138,145-146,149-150,152-158,161-162,165-173,175-176,178,180
+  s_e491a54ac62f47::t_f86b08947d54c8 1-18,39-137,139-144,174,177,179,181-200,202-203
+  s_e491a54ac62f47::t_a34a48c0b54168 151
+  s_742bb408ad779c::t_c0f7357f043cb3 19-28,30-38
+backend/config/test.exs
+  s_e491a54ac62f47::t_1f8b56561571f5 23-26,28
+  s_e491a54ac62f47::t_d442a25d9e595c 21-22,27,29
+backend/config/runtime.exs
+  s_742bb408ad779c::t_0296047e6ee106 82-85
+backend/lib/sound_shelf_web/json_api_router.ex
+  s_072f3c60d3b1b8::t_960af356e1006d 13-21,24-26,30-37,43-47,49-58,61-67,70,76-77
+  s_072f3c60d3b1b8::t_357e78a48c6f4f 48
+  s_072f3c60d3b1b8::t_cabf5efa65349e 12,22-23,27-29,38-42,59-60,68-69,71-75,78-86
+backend/test/sound_shelf_web/api/retry_test.exs
+  s_072f3c60d3b1b8::t_36b53b538650d9 91-92,95,101,105
+  s_072f3c60d3b1b8::t_78f8e7844177e6 175-176,182-183,185-186
+  s_072f3c60d3b1b8::t_f86443dc69a3d5 5-7
+  s_072f3c60d3b1b8::t_aca1e0398fcbc1 98-99,102-103,119-134,141-155
+  s_072f3c60d3b1b8::t_1b5f1319800e57 181,184
+  s_072f3c60d3b1b8::t_91ba68c79e099e 88
+  s_072f3c60d3b1b8::t_a8fa0cf8aed25f 84
+  s_072f3c60d3b1b8::t_7e01e56f40deb9 57-59,64
+  s_072f3c60d3b1b8::t_3698c845e5f22d 139
+  s_072f3c60d3b1b8::t_79739d02e79c84 12
+  s_072f3c60d3b1b8::t_d3eff79c05a144 72,75-80
+  s_072f3c60d3b1b8::t_d64b8a0066a236 169
+  s_072f3c60d3b1b8::t_2c223265c5e34e 1-4,8-11,13-56,60-63,65-71,73-74,81-83,85-87,89-90,93-94,96-97,100,104,106-118,135-138,140,156-168,170-174,177-180,187-188
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "6a73597d513c0cf3f31a44afe46e00f9fd5e01d2",
+  "prompts": {},
+  "sessions": {
+    "s_072f3c60d3b1b8": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "conscious-caravan",
+        "model": "unknown"
+      },
+      "human_author": null
+    },
+    "s_742bb408ad779c": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a1a8cb-bae2-72b0-822a-72c50063dbe2",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_e491a54ac62f47": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "ginger-blackberry",
+        "model": "unknown"
+      },
+      "human_author": null
+    }
+  }
+}
