@@ -1,0 +1,25 @@
+extension/src/entrypoints/popup/app.test.ts
+  s_1f9dd3702eb070::t_366a4f3870fd27 406-428,431-459,462-481,485-494,498-509
+  s_1f9dd3702eb070::t_0fdab59d27880d 429-430
+  s_1f9dd3702eb070::t_56c25165e5aed6 138,143-152
+  s_1f9dd3702eb070::t_1914e736f044d2 460-461
+  s_1f9dd3702eb070::t_eb0a3ef3694f2b 482-484
+  s_1f9dd3702eb070::t_c695d5d90e3e77 495-497
+  s_1f9dd3702eb070::t_4400c41e2f7b35 139-142
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "990d6af0ddb73653cc9578e55ec8e3383f42e7a6",
+  "prompts": {},
+  "sessions": {
+    "s_1f9dd3702eb070": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "sable-period",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
