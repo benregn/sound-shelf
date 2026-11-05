@@ -81,6 +81,7 @@ defmodule SoundShelf.MixProject do
       {:ash_phoenix, "~> 2.0"},
       {:ash_state_machine, "~> 0.3"},
       {:ash_json_api, "~> 1.8"},
+      {:open_api_spex, "~> 3.16"},
       {:ash, "~> 3.0"},
       {:igniter, "~> 0.6", only: [:dev, :test]},
       {:phoenix, "~> 1.8.15"},
