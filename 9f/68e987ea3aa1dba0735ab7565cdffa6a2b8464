@@ -1,0 +1,19 @@
+extension/src/entrypoints/content.test.ts
+  s_1f9dd3702eb070::t_fdd225cb369dcf 877-879
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "9f68e987ea3aa1dba0735ab7565cdffa6a2b8464",
+  "prompts": {},
+  "sessions": {
+    "s_1f9dd3702eb070": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "sable-period",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
