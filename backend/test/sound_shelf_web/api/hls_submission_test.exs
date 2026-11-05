@@ -16,28 +16,26 @@ defmodule SoundShelfWeb.Api.HlsSubmissionTest do
 
   @playlist_url "https://media.example.com/book/playlist.m3u8"
 
+  # The root the test clears, written out here rather than read back from the
+  # configuration: a literal inside the project's tmp directory cannot become
+  # a real library, whatever the environment exports. The configuration must
+  # agree with it, so an override fails the test instead of widening the
+  # deletion.
+  @storage_root Path.expand(
+                  "../../../tmp/test-storage-" <> (System.get_env("MIX_TEST_PARTITION") || "0"),
+                  __DIR__
+                )
+
   setup do
-    # The submission reserves on the configured root — a request cannot
-    # name its own — so the test starts every case from an empty configured
-    # root. The module is not async and nothing else writes to it.
-    storage_root =
-      :sound_shelf
-      |> Application.get_env(SoundShelf.Storage)
-      |> Keyword.fetch!(:root)
-      |> Path.expand()
+    # The submission reserves on the configured root — a request cannot name
+    # its own — so every case starts from an empty root.
+    configured = Application.get_env(:sound_shelf, SoundShelf.Storage, [])[:root]
 
-    # An exported SOUND_SHELF_STORAGE_ROOT overrides the test root through
-    # the runtime merge, so refuse to clear anything outside the project
-    # tmp directory — a test must never delete a real library.
-    tmp_root = Path.expand("../../../tmp/", __DIR__)
+    assert Path.expand(configured) == @storage_root
 
-    unless String.starts_with?(storage_root, tmp_root) do
-      raise "refusing to clear a storage root outside #{tmp_root}: #{storage_root}"
-    end
+    File.rm_rf!(@storage_root)
 
-    File.rm_rf!(storage_root)
-
-    {:ok, storage_root: storage_root}
+    {:ok, storage_root: @storage_root}
   end
 
   test "accepts the approved HLS import and commits its import job", %{
