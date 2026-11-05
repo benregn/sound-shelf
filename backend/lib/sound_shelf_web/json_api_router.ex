@@ -12,26 +12,36 @@ defmodule SoundShelfWeb.JsonApiRouter do
 
   # The retry route documents the native update envelope: `data.type` is
   # "audiobooks", `data.id` names the resource the path names, and
-  # `attributes`, when present, is the empty object. The package checks the
-  # document's shape but none of those three rules, so they live here and a
-  # document that breaks them is refused before the action runs. The body
-  # is already parsed — the endpoint parses whatever its parser accepts,
-  # whatever the header's spelling — so the guard reads it and nothing
-  # else; a body without a readable `data` object is for the package's own
-  # validation to refuse.
+  # `attributes`, when present, is the empty object. The schema the
+  # package generates enforces none of that, so the document is checked
+  # against this schema first — the same JsonXema validation the package
+  # itself applies, with the path's id bound in as the constant — and a
+  # document that breaks it gets the package's own InvalidBody answer.
+  # The body is already parsed — the endpoint parses whatever its parser
+  # accepts — so a body without a readable `data` object falls through to
+  # the package's own validation untouched.
   @impl Plug
   def call(conn, opts) do
-    case retry_envelope_failure(conn) do
+    case retry_envelope_error(conn) do
       nil -> super(conn, opts)
-      refusal -> refuse_envelope(conn, refusal)
+      error -> refuse_invalid_body(conn, error)
     end
   end
 
-  defp retry_envelope_failure(conn) do
+  defp retry_envelope_error(conn) do
     with "PATCH" <- conn.method,
          ["audiobooks", _id, "retry"] <- conn.path_info,
-         %{"data" => %{} = data} <- conn.body_params do
-      envelope_failure(data, retry_path_id(conn))
+         %{"data" => %{} = _document} <- conn.body_params do
+      result =
+        conn
+        |> retry_path_id()
+        |> retry_schema()
+        |> JsonXema.validate(conn.body_params)
+
+      case result do
+        :ok -> nil
+        {:error, error} -> error
+      end
     else
       _no_retry_document -> nil
     end
@@ -42,43 +52,34 @@ defmodule SoundShelfWeb.JsonApiRouter do
     URI.decode(id)
   end
 
-  defp envelope_failure(data, path_id) do
-    cond do
-      data["type"] != "audiobooks" ->
-        {"/data/type", ~s(the request document's type is not "audiobooks")}
-
-      data["id"] != path_id ->
-        {"/data/id", "the id in the path and the id in the request document do not match"}
-
-      not empty_attributes?(data) ->
-        {"/data/attributes", "the request document's attributes must be an empty object"}
-
-      true ->
-        nil
-    end
+  defp retry_schema(path_id) do
+    JsonXema.new(%{
+      "type" => "object",
+      "required" => ["data"],
+      "properties" => %{
+        "data" => %{
+          "type" => "object",
+          "required" => ["type", "id"],
+          "properties" => %{
+            "type" => %{"const" => "audiobooks"},
+            "id" => %{"const" => path_id},
+            "attributes" => %{"type" => "object", "maxProperties" => 0}
+          }
+        }
+      }
+    })
   end
 
-  # `attributes` may be absent or the empty object; anything else —
-  # including null — is refused input.
-  defp empty_attributes?(data) do
-    case Map.fetch(data, "attributes") do
-      :error -> true
-      {:ok, attributes} -> attributes == %{}
-    end
-  end
+  defp refuse_invalid_body(conn, json_xema_error) do
+    errors =
+      AshJsonApi.Error.to_json_api_errors(
+        SoundShelf.Library,
+        SoundShelf.Library.Audiobook,
+        AshJsonApi.Error.InvalidBody.exception(json_xema_error: json_xema_error),
+        :update
+      )
 
-  defp refuse_envelope(conn, {pointer, detail}) do
-    error = %AshJsonApi.Error{
-      id: Ash.UUID.generate(),
-      status_code: 400,
-      code: "invalid_body",
-      title: "InvalidBody",
-      detail: detail,
-      source_pointer: pointer,
-      meta: %{}
-    }
-
-    request = %AshJsonApi.Request{domain: SoundShelf.Library, errors: [error]}
+    request = %AshJsonApi.Request{domain: SoundShelf.Library, errors: errors}
 
     conn
     |> AshJsonApi.Controllers.Response.render_errors(request)
