@@ -1,0 +1,53 @@
+backend/lib/sound_shelf/library/audiobook/changes/reserve_hls_identity.ex
+  s_e491a54ac62f47::t_e0a3bc0330940e 34
+  s_e491a54ac62f47::t_817dd611ea484e 49,54
+  s_e491a54ac62f47::t_fac86166ec7829 1-33,35-48,50-53,55-61
+backend/test/sound_shelf/library/audiobook_test.exs
+  s_e491a54ac62f47::t_1c9edd4d4c1384 1744
+backend/lib/sound_shelf/library.ex
+  s_e491a54ac62f47::t_23c0d76b6c9d5f 20
+backend/test/sound_shelf_web/api/audiobook_test.exs
+  s_e491a54ac62f47::t_dc6e237aaa1845 150-158
+  s_e491a54ac62f47::t_1036417cd236ea 129
+  s_e491a54ac62f47::t_cf50c01ad0985d 132-138
+backend/lib/sound_shelf/library/audiobook.ex
+  s_e491a54ac62f47::t_d4bb98be3565d6 423-425
+  s_e491a54ac62f47::t_35c435152937b3 118
+  s_e491a54ac62f47::t_35f9d927b65fc1 349-392,394-419
+  s_e491a54ac62f47::t_326468344f652d 393
+  s_e491a54ac62f47::t_e90898a79a029e 420-422
+  s_e491a54ac62f47::t_5c2b0312b84799 426
+backend/config/runtime.exs
+  s_e491a54ac62f47::t_5066a0fc8f328b 88-93
+  s_e491a54ac62f47::t_62193ee244c30c 82-87
+backend/test/sound_shelf_web/api/hls_submission_test.exs
+  s_e491a54ac62f47::t_8a5e5337cb7347 27-36
+  s_e491a54ac62f47::t_719bf1bc5f37c3 149-150
+  s_e491a54ac62f47::t_817dd611ea484e 161-162,165-166
+  s_e491a54ac62f47::t_eeba891888fabd 19,21-26,38
+  s_e491a54ac62f47::t_96d24418531867 203
+  s_e491a54ac62f47::t_22c394213cf1af 140,147-148,151-152,154-160,163-164,167-175,177-178,180,182
+  s_e491a54ac62f47::t_f86b08947d54c8 1-18,39-139,141-146,176,179,181,183-202,204-205
+  s_e491a54ac62f47::t_a34a48c0b54168 153
+  s_e491a54ac62f47::t_6f2958c9fd21fb 20
+  s_e491a54ac62f47::t_22ea10442e90af 37
+backend/config/test.exs
+  s_e491a54ac62f47::t_1f8b56561571f5 23-26,28
+  s_e491a54ac62f47::t_d442a25d9e595c 21-22,27,29
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "85127d0ef04f31260e9f1a6bf4289a7bc63f62dc",
+  "prompts": {},
+  "sessions": {
+    "s_e491a54ac62f47": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "ginger-blackberry",
+        "model": "unknown"
+      },
+      "human_author": null
+    }
+  }
+}
