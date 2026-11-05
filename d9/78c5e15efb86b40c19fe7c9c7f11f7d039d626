@@ -1,0 +1,38 @@
+backend/lib/sound_shelf/library.ex
+  s_e491a54ac62f47::t_23c0d76b6c9d5f 20
+backend/test/sound_shelf_web/api/hls_submission_test.exs
+  s_e491a54ac62f47::t_96d24418531867 196
+  s_e491a54ac62f47::t_6f2958c9fd21fb 22-24,27,29-30
+  s_e491a54ac62f47::t_f86b08947d54c8 1-21,25-26,28,31-132,134-139,169,172,174,176-195,197-198
+  s_e491a54ac62f47::t_a34a48c0b54168 146
+  s_e491a54ac62f47::t_22c394213cf1af 133,140-145,147-153,156-157,160-168,170-171,173,175
+  s_e491a54ac62f47::t_817dd611ea484e 154-155,158-159
+backend/lib/sound_shelf/library/audiobook/changes/reserve_hls_identity.ex
+  s_e491a54ac62f47::t_817dd611ea484e 36,53,58
+  s_e491a54ac62f47::t_fac86166ec7829 1-35,37-52,54-57,59-65
+backend/test/sound_shelf/library/audiobook_test.exs
+  s_e491a54ac62f47::t_1c9edd4d4c1384 1744
+backend/test/sound_shelf_web/api/audiobook_test.exs
+  s_e491a54ac62f47::t_1036417cd236ea 129
+backend/lib/sound_shelf/library/audiobook.ex
+  s_e491a54ac62f47::t_35c435152937b3 118
+  s_e491a54ac62f47::t_326468344f652d 393,404
+  s_e491a54ac62f47::t_35f9d927b65fc1 349-392,394-403,405-429
+  s_e491a54ac62f47::t_e90898a79a029e 430-432
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d978c5e15efb86b40c19fe7c9c7f11f7d039d626",
+  "prompts": {},
+  "sessions": {
+    "s_e491a54ac62f47": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "ginger-blackberry",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
