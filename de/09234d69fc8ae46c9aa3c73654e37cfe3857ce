@@ -1,0 +1,19 @@
+extension/src/entrypoints/popup/App.svelte
+  s_1f9dd3702eb070::t_cf3db9a132a494 337-338
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "de09234d69fc8ae46c9aa3c73654e37cfe3857ce",
+  "prompts": {},
+  "sessions": {
+    "s_1f9dd3702eb070": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "sable-period",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
