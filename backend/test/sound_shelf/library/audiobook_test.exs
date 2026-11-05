@@ -1741,6 +1741,7 @@ defmodule SoundShelf.Library.AudiobookTest do
       assert Enum.map(actions, & &1.name) == [
                :accept_upload,
                :accept_hls,
+               :accept_hls_submission,
                :cleanup_rejected_upload,
                :cleanup_rejected_hls,
                :read,
