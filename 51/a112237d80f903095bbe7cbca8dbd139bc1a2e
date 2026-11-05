@@ -1,0 +1,19 @@
+backend/.reach.exs
+  s_742bb408ad779c::t_9ec16c222d5936 22
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "51a112237d80f903095bbe7cbca8dbd139bc1a2e",
+  "prompts": {},
+  "sessions": {
+    "s_742bb408ad779c": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a1a8cb-bae2-72b0-822a-72c50063dbe2",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
