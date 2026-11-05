@@ -1,6 +1,8 @@
 defmodule SoundShelfWeb.Endpoint do
   use Phoenix.Endpoint, otp_app: :sound_shelf
 
+  alias SoundShelfWeb.Plugs.ExtensionRequestProtection
+
   # The session will be stored in the cookie and signed,
   # this means its contents can be read but not tampered with.
   # Set :encryption_salt if you would also like to encrypt it.
@@ -48,13 +50,60 @@ defmodule SoundShelfWeb.Endpoint do
   plug Plug.RequestId
   plug Plug.Telemetry, event_prefix: [:phoenix, :endpoint]
 
-  plug Plug.Parsers,
-    parsers: [:urlencoded, :multipart, :json],
-    pass: ["*/*"],
-    json_decoder: Phoenix.json_library()
+  # The extension API gate runs before the body parsers and the routers, so
+  # a rejected request is never parsed and never creates an upload file.
+  plug SoundShelfWeb.Plugs.ExtensionRequestProtection
+
+  plug :parse_request_body
 
   plug Plug.MethodOverride
+  plug :enforce_api_method
   plug Plug.Head
   plug Plug.Session, @session_options
   plug SoundShelfWeb.Router
+
+  @parsers Plug.Parsers.init(
+             parsers: [:urlencoded, :multipart, :json],
+             pass: ["*/*"],
+             json_decoder: Phoenix.json_library()
+           )
+
+  defp parse_request_body(conn, _opts) do
+    Plug.Parsers.call(conn, @parsers)
+  rescue
+    exception in Plug.Parsers.ParseError ->
+      if ExtensionRequestProtection.api_path?(conn) do
+        conn
+        |> put_resp_content_type("application/vnd.api+json")
+        |> send_resp(:bad_request, invalid_json_error())
+        |> halt()
+      else
+        reraise(exception, __STACKTRACE__)
+      end
+  end
+
+  # Plug.MethodOverride can rewrite an approved POST into a verb the gate
+  # never approved, so the method check runs once more on the method the
+  # router will see. Only the method is rechecked: the request shape was
+  # already proven and a halted conn skips this plug entirely.
+  defp enforce_api_method(conn, _opts) do
+    if ExtensionRequestProtection.api_path?(conn) and
+         not ExtensionRequestProtection.allowed_method?(conn.method) do
+      ExtensionRequestProtection.forbid(conn)
+    else
+      conn
+    end
+  end
+
+  defp invalid_json_error do
+    AshJsonApi.Serializer.serialize_errors(nil, [
+      %AshJsonApi.Error{
+        status_code: 400,
+        code: "invalid_json",
+        title: "InvalidJson",
+        detail: "The request body must be valid JSON.",
+        meta: %{}
+      }
+    ])
+  end
 end

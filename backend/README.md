@@ -76,6 +76,14 @@ ffprobe -version
 
 See [local media](docs/local-media.md) for upload staging, the shared local-source and verified MP3/AAC preparation APIs, supported formats, filesystem ownership rules, and execution limits.
 
+## Extension API configuration
+
+`/api` is reserved for the browser extension and protected at the endpoint, before any body parsing or routing. It is request protection, not authentication; the deployment's private-network boundary still applies.
+
+- `SOUND_SHELF_TRUSTED_EXTENSION_ORIGINS`: a comma-separated list of complete extension origins, for example `chrome-extension://<32-character-extension-id>`. Entries are trimmed and deduplicated; only canonical `chrome-extension://` origins are accepted — no wildcards, websites, paths, ports or credentials — and a malformed entry is a startup error. Changing the variable requires a restart: it is read once, at boot.
+- A request origin is trusted only by exact string equality with a configured entry. An absent origin also passes the check, but only the full protected request shape does: exactly one `X-Sound-Shelf-Client: extension` header, one of `GET`, `POST` and `PATCH`, `Content-Type: application/vnd.api+json` without parameters on writes, and no request body on the status GET. CORS preflights must announce the same shape and always need a trusted origin; nothing else is reflected back.
+- A missing, empty or malformed application setting fails closed: every `/api` request, including origin-free and preflight requests, is refused with a JSON:API 403. Rejections and the parse-level 400/415 errors are native JSON:API error documents; the browser routes and `/health` are unaffected.
+
 ## HLS source availability
 
 `SoundShelf.HLS.acquire/3` acquires one completed HLS recording into an owned local source. It needs the same storage root as the upload path, the FFmpeg/FFprobe prerequisites above, and HTTPS reachability to the source host. The fetch policy is ordinary HTTPS URL validation: a playlist, key or segment URL is accepted when it is an HTTPS URL with a nonempty hostname, no userinfo and either no port or the default port 443, and it is refused otherwise. The client is not tied to a particular source or host and there is no host allowlist. Every request uses the ordinary certificate and hostname verification of the `Req`/`Mint` stack. It is not an address-level control: it does not resolve, pin or inspect addresses, and it does not follow redirects. The client never uses a browser session or any other authentication.

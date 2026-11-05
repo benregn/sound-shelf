@@ -83,6 +83,37 @@ config :sound_shelf, SoundShelf.Storage,
   root: storage_root && Path.expand(storage_root),
   max_upload_bytes: storage_limit
 
+# The extension API accepts requests only from the extension origins the
+# operator names. SOUND_SHELF_TRUSTED_EXTENSION_ORIGINS is a comma-separated
+# list of complete origins, for example
+# chrome-extension://<32-character-extension-id>. A missing or empty
+# variable means an empty list: the API gate then denies every request. The
+# deterministic test setting lives in config/test.exs instead.
+if config_env() != :test do
+  trusted_extension_origins =
+    case System.get_env("SOUND_SHELF_TRUSTED_EXTENSION_ORIGINS") do
+      nil ->
+        []
+
+      raw ->
+        if String.trim(raw) == "" do
+          []
+        else
+          raw
+          |> String.split(",")
+          |> Enum.map(&String.trim/1)
+          |> Enum.uniq()
+          |> tap(fn entries ->
+            unless Enum.all?(entries, &(&1 =~ ~r/\Achrome-extension:\/\/[a-p]{32}\z/)) do
+              raise "SOUND_SHELF_TRUSTED_EXTENSION_ORIGINS must be a comma-separated list of complete chrome-extension:// origins"
+            end
+          end)
+        end
+    end
+
+  config :sound_shelf, :trusted_extension_origins, trusted_extension_origins
+end
+
 if config_env() == :dev do
   # Reload browser tabs when matching files change.
   config :sound_shelf, SoundShelfWeb.Endpoint,

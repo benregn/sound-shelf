@@ -25,6 +25,13 @@ config :sound_shelf, SoundShelfWeb.Endpoint,
   secret_key_base: "EMJ1TAfN+9Uj4uAG3NQbgHvEnIDnetvZUQAgPg4+UISa0DWzpRo67MmAYKQJ8DEm",
   server: false
 
+# A synthetic extension origin the request protection trusts in tests. The
+# runtime configuration skips the variable in test, so a developer's
+# environment never changes it.
+config :sound_shelf, :trusted_extension_origins, [
+  "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+]
+
 # In test we don't send emails
 config :sound_shelf, SoundShelf.Mailer, adapter: Swoosh.Adapters.Test
 

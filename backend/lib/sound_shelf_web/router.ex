@@ -20,6 +20,11 @@ defmodule SoundShelfWeb.Router do
     get "/health", HealthController, :show
   end
 
+  # The extension API: the endpoint gate already protects every request
+  # under /api before this forward strips the prefix. The JSON:API router
+  # answers its native not-found until a domain declares routes.
+  forward "/api", SoundShelfWeb.JsonApiRouter
+
   scope "/", SoundShelfWeb do
     pipe_through :browser
 
