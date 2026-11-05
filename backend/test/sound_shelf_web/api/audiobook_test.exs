@@ -133,6 +133,7 @@ defmodule SoundShelfWeb.Api.AudiobookTest do
     # before any probe has to.
     assert exposed_operations() == [
              {"GET", "/audiobooks/:id"},
+             {"PATCH", "/audiobooks/:id/retry"},
              {"POST", "/audiobooks"}
            ]
 

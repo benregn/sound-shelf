@@ -18,6 +18,7 @@ defmodule SoundShelf.Library do
       base_route "/audiobooks", SoundShelf.Library.Audiobook do
         get(:read)
         post(:accept_hls_submission)
+        patch(:retry, route: "/:id/retry")
       end
     end
   end
