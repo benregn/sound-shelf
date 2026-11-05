@@ -9,7 +9,7 @@ import {
   isExtractRequest,
 } from "../lib/audiobook";
 import type { ExtractionErrorCode, SerializedValue } from "../lib/audiobook";
-import { getErrorLogDetails, logger as defaultLogger } from "../lib/log";
+import { logger as defaultLogger } from "../lib/log";
 import type { Logger } from "../lib/log";
 
 interface ActiveRequest {
@@ -91,7 +91,6 @@ const quarantineActivation = (
   state.quarantined = true;
   log.warn("activation quarantine latched until document reload", {
     reason: "dispatched-activation-did-not-deliver-result",
-    tabUrl: doc.location.href,
   });
 };
 
@@ -122,9 +121,8 @@ const resultStillMatchesVisibleCandidate = (
     return identifiers.size === 1 && identifiers.has(expectedUuid);
   } catch (error: unknown) {
     log.error("result modal revalidation failed", {
-      ...getErrorLogDetails(error instanceof Error ? error : String(error)),
       stage: "result-revalidation",
-      tabUrl: window.location.href,
+      thrownKind: error instanceof Error ? "error-object" : "non-error-value",
     });
     return false;
   }
@@ -135,9 +133,8 @@ const isPlayerButtonFound = (log: Logger): boolean => {
     return document.querySelector(PLAYER_BUTTON_SELECTOR) !== null;
   } catch (error: unknown) {
     log.error("player button inspection failed", {
-      ...getErrorLogDetails(error instanceof Error ? error : String(error)),
       stage: "button-inspection",
-      tabUrl: window.location.href,
+      thrownKind: error instanceof Error ? "error-object" : "non-error-value",
     });
     return false;
   }
@@ -169,9 +166,8 @@ const getMaterialIdentity = (log: Logger): string | null => {
     });
   } catch (error: unknown) {
     log.error("material identity inspection failed", {
-      ...getErrorLogDetails(error instanceof Error ? error : String(error)),
       stage: "material-identity",
-      tabUrl: window.location.href,
+      thrownKind: error instanceof Error ? "error-object" : "non-error-value",
     });
     return null;
   }
@@ -200,7 +196,6 @@ export const initializeContentScript = (
     }
     log.debug("content script port connected", {
       portName: port.name,
-      tabUrl: window.location.href,
     });
     if (ctx.signal.aborted) {
       const response = {
@@ -211,17 +206,15 @@ export const initializeContentScript = (
       try {
         log.warn("connection rejected after context invalidation", {
           code: "page-access",
-          payload: response,
           reason: "invalidation",
-          tabUrl: window.location.href,
         });
         port.postMessage(response);
       } catch (error: unknown) {
         log.error("invalidation error response could not be delivered", {
-          ...getErrorLogDetails(error instanceof Error ? error : String(error)),
-          payload: response,
+          code: "page-access",
           stage: "invalidation-error-delivery",
-          tabUrl: window.location.href,
+          thrownKind:
+            error instanceof Error ? "error-object" : "non-error-value",
         });
       }
       return;
@@ -256,9 +249,7 @@ export const initializeContentScript = (
       log.warn("extraction aborted", {
         buttonFound: startingButton !== null,
         elapsedMs: elapsedMs(),
-        materialIdentity: startingMaterialIdentity,
         reason,
-        tabUrl: startingUrl || window.location.href,
       });
     };
     const cleanupRequest = () => {
@@ -303,10 +294,9 @@ export const initializeContentScript = (
         }
       } catch (error: unknown) {
         log.error("page identity check failed", {
-          ...getErrorLogDetails(error instanceof Error ? error : String(error)),
-          materialIdentity: startingMaterialIdentity,
           stage: "page-identity-check",
-          tabUrl: startingUrl,
+          thrownKind:
+            error instanceof Error ? "error-object" : "non-error-value",
         });
         abortForNavigation("material-change");
       }
@@ -320,15 +310,11 @@ export const initializeContentScript = (
       }
       if (!isExtractRequest(payload)) {
         log.warn("ignored extraction request", {
-          payload,
-          tabUrl: window.location.href,
+          reason: "malformed-request",
         });
         return;
       }
-      log.debug("extraction request received", {
-        payload,
-        tabUrl: window.location.href,
-      });
+      log.debug("extraction request received");
       handled = true;
       port.onMessage.removeListener(onMessage);
       const replacingRequest = activeRequest !== undefined;
@@ -343,20 +329,16 @@ export const initializeContentScript = (
         log.warn("activation refused during quarantine", {
           buttonFound: isPlayerButtonFound(log),
           code: "page-access",
-          payload: response,
           reason: "replacement",
-          tabUrl: window.location.href,
         });
         try {
           port.postMessage(response);
         } catch (error: unknown) {
           log.error("quarantine error response could not be delivered", {
-            ...getErrorLogDetails(
-              error instanceof Error ? error : String(error)
-            ),
-            payload: response,
+            code: "page-access",
             stage: "replacement-error-delivery",
-            tabUrl: window.location.href,
+            thrownKind:
+              error instanceof Error ? "error-object" : "non-error-value",
           });
         }
         cleanupRequest();
@@ -375,20 +357,16 @@ export const initializeContentScript = (
         log.warn("activation refused during quarantine", {
           buttonFound: isPlayerButtonFound(log),
           code: "page-access",
-          payload: response,
           reason: "prior-activation-pending",
-          tabUrl: window.location.href,
         });
         try {
           port.postMessage(response);
         } catch (error: unknown) {
           log.error("quarantine error response could not be delivered", {
-            ...getErrorLogDetails(
-              error instanceof Error ? error : String(error)
-            ),
-            payload: response,
+            code: "page-access",
             stage: "quarantine-error-delivery",
-            tabUrl: window.location.href,
+            thrownKind:
+              error instanceof Error ? "error-object" : "non-error-value",
           });
         }
         cleanupRequest();
@@ -447,11 +425,7 @@ export const initializeContentScript = (
       const isRequestStale = () =>
         disconnected || invalidated || superseded || activeRequest !== request;
 
-      const postError = (
-        code: ExtractionErrorCode,
-        text: string,
-        error?: Error
-      ) => {
+      const postError = (code: ExtractionErrorCode, text: string) => {
         if (isRequestStale()) {
           return;
         }
@@ -460,27 +434,18 @@ export const initializeContentScript = (
           buttonFound: startingButton !== null,
           code,
           elapsedMs: elapsedMs(),
-          error,
-          message: error?.message ?? text,
-          name: error?.name,
-          payload: errorPayload,
-          stack: error?.stack,
-          tabUrl: startingUrl,
           userMessage: text,
         });
         try {
           port.postMessage(errorPayload);
         } catch (deliveryError: unknown) {
           log.error("extraction error response could not be delivered", {
-            ...getErrorLogDetails(
-              deliveryError instanceof Error
-                ? deliveryError
-                : String(deliveryError)
-            ),
             code,
-            payload: errorPayload,
             stage: "error-response-delivery",
-            tabUrl: startingUrl,
+            thrownKind:
+              deliveryError instanceof Error
+                ? "error-object"
+                : "non-error-value",
           });
         }
       };
@@ -490,10 +455,7 @@ export const initializeContentScript = (
           extractionStartedAt = Date.now();
           abortReasonLogged = false;
           log.info("extraction started", {
-            materialIdentity: startingMaterialIdentity,
-            metadata: extractAudiobookMetadata(document, log),
-            payload,
-            tabUrl: startingUrl,
+            buttonFound: startingButton !== null,
           });
           const data = await runExtraction(
             document,
@@ -519,24 +481,27 @@ export const initializeContentScript = (
             postError("page-access", PAGE_CHANGED_MESSAGE);
             return;
           }
+          if (
+            data.sourcePageUrl !== normalizePlayerModalUrl(window.location.href)
+          ) {
+            quarantineActivation(activationQuarantine, document, log);
+            postError("page-access", PAGE_CHANGED_MESSAGE);
+            return;
+          }
           if (!isRequestStale()) {
             const response = { data, type: "result" } as const;
             try {
               port.postMessage(response);
               log.info("extraction result sent", {
-                payload: response,
-                tabUrl: startingUrl,
+                elapsedMs: elapsedMs(),
               });
               activationQuarantine.activationInFlight = false;
             } catch (error: unknown) {
               log.error("extraction result could not be delivered", {
-                ...getErrorLogDetails(
-                  error instanceof Error ? error : String(error)
-                ),
                 elapsedMs: elapsedMs(),
-                payload: response,
                 stage: "result-delivery",
-                tabUrl: startingUrl,
+                thrownKind:
+                  error instanceof Error ? "error-object" : "non-error-value",
               });
               quarantineActivation(activationQuarantine, document, log);
             }
@@ -548,36 +513,22 @@ export const initializeContentScript = (
           quarantineActivation(activationQuarantine, document, log);
           if (navigationDetected) {
             log.error("navigation extraction failed", {
-              ...getErrorLogDetails(
-                error instanceof Error ? error : String(error)
-              ),
               stage: "navigation-extraction",
-              tabUrl: startingUrl,
-            });
-            postError(
-              "page-access",
-              PAGE_CHANGED_MESSAGE,
-              error instanceof Error ? error : undefined
-            );
-          } else if (error instanceof ExtractionError) {
-            postError(error.code, error.message, error);
-          } else {
-            log.error("unexpected extraction exception", {
-              ...getErrorLogDetails(
-                error instanceof Error ? error : String(error)
-              ),
-              buttonFound: startingButton !== null,
-              elapsedMs: elapsedMs(),
-              stage: "content-extraction",
-              tabUrl: startingUrl,
               thrownKind:
                 error instanceof Error ? "error-object" : "non-error-value",
             });
-            postError(
-              "page-access",
-              PAGE_ACCESS_MESSAGE,
-              error instanceof Error ? error : undefined
-            );
+            postError("page-access", PAGE_CHANGED_MESSAGE);
+          } else if (error instanceof ExtractionError) {
+            postError(error.code, error.message);
+          } else {
+            log.error("unexpected extraction exception", {
+              buttonFound: startingButton !== null,
+              elapsedMs: elapsedMs(),
+              stage: "content-extraction",
+              thrownKind:
+                error instanceof Error ? "error-object" : "non-error-value",
+            });
+            postError("page-access", PAGE_ACCESS_MESSAGE);
           }
         } finally {
           cleanupRequest();

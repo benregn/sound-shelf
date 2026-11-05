@@ -1,14 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
-  buildFilename,
   extractAudiobook,
   extractAudiobookMetadata,
+  extractCoverUrl,
   isValidAudiobookUrl,
   normalizePlayerModalUrl,
   parseAudiobookResult,
   parseExtractionMessage,
 } from "./audiobook";
+import type { AudiobookResult } from "./audiobook";
 import { createLogger } from "./log";
 import type { Logger } from "./log";
 
@@ -32,6 +33,40 @@ const createSpyLogger = () => ({
   info: vi.fn<Logger["info"]>(),
   warn: vi.fn<Logger["warn"]>(),
 });
+
+const allLoggedText = (log: ReturnType<typeof createSpyLogger>): string =>
+  JSON.stringify([
+    ...log.debug.mock.calls,
+    ...log.error.mock.calls,
+    ...log.info.mock.calls,
+    ...log.warn.mock.calls,
+  ]);
+
+const sourcePage = "http://localhost:3000/";
+const expectedResult = (
+  overrides: Partial<AudiobookResult> = {}
+): AudiobookResult => ({
+  author: null,
+  coverUrl: null,
+  series: null,
+  sourcePageUrl: sourcePage,
+  title: null,
+  url: streamUrl,
+  ...overrides,
+});
+
+const addCoverImage = (src: string | null): HTMLImageElement => {
+  const region = document.createElement("div");
+  region.className = "material-header__cover";
+  const image = document.createElement("img");
+  image.className = "cover__img";
+  if (src !== null) {
+    image.setAttribute("src", src);
+  }
+  region.append(image);
+  document.body.append(region);
+  return image;
+};
 
 const hasCensusEntry = (
   log: ReturnType<typeof createSpyLogger>,
@@ -196,14 +231,13 @@ describe("extractAudiobook", () => {
     expect(log.info).toHaveBeenCalledWith(
       "player stream extracted",
       expect.objectContaining({
-        filename: "Audiobook.ts",
         identifier: uuid,
-        metadata: { author: null, series: null, title: null },
         modalId,
-        url: streamUrl,
+        source: "activated",
         uuid,
       })
     );
+    expect(allLoggedText(log)).not.toContain(streamUrl);
     expect(events).toEqual(
       ["mousedown", "mouseup", "click"].map((type) => ({
         bubbles: true,
@@ -214,7 +248,7 @@ describe("extractAudiobook", () => {
     );
   });
 
-  it("logs extracted metadata, UUID, and stream URL on success", async () => {
+  it("extracts metadata, the normalized source page, and a blank cover", async () => {
     const log = createSpyLogger();
     document.body.innerHTML = `
       <div data-cy="material-header-content">
@@ -234,33 +268,28 @@ describe("extractAudiobook", () => {
         new Set(),
         log
       )
-    ).resolves.toEqual({
-      author: "Frank Herbert",
-      filename: "Frank Herbert - Dune 3 - Dune Messiah.ts",
-      series: { name: "Dune", number: "3" },
-      title: "Dune Messiah",
-      url: streamUrl,
-    });
+    ).resolves.toEqual(
+      expectedResult({
+        author: "Frank Herbert",
+        series: { name: "Dune", number: "3" },
+        title: "Dune Messiah",
+      })
+    );
     expect(log.info).toHaveBeenCalledWith(
       "player stream extracted",
       expect.objectContaining({
-        filename: "Frank Herbert - Dune 3 - Dune Messiah.ts",
         identifier: uuid,
-        metadata: {
-          author: "Frank Herbert",
-          series: { name: "Dune", number: "3" },
-          title: "Dune Messiah",
-        },
         modalId,
         source: "activated",
-        url: streamUrl,
         uuid,
       })
     );
+    expect(allLoggedText(log)).not.toContain("Dune Messiah");
+    expect(allLoggedText(log)).not.toContain(streamUrl);
     expect(log.warn).not.toHaveBeenCalled();
   });
 
-  it("extracts a no-series book with an author-title filename", async () => {
+  it("extracts a no-series book with null series and no filename", async () => {
     document.body.innerHTML = `
       <div data-cy="material-header-content">
         <h1>Dune Messiah</h1>
@@ -268,15 +297,18 @@ describe("extractAudiobook", () => {
       </div>`;
     addModalOnClick(addButton(document));
 
-    await expect(
-      extractAudiobook(document, new AbortController().signal)
-    ).resolves.toEqual({
-      author: "Frank Herbert",
-      filename: "Frank Herbert - Dune Messiah.ts",
-      series: null,
-      title: "Dune Messiah",
-      url: streamUrl,
-    });
+    const result = await extractAudiobook(
+      document,
+      new AbortController().signal
+    );
+
+    expect(result).toEqual(
+      expectedResult({
+        author: "Frank Herbert",
+        title: "Dune Messiah",
+      })
+    );
+    expect(result).not.toHaveProperty("filename");
   });
 
   it("logs a metadata getter error without blocking a valid URL", async () => {
@@ -305,20 +337,15 @@ describe("extractAudiobook", () => {
         new Set(),
         log
       )
-    ).resolves.toEqual({
-      author: null,
-      filename: "Audiobook.ts",
-      series: null,
-      title: null,
-      url: streamUrl,
-    });
+    ).resolves.toEqual(expectedResult());
     expect(log.error).toHaveBeenCalledWith(
       "metadata extraction failed",
       expect.objectContaining({
-        error: metadataError,
-        message: metadataError.message,
+        stage: "metadata-extraction",
+        thrownKind: "error-object",
       })
     );
+    expect(allLoggedText(log)).not.toContain(metadataError.message);
   });
 
   it("returns a valid URL with null metadata when the page has no metadata", async () => {
@@ -326,13 +353,7 @@ describe("extractAudiobook", () => {
 
     await expect(
       extractAudiobook(document, new AbortController().signal)
-    ).resolves.toEqual({
-      author: null,
-      filename: "Audiobook.ts",
-      series: null,
-      title: null,
-      url: streamUrl,
-    });
+    ).resolves.toEqual(expectedResult());
   });
 
   it("reads an already-open root without classifying it as stale", async () => {
@@ -535,12 +556,9 @@ describe("extractAudiobook", () => {
     ).rejects.toMatchObject({ code: "page-access" });
     expect(log.warn).toHaveBeenCalledWith(
       "player activation anchor check failed",
-      expect.objectContaining({
-        after: { text: "Book TwoAuthor" },
-        before: { text: "Book OneAuthor" },
-        check: "header-text-changed",
-      })
+      expect.objectContaining({ check: "header-text-changed" })
     );
+    expect(allLoggedText(log)).not.toContain("Book TwoAuthor");
     expect(log.warn).toHaveBeenCalledWith(
       "player modal revalidation failed",
       expect.objectContaining({
@@ -574,11 +592,7 @@ describe("extractAudiobook", () => {
     ).rejects.toMatchObject({ code: "page-access" });
     expect(log.warn).toHaveBeenCalledWith(
       "player activation anchor check failed",
-      expect.objectContaining({
-        after: { present: false },
-        before: { present: true },
-        check: "header-missing",
-      })
+      expect.objectContaining({ check: "header-missing" })
     );
   });
 
@@ -1096,13 +1110,11 @@ describe("extractAudiobook", () => {
     expect(log.error).toHaveBeenCalledWith(
       "player modal inspection failed",
       expect.objectContaining({
-        error: getterError,
-        message: getterError.message,
-        name: getterError.name,
-        stack: getterError.stack,
         stage: "post-dispatch-census",
+        thrownKind: "error-object",
       })
     );
+    expect(allLoggedText(log)).not.toContain(getterError.message);
   });
 
   it("reaches observer setup with a window-backed document whose root is unavailable", async () => {
@@ -1525,6 +1537,311 @@ describe("extractAudiobook", () => {
       expect.any(Function)
     );
   });
+
+  it("returns the normalized book-details URL and cover for an activated player", async () => {
+    history.replaceState(
+      {},
+      "",
+      "/work/work-of:x?type=lydbog&check_logged_in=1#details"
+    );
+    addCoverImage("https://example.test/covers/book-1.jpg?size=large&token=t");
+    addButton(document).addEventListener("click", () => {
+      history.pushState(
+        {},
+        "",
+        `${location.pathname}${location.search}&modal=player-modal-${uuid}${location.hash}`
+      );
+      addLivePlayerModal();
+    });
+
+    await expect(
+      extractAudiobook(document, new AbortController().signal)
+    ).resolves.toEqual(
+      expectedResult({
+        coverUrl: "https://example.test/covers/book-1.jpg?size=large&token=t",
+        sourcePageUrl:
+          "http://localhost:3000/work/work-of:x?check_logged_in=1&type=lydbog#details",
+      })
+    );
+  });
+
+  it("returns source page and cover for an already-open player", async () => {
+    history.replaceState(
+      {},
+      "",
+      `/work/work-of:x?modal=player-modal-${uuid}&type=lydbog`
+    );
+    addCoverImage("/covers/book-1.jpg");
+    const modal = document.createElement("div");
+    modal.id = modalId;
+    document.body.append(modal);
+    addButton(document);
+
+    await expect(
+      extractAudiobook(document, new AbortController().signal)
+    ).resolves.toEqual(
+      expectedResult({
+        coverUrl: "http://localhost:3000/covers/book-1.jpg",
+        sourcePageUrl: "http://localhost:3000/work/work-of:x?type=lydbog",
+      })
+    );
+  });
+
+  it("rejects when the header changes during the cover read", async () => {
+    const header = document.createElement("div");
+    header.dataset.cy = "material-header-content";
+    header.innerHTML = "<h1>Book One</h1><a>Author</a>";
+    document.body.append(header);
+    const title = header.querySelector("h1");
+    if (title === null) {
+      throw new Error("Expected material header title");
+    }
+    const image = addCoverImage("https://example.test/cover.jpg");
+    const realGetAttribute = image.getAttribute.bind(image);
+    vi.spyOn(image, "getAttribute").mockImplementation((name: string) => {
+      if (name === "src") {
+        title.textContent = "Book Two";
+      }
+      return realGetAttribute(name);
+    });
+    addButton(document).addEventListener("click", () => {
+      const modal = document.createElement("div");
+      modal.id = modalId;
+      document.body.append(modal);
+    });
+
+    await expect(
+      extractAudiobook(document, new AbortController().signal)
+    ).rejects.toMatchObject({ code: "page-access" });
+  });
+
+  it("rejects when the page URL changes during the cover read", async () => {
+    const image = addCoverImage("https://example.test/cover.jpg");
+    const realGetAttribute = image.getAttribute.bind(image);
+    vi.spyOn(image, "getAttribute").mockImplementation((name: string) => {
+      if (name === "src") {
+        history.pushState({}, "", "/another-material");
+      }
+      return realGetAttribute(name);
+    });
+    addButton(document).addEventListener("click", () => {
+      const modal = document.createElement("div");
+      modal.id = modalId;
+      document.body.append(modal);
+    });
+
+    await expect(
+      extractAudiobook(document, new AbortController().signal)
+    ).rejects.toMatchObject({ code: "page-access" });
+  });
+
+  it("rejects when the signal aborts during the cover read", async () => {
+    const controller = new AbortController();
+    const image = addCoverImage("https://example.test/cover.jpg");
+    const realGetAttribute = image.getAttribute.bind(image);
+    vi.spyOn(image, "getAttribute").mockImplementation((name: string) => {
+      if (name === "src") {
+        controller.abort();
+      }
+      return realGetAttribute(name);
+    });
+    addButton(document).addEventListener("click", () => {
+      const modal = document.createElement("div");
+      modal.id = modalId;
+      document.body.append(modal);
+    });
+
+    await expect(
+      extractAudiobook(document, controller.signal)
+    ).rejects.toMatchObject({ code: "page-access" });
+  });
+
+  it("makes no fetch or XHR calls while extracting a result", async () => {
+    const fetchSpy = vi.spyOn(window, "fetch");
+    const xhrOpenSpy = vi.spyOn(window.XMLHttpRequest.prototype, "open");
+    const imageCount = document.querySelectorAll("img").length;
+    addCoverImage("https://example.test/cover.jpg");
+    addModalOnClick(addButton(document));
+
+    await expect(
+      extractAudiobook(document, new AbortController().signal)
+    ).resolves.toMatchObject({ coverUrl: "https://example.test/cover.jpg" });
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(xhrOpenSpy).not.toHaveBeenCalled();
+    expect(document.querySelectorAll("img")).toHaveLength(imageCount + 1);
+  });
+});
+
+describe("extractCoverUrl", () => {
+  it.each([
+    {
+      raw: "https://example.test/c.jpg",
+      resolved: "https://example.test/c.jpg",
+    },
+    { raw: "/covers/c.jpg", resolved: "http://localhost:3000/covers/c.jpg" },
+    {
+      raw: "covers/c.jpg",
+      resolved: "http://localhost:3000/work/covers/c.jpg",
+    },
+    {
+      raw: "//cdn.example.test/c.jpg",
+      resolved: "http://cdn.example.test/c.jpg",
+    },
+    {
+      raw: "  https://example.test/spaced.jpg  ",
+      resolved: "https://example.test/spaced.jpg",
+    },
+    {
+      raw: "https://example.test/c.jpg?size=1&sig=abc",
+      resolved: "https://example.test/c.jpg?size=1&sig=abc",
+    },
+  ])("resolves $raw against the source page", ({ raw, resolved }) => {
+    history.replaceState({}, "", "/work/work-of:x?type=lydbog");
+    addCoverImage(raw);
+
+    expect(
+      extractCoverUrl(
+        document,
+        "http://localhost:3000/work/work-of:x?type=lydbog"
+      )
+    ).toBe(resolved);
+  });
+
+  it.each([
+    { name: "missing cover node", setup: () => {} },
+    {
+      name: "missing src attribute",
+      setup: () => {
+        addCoverImage(null);
+      },
+    },
+    {
+      name: "empty value",
+      setup: () => {
+        addCoverImage("");
+      },
+    },
+    {
+      name: "whitespace value",
+      setup: () => {
+        addCoverImage("   ");
+      },
+    },
+    {
+      name: "malformed URL",
+      setup: () => {
+        addCoverImage("https://");
+      },
+    },
+    {
+      name: "data scheme",
+      setup: () => {
+        addCoverImage("data:image/png;base64,x");
+      },
+    },
+    {
+      name: "blob scheme",
+      setup: () => {
+        addCoverImage("blob:https://x/y");
+      },
+    },
+    {
+      name: "ftp scheme",
+      setup: () => {
+        addCoverImage("ftp://example.test/c.jpg");
+      },
+    },
+    {
+      name: "file scheme",
+      setup: () => {
+        addCoverImage("file:///etc/passwd");
+      },
+    },
+    {
+      name: "credential-bearing URL",
+      setup: () => {
+        addCoverImage("https://user:pw@example.test/c.jpg");
+      },
+    },
+  ])("returns null for $name", ({ setup }) => {
+    setup();
+    expect(
+      extractCoverUrl(document, "http://localhost:3000/work/work-of:x")
+    ).toBeNull();
+  });
+
+  it("returns null when distinct candidates compete", () => {
+    addCoverImage("https://example.test/one.jpg");
+    addCoverImage("https://example.test/two.jpg");
+
+    expect(
+      extractCoverUrl(document, "http://localhost:3000/work/work-of:x")
+    ).toBeNull();
+  });
+
+  it("deduplicates representations resolving to the same URL", () => {
+    addCoverImage("/covers/one.jpg");
+    addCoverImage("http://localhost:3000/covers/one.jpg");
+
+    expect(
+      extractCoverUrl(document, "http://localhost:3000/work/work-of:x")
+    ).toBe("http://localhost:3000/covers/one.jpg");
+  });
+
+  it("fails closed when one candidate is malformed", () => {
+    addCoverImage("https://example.test/good.jpg");
+    addCoverImage("data:image/png;base64,x");
+
+    expect(
+      extractCoverUrl(document, "http://localhost:3000/work/work-of:x")
+    ).toBeNull();
+  });
+
+  it("ignores cover-classed images outside the material cover region", () => {
+    document.body.innerHTML = `
+      <div data-cy="material-editions-disclosure"><img class="cover__img" src="https://example.test/edition.jpg"></div>
+      <div data-cy="link-no-style"><img class="cover__img" src="https://example.test/reco.jpg"></div>
+      <img src="https://example.test/logo.png">`;
+    addCoverImage("https://example.test/current.jpg");
+
+    expect(
+      extractCoverUrl(document, "http://localhost:3000/work/work-of:x")
+    ).toBe("https://example.test/current.jpg");
+  });
+
+  it("returns null and logs safely when a cover getter throws", () => {
+    const log = createSpyLogger();
+    const sentinel = "cover-signed-secret-value";
+    const image = addCoverImage("https://example.test/c.jpg");
+    vi.spyOn(image, "getAttribute").mockImplementation(() => {
+      throw new Error(`broken getter near ${sentinel}`);
+    });
+
+    expect(
+      extractCoverUrl(document, "http://localhost:3000/work/work-of:x", log)
+    ).toBeNull();
+    expect(log.debug).toHaveBeenCalledWith(
+      "cover extraction found no unambiguous cover",
+      expect.objectContaining({ reason: "query-failed" })
+    );
+    expect(allLoggedText(log)).not.toContain(sentinel);
+  });
+
+  it("logs a safe reason for ambiguous candidates without values", () => {
+    const log = createSpyLogger();
+    addCoverImage("https://example.test/one.jpg");
+    addCoverImage("https://example.test/two.jpg");
+
+    expect(
+      extractCoverUrl(document, "http://localhost:3000/work/work-of:x", log)
+    ).toBeNull();
+    expect(log.debug).toHaveBeenCalledWith(
+      "cover extraction found no unambiguous cover",
+      expect.objectContaining({ reason: "ambiguous-candidates" })
+    );
+    expect(allLoggedText(log)).not.toContain("one.jpg");
+    expect(allLoggedText(log)).not.toContain("two.jpg");
+  });
 });
 
 describe("extractAudiobookMetadata", () => {
@@ -1646,82 +1963,12 @@ describe("extractAudiobookMetadata", () => {
   });
 });
 
-describe("buildFilename", () => {
-  it.each([
-    {
-      expected: "Frank Herbert - Dune 3 - Dune Messiah.ts",
-      input: {
-        author: "Frank Herbert",
-        series: { name: "Dune", number: "3" },
-        title: "Dune Messiah",
-      },
-    },
-    {
-      expected: "Frank Herbert - Dune Messiah.ts",
-      input: { author: "Frank Herbert", series: null, title: "Dune Messiah" },
-    },
-    {
-      expected: "Frank Herbert - Dune - Dune Messiah.ts",
-      input: {
-        author: "Frank Herbert",
-        series: { name: "Dune", number: null },
-        title: "Dune Messiah",
-      },
-    },
-    {
-      expected: "Dune 3 - Dune Messiah.ts",
-      input: {
-        author: null,
-        series: { name: "Dune", number: "3" },
-        title: "Dune Messiah",
-      },
-    },
-    {
-      expected: "Frank Herbert.ts",
-      input: { author: "Frank Herbert", series: null, title: null },
-    },
-    {
-      expected: "Dune Messiah.ts",
-      input: { author: null, series: null, title: "Dune Messiah" },
-    },
-    {
-      expected: "Audiobook.ts",
-      input: { author: null, series: null, title: null },
-    },
-    {
-      expected: "Audiobook.ts",
-      input: { author: null, series: null, title: "   " },
-    },
-    {
-      expected: "A B C - T i t le.ts",
-      input: {
-        author: "A/B:C",
-        series: null,
-        title: 'T<i>t"le\\/|?*',
-      },
-    },
-    {
-      expected: "A B C.ts",
-      input: { author: null, series: null, title: "A\u0007B\nC" },
-    },
-    {
-      expected: "Ok - Name.ts",
-      input: { author: "Ok", series: null, title: "Name." },
-    },
-    {
-      expected: "Ok.ts",
-      input: { author: "Ok", series: null, title: "." },
-    },
-  ])("builds $expected", ({ input, expected }) => {
-    expect(buildFilename(input)).toBe(expected);
-  });
-});
-
 describe("parseAudiobookResult", () => {
   const validResult = {
     author: "Frank Herbert",
-    filename: "Frank Herbert - Dune 3 - Dune Messiah.ts",
+    coverUrl: "https://example.test/cover.jpg",
     series: { name: "Dune", number: "3" },
+    sourcePageUrl: "https://helsbib.dk/work/example",
     title: "Dune Messiah",
     url: streamUrl,
   };
@@ -1730,8 +1977,14 @@ describe("parseAudiobookResult", () => {
     expect(parseAudiobookResult(validResult)).toEqual(validResult);
   });
 
-  it("accepts null metadata and a null series", () => {
-    const data = { ...validResult, author: null, series: null, title: null };
+  it("accepts null metadata, a null series, and a null cover", () => {
+    const data = {
+      ...validResult,
+      author: null,
+      coverUrl: null,
+      series: null,
+      title: null,
+    };
     expect(parseAudiobookResult(data)).toEqual(data);
   });
 
@@ -1739,13 +1992,29 @@ describe("parseAudiobookResult", () => {
     null,
     "a string",
     { ...validResult, url: 42 },
-    { ...validResult, filename: null },
     { ...validResult, title: ["array"] },
     { ...validResult, series: "Dune" },
     { ...validResult, series: { name: "Dune" } },
     { ...validResult, series: { name: 1, number: "3" } },
+    { ...validResult, sourcePageUrl: null },
+    { ...validResult, sourcePageUrl: 7 },
+    { ...validResult, coverUrl: 7 },
+    { ...validResult, coverUrl: undefined },
+    { author: "a", filename: "a.ts", series: null, title: "t", url: streamUrl },
   ])("rejects malformed data: %j", (data) => {
     expect(parseAudiobookResult(data)).toBeNull();
+  });
+
+  it("returns only supported fields and no filename", () => {
+    const parsed = parseAudiobookResult({
+      ...validResult,
+      extra: "ignored",
+      filename: "legacy.ts",
+    });
+
+    expect(parsed).toEqual(validResult);
+    expect(parsed).not.toHaveProperty("filename");
+    expect(parsed).not.toHaveProperty("extra");
   });
 });
 
@@ -1767,8 +2036,9 @@ describe("isValidAudiobookUrl", () => {
 describe("parseExtractionMessage", () => {
   const validResult = {
     author: null,
-    filename: "Audiobook.ts",
+    coverUrl: null,
     series: null,
+    sourcePageUrl: "https://helsbib.dk/work/example",
     title: null,
     url: streamUrl,
   };

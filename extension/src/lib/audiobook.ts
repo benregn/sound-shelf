@@ -1,4 +1,4 @@
-import { getErrorLogDetails, logger as defaultLogger } from "./log";
+import { logger as defaultLogger } from "./log";
 import type { Logger } from "./log";
 
 export type ExtractionErrorCode =
@@ -30,7 +30,8 @@ export interface AudiobookMetadata {
 }
 
 export interface AudiobookResult extends AudiobookMetadata {
-  readonly filename: string;
+  readonly coverUrl: string | null;
+  readonly sourcePageUrl: string;
   readonly url: string;
 }
 
@@ -51,8 +52,12 @@ const HEADER_SELECTOR = '[data-cy="material-header-content"]';
 const PLAYER_BUTTON_SELECTOR =
   '[data-cy="material-header-buttons-online-internal-player"]';
 const SERIES_SELECTOR = '[data-cy^="material-description-series"]';
+// The current material's cover, verified on an authorized representative page:
+// one img.cover__img inside .material-header__cover, sibling to the
+// material-header__content identity region. Other cover__img elements belong
+// to editions and recommendations outside that container.
+const COVER_SELECTOR = ".material-header__cover img.cover__img";
 const FIRST_NUMBER_PATTERN = /\d+/u;
-const INVALID_FILENAME_CHARACTERS = /[<>:"/\\|?*\p{Cc}]+/gu;
 export const EXTRACTION_TIMEOUT_MS = 10_000;
 
 const createPageAccessError = () =>
@@ -130,41 +135,60 @@ export const extractAudiobookMetadata = (
     };
   } catch (error: unknown) {
     log.error("metadata extraction failed", {
-      ...getErrorLogDetails(error instanceof Error ? error : String(error)),
       stage: "metadata-extraction",
+      thrownKind: error instanceof Error ? "error-object" : "non-error-value",
     });
     return { author: null, series: null, title: null };
   }
 };
 
-const sanitizeFilenamePart = (value: string | null): string | null => {
-  if (value === null || value.length === 0) {
+export const extractCoverUrl = (
+  doc: Document,
+  sourcePageUrl: string,
+  log: Logger = defaultLogger
+): string | null => {
+  const reject = (reason: string): null => {
+    log.debug("cover extraction found no unambiguous cover", {
+      reason,
+      stage: "cover-extraction",
+    });
     return null;
+  };
+  try {
+    const candidates = new Set<string>();
+    for (const image of doc.querySelectorAll(COVER_SELECTOR)) {
+      const value = image.getAttribute("src")?.trim() ?? "";
+      if (value.length === 0) {
+        return reject("empty-candidate");
+      }
+      let resolved: URL;
+      try {
+        resolved = new URL(value, sourcePageUrl);
+      } catch {
+        return reject("malformed-candidate");
+      }
+      const hasWebOrigin =
+        (resolved.protocol === "https:" || resolved.protocol === "http:") &&
+        resolved.hostname.length > 0;
+      if (
+        !hasWebOrigin ||
+        resolved.username.length > 0 ||
+        resolved.password.length > 0
+      ) {
+        return reject("malformed-candidate");
+      }
+      candidates.add(resolved.href);
+    }
+    if (candidates.size === 0) {
+      return reject("no-candidates");
+    }
+    if (candidates.size > 1) {
+      return reject("ambiguous-candidates");
+    }
+    return [...candidates][0] ?? null;
+  } catch {
+    return reject("query-failed");
   }
-  const cleaned = value
-    .replace(INVALID_FILENAME_CHARACTERS, " ")
-    .replaceAll(/\s+/gu, " ")
-    .trim()
-    .replace(/[ .]+$/u, "");
-  return cleaned.length === 0 ? null : cleaned;
-};
-
-export const buildFilename = (metadata: AudiobookMetadata): string => {
-  const series = metadata.series
-    ? [metadata.series.name, metadata.series.number]
-        .map(sanitizeFilenamePart)
-        .filter((part): part is string => part !== null)
-        .join(" ") || null
-    : null;
-  const base = [
-    sanitizeFilenamePart(metadata.author),
-    series,
-    sanitizeFilenamePart(metadata.title),
-  ]
-    .filter((part): part is string => part !== null)
-    .join(" - ")
-    .replace(/[ .]+$/u, "");
-  return `${base.length === 0 ? "Audiobook" : base}.ts`;
 };
 
 export type SerializedValue =
@@ -220,22 +244,25 @@ export const parseAudiobookResult = (
   if (
     !Object.hasOwn(payload, "title") ||
     !Object.hasOwn(payload, "author") ||
-    !Object.hasOwn(payload, "filename") ||
     !Object.hasOwn(payload, "series") ||
-    !Object.hasOwn(payload, "url")
+    !Object.hasOwn(payload, "url") ||
+    !Object.hasOwn(payload, "sourcePageUrl") ||
+    !Object.hasOwn(payload, "coverUrl")
   ) {
     return null;
   }
   const title = parseNullableString(payload.title);
   const author = parseNullableString(payload.author);
-  const filename = parseString(payload.filename);
   const url = parseString(payload.url);
+  const sourcePageUrl = parseString(payload.sourcePageUrl);
+  const coverUrl = parseNullableString(payload.coverUrl);
   const inputSeries = payload.series;
   if (
     title === undefined ||
     author === undefined ||
-    filename === undefined ||
-    url === undefined
+    url === undefined ||
+    sourcePageUrl === undefined ||
+    coverUrl === undefined
   ) {
     return null;
   }
@@ -252,7 +279,7 @@ export const parseAudiobookResult = (
     }
     series = { name, number };
   }
-  return { author, filename, series, title, url };
+  return { author, coverUrl, series, sourcePageUrl, title, url };
 };
 
 export const isExtractRequest = (payload: SerializedValue): boolean =>
@@ -560,7 +587,6 @@ export const extractAudiobook = async (
 
   let selectedButton: HTMLButtonElement | null = null;
   let initialUrl = "";
-  let initialButtonId: string | null = null;
   let initialHeader: Element | null = null;
   let initialHeaderText: string | null = null;
   let baselineCandidates = new Set<Element>();
@@ -608,39 +634,25 @@ export const extractAudiobook = async (
       currentHeader?.textContent?.replaceAll(/\s+/gu, " ").trim() ?? null;
     const checks = [
       {
-        after: { normalizedUrl: currentNormalizedUrl, url: currentUrl },
-        before: { normalizedUrl: initialNormalizedUrl, url: initialUrl },
         check: "url-changed",
         passed: currentNormalizedUrl === initialNormalizedUrl,
       },
       {
-        after: {
-          connected: currentButton?.isConnected ?? false,
-          id: currentButton?.id ?? null,
-          present: currentButton !== null,
-        },
-        before: { connected: true, id: initialButtonId, present: true },
         check: "button-missing",
         passed: currentButton !== null && currentButton.isConnected,
       },
       {
-        after: { present: currentHeader !== null },
-        before: { present: initialHeader !== null },
         check: "header-missing",
         passed: currentHeader !== null,
       },
       {
-        after: { text: currentHeaderText },
-        before: { text: initialHeaderText },
         check: "header-text-changed",
         passed: currentHeaderText === initialHeaderText,
       },
     ];
-    for (const { after, before, check, passed } of checks) {
+    for (const { check, passed } of checks) {
       if (!passed) {
         log.warn("player activation anchor check failed", {
-          after,
-          before,
           check,
           correlationId,
         });
@@ -710,9 +722,12 @@ export const extractAudiobook = async (
     }
     stage = "metadata-extraction";
     const metadata = extractAudiobookMetadata(doc, log);
+    const sourcePageUrl = normalizePlayerModalUrl(initialUrl);
+    const coverUrl = extractCoverUrl(doc, sourcePageUrl, log);
     const result: AudiobookResult = {
       ...metadata,
-      filename: buildFilename(metadata),
+      coverUrl,
+      sourcePageUrl,
       url: `https://audio.api.streaming.pubhub.dk/v1/stream/hls/${selectedUuid}/playlist.m3u8`,
     };
     // Re-census immediately before delivery; never publish a snapshot UUID.
@@ -756,12 +771,9 @@ export const extractAudiobook = async (
     });
     log.info("player stream extracted", {
       correlationId,
-      filename: result.filename,
       identifier: selectedUuid,
-      metadata,
       modalId: currentModal.id,
       source,
-      url: result.url,
       uuid: selectedUuid,
     });
     stage = "resolution-census";
@@ -794,7 +806,6 @@ export const extractAudiobook = async (
       );
       return await promise;
     }
-    initialButtonId = selectedButton.id;
     initialHeader = doc.querySelector(HEADER_SELECTOR);
     initialHeaderText =
       initialHeader?.textContent?.replaceAll(/\s+/gu, " ").trim() ?? null;
@@ -916,11 +927,11 @@ export const extractAudiobook = async (
         }
       } catch (error: unknown) {
         log.error("player modal inspection failed", {
-          ...getErrorLogDetails(error instanceof Error ? error : String(error)),
           correlationId,
           reason: "page-access",
           stage,
-          tabUrl: doc.location.href,
+          thrownKind:
+            error instanceof Error ? "error-object" : "non-error-value",
         });
         fail(createPageAccessError());
       }
@@ -972,10 +983,10 @@ export const extractAudiobook = async (
         );
       } catch (error: unknown) {
         log.error("player activation deadline inspection failed", {
-          ...getErrorLogDetails(error instanceof Error ? error : String(error)),
           correlationId,
           stage,
-          tabUrl: doc.location.href,
+          thrownKind:
+            error instanceof Error ? "error-object" : "non-error-value",
         });
         fail(createPageAccessError());
       }
@@ -1013,11 +1024,10 @@ export const extractAudiobook = async (
       return await promise;
     }
     log.error("player activation setup failed", {
-      ...getErrorLogDetails(error instanceof Error ? error : String(error)),
       correlationId,
       reason: "page-access",
       stage,
-      tabUrl: doc.location.href,
+      thrownKind: error instanceof Error ? "error-object" : "non-error-value",
     });
     fail(createPageAccessError());
   }
