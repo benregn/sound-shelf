@@ -19,7 +19,7 @@
 # both use.
 [
   layers: [
-    app: ["SoundShelf", "SoundShelf.Application", "SoundShelf.Mailer"],
+    app: ["SoundShelf", "SoundShelf.Application", "SoundShelf.Mailer", "SoundShelf.Release"],
     web: ["SoundShelfWeb", "SoundShelfWeb.*"],
     domain: ["SoundShelf.Library", "SoundShelf.Library.*"],
     hls: ["SoundShelf.HLS", "SoundShelf.HLS.*"],
