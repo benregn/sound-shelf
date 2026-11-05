@@ -334,7 +334,8 @@
 <style>
   main {
     box-sizing: border-box;
-    width: min(22rem, 100vw);
+    width: 22rem;
+    max-width: 100%;
     padding: 0.75rem 1rem 1rem;
   }
 
