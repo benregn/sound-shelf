@@ -9,7 +9,7 @@
     AudiobookResult,
     SerializedValue,
   } from "../../lib/audiobook";
-  import { getErrorLogDetails, logger } from "../../lib/log";
+  import { logger } from "../../lib/log";
   import {
     parseTabIdParam,
     selectTargetTab,
@@ -20,6 +20,13 @@
     | { status: "loading" }
     | { status: "result"; data: AudiobookResult }
     | { status: "error"; message: string };
+  interface MetadataDraft {
+    author: string;
+    coverUrl: string;
+    series: string;
+    sourcePageUrl: string;
+    title: string;
+  }
 
   const UNSUPPORTED_TAB_MESSAGE =
     "Open a helsbib.dk material page to extract its stream URL.";
@@ -27,27 +34,40 @@
     "The page could not be read. Reload the page and try again.";
   const IDENTIFIER_MESSAGE = "The stream identifier could not be extracted.";
   let state: State = { status: "loading" };
+  let draft: MetadataDraft = {
+    author: "",
+    coverUrl: "",
+    series: "",
+    sourcePageUrl: "",
+    title: "",
+  };
   let copyStatus: CopyStatus = "idle";
+  let copyPending = false;
   let port: ReturnType<typeof browser.tabs.connect> | undefined;
   let mounted = true;
 
-  const seriesLabel = (series: AudiobookResult["series"]): string | null => {
+  const seriesDraftText = (series: AudiobookResult["series"]): string => {
     if (!series) {
-      return null;
+      return "";
     }
-    const label = [series.name, series.number]
-      .filter((part): part is string => part !== null)
+    return [series.name, series.number]
+      .filter((part): part is string => part !== null && part !== "")
       .join(" ");
-    return label || null;
   };
+
+  const initializeDraft = (data: AudiobookResult): MetadataDraft => ({
+    author: data.author ?? "",
+    coverUrl: data.coverUrl ?? "",
+    series: seriesDraftText(data.series),
+    sourcePageUrl: data.sourcePageUrl,
+    title: data.title ?? "",
+  });
 
   const copyFeedback = (status: CopyStatus): string => {
     if (status === "copied") {
       return "URL copied";
     }
-    return status === "failed"
-      ? "Copy failed. Select and copy the URL manually."
-      : "";
+    return status === "failed" ? "Copy failed. Try Copy URL again." : "";
   };
 
   const showError = (message: string) => {
@@ -58,65 +78,54 @@
     if (!mounted) {
       return;
     }
-    logger.debug("content script message received", { payload });
     const message = parseExtractionMessage(payload);
     if (!message) {
-      logger.warn("rejected malformed extraction message", { payload });
+      logger.warn("rejected malformed extraction message");
       showError(PAGE_ACCESS_MESSAGE);
       return;
     }
     if (message.type === "result") {
       if (!isValidAudiobookUrl(message.data.url)) {
-        logger.warn("rejected invalid stream URL", {
-          data: message.data,
-          payload,
-          url: message.data.url,
-        });
+        logger.warn("rejected invalid stream URL");
         showError(IDENTIFIER_MESSAGE);
         return;
       }
       copyStatus = "idle";
+      draft = initializeDraft(message.data);
       state = { data: message.data, status: "result" };
       logger.info("extraction result received", {
-        data: message.data,
-        payload,
-        url: message.data.url,
+        hasAuthor: message.data.author !== null,
+        hasCover: message.data.coverUrl !== null,
+        hasSeries: message.data.series !== null,
+        hasTitle: message.data.title !== null,
       });
     } else {
       logger.warn("content script reported extraction failure", {
         code: message.code,
-        message: message.message,
-        payload,
       });
       showError(message.message || PAGE_ACCESS_MESSAGE);
     }
   };
 
   const copyUrl = async () => {
-    if (state.status !== "result") {
+    if (state.status !== "result" || copyPending) {
       return;
     }
     const { data } = state;
-    const { url } = data;
+    copyPending = true;
     copyStatus = "idle";
     try {
-      const { clipboard } = navigator;
-      await clipboard.writeText(url);
-      if (mounted) {
+      await navigator.clipboard.writeText(data.url);
+      if (mounted && state.status === "result" && state.data === data) {
         copyStatus = "copied";
       }
-    } catch (error: unknown) {
-      logger.warn("clipboard write failed", {
-        ...getErrorLogDetails(
-          error instanceof Error ? error : String(error)
-        ),
-        data,
-        stage: "clipboard-write",
-        url,
-      });
+    } catch {
+      logger.warn("clipboard write failed", { stage: "clipboard-write" });
       if (mounted) {
         copyStatus = "failed";
       }
+    } finally {
+      copyPending = false;
     }
   };
 
@@ -134,7 +143,6 @@
 
   const startExtraction = async () => {
     let failureStage = "active-tab-query";
-    let tabUrl: string | undefined;
     try {
       const searchParams = new URLSearchParams(window.location.search);
       const tabIdParam = searchParams.get("tabId");
@@ -147,13 +155,9 @@
       }
       failureStage = "tab-query";
       const tab = await queryTargetTab(tabIdParam, tabUrlParam);
-      tabUrl = tab?.url;
       logger.debug("target tab selected", {
         matchedTabId: tab?.id,
         selectionPath,
-        tabIdParam,
-        tabUrl,
-        tabUrlParam,
       });
       if (!mounted) {
         return;
@@ -162,7 +166,6 @@
         logger.warn("active tab validation failed", {
           reason: "missing-tab-id",
           tabId: tab?.id,
-          tabUrl: tab?.url,
         });
         showError(UNSUPPORTED_TAB_MESSAGE);
         return;
@@ -171,14 +174,12 @@
       if (selectionPath === "tab-id") {
         logger.info("tab URL validation skipped via test hook", {
           tabId: tab.id,
-          tabUrl: tab.url,
         });
       } else {
         if (!tab.url) {
           logger.warn("active tab validation failed", {
             reason: "missing-tab-url",
             tabId: tab.id,
-            tabUrl: tab.url,
           });
           showError(UNSUPPORTED_TAB_MESSAGE);
           return;
@@ -188,14 +189,11 @@
         let pageUrl: URL;
         try {
           pageUrl = new URL(tab.url);
-        } catch (error: unknown) {
+        } catch {
           logger.warn("active tab validation failed", {
-            ...getErrorLogDetails(
-              error instanceof Error ? error : String(error)
-            ),
             reason: "invalid-url",
             stage: "tab-url-parse",
-            tabUrl: tab.url,
+            tabId: tab.id,
           });
           showError(UNSUPPORTED_TAB_MESSAGE);
           return;
@@ -205,10 +203,9 @@
           !["helsbib.dk", "www.helsbib.dk"].includes(pageUrl.hostname)
         ) {
           logger.warn("active tab validation failed", {
-            origin: pageUrl.origin,
             reason: "unsupported-origin",
             secure: pageUrl.protocol === "https:",
-            tabUrl: tab.url,
+            tabId: tab.id,
           });
           showError(UNSUPPORTED_TAB_MESSAGE);
           return;
@@ -218,7 +215,6 @@
       failureStage = "content-script-connection";
       logger.debug("connecting to content script", {
         tabId: tab.id,
-        tabUrl: tab.url,
       });
       port = browser.tabs.connect(tab.id, {
         frameId: 0,
@@ -231,7 +227,6 @@
         }
         const whileLoading = state.status === "loading";
         logger.warn("content script port disconnected", {
-          tabUrl: tab.url,
           whileLoading,
         });
         if (whileLoading) {
@@ -239,16 +234,10 @@
         }
       });
       failureStage = "request-send";
-      const payload = { type: "extract" } as const;
-      logger.debug("sending extraction request", { payload, tabUrl: tab.url });
-      port.postMessage(payload);
-    } catch (error: unknown) {
+      port.postMessage({ type: "extract" });
+    } catch {
       logger.error("popup extraction setup failed", {
-        ...getErrorLogDetails(
-          error instanceof Error ? error : String(error)
-        ),
         stage: failureStage,
-        tabUrl,
       });
       if (mounted) {
         showError(PAGE_ACCESS_MESSAGE);
@@ -263,11 +252,8 @@
       mounted = false;
       try {
         port?.disconnect();
-      } catch (error: unknown) {
+      } catch {
         logger.warn("content script port disconnect failed", {
-          ...getErrorLogDetails(
-            error instanceof Error ? error : String(error)
-          ),
           stage: "port-disconnect",
         });
       }
@@ -280,33 +266,75 @@
   {#if state.status === "loading"}
     <p role="status">Opening the audiobook player…</p>
   {:else if state.status === "result"}
-    <dl>
-      <dt>Title</dt>
-      <dd>{state.data.title ?? "Not available"}</dd>
-      <dt>Author</dt>
-      <dd>{state.data.author ?? "Not available"}</dd>
-      {#if seriesLabel(state.data.series)}
-        <dt>Series</dt>
-        <dd>{seriesLabel(state.data.series)}</dd>
-      {/if}
-      <dt>Filename</dt>
-      <dd>{state.data.filename}</dd>
-      <dt>URL</dt>
-      <dd class="url">{state.data.url}</dd>
-    </dl>
+    <div class="fields">
+      <div class="field">
+        <label for="title-field">Title (required)</label>
+        <input
+          id="title-field"
+          type="text"
+          required
+          bind:value={draft.title}
+        />
+      </div>
+      <div class="field">
+        <label for="author-field">Author (required)</label>
+        <input
+          id="author-field"
+          type="text"
+          required
+          bind:value={draft.author}
+        />
+      </div>
+      <div class="field">
+        <label for="series-field">Series (optional)</label>
+        <input id="series-field" type="text" bind:value={draft.series} />
+      </div>
+      <div class="field">
+        <label for="source-page-url-field">Source-page URL</label>
+        <input
+          id="source-page-url-field"
+          type="text"
+          inputmode="url"
+          bind:value={draft.sourcePageUrl}
+        />
+      </div>
+      <div class="field">
+        <label for="cover-url-field">Cover URL (optional)</label>
+        <input
+          id="cover-url-field"
+          type="text"
+          inputmode="url"
+          bind:value={draft.coverUrl}
+        />
+      </div>
+    </div>
+    <button
+      type="button"
+      class="primary"
+      disabled
+      aria-describedby="import-note"
+    >
+      Import
+    </button>
+    <p class="note" id="import-note">Import is not available yet.</p>
+    <button
+      type="button"
+      class="secondary"
+      disabled={copyPending}
+      onclick={copyUrl}
+    >
+      Copy URL
+    </button>
+    <p class="copy-status" role="status">{copyFeedback(copyStatus)}</p>
   {:else if state.status === "error"}
     <p role="alert">{state.message}</p>
   {/if}
-  <button type="button" disabled={state.status !== "result"} onclick={copyUrl}>
-    Copy URL
-  </button>
-  <p class="copy-status" role="status">{copyFeedback(copyStatus)}</p>
 </main>
 
 <style>
   main {
     box-sizing: border-box;
-    width: 22rem;
+    width: min(22rem, 100vw);
     padding: 0.75rem 1rem 1rem;
   }
 
@@ -315,12 +343,20 @@
     font-size: 1rem;
   }
 
-  dl {
-    margin: 0 0 0.75rem;
+  .fields {
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+    margin-bottom: 0.9rem;
   }
 
-  dt {
-    margin-top: 0.6rem;
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+  }
+
+  .field label {
     font-size: 0.7rem;
     font-weight: 600;
     letter-spacing: 0.05em;
@@ -328,15 +364,21 @@
     opacity: 0.65;
   }
 
-  dd {
-    margin: 0.1rem 0 0;
-    overflow-wrap: anywhere;
+  .field input {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    padding: 0.3rem 0.45rem;
+    font: inherit;
+    color: inherit;
+    background: transparent;
+    border: 1px solid color-mix(in srgb, currentColor 30%, transparent);
+    border-radius: 6px;
   }
 
-  .url {
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-    font-size: 0.78rem;
-    user-select: text;
+  .field input:focus-visible {
+    outline: 2px solid;
+    outline-offset: 1px;
   }
 
   button {
@@ -361,6 +403,35 @@
   button:focus-visible {
     outline: 2px solid;
     outline-offset: 2px;
+  }
+
+  button.primary {
+    display: block;
+    width: 100%;
+    padding: 0.5rem 0.9rem;
+    font-weight: 600;
+    color: Canvas;
+    background: color-mix(in srgb, CanvasText 88%, transparent);
+    border: none;
+  }
+
+  button.primary:hover:not(:disabled) {
+    background: color-mix(in srgb, CanvasText 88%, transparent);
+  }
+
+  button.primary:disabled {
+    opacity: 0.6;
+  }
+
+  button.secondary {
+    padding: 0.3rem 0.75rem;
+    font-size: 0.85rem;
+  }
+
+  .note {
+    margin: 0.4rem 0 0.75rem;
+    font-size: 0.8rem;
+    opacity: 0.75;
   }
 
   .copy-status {

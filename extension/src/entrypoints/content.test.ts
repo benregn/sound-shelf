@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { normalizePlayerModalUrl } from "../lib/audiobook";
 import type { extractAudiobook, SerializedValue } from "../lib/audiobook";
 import { createLogger } from "../lib/log";
 import type { Logger } from "../lib/log";
@@ -100,8 +101,9 @@ const addLivePlayerModalDescription = (uuid: string): void => {
 
 const createResult = (uuid: string) => ({
   author: null,
-  filename: "Audiobook.ts",
+  coverUrl: null,
   series: null,
+  sourcePageUrl: normalizePlayerModalUrl(window.location.href),
   title: null,
   url: `https://audio.api.streaming.pubhub.dk/v1/stream/hls/${uuid}/playlist.m3u8`,
 });
@@ -171,7 +173,7 @@ describe("content script connection lifetime", () => {
     expect(port.onMessage.listenerCount).toBe(1);
   });
 
-  it("logs full page URLs and extraction message payloads", async () => {
+  it("logs only safe facts and no URLs, metadata, or payload details", async () => {
     history.replaceState({}, "", "/material/book?session=diagnostic-value");
     document.body.innerHTML = `
       <div data-cy="material-header-content">
@@ -200,36 +202,32 @@ describe("content script connection lifetime", () => {
     expect(port.postedMessages[0]).toMatchObject({ type: "result" });
     expect(contentLogger.warn).toHaveBeenCalledWith(
       "ignored extraction request",
-      { payload: null, tabUrl: window.location.href }
+      { reason: "malformed-request" }
     );
     expect(contentLogger.debug).toHaveBeenCalledWith(
-      "extraction request received",
-      { payload: { type: "extract" }, tabUrl: window.location.href }
+      "extraction request received"
     );
     expect(contentLogger.info).toHaveBeenCalledWith("extraction started", {
-      materialIdentity:
-        '{"author":"Logged author","hasPlayerButton":true,"headerText":"Logged titleLogged author","series":null,"title":"Logged title"}',
-      metadata: {
-        author: "Logged author",
-        series: null,
-        title: "Logged title",
-      },
-      payload: { type: "extract" },
-      tabUrl: "http://localhost:3000/material/book?session=diagnostic-value",
+      buttonFound: true,
     });
-    expect(contentLogger.info).toHaveBeenCalledWith("extraction result sent", {
-      payload: {
-        data: {
-          author: "Logged author",
-          filename: "Logged author - Logged title.ts",
-          series: null,
-          title: "Logged title",
-          url: "https://audio.api.streaming.pubhub.dk/v1/stream/hls/123e4567-e89b-12d3-a456-426614174000/playlist.m3u8",
-        },
-        type: "result",
-      },
-      tabUrl: "http://localhost:3000/material/book?session=diagnostic-value",
-    });
+    const resultSentContext = contentLogger.info.mock.calls.find(
+      ([message]) => message === "extraction result sent"
+    )?.[1];
+    expect(resultSentContext?.elapsedMs).toBeTypeOf("number");
+    const loggedText = JSON.stringify([
+      contentLogger.debug.mock.calls,
+      contentLogger.error.mock.calls,
+      contentLogger.info.mock.calls,
+      contentLogger.warn.mock.calls,
+    ]);
+    for (const sensitive of [
+      "diagnostic-value",
+      "Logged title",
+      "Logged author",
+      "playlist.m3u8",
+    ]) {
+      expect(loggedText).not.toContain(sensitive);
+    }
     expect(port.onMessage.listenerCount).toBe(0);
   });
 
@@ -756,7 +754,6 @@ describe("content script connection lifetime", () => {
         data: {
           ...createResult(uuid),
           author: "Author",
-          filename: "Author - Book.ts",
           title: "Book",
         },
         type: "result",
@@ -846,8 +843,9 @@ describe("content script connection lifetime", () => {
       await Promise.resolve();
       return {
         author: null,
-        filename: "Audiobook.ts",
+        coverUrl: null,
         series: null,
+        sourcePageUrl: normalizePlayerModalUrl(window.location.href),
         title: null,
         url: "https://audio.api.streaming.pubhub.dk/v1/stream/hls/123e4567-e89b-12d3-a456-426614174000/playlist.m3u8",
       };
@@ -864,6 +862,37 @@ describe("content script connection lifetime", () => {
     });
 
     expect(button.isConnected).toBe(true);
+    expect(port.postedMessages).toEqual([
+      expect.objectContaining({ code: "page-access", type: "error" }),
+    ]);
+    expect(port.postedMessages).not.toContainEqual(
+      expect.objectContaining({ type: "result" })
+    );
+  });
+
+  it("rejects a result whose source page no longer matches the current page", async () => {
+    const uuid = "2d084d9b-6665-432c-bce8-06dc65688d44";
+    contentExtractor = async () => {
+      await Promise.resolve();
+      history.pushState(
+        {},
+        "",
+        `${location.pathname}${location.search}&modal=player-modal-${uuid}`
+      );
+      addLivePlayerModalDescription(uuid);
+      return {
+        ...createResult(uuid),
+        sourcePageUrl: "http://localhost:3000/other-material",
+      };
+    };
+    addPlayerButton();
+    const port = createFakePort();
+    await connect(port);
+    port.send({ type: "extract" });
+    await vi.waitFor(() => {
+      expect(port.postedMessages).toHaveLength(1);
+    });
+
     expect(port.postedMessages).toEqual([
       expect.objectContaining({ code: "page-access", type: "error" }),
     ]);
@@ -954,13 +983,10 @@ describe("content script connection lifetime", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it("logs unexpected extraction exceptions with the actual error", async () => {
-    const extractionError = new Error(
-      "extractor failed with diagnostic details"
-    );
+  it("logs unexpected extraction exceptions with a safe thrown kind", async () => {
     contentExtractor = async () => {
       await Promise.resolve();
-      throw extractionError;
+      throw new Error("extractor failed with diagnostic details");
     };
     addPlayerButton();
     const port = createFakePort();
@@ -974,10 +1000,6 @@ describe("content script connection lifetime", () => {
       "unexpected extraction exception",
       expect.objectContaining({
         buttonFound: true,
-        error: extractionError,
-        message: extractionError.message,
-        name: extractionError.name,
-        stack: extractionError.stack,
         stage: "content-extraction",
         thrownKind: "error-object",
       })
@@ -986,7 +1008,7 @@ describe("content script connection lifetime", () => {
       "extraction failed",
       expect.objectContaining({ code: "page-access" })
     );
-    expect(JSON.stringify(contentLogger.error.mock.calls)).toContain(
+    expect(JSON.stringify(contentLogger.error.mock.calls)).not.toContain(
       "extractor failed with diagnostic details"
     );
   });

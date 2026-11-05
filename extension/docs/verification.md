@@ -60,3 +60,24 @@ An attempt on an unsettled page dispatched events but produced no candidates wit
 ## Optional player cleanup
 
 Player cleanup remains [optional](../SPEC.md#nice-to-have). No verified close-control selector is available, and the extension does not attempt modal cleanup. Whether closing the modal stops audio is unverified.
+
+## 2026-11-05: review popup contract (issue #144)
+
+The result contract replaced `filename` with `sourcePageUrl` (material page URL minus transient `modal` state) and `coverUrl` (nullable), and the popup became a five-field editable review form with a disabled Import action.
+
+Automated evidence at this change: `pnpm exec vitest run` **175 tests passed across 6 files**, `pnpm check` **0 errors**, `pnpm build` **passed**, manifest unchanged (`activeTab` only, exact HTTPS `helsbib.dk` matches, `all_frames: false`).
+
+Live verification used Chrome DevTools MCP with the production build installed on the signed-in representative material page (`work-of:870970-basis:04910567`, "Peter Plys"). Two real extractions ran (both via dispatched activation):
+
+- The cover selector `.material-header__cover img.cover__img` matched exactly one element — the current material's cover — with the URL in a plain `src` attribute (HTTPS host `fbiinfo-present.dbc.dk`, no credentials, no `srcset`/`picture`/lazy attributes). 15 other `cover__img` images on the page (editions, recommendations) were correctly out of scope.
+- All five fields rendered labeled and editable with extracted values; Source-page URL preserved path/query and excluded `modal` even though `?modal=player-modal-…` was present in the page URL before the second extraction.
+- Copy URL placed exactly the hidden `…/playlist.m3u8` URL on the system clipboard (verified via `pbpaste` pattern match, UUID `2d084d9b-…`); editing the title draft first did not change the copied value. "URL copied" appeared in the `role=status` region after fulfillment.
+- Import rendered as a filled full-width button, `disabled`, with the visible "Import is not available yet." note wired via `aria-describedby`.
+- Tab order walked title → author → series → source-page URL → cover URL → Copy URL; the disabled Import was skipped. A clear focus ring rendered on Copy URL.
+- At 320px emulated width there was no horizontal overflow; at 1440px the layout stayed compact (`main` 308px). Light and dark emulation both rendered with readable contrast.
+- Popup network activity was exactly three `chrome-extension://` self-requests — no image, playlist, media, or backend requests.
+- A standalone popup opened with an invalid `tabId` rendered the `role=alert` unsupported-tab message.
+- Console output contained only safe log facts (counts, booleans, identifiers, elapsed time); no page URLs, playlist URLs, cover URLs, or metadata payloads.
+- A second popup mount re-extracted fresh values with no retained draft from the first.
+
+Not verified live: a no-series material page (authorization was scoped to the representative page; automated fixtures cover missing metadata), clipboard-write rejection (cannot be forced; automated tests cover), cancellation/quarantine timing (automated tests cover), and screen-reader announcements. No signed URLs, payloads, or session data were saved.
