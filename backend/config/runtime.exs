@@ -79,18 +79,10 @@ if config_env() == :prod and is_nil(storage_root) do
   raise "SOUND_SHELF_STORAGE_ROOT is required in production"
 end
 
-# The environment variable always wins when it is present; a compile-time
-# root (the test configuration sets one) survives when it is unset.
-storage_overrides =
-  [max_upload_bytes: storage_limit] ++
-    if(storage_root, do: [root: Path.expand(storage_root)], else: [])
-
-config :sound_shelf,
-       SoundShelf.Storage,
-       Keyword.merge(
-         Application.get_env(:sound_shelf, SoundShelf.Storage, []),
-         storage_overrides
-       )
+# Configuration files merge, so a compile-time root (the test configuration
+# sets one) survives: only the environment variable's own key is set here.
+config :sound_shelf, SoundShelf.Storage, max_upload_bytes: storage_limit
+if storage_root, do: config(:sound_shelf, SoundShelf.Storage, root: Path.expand(storage_root))
 
 if config_env() == :dev do
   # Reload browser tabs when matching files change.
