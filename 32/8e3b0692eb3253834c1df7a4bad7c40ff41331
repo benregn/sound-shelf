@@ -1,0 +1,46 @@
+backend/test/sound_shelf_web/api/audiobook_test.exs
+  s_8a23b7c4e7fa2c::t_a89386aa15bf27 123
+  s_8a23b7c4e7fa2c::t_86aff6671d3681 83,109
+  s_8a23b7c4e7fa2c::t_30dcb31d86c3d0 132-138
+  s_8a23b7c4e7fa2c::t_500bab14dc91f1 1-17,19-20,22-44,46-54,56-64,66-68,70-73,75-77,81-82,84,86-92,98-99,117-119,121-122,124,126-131,141-145,149-150
+  s_8a23b7c4e7fa2c::t_9268c17c4a8361 74,78-80,93-97,100-108,110-116
+  s_8a23b7c4e7fa2c::t_ed9bd27140e4b3 55
+  s_8a23b7c4e7fa2c::t_ddf312de82f692 18,45,65,69,85,120,125,139-140,146-148
+  s_8a23b7c4e7fa2c::t_1836ddb3ebab2c 21
+backend/lib/sound_shelf_web/router.ex
+  s_8a23b7c4e7fa2c::t_184472a1f686f8 33-35
+backend/lib/sound_shelf/library/audiobook.ex
+  s_8a23b7c4e7fa2c::t_7c4c36be646e79 250,253
+  s_8a23b7c4e7fa2c::t_e743764d7ec5bb 770,772
+  s_8a23b7c4e7fa2c::t_e61870f905fdb7 742
+  s_8a23b7c4e7fa2c::t_70ac2bd41ba748 237-247,251-252,254
+  s_8a23b7c4e7fa2c::t_c5f8a580bc6b99 768
+  s_8a23b7c4e7fa2c::t_b6c6aca72591b7 774-776
+  s_8a23b7c4e7fa2c::t_fd94eeaa1cc3d1 111-112
+  s_8a23b7c4e7fa2c::t_ce217c87ca76ad 771,773
+  s_8a23b7c4e7fa2c::t_385230ab7ecbc9 777-779
+backend/lib/sound_shelf/library/audiobook/calculations/audio_error.ex
+  s_8a23b7c4e7fa2c::t_bf11f43ddb5c5c 1-20
+backend/lib/sound_shelf/library/audiobook/calculations/cover_warning.ex
+  s_8a23b7c4e7fa2c::t_aca3a6c1e61263 1-32
+backend/lib/sound_shelf/library.ex
+  s_8a23b7c4e7fa2c::t_1c96d6576431eb 16-23
+backend/lib/sound_shelf_web/json_api_router.ex
+  s_8a23b7c4e7fa2c::t_d1d6e0b4a44ce1 1-12
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "328e3b0692eb3253834c1df7a4bad7c40ff41331",
+  "prompts": {},
+  "sessions": {
+    "s_8a23b7c4e7fa2c": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "generated-structure",
+        "model": "unknown"
+      },
+      "human_author": null
+    }
+  }
+}
