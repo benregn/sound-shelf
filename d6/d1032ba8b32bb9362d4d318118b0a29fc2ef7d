@@ -1,0 +1,28 @@
+extension/docs/verification.md
+  s_e6b2f741729eda::t_d2e4000127013e 109,118
+  s_76d00dbec37f8d::t_fbb066ae36f66b 105-108,110-117
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d6d1032ba8b32bb9362d4d318118b0a29fc2ef7d",
+  "prompts": {},
+  "sessions": {
+    "s_76d00dbec37f8d": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "early-moat",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_e6b2f741729eda": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a1ad18-dd1b-7228-995c-dcabc8f03457",
+        "model": "gpt-6.1-terra"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
