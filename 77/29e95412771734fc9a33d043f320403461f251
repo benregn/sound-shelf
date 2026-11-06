@@ -1,0 +1,40 @@
+backend/test/sound_shelf/library/cover_read_test.exs
+  s_f6280a80478a73::t_07eba4452f1159 350
+  s_f6280a80478a73::t_e60113be3a3b93 361-363
+backend/lib/sound_shelf/library/audiobook.ex
+  s_f6280a80478a73::t_d447fe1ed723a8 737
+backend/lib/sound_shelf/storage.ex
+  s_f6280a80478a73::t_36fa84b510f22e 358-359
+  s_f6280a80478a73::t_38da4c1a642c2a 838,841
+backend/lib/sound_shelf/library/audiobook/actions/cover_read.ex
+  s_f6280a80478a73::t_cbcc660a570133 83,85,88-89,91,98,101-102,109,112-115
+  s_f6280a80478a73::t_8ea5dc34b5a53a 129-133,136
+  s_f6280a80478a73::t_b1897475522b0a 66-67,69-71
+  s_7082e27b95c9d1::t_a82791223199a4 27-34
+backend/test/sound_shelf/library/audiobook_test.exs
+  s_f6280a80478a73::t_b0889c31108e2f 1792
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "7729e95412771734fc9a33d043f320403461f251",
+  "prompts": {},
+  "sessions": {
+    "s_7082e27b95c9d1": {
+      "agent_id": {
+        "tool": "devin",
+        "id": "s_7082e27b95c9d1",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_f6280a80478a73": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "sugared-condor",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
