@@ -115,4 +115,17 @@ Verified live:
 - **Acceptance:** the backend returned a validated 201; the popup showed "Import accepted … the audio is not ready yet", rendered the validated same-origin item link `/audiobooks/<uuidv7>`, locked all fields, and disabled Import. `GET` on the item link returned **200** with the correct title — durable acceptance confirmed.
 - **Lifetime:** closing and reopening the popup produced a fresh extraction with no replayed submission, no stale accepted state, and Import gated again (author empty) — per-session lockout only, nothing persisted.
 
-The installed action-popup gate remains incomplete: the literal toolbar-popup window, keyboard-only activation, and Copy URL in-situ were not exercised. No playlist URL, signed URL, raw payload, or session data was logged or saved.
+Additional action-popup checks were then performed (same day, operator-assisted). A real import was not submitted through the toolbar popup.
+
+### Toolbar action popup + keyboard + Copy URL (operator-assisted)
+
+The operator clicked the Bib Grabber toolbar action on the still-open authorized page — no programmatic path exists to the action button (CDP has no action-trigger API; the chrome-devtools MCP `trigger_extension_action` is bound to the MCP's own browser whose `--workspace` root is a stale earlier project directory, and GUI automation was out of scope). The opened popup ran the true production path: `popup.html` with **no selector params**, active-tab query, full URL validation. No second import was submitted.
+
+Verified in the real action popup via CDP:
+
+- **Extraction/gate:** identical state to the tab-driven run — title/series/source/cover populated, `author` empty, Import disabled.
+- **Focus order:** Tab walked `title → author → series → source-page → cover → Copy URL`; the disabled Import button was skipped and order wrapped cleanly — all review fields reachable by keyboard before either action.
+- **Keyboard activation:** a trusted Enter on the focused Copy URL button produced "URL copied" in the `role="status"` live region; the clipboard received a `https://` URL (length verified, contents not logged or displayed). Exact clipboard equality was not verified in this run. Import stayed disabled throughout; no second submission was made.
+- First Enter attempt with `rawKeyDown` produced no activation; `keyDown` (which emits keypress) worked — expected synthesis nuance, not a defect.
+
+No playlist URL, signed URL, raw payload, or session data was logged or saved.
