@@ -1,0 +1,19 @@
+backend/test/sound_shelf/upload_temp_dir_test.exs
+  s_68bd0f2016c3a9::t_46a01eb6c0b705 159-162
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "2146804204e32f07753a771fd504a8e98b4a6500",
+  "prompts": {},
+  "sessions": {
+    "s_68bd0f2016c3a9": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "marble-legend",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}

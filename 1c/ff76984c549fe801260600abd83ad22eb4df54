@@ -1,0 +1,34 @@
+backend/test/support/test_evidence_formatter.ex
+  s_68bd0f2016c3a9::t_e09eb1129c9249 15-18
+  s_68bd0f2016c3a9::t_ba7ec9bb57a121 40,48
+  s_68bd0f2016c3a9::t_4cef7e06ca6deb 128
+backend/scripts/test-partitions-check.sh
+  s_68bd0f2016c3a9::t_f853ec548894ab 7-13,27-30,32,34-35,39-51,53-54,67-70,81,95-99,131-145,153-157,161-168,212-225,248,284-320,332-333,335,340,345-352,361-362,365-369,375-380,383-390,392,395-403,405-408,411-418,420,423-435,438-450,452,455-470,473-484,486,489-496,498,500-512
+  s_68bd0f2016c3a9::t_2ef01d6ea88f4b 513
+  s_68bd0f2016c3a9::t_92c121b717adfa 33,36-38,336-337,353,355-356,381-382,391,393-394,409-410,419,421-422,436-437,451,453-454,471-472,485,487-488
+  s_68bd0f2016c3a9::t_34dec944a2fbcb 18-20
+backend/scripts/test-partitions.sh
+  s_68bd0f2016c3a9::t_300b4e20b60b88 411-412
+  s_68bd0f2016c3a9::t_4b5acc86ec4a93 99-104
+  s_68bd0f2016c3a9::t_621302ed302a64 293,297-298,310-311,314-320,322-351
+  s_68bd0f2016c3a9::t_0c350328d0794c 14-19
+backend/README.md
+  s_68bd0f2016c3a9::t_f237f1b77a4ebd 112-122
+  s_68bd0f2016c3a9::t_7ac00b2329c30c 97-103
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "1cff76984c549fe801260600abd83ad22eb4df54",
+  "prompts": {},
+  "sessions": {
+    "s_68bd0f2016c3a9": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "marble-legend",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
