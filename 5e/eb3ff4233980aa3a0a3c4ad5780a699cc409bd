@@ -1,0 +1,29 @@
+docs/vendor/yoto/refresh.sh
+  s_17bdaad6d15fc7::t_d012b9603bb45d 1-51
+docs/vendor/yoto/README.md
+  s_c9a07df2768e3f::t_f6aa2151453f7c 22,25-27
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "5eeb3ff4233980aa3a0a3c4ad5780a699cc409bd",
+  "prompts": {},
+  "sessions": {
+    "s_17bdaad6d15fc7": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "leaf-knee",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_c9a07df2768e3f": {
+      "agent_id": {
+        "tool": "devin",
+        "id": "s_c9a07df2768e3f",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
