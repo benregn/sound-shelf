@@ -8,6 +8,7 @@ This is a personal project with no public distribution or backwards compatibilit
 - `backend/`: Elixir/Phoenix/Ash application. Read `backend/AGENTS.md` before changing it.
 - [Initiative spec](SPEC.md): scope, capability map, and shared safeguards. Consult the relevant linked capability spec when the task requires it; [extraction requirements](extension/SPEC.md) remain separate.
 - [System design](docs/system-design.md): architecture decisions and rationale.
+- [Yoto developer docs](docs/vendor/yoto/): vendored yoto.dev snapshot (markdown guides + `openapi.json`). Read its `AGENTS.md` before use.
 - `scratch/`: git-ignored working files. Ignore when searching.
 
 Phoenix owns the web interface; Ash owns persistent resources/actions and exposes APIs through Ash packages. Use Postgres for records, Oban for durable jobs, and local disk for files. Elixir coordinates external FFmpeg conversion/normalization.
