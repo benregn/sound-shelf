@@ -809,14 +809,14 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
 
       session = visit(conn, "/audiobooks/#{book.id}")
 
-      assert_has(session, "#supplied-cover-availability", text: "A supplied cover image is saved with this audiobook.")
+      # the saved cover renders through the same-origin cover route
+      assert_has(session, "img#audiobook-cover-image[src='/audiobooks/#{book.id}/cover']")
 
       assert_has(session, "#artwork-warning", text: "Some artwork could not be applied or preserved.")
 
       assert_has(session, "#import-status", text: "Ready")
       assert_has(session, "a#download-link[href='/audiobooks/#{book.id}/download']")
       refute_has(session, "#retry-button")
-      refute_has(session, "img[src]")
       refute_has(session, "main", text: cover_path)
       refute_has(session, "main", text: "covers.example.invalid")
     end
@@ -833,6 +833,154 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
       # page
       refute_has(session, "#artwork-warning", text: "unsupported image codec")
       assert_has(session, "#artwork-warning", text: "Artwork warning")
+    end
+  end
+
+  describe "the saved cover" do
+    test "renders the same-origin cover image with descriptive alt text", %{conn: conn} do
+      book = generate(audiobook(title: "The Long Book", author: "A. Writer"))
+      cover_path = book.storage_directory <> "/cover.jpg"
+
+      assert {:ok, _covered} =
+               Library.record_cover_result(book, %{}, private_arguments: %{cover_path: cover_path})
+
+      session = visit(conn, "/audiobooks/#{book.id}")
+
+      assert_has(session, "img#audiobook-cover-image[src='/audiobooks/#{book.id}/cover']")
+      assert_has(session, "img#audiobook-cover-image[alt='Cover of The Long Book by A. Writer']")
+
+      # the stored reference and the remote URL never reach the page
+      refute_has(session, "main", text: cover_path)
+      refute_has(session, "main", text: "cover.jpg")
+      refute_has(session, "img[src*='http']")
+    end
+
+    test "shows the cover of a processing audiobook while it still processes", %{conn: conn} do
+      book = generate(audiobook(title: "Processing Cover Book"))
+
+      assert {:ok, _covered} =
+               Library.record_cover_result(book, %{},
+                 private_arguments: %{cover_path: book.storage_directory <> "/cover.png"}
+               )
+
+      session = visit(conn, "/audiobooks/#{book.id}")
+
+      assert_has(session, "#import-status", text: "Queued")
+      assert_has(session, "img#audiobook-cover-image[src='/audiobooks/#{book.id}/cover']")
+      refute_has(session, "#audiobook-cover-empty")
+    end
+
+    test "shows the cover of a failed audiobook beside its retry", %{conn: conn} do
+      book = generate(audiobook(title: "Failed Cover Book"))
+
+      assert {:ok, _covered} =
+               Library.record_cover_result(book, %{},
+                 private_arguments: %{cover_path: book.storage_directory <> "/cover.jpg"}
+               )
+
+      assert {:ok, _failed} =
+               Library.mark_failed(book, %{}, private_arguments: %{last_error: "The import ran out of time."})
+
+      session = visit(conn, "/audiobooks/#{book.id}")
+
+      assert_has(session, "img#audiobook-cover-image[src='/audiobooks/#{book.id}/cover']")
+      assert_has(session, "button#retry-button", text: "Retry the import")
+      refute_has(session, "#download-link")
+    end
+
+    test "bounds the image without cropping or overflow", %{conn: conn} do
+      book = generate(audiobook())
+
+      assert {:ok, _covered} =
+               Library.record_cover_result(book, %{},
+                 private_arguments: %{cover_path: book.storage_directory <> "/cover.jpg"}
+               )
+
+      session = visit(conn, "/audiobooks/#{book.id}")
+
+      # the image is bounded in both directions and keeps its aspect ratio
+      assert_has(session, "img#audiobook-cover-image.max-w-full.max-h-64.object-contain")
+    end
+
+    test "keeps a hidden accessible fallback for a failed image request", %{conn: conn} do
+      book = generate(audiobook())
+
+      assert {:ok, _covered} =
+               Library.record_cover_result(book, %{},
+                 private_arguments: %{cover_path: book.storage_directory <> "/cover.jpg"}
+               )
+
+      session = visit(conn, "/audiobooks/#{book.id}")
+
+      assert_has(session, "#audiobook-cover-frame[phx-hook='CoverImage']")
+      assert_has(session, "#audiobook-cover-fallback[hidden]", text: "could not be loaded")
+    end
+
+    test "an audiobook without a cover gets a neutral presentation", %{conn: conn} do
+      book = generate(audiobook(title: "Bare Book"))
+
+      session = visit(conn, "/audiobooks/#{book.id}")
+
+      assert_has(session, "#audiobook-cover-empty", text: "No cover image is saved for this audiobook.")
+
+      refute_has(session, "img#audiobook-cover-image")
+      refute_has(session, "#audiobook-cover-fallback")
+    end
+
+    test "an artwork warning without a saved cover stays the neutral presentation", %{conn: conn} do
+      book = generate(audiobook(title: "Warned Bare Book"))
+
+      assert {:ok, _warned} =
+               Library.record_artwork_warning(book, %{}, private_arguments: %{cover_error: @artwork_warning})
+
+      session = visit(conn, "/audiobooks/#{book.id}")
+
+      assert_has(session, "#audiobook-cover-empty", text: "No cover image is saved for this audiobook.")
+
+      assert_has(session, "#artwork-warning", text: "Artwork warning")
+      refute_has(session, "img#audiobook-cover-image")
+    end
+
+    test "a cover saved during an open import appears through the announcement", %{conn: conn} do
+      book = generate(audiobook(title: "Late Cover Book"))
+
+      session = visit(conn, "/audiobooks/#{book.id}")
+      assert_has(session, "#audiobook-cover-empty")
+      refute_has(session, "img#audiobook-cover-image")
+
+      # the waiting timer is cancelled, so only the announcement can move
+      # the page
+      cancel_waiting_timer(session)
+
+      assert {:ok, _covered} =
+               Library.record_cover_result(book, %{},
+                 private_arguments: %{cover_path: book.storage_directory <> "/cover.jpg"}
+               )
+
+      # the connected page re-reads the record and the cover shows itself
+      assert_has(session, "img#audiobook-cover-image[src='/audiobooks/#{book.id}/cover']", timeout: 2_000)
+
+      refute_has(session, "#audiobook-cover-empty")
+      assert_has(session, "#import-status", text: "Queued")
+    end
+
+    test "a saved cover never echoes the recorded warning or a raw reference", %{conn: conn} do
+      book = generate(audiobook(title: "Referencing Cover Book"))
+      cover_path = book.storage_directory <> "/cover.jpg"
+
+      assert {:ok, _covered} =
+               Library.record_cover_result(book, %{},
+                 private_arguments: %{
+                   cover_path: cover_path,
+                   cover_error: "supplied cover could not be embedded; existing artwork was retained"
+                 }
+               )
+
+      session = visit(conn, "/audiobooks/#{book.id}")
+
+      assert_has(session, "img#audiobook-cover-image[src='/audiobooks/#{book.id}/cover']")
+      refute_has(session, "main", text: book.storage_directory)
+      refute_has(session, "main", text: "cover.jpg")
     end
   end
 

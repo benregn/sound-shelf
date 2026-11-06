@@ -45,6 +45,14 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
   The artwork warning is kept apart from the audio state. A missing cover
   never calls the audio a failure, never hides the download of a ready
   audiobook and never offers a retry of the audio.
+
+  A saved supplied cover is shown with the metadata. Its image is the
+  ID-only same-origin cover route, never the recorded cover URL and never
+  a storage path. A cover whose request fails is replaced by a neutral
+  accessible fallback, and an audiobook without a cover gets the same
+  neutral presentation. Cover availability is independent of the audio
+  state: a saved cover shows for a processing, a ready and a failed
+  audiobook alike.
   """
 
   use SoundShelfWeb, :live_view
@@ -418,6 +426,33 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
         </div>
       </dl>
 
+      <div id="audiobook-cover" class="mt-4 min-w-0">
+        <div :if={present?(@audiobook.cover_path)} id="audiobook-cover-frame" phx-hook="CoverImage">
+          <img
+            id="audiobook-cover-image"
+            src={~p"/audiobooks/#{@audiobook.id}/cover"}
+            alt={"Cover of #{@audiobook.title} by #{@audiobook.author}"}
+            class="h-auto max-h-64 w-auto max-w-full rounded object-contain"
+          />
+          <p
+            id="audiobook-cover-fallback"
+            role="status"
+            class="text-sm text-base-content/70"
+            data-cover-fallback
+            hidden
+          >
+            The saved cover image could not be loaded.
+          </p>
+        </div>
+        <p
+          :if={blank?(@audiobook.cover_path)}
+          id="audiobook-cover-empty"
+          class="text-sm text-base-content/70"
+        >
+          No cover image is saved for this audiobook.
+        </p>
+      </div>
+
       <div id="import-status" role="status" aria-live="polite" class="min-w-0">
         <div :if={@status_unavailable} class="text-sm text-base-content/70">
           <p class="font-medium">Status unavailable</p>
@@ -436,14 +471,6 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
         class="text-sm text-base-content/70"
       >
         This page updates when the import changes, with periodic checks while it is running.
-      </p>
-
-      <p
-        :if={present?(@audiobook.cover_path)}
-        id="supplied-cover-availability"
-        class="text-sm text-base-content/70"
-      >
-        A supplied cover image is saved with this audiobook.
       </p>
 
       <div :if={present?(@audiobook.cover_error)} id="artwork-warning" class="min-w-0 text-sm">

@@ -33,3 +33,5 @@ pre-commit:
         - "*.ex"
         - "*.exs"
         - "*.html.heex"
+        - "*.js"
+        - "*.mjs"
