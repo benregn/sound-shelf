@@ -733,22 +733,8 @@ defmodule SoundShelf.Library.Audiobook do
         """
       end
 
-      argument :stat_fun, :function do
-        allow_nil? true
-        public? false
-
-        description """
-        The stat function the storage checks of this call use. Production
-        leaves it unset and `File.lstat/1` is used.
-        """
-      end
-
       run fn input, _context ->
-        CoverRead.resolve(
-          input.arguments.audiobook_id,
-          input.arguments[:storage_root],
-          stat_fun: input.arguments[:stat_fun]
-        )
+        CoverRead.resolve(input.arguments.audiobook_id, input.arguments[:storage_root])
       end
     end
 

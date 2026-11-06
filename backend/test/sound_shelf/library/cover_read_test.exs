@@ -268,58 +268,6 @@ defmodule SoundShelf.Library.CoverReadTest do
     assert cover.bytes == nil
   end
 
-  test "a cover swapped for a symlink after the checks is refused", %{tmp_dir: root} do
-    %{audiobook: audiobook, storage_root: storage_root, cover_path: cover_path} =
-      covered_audiobook(root, "jpg")
-
-    cover_file = Path.join(storage_root, cover_path)
-    book_directory = Path.dirname(cover_file)
-
-    sentinel = Path.join(book_directory, "sentinel.txt")
-    File.write!(sentinel, "review-only foreign sentinel")
-    File.chmod!(sentinel, 0o600)
-
-    # The injected stat function swaps the checked file for a symlink at the
-    # moment the storage layer checks it, so the descriptor the action then
-    # opens cannot be the file that passed the checks.
-    stat_fun =
-      swap_after_cover_stat(cover_file, fn ->
-        checked = cover_file <> ".checked"
-        File.rename!(cover_file, checked)
-        File.ln_s!(sentinel, cover_file)
-      end)
-
-    assert {:ok, cover} = cover_read(audiobook, storage_root, stat_fun)
-
-    assert cover.outcome == :unavailable
-    assert cover.bytes == nil
-    refute cover.bytes == "review-only foreign sentinel"
-  end
-
-  test "a cover swapped for another private file after the checks is refused", %{tmp_dir: root} do
-    %{audiobook: audiobook, storage_root: storage_root, cover_path: cover_path} =
-      covered_audiobook(root, "jpg")
-
-    cover_file = Path.join(storage_root, cover_path)
-    book_directory = Path.dirname(cover_file)
-
-    substitute = Path.join(book_directory, "substitute.jpg")
-    File.write!(substitute, "substitute private bytes")
-    File.chmod!(substitute, 0o600)
-
-    stat_fun =
-      swap_after_cover_stat(cover_file, fn ->
-        checked = cover_file <> ".checked"
-        File.rename!(cover_file, checked)
-        File.rename!(substitute, cover_file)
-      end)
-
-    assert {:ok, cover} = cover_read(audiobook, storage_root, stat_fun)
-
-    assert cover.outcome == :unavailable
-    assert cover.bytes == nil
-  end
-
   test "a foreign owner marker is refused", %{tmp_dir: root} do
     %{audiobook: audiobook, storage_root: storage_root, cover_path: cover_path} =
       covered_audiobook(root, "jpg")
@@ -399,7 +347,7 @@ defmodule SoundShelf.Library.CoverReadTest do
     private = action.arguments |> Enum.reject(& &1.public?) |> Enum.map(& &1.name)
 
     assert public == [:audiobook_id]
-    assert private == [:storage_root, :stat_fun]
+    assert private == [:storage_root]
   end
 
   test "a caller cannot choose a path or a root" do
@@ -410,37 +358,9 @@ defmodule SoundShelf.Library.CoverReadTest do
     end
   end
 
-  # The trusted read of an audiobook's owned supplied cover. The stat
-  # function is the storage layer's own checked-stat seam, injected through
-  # the action's private arguments so a test can act between the last
-  # checked stat and the open that follows it.
-  defp cover_read(audiobook, storage_root, stat_fun \\ nil) do
-    private =
-      if stat_fun do
-        %{storage_root: storage_root, stat_fun: stat_fun}
-      else
-        %{storage_root: storage_root}
-      end
-
-    Library.cover_read(audiobook.id, private_arguments: private)
-  end
-
-  # A stat function that behaves exactly like `File.lstat/1`, except that it
-  # runs `swap.()` the first time the checked cover file itself is stat'ed —
-  # after that stat produced its result and before the action opens the same
-  # path. The swap happens once, at the check, so the test cannot pass or
-  # fail depending on timing.
-  defp swap_after_cover_stat(cover_file, swap) do
-    fn path ->
-      result = File.lstat(path)
-
-      if path == cover_file and not Process.get(:cover_stat_swap, false) do
-        Process.put(:cover_stat_swap, true)
-        swap.()
-      end
-
-      result
-    end
+  # The trusted read of an audiobook's owned supplied cover.
+  defp cover_read(audiobook, storage_root) do
+    Library.cover_read(audiobook.id, private_arguments: %{storage_root: storage_root})
   end
 
   # An audiobook whose owned supplied cover was stored by the storage

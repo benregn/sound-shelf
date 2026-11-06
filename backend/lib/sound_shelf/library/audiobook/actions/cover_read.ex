@@ -24,23 +24,14 @@ defmodule SoundShelf.Library.Audiobook.Actions.CoverRead do
     read never answers with an empty or unbounded body. The outcome is
     `:unavailable`.
 
-  The resolved cover is opened once, and the opened descriptor's own
-  metadata — device, inode, file type, owner and permissions — is
-  compared against the file the storage layer's last check validated
-  before any byte is read. A path swapped between that check and the
-  open resolves to different inode metadata, so the descriptor is refused
-  rather than read.
-
-  The identity comparison covers only the leaf file. The earlier checks —
-  the root, the ancestor chain and the owner marker — look names up
-  before the leaf check and cannot be bound to it, so a process running
-  as the application user could still rename or replace directories or
-  the leaf between those individual checks, and the leaf check could then
-  validate a different file at the same name. Such a swap can only ever
-  substitute a file that passes the leaf check itself: every byte served
-  still belongs to a private, application-owned, regular file. The
-  exposure is the same one the storage module already accepts between
-  its own sequential checked stats.
+  The resolved cover is read once, through the single handle the
+  resolution opens, so the returned bytes are the bytes of the file that
+  handle opened. The name is looked up again between the storage checks
+  and that open: the storage root and the book directory are private to
+  the application user, and only that user could swap the checked file
+  in that gap — a swap is then served rather than refused. That is the
+  same exposure the storage module already accepts between its own
+  sequential checked reads, and this boundary does not claim to close it.
 
   The result is technical file information for trusted server code: the
   cover bytes and the media type of the backend's own allowlist, derived
@@ -72,13 +63,12 @@ defmodule SoundShelf.Library.Audiobook.Actions.CoverRead do
   @doc """
   Resolves the owned supplied cover of one audiobook.
 
-  The audiobook ID is the only ordinary input. The storage root and the
-  stat function are trusted per-call input: production leaves them unset
-  and uses the configured root and `File.lstat/1`.
+  The audiobook ID is the only ordinary input. The storage root is trusted
+  per-call input: production leaves it unset and uses the configured root.
   """
-  @spec resolve(String.t(), String.t() | nil, keyword()) :: {:ok, struct()}
-  def resolve(audiobook_id, storage_root \\ nil, opts \\ []) when is_binary(audiobook_id) do
-    {:ok, of(fetch(audiobook_id), storage_root, opts)}
+  @spec resolve(String.t(), String.t() | nil) :: {:ok, struct()}
+  def resolve(audiobook_id, storage_root \\ nil) when is_binary(audiobook_id) do
+    {:ok, of(fetch(audiobook_id), storage_root)}
   end
 
   # The record of the audiobook, reloaded from the database. An ID that
@@ -90,49 +80,39 @@ defmodule SoundShelf.Library.Audiobook.Actions.CoverRead do
     end
   end
 
-  defp of(nil, _storage_root, _opts), do: %__MODULE__{outcome: :not_found}
+  defp of(nil, _storage_root), do: %__MODULE__{outcome: :not_found}
 
-  defp of(%{cover_path: nil}, _storage_root, _opts), do: %__MODULE__{outcome: :no_cover}
+  defp of(%{cover_path: nil}, _storage_root), do: %__MODULE__{outcome: :no_cover}
 
   # The recorded cover of the record, in every lifecycle state.
-  defp of(%{cover_path: cover_path} = record, storage_root, opts) when is_binary(cover_path) do
-    with {:ok, path, checked} <- resolve_owned_cover(record, cover_path, storage_root, opts),
+  defp of(%{cover_path: cover_path} = record, storage_root) when is_binary(cover_path) do
+    with {:ok, path} <- resolve_owned_cover(record, cover_path, storage_root),
          {:ok, media_type} <- media_type(path),
-         {:ok, bytes} <- read_cover(path, checked) do
+         {:ok, bytes} <- read_cover(path) do
       %__MODULE__{outcome: :available, bytes: bytes, media_type: media_type}
     else
       {:error, _reason} -> %__MODULE__{outcome: :unavailable}
     end
   end
 
-  defp of(_record, _storage_root, _opts), do: %__MODULE__{outcome: :unavailable}
+  defp of(_record, _storage_root), do: %__MODULE__{outcome: :unavailable}
 
   # The checked owned-cover resolution of the storage module. The reference
-  # carries the record's own identity and its own recorded cover, and the
-  # checked metadata comes back with the path so the open can be bound to
-  # the file that passed the checks.
-  defp resolve_owned_cover(record, cover_path, storage_root, opts) do
+  # carries the record's own identity and its own recorded cover.
+  defp resolve_owned_cover(record, cover_path, storage_root) do
     reference = %{
       audiobook_id: record.id,
       storage_directory: record.storage_directory,
       cover_path: cover_path
     }
 
-    Storage.resolve_cover_checked(reference, storage_options(storage_root, opts))
+    Storage.resolve_cover(reference, storage_options(storage_root))
   end
 
-  # The storage root and the stat function come from the trusted per-call
-  # input. Without them the storage module uses the configured root and
-  # `File.lstat/1`.
-  defp storage_options(storage_root, opts) do
-    stat_options =
-      case Keyword.get(opts, :stat_fun) do
-        fun when is_function(fun, 1) -> [stat_fun: fun]
-        _unset -> []
-      end
-
-    if is_binary(storage_root), do: [root: storage_root] ++ stat_options, else: stat_options
-  end
+  # The storage root comes from the trusted per-call input. Without it the
+  # storage module uses the configured root.
+  defp storage_options(storage_root) when is_binary(storage_root), do: [root: storage_root]
+  defp storage_options(_storage_root), do: []
 
   # The media type comes from the backend's own allowlist, so a cover that
   # is not the fixed JPEG or PNG name is never served. The storage module
@@ -146,24 +126,14 @@ defmodule SoundShelf.Library.Audiobook.Actions.CoverRead do
     end
   end
 
-  # The cover has to be readable, nonempty and bounded. The opened
-  # descriptor's own metadata is compared against the file the storage
-  # checks validated, so a name that was swapped after the last check is
-  # refused rather than read. The bytes are then read through that
-  # descriptor, capped at one byte more than the supplied-cover byte
-  # bound: the extra byte fails an oversized file instead of truncating
-  # it silently. Nothing is decoded.
-  defp read_cover(path, checked) do
+  # The cover has to be readable, nonempty and bounded. Its bytes are
+  # read through the single handle the resolution opens, capped at one
+  # byte more than the supplied-cover byte bound: the extra byte fails an
+  # oversized file instead of truncating it silently. Nothing is decoded.
+  defp read_cover(path) do
     case File.open(path, [:read, :binary, :non_blocking]) do
       {:ok, file} ->
-        bytes =
-          with :ok <- same_checked_file(file, checked),
-               {:ok, bytes} <- bounded_bytes(file) do
-            {:ok, bytes}
-          else
-            _unavailable -> {:error, :cover_unavailable}
-          end
-
+        bytes = bounded_bytes(file)
         _closed = File.close(file)
         bytes
 
@@ -171,34 +141,6 @@ defmodule SoundShelf.Library.Audiobook.Actions.CoverRead do
         {:error, :cover_unavailable}
     end
   end
-
-  # The opened descriptor is bound to the file the storage checks
-  # validated: the same device and inode, still a private owned regular
-  # file. The metadata is read from the descriptor itself, not the path
-  # again.
-  defp same_checked_file(file, checked) do
-    case :file.read_file_info(file) do
-      {:ok, info} -> same_file(File.Stat.from_record(info), checked)
-      _read_error -> {:error, :cover_unavailable}
-    end
-  end
-
-  defp same_file(%File.Stat{} = opened, %File.Stat{} = checked) do
-    with true <- opened.type == :regular,
-         true <- opened.uid == checked.uid,
-         true <- private_mode?(opened.mode),
-         true <- opened.inode == checked.inode,
-         true <- opened.major_device == checked.major_device,
-         true <- opened.minor_device == checked.minor_device do
-      :ok
-    else
-      _different -> {:error, :different_file}
-    end
-  end
-
-  # The same no-group/no-other permission requirement the storage checks
-  # applied to the validated file.
-  defp private_mode?(mode), do: Bitwise.band(mode, 0o077) == 0
 
   # The read asks for one byte more than the bound the supplied-cover
   # fetch applies, so the answer can never be a truncated cover and a
