@@ -1,0 +1,105 @@
+backend/mix.exs
+  s_f6280a80478a73::t_c4477b383a4e2b 145
+backend/lib/sound_shelf_web/live/audiobook_live/show.ex
+  s_f6280a80478a73::t_1af8315c36f714 48-55
+  s_f6280a80478a73::t_1ba958388287e4 429-446,452-455
+  s_f6280a80478a73::t_ce577f7ca9ae48 447-451
+backend/lib/sound_shelf/library/audiobook.ex
+  s_f6280a80478a73::t_2308dec10efc3e 99-105
+  s_f6280a80478a73::t_f02e27fdc2e375 736-745,747-751
+  s_f6280a80478a73::t_7eed7619b5fcdd 714-735,746,752-754
+  s_f6280a80478a73::t_2cc39d5f101528 116
+backend/lib/sound_shelf_web/controllers/audiobook_cover_controller.ex
+  s_f6280a80478a73::t_0ba524d2d55f74 30
+  s_f6280a80478a73::t_ae8cb7abfb06ff 40
+  s_f6280a80478a73::t_ded9e43f27de1f 1-29,31-39,41-53,55-64
+  s_f6280a80478a73::t_54ae1cb2c222bd 54
+backend/lib/sound_shelf_web/router.ex
+  s_f6280a80478a73::t_6b1b8108820475 29
+backend/lib/sound_shelf/library.ex
+  s_f6280a80478a73::t_e3c934ce293b6a 37
+  s_f6280a80478a73::t_b2a4d14888b3b0 7-8
+backend/test/sound_shelf/library/cover_read_test.exs
+  s_f6280a80478a73::t_e9c6b9382b46a3 170-172
+  s_f6280a80478a73::t_f7d846fded48e7 151-153
+  s_f6280a80478a73::t_34d9a2cb264a0e 214-216
+  s_f6280a80478a73::t_6efbe5d50a0e0e 419-423
+  s_f6280a80478a73::t_89c90afe000c37 241-322
+  s_f6280a80478a73::t_db3a3e15cdf4bc 180-209
+  s_f6280a80478a73::t_2dc436846aad91 45-48
+  s_f6280a80478a73::t_ce577f7ca9ae48 34,85,466
+  s_f6280a80478a73::t_1437ba37460118 402
+  s_f6280a80478a73::t_6c73df72f5f2e2 23
+  s_f6280a80478a73::t_27312b2e24c79c 413-417,424-443
+  s_f6280a80478a73::t_f3aafc08b41049 418
+  s_f6280a80478a73::t_9dc53dd9eb5a8b 1-22,24-33,35-44,49-59,64-84,86-136,140-150,154-169,173-179,210-213,217-240,323-401,403-412,444-465,467-489
+  s_f6280a80478a73::t_31a62fe8ed6ede 60-63
+  s_f6280a80478a73::t_e744366f8f5e00 137-139
+backend/assets/js/app.js
+  s_f6280a80478a73::t_18a2fe57e9e392 31,35
+  s_f6280a80478a73::t_f3e7fe5aa62539 27
+backend/lib/sound_shelf_web/controllers/audiobook_download_controller.ex
+  s_f6280a80478a73::t_8015182dec2251 28
+  s_f6280a80478a73::t_5687a97dd9bb2f 39-41
+backend/test/sound_shelf_web/controllers/audiobook_cover_controller_test.exs
+  s_f6280a80478a73::t_d0dcc1d0b6e935 1-17,19-28,30-83,85-145,149-159,163-179,183-190,212-213,217-361,363-374
+  s_f6280a80478a73::t_ce577f7ca9ae48 29,84,208-211,362
+  s_f6280a80478a73::t_189b9ee02d6bf0 191-207
+  s_f6280a80478a73::t_dd6f5a59678025 160-162
+  s_f6280a80478a73::t_caf78bb49f4d8e 18
+  s_f6280a80478a73::t_0f68e68a8be465 214-216
+  s_f6280a80478a73::t_42077989455cc7 180-182
+  s_f6280a80478a73::t_0ab05fcfb93b0a 146-148
+backend/lib/sound_shelf/storage.ex
+  s_f6280a80478a73::t_389ea51df4109e 849-855,857,860
+  s_f6280a80478a73::t_ff17871b99f512 349-359,370-371
+  s_f6280a80478a73::t_3b0f33d562f56c 360
+backend/assets/js/cover_image.js
+  s_f6280a80478a73::t_0e3d9b1e865924 1-73
+backend/test/js/cover_image_test.mjs
+  s_f6280a80478a73::t_d3aa4332ee53f0 1-6,9-154
+  s_f6280a80478a73::t_af688a4fbd41da 7-8
+lefthook.yml
+  s_f6280a80478a73::t_fa53f9ecb85212 36-37
+backend/README.md
+  s_f6280a80478a73::t_dc865ba21236d9 57-62
+backend/test/sound_shelf_web/live/audiobook_live/show_test.exs
+  s_f6280a80478a73::t_ce577f7ca9ae48 925,939,961
+  s_f6280a80478a73::t_fba2a30be53ac1 839-924,926-938,940-960,962-986
+  s_f6280a80478a73::t_3df0a42de90f89 812-813
+backend/lib/sound_shelf/media/cover.ex
+  s_f6280a80478a73::t_5fa946fadac05d 21-23
+backend/lib/sound_shelf/library/audiobook/actions/cover_read.ex
+  s_f6280a80478a73::t_307dc07c8ec4ef 1-21,26,44-53,56-74,78,82-86,88-92,94,96-97,100,102-107,109-110,115-120,122-123,136-148,157-159,165-171,215-217
+  s_f6280a80478a73::t_a9f051c74f630f 93,95,98-99,101,108,111-114,121,124-135
+  s_f6280a80478a73::t_01c3722385dd2d 22-25,27-37
+  s_f6280a80478a73::t_4abf96eb0499a2 75-77,79-81
+  s_f6280a80478a73::t_3bfd61b532c570 149-156,160-164,172-214
+  s_f6280a80478a73::t_6b22ff5ce4767e 38-43
+  s_f6280a80478a73::t_ccfd3ab9b0638f 54
+  s_f6280a80478a73::t_7fbae2d525fe83 87
+  s_f6280a80478a73::t_071740640c62aa 55
+backend/test/sound_shelf/library/audiobook_test.exs
+  s_f6280a80478a73::t_34a3f4f5b5f066 1792
+  s_f6280a80478a73::t_3e2ad7f44e7206 1776
+  s_f6280a80478a73::t_4b7f855c9222c4 1760
+  s_f6280a80478a73::t_a886c164ee82ed 1765-1768
+backend/lib/sound_shelf_web/storage_root.ex
+  s_f6280a80478a73::t_9b64cc159775ab 1-22
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "9e258990ac71f1740daae065bad94a55a70ce279",
+  "prompts": {},
+  "sessions": {
+    "s_f6280a80478a73": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "sugared-condor",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
