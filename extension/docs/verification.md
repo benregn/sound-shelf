@@ -81,3 +81,25 @@ Live verification used Chrome DevTools MCP with the production build installed o
 - A second popup mount re-extracted fresh values with no retained draft from the first.
 
 Not verified live: a no-series material page (authorization was scoped to the representative page; automated fixtures cover missing metadata), clipboard-write rejection (cannot be forced; automated tests cover), cancellation/quarantine timing (automated tests cover), and screen-reader announcements. No signed URLs, payloads, or session data were saved.
+
+## 2026-11-06: reviewed import submission (issue #145)
+
+The popup gained an explicit Import approval flow against a build-time configured backend origin (`WXT_SOUND_SHELF_BACKEND_ORIGIN`). Recorded here for the next live gate; no installed-extension submission was authorized this round.
+
+Automated evidence at this change: `pnpm exec vitest run` **323 tests passed across 8 files**, `pnpm check` **0 errors**, `pnpm exec ultracite check` **clean**, `pnpm build` **passed** in these configurations:
+
+- Unconfigured: `host_permissions: []`, `activeTab` only — extraction-only behavior.
+- `WXT_SOUND_SHELF_BACKEND_ORIGIN=http://localhost:4000`: `host_permissions: ["http://localhost/*"]`.
+- `WXT_SOUND_SHELF_BACKEND_ORIGIN=https://sound.example.test:8443`: `host_permissions: ["https://sound.example.test/*"]` — no hardcoded localhost.
+- `WXT_SOUND_SHELF_BACKEND_ORIGIN=http://127.0.0.1:4000`: `host_permissions: ["http://127.0.0.1/*"]` — canonical IPv4 loopback stays a valid development origin.
+- Malformed origins fail the build: path suffixes, non-loopback http, DNS names that merely begin with `127.` (e.g. `http://127.example.test:4000`), and hostnames with empty DNS labels or invalid label characters (e.g. `http://.localhost:4000`, `https://example.com.`).
+
+In all builds the content script still matches only HTTPS `helsbib.dk` and `www.helsbib.dk` with `all_frames: false`; no storage, downloads, or broad host permission exists.
+
+Non-mutating probes against the running development backend (`http://localhost:4000`):
+
+- `POST /api/audiobooks` with an empty-attributes envelope returned **400** JSON:API `errors` with native `source.pointer` values (`/data/attributes/author`, `/data/attributes/playlist_url`, `/data/attributes/title`) — the exact pointer shape the popup maps to fields. No record was created.
+- `OPTIONS` preflight returned **404** `NoRouteFound` with no `Access-Control-*` headers. Not a blocker by itself: Chrome does not apply CORS to extension-page fetches for origins granted in `host_permissions`. No backend change was made; if a real installed-extension failure proves otherwise, report before touching the backend.
+- `GET /api/audiobooks` returned **404** (POST-only route).
+
+Remaining live gates, all unexercised: a real 201 acceptance end-to-end, installed-popup behavior against an authorized helsbib.dk page, Chrome's actual CORS behavior with the granted host permission, keyboard walk including the enabled Import button, and popup-close lifetime against a real accepted import. A real import still requires explicit operator authorization and an authorized test profile/page; neither was available this round. No signed URLs, payloads, or session data were saved.
