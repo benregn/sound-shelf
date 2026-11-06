@@ -7,7 +7,9 @@ defmodule SoundShelf.MasterHelpers do
   """
 
   import ExUnit.Assertions
+  import ExUnit.Callbacks, only: [on_exit: 1]
 
+  alias SoundShelf.Audio
   alias SoundShelf.Storage
 
   # Publishes the prepared candidate as the book's master and removes the
@@ -454,5 +456,319 @@ defmodule SoundShelf.MasterHelpers do
     regex
     |> Regex.scan(output)
     |> List.last()
+  end
+
+  # A test-owned wrapper that measures normally but fails the encode, optionally
+  # leaving an unexpected file beside the candidate.
+  def failing_executable(root, log, stray?, extension \\ "mp3") do
+    path = Path.join(root, "failing-ffmpeg")
+    ffmpeg = System.find_executable("ffmpeg")
+
+    stray =
+      if stray? do
+        """
+        for arg in "$@"; do
+          case "$arg" in
+            */candidate.#{extension}) printf 'stray' > "$(dirname "$arg")/stray.txt" ;;
+          esac
+        done
+        """
+      else
+        ""
+      end
+
+    File.write!(path, """
+    #!/bin/sh
+    {
+      printf 'invocation\\n'
+      for arg in "$@"; do printf '%s\\n' "$arg"; done
+    } >> '#{log}'
+    for arg in "$@"; do
+      if [ "$arg" = "null" ]; then exec '#{ffmpeg}' "$@"; fi
+    done
+    #{stray}
+    exit 3
+    """)
+
+    File.chmod!(path, 0o700)
+    path
+  end
+
+  # A test-owned wrapper that records invocations and hangs only the encode
+  # pass, so that pass's own deadline has to end it.
+  def hanging_encode_wrapper(root, log) do
+    path = Path.join(root, "hang-encode-ffmpeg")
+    ffmpeg = System.find_executable("ffmpeg")
+
+    File.write!(path, """
+    #!/bin/sh
+    {
+      printf 'invocation\\n'
+      for arg in "$@"; do printf '%s\\n' "$arg"; done
+    } >> '#{log}'
+    for arg in "$@"; do
+      if [ "$arg" = "-n" ]; then exec sleep 30; fi
+    done
+    exec '#{ffmpeg}' "$@"
+    """)
+
+    File.chmod!(path, 0o700)
+    path
+  end
+
+  # A test-owned wrapper that reports an unreadable measurement.
+  def unusable_executable(root) do
+    path = Path.join(root, "unusable-ffmpeg")
+
+    File.write!(path, """
+    #!/bin/sh
+    printf 'not a measurement'
+    exit 0
+    """)
+
+    File.chmod!(path, 0o700)
+    path
+  end
+
+  # A test-owned wrapper that substitutes a hostile input for the real source
+  # at one stage, so that pass really reads it. When save_input is given, the
+  # pass's original input is copied aside before the substitution runs.
+  def hostile_input_wrapper(root, log, stage, hostile, save_input \\ nil) do
+    path = Path.join(root, "hostile-ffmpeg")
+    ffmpeg = System.find_executable("ffmpeg")
+
+    File.write!(path, """
+    #!/bin/bash
+    current=measurement
+    for arg in "$@"; do
+      case "$arg" in
+        libmp3lame|-n) current=encode ;;
+        -xerror) current=verification ;;
+      esac
+    done
+    arguments=()
+    input=""
+    previous=""
+    for arg in "$@"; do
+      if [ "$previous" = "-i" ]; then input="$arg"; fi
+      if [ "$current" = '#{stage}' ] && [ "$previous" = "-i" ]; then arg='#{hostile}'; fi
+      arguments+=("$arg")
+      previous="$arg"
+    done
+    if [ -n '#{save_input}' ] && [ "$current" = '#{stage}' ] && [ -n "$input" ]; then
+      cp "$input" '#{save_input}'
+    fi
+    {
+      printf 'invocation\\n'
+      for arg in "${arguments[@]}"; do printf '%s\\n' "$arg"; done
+    } >> '#{log}'
+    exec '#{ffmpeg}' "${arguments[@]}"
+    """)
+
+    File.chmod!(path, 0o700)
+    path
+  end
+
+  # Overwrite the tail of the encoded candidate so it no longer decodes.
+  def corrupt_candidate do
+    """
+    size=$(wc -c < "$input" | tr -d ' ')
+    offset=$((size - 16384))
+    if [ "$offset" -lt 0 ]; then offset=0; fi
+    dd if=/dev/zero of="$input" bs=1024 count=16 seek=$((offset / 1024)) conv=notrunc 2>/dev/null
+    """
+  end
+
+  # Disguise the encoded candidate as a playlist that points at a sibling
+  # sentinel through a symlink.
+  def disguise_candidate(sentinel) do
+    """
+    printf "ffconcat version 1.0\\nfile 'sentinel'\\n" > "$input"
+    ln -s '#{sentinel}' "$(dirname "$input")/sentinel"
+    """
+  end
+
+  # Replace the verification report with a narrow measurement fault.
+  def fake_verification(report) do
+    """
+    printf 'out_time_us=12000000\\nprogress=end\\n' >&2
+    printf '%s' '#{report}'
+    exit 0
+    """
+  end
+
+  # Make the verification pass hang so its deadline has to end it.
+  def hang_verification do
+    """
+    exec sleep 30
+    """
+  end
+
+  # A FIFO sentinel outside the storage root. Its cleanup is registered before
+  # any child process can read it.
+  def create_sentinel!(root) do
+    outside = Path.join(root, "outside")
+    File.mkdir_p!(outside)
+    sentinel = Path.join(outside, "sentinel")
+    {_output, 0} = System.cmd("mkfifo", [sentinel])
+    on_exit(fn -> File.rm(sentinel) end)
+    sentinel
+  end
+
+  # A playlist that points at the sentinel through a sibling symlink, so the
+  # concat demuxer can reach it when the restrictions are absent.
+  def create_hostile_playlist!(root, sentinel) do
+    hostile = Path.join(root, "hostile.mp3")
+    link = Path.join(root, "sentinel")
+    File.write!(hostile, "ffconcat version 1.0\nfile 'sentinel'\n")
+    File.ln_s!(sentinel, link)
+    on_exit(fn -> File.rm(link) end)
+    hostile
+  end
+
+  # The unrestricted control: the playlist really does reach the sentinel and
+  # blocks on it until the deadline ends the run.
+  def assert_sentinel_reachable(hostile) do
+    assert {:error, :timeout} =
+             "ffmpeg"
+             |> System.find_executable()
+             |> Audio.run(
+               ["-v", "error", "-f", "concat", "-i", hostile, "-f", "null", "-"],
+               timeout: 500
+             )
+  end
+
+  # The unrestricted control for a real MOV external reference: with drefs
+  # enabled the alias really opens the test-owned FIFO sentinel and blocks on
+  # it until the deadline ends the probe.
+  def assert_external_reference_reaches(hostile) do
+    assert {:error, :timeout} =
+             "ffprobe"
+             |> System.find_executable()
+             |> Audio.run(
+               [
+                 "-v",
+                 "error",
+                 "-f",
+                 "mov",
+                 "-enable_drefs",
+                 "1",
+                 "-use_absolute_path",
+                 "1",
+                 "-show_streams",
+                 "-i",
+                 hostile
+               ],
+               timeout: 500
+             )
+  end
+
+  # Every production input pass keeps only local files, forces the one
+  # approved demuxer and disables MOV external references before -i.
+  def assert_isolated_input(args, demuxer) do
+    input = Enum.find_index(args, &(&1 == "-i"))
+
+    assert option(args, "-protocol_whitelist") == "file"
+    assert args |> options("-f") |> List.first() == demuxer
+
+    assert Enum.find_index(args, &(&1 == "-protocol_whitelist")) < input
+    assert Enum.find_index(args, &(&1 == "-f")) < input
+
+    if demuxer == "mov" do
+      for flag <- ["-enable_drefs", "-use_absolute_path"] do
+        assert option(args, flag) == "0"
+        assert Enum.find_index(args, &(&1 == flag)) < input
+      end
+    end
+  end
+
+  # Both FFprobe passes must keep their restrictions: file-only protocols,
+  # the one approved demuxer (whitelisted on detection, forced afterwards)
+  # and disabled MOV external references/absolute aliases, all before -i.
+  def assert_isolated_probe(args) do
+    input = Enum.find_index(args, &(&1 == "-i"))
+    assert is_integer(input)
+    assert option(args, "-protocol_whitelist") == "file"
+    assert option(args, "-enable_drefs") == "0"
+    assert option(args, "-use_absolute_path") == "0"
+
+    for flag <- ["-protocol_whitelist", "-enable_drefs", "-use_absolute_path"] do
+      assert Enum.find_index(args, &(&1 == flag)) < input
+    end
+
+    assert option(args, "-format_whitelist") == "mov" or option(args, "-f") == "mov"
+  end
+
+  # Independently counts the samples a file really decodes to, using the same
+  # input restrictions as the production passes. Returns samples per channel.
+  def decoded_samples(path, demuxer, channels) do
+    {pcm, 0} =
+      System.cmd(
+        "ffmpeg",
+        ["-nostdin", "-v", "error", "-xerror"] ++
+          input_restrictions(demuxer) ++ ["-i", path, "-f", "s16le", "-"]
+      )
+
+    div(byte_size(pcm), 2 * channels)
+  end
+
+  # A control that drops the chapters of the encoded candidate and changes
+  # nothing else: the audio, the tags and the attached picture are copied.
+  def strip_chapters do
+    """
+    case "$input" in
+      *.m4a) demuxer=mov; muxer=ipod ;;
+      *) demuxer=mp3; muxer=mp3 ;;
+    esac
+    stripped="$input.stripped"
+    '#{System.find_executable("ffmpeg")}' -nostdin -v error -y -protocol_whitelist file -f "$demuxer" -i "$input" -map 0:a:0 -map 0:v:0 -c copy -map_metadata 0 -map_chapters -1 -disposition:v:0 attached_pic -f "$muxer" "$stripped"
+    mv "$stripped" "$input"
+    """
+  end
+
+  # Drops the chapters of a real file and keeps its audio, its tags and its
+  # attached picture.
+  def strip_chapters!(path) do
+    demuxer = if Path.extname(path) == ".m4a", do: "mov", else: "mp3"
+    muxer = if demuxer == "mov", do: "ipod", else: "mp3"
+    stripped = path <> ".stripped"
+    ffmpeg = System.find_executable("ffmpeg")
+
+    {_output, 0} =
+      System.cmd(
+        ffmpeg,
+        [
+          "-nostdin",
+          "-v",
+          "error",
+          "-y",
+          "-protocol_whitelist",
+          "file",
+          "-f",
+          demuxer,
+          "-i",
+          path,
+          "-map",
+          "0:a:0",
+          "-map",
+          "0:v:0",
+          "-c",
+          "copy",
+          "-map_metadata",
+          "0",
+          "-map_chapters",
+          "-1",
+          "-disposition:v:0",
+          "attached_pic",
+          "-f",
+          muxer,
+          stripped
+        ],
+        stderr_to_stdout: true
+      )
+
+    contents = File.read!(stripped)
+    File.write!(path, contents)
+    File.rm!(stripped)
   end
 end
