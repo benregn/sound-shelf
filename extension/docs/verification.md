@@ -102,4 +102,17 @@ Non-mutating probes against the running development backend (`http://localhost:4
 - `OPTIONS` preflight returned **404** `NoRouteFound` with no `Access-Control-*` headers. Not a blocker by itself: Chrome does not apply CORS to extension-page fetches for origins granted in `host_permissions`. No backend change was made; if a real installed-extension failure proves otherwise, report before touching the backend.
 - `GET /api/audiobooks` returned **404** (POST-only route).
 
-Remaining live gates, all unexercised: a real 201 acceptance end-to-end, installed-popup behavior against an authorized helsbib.dk page, Chrome's actual CORS behavior with the granted host permission, keyboard walk including the enabled Import button, and popup-close lifetime against a real accepted import. A real import still requires explicit operator authorization and an authorized test profile/page; neither was available this round. No signed URLs, payloads, or session data were saved.
+Remaining live gates, all unexercised at that point: a real 201 acceptance end-to-end, installed-popup behavior against an authorized helsbib.dk page, Chrome's actual CORS behavior with the granted host permission, keyboard walk including the enabled Import button, and popup-close lifetime against a real accepted import. A real import still requires explicit operator authorization and an authorized test profile/page; neither was available this round. No signed URLs, payloads, or session data were saved.
+
+### Installed-extension end-to-end (same day, authorized run)
+
+A partial live check was then performed with operator authorization. The configured build (`http://localhost:4000`) was loaded into a dedicated throwaway Chrome profile via CDP `Extensions.loadUnpacked` — Chrome 156 silently ignored `--load-extension`, noted for future sessions. The operator opened an authorized `helsbib.dk` work page ("Anna og Elsa får en ny ven"); the installed popup was driven as a real extension page using its `?tabUrl=` selector, so tab selection used the url-prefix path while URL validation, the content-script port, extraction, submission, and UI were all production code.
+
+Verified live:
+
+- **Extraction and gate:** title, series, source URL, and cover URL populated from the real page; `author` was empty (the work lists only reader/company contributors), so Import was correctly disabled until a reviewer typed an author — the edit-and-approve flow working as designed.
+- **Explicit approval:** one click on Import sent exactly one `POST {origin}/api/audiobooks` from the extension page to `localhost:4000` — the `http://localhost/*` host permission permitted the request with **no CORS failure**, settling the earlier open question; no backend change is needed.
+- **Acceptance:** the backend returned a validated 201; the popup showed "Import accepted … the audio is not ready yet", rendered the validated same-origin item link `/audiobooks/<uuidv7>`, locked all fields, and disabled Import. `GET` on the item link returned **200** with the correct title — durable acceptance confirmed.
+- **Lifetime:** closing and reopening the popup produced a fresh extraction with no replayed submission, no stale accepted state, and Import gated again (author empty) — per-session lockout only, nothing persisted.
+
+The installed action-popup gate remains incomplete: the literal toolbar-popup window, keyboard-only activation, and Copy URL in-situ were not exercised. No playlist URL, signed URL, raw payload, or session data was logged or saved.
