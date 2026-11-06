@@ -1789,7 +1789,7 @@ defmodule SoundShelf.Library.AudiobookTest do
                {:cleanup_rejected_hls, [{:reservation, false}, {:storage_root, false}]},
                {:execution_status, [{:audiobook_id, true}]},
                {:master_download, [{:audiobook_id, true}, {:storage_root, false}]},
-               {:cover_read, [{:audiobook_id, true}, {:storage_root, false}, {:stat_fun, false}]},
+               {:cover_read, [{:audiobook_id, true}, {:storage_root, false}]},
                {:audiobook_topic, [{:audiobook_id, true}]},
                {:library_topic, []}
              ]
