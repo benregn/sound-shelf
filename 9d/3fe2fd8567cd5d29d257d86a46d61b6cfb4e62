@@ -1,0 +1,42 @@
+backend/README.md
+  s_68bd0f2016c3a9::t_13bcb36d26d2bc 70-129
+backend/test/sound_shelf/upload_temp_dir_test.exs
+  s_68bd0f2016c3a9::t_f507f5a23d1be5 132,145-160,162-163
+  s_68bd0f2016c3a9::t_6d78b6bb06b794 161
+  s_68bd0f2016c3a9::t_5b955f8d641685 164-165
+backend/test/support/test_evidence_formatter.ex
+  s_68bd0f2016c3a9::t_78327cc8fb4451 134-136
+  s_68bd0f2016c3a9::t_72119a21d1775a 1-133,137-139,141-176
+  s_68bd0f2016c3a9::t_5c29d346c5e907 140
+backend/scripts/test-partitions.sh
+  s_68bd0f2016c3a9::t_f57de4febfa2be 1-99,101-111,113-163,168-225,230-241,249-253,256-260,269-313,315-328,330-414
+  s_68bd0f2016c3a9::t_8dee816f4d2037 112
+  s_68bd0f2016c3a9::t_ce9053f6d20e63 329
+  s_68bd0f2016c3a9::t_8caa6433d7a15b 100
+  s_68bd0f2016c3a9::t_3b97b788de51e4 164-167
+  s_68bd0f2016c3a9::t_dd8d72b81c7544 243-244
+  s_68bd0f2016c3a9::t_46b8c89a790f70 254-255,261-268
+  s_68bd0f2016c3a9::t_3d8e2182ba9ae8 314
+  s_68bd0f2016c3a9::t_9a318f33e1f187 226-229,242,245-248
+backend/scripts/test-partitions-check.sh
+  s_68bd0f2016c3a9::t_283319e09f6c4c 218-219
+  s_68bd0f2016c3a9::t_462a2fb0c57804 162,173-174,183-184,191-192,199-200,204-214
+  s_68bd0f2016c3a9::t_45c4ac58075f20 1-72,76-161,163-172,175-182,185-190,193-198,201-203,215-217,220-264
+  s_68bd0f2016c3a9::t_850627039eb911 73-75
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "9d3fe2fd8567cd5d29d257d86a46d61b6cfb4e62",
+  "prompts": {},
+  "sessions": {
+    "s_68bd0f2016c3a9": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "marble-legend",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
