@@ -810,63 +810,97 @@ defmodule SoundShelf.MediaFixtures do
   # later request for the same resolved recipe reuses those immutable bytes.
   # Each caller still gets its own private writable file at the requested
   # path — never a link, a shared path or someone else's copy.
+  #
+  # Destination policy, deliberately defined once here:
+  #
+  # - Any existing object — regular file, directory, symlink — is kept
+  #   untouched and its path returned, the way FFmpeg's own refusal left it.
+  #   This deliberately covers dangling symlinks too: the old helper let
+  #   FFmpeg write through one, creating the target outside the caller's
+  #   root; refusing to write through is the intentional safety departure.
+  # - Existence is decided before recipe validity, so an existing object is
+  #   returned even for a name FFmpeg could not encode — FFmpeg's refusal
+  #   never wrote in that case either. An absent destination still drives a
+  #   real generation, so an unsupported extension or codec fails loudly.
+  # - Other stat failures (permission, ENOTDIR, ...) raise instead of
+  #   pretending a fixture exists.
+  # - Parent directories are never created.
   defp produce(root, name, recipe) do
     path = Path.join(root, name)
     FixtureCatalogue.receipt(%{event: "request", cache: "catalogue", recipe: recipe})
 
-    if present?(path) do
-      FixtureCatalogue.receipt(%{event: "copy", result: "exists", recipe: recipe})
-      path
-    else
-      write_copy(path, FixtureCatalogue.fetch!(recipe), recipe)
+    case File.lstat(path) do
+      {:ok, _stat} ->
+        FixtureCatalogue.receipt(%{event: "copy", result: "exists", recipe: recipe})
+        path
+
+      {:error, :enoent} ->
+        write_copy(path, FixtureCatalogue.fetch!(recipe), recipe)
+
+      {:error, reason} ->
+        raise File.Error, reason: reason, action: "inspect fixture destination", path: path
     end
   end
 
-  # An existing destination — a regular file, a directory, a symlink whether
-  # or not its target resolves — is kept untouched, the way FFmpeg's own
-  # refusal left it. Symlinks count even when dangling so a generated file
-  # can never be written through one.
-  defp present?(path) do
-    File.lstat(path) != {:error, :enoent}
-  end
-
   # Writes the recipe's bytes to a newly created regular file the caller
-  # owns: private and owner-writable. A destination that appeared since the
-  # earlier presence check is kept untouched for the same reason. Parent
-  # directories are never created.
+  # owns: private before the payload is written, and owner-writable. The
+  # exclusive create maps a concurrently appearing destination onto the same
+  # keep/return path as an earlier existing one — nothing is ever
+  # overwritten. If creation fails after our file was made, only that
+  # proven-owned file is removed before re-raising.
   defp write_copy(path, bytes, recipe) do
-    if present?(path) do
-      FixtureCatalogue.receipt(%{event: "copy", result: "exists", recipe: recipe})
-      path
-    else
-      started = System.monotonic_time()
+    started = System.monotonic_time()
 
-      try do
-        File.write!(path, bytes, [:exclusive])
-        File.chmod!(path, 0o600)
-      rescue
-        error ->
-          FixtureCatalogue.receipt(%{
-            event: "copy",
-            result: "error",
-            recipe: recipe,
-            elapsed_us: elapsed_us(started),
-            error: Exception.message(error)
-          })
+    case File.open(path, [:write, :exclusive]) do
+      {:ok, io} ->
+        try do
+          File.chmod!(path, 0o600)
+          :ok = IO.binwrite(io, bytes)
+          File.close(io)
+        rescue
+          error ->
+            File.close(io)
+            File.rm(path)
 
-          reraise error, __STACKTRACE__
-      else
-        _ok ->
-          FixtureCatalogue.receipt(%{
-            event: "copy",
-            result: "ok",
-            recipe: recipe,
-            elapsed_us: elapsed_us(started),
-            bytes: byte_size(bytes)
-          })
-      end
+            FixtureCatalogue.receipt(%{
+              event: "copy",
+              result: "error",
+              recipe: recipe,
+              elapsed_us: elapsed_us(started),
+              error: Exception.message(error)
+            })
 
-      path
+            reraise error, __STACKTRACE__
+        else
+          _closed ->
+            FixtureCatalogue.receipt(%{
+              event: "copy",
+              result: "ok",
+              recipe: recipe,
+              elapsed_us: elapsed_us(started),
+              bytes: byte_size(bytes)
+            })
+        end
+
+        path
+
+      {:error, :eexist} ->
+        FixtureCatalogue.receipt(%{event: "copy", result: "exists", recipe: recipe})
+        path
+
+      {:error, reason} ->
+        error =
+          File.Error.exception(reason: reason, action: "create fixture copy", path: path)
+
+        FixtureCatalogue.receipt(%{
+          event: "copy",
+          result: "error",
+          recipe: recipe,
+          elapsed_us: elapsed_us(started),
+          error: Exception.message(error)
+        })
+
+        raise error
     end
   end
 

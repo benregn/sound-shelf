@@ -25,7 +25,11 @@ defmodule SoundShelf.FixtureCatalogue do
 
   use GenServer
 
+  alias SoundShelf.Audio.Runner
+
   @call_timeout to_timeout(minute: 2)
+  @generate_timeout to_timeout(second: 60)
+  @scratch_attempts 5
 
   # -- client API ----------------------------------------------------------
 
@@ -46,13 +50,16 @@ defmodule SoundShelf.FixtureCatalogue do
 
   Options: `:server` (default the suite instance), `:generate` (a
   `fn path -> :ok | {:error, reason} end` override; default generates the
-  recipe through FFmpeg), and `:timeout` (default two minutes: enough to
-  queue behind the suite's serialized misses, not infinite).
+  recipe through FFmpeg), `:generate_timeout` (lifetime bound of one
+  generation, default sixty seconds — a generator that overruns it is
+  killed, its OS child reaped, and the miss reported as an error so the
+  queue behind it proceeds), and `:timeout` (default two minutes: how long
+  this caller waits while queued behind the serialized misses).
   """
   def fetch(recipe, opts \\ []) do
     server = Keyword.get(opts, :server, __MODULE__)
     timeout = Keyword.get(opts, :timeout, @call_timeout)
-    GenServer.call(server, {:fetch, recipe, opts[:generate]}, timeout)
+    GenServer.call(server, {:fetch, recipe, opts}, timeout)
   end
 
   @doc "Like `fetch/2` but returns the bytes or raises on failure."
@@ -118,28 +125,44 @@ defmodule SoundShelf.FixtureCatalogue do
 
   @impl GenServer
   def init(opts) do
-    parent = Keyword.get(opts, :scratch_parent, default_scratch_parent())
-    partition = System.get_env("MIX_TEST_PARTITION") || "0"
-    unique = System.unique_integer([:positive])
-    scratch = Path.join(parent, "fixture-catalogue-#{partition}-#{unique}")
-    File.mkdir_p!(scratch)
-    File.chmod!(scratch, 0o700)
+    Process.flag(:trap_exit, true)
 
-    {:ok,
-     %{
-       scratch: scratch,
-       ffmpeg: System.find_executable("ffmpeg"),
-       entries: %{},
-       requests: 0,
-       hits: 0,
-       attempts: 0,
-       generated: 0,
-       retained_bytes: 0
-     }}
+    parent = Keyword.get(opts, :scratch_parent, default_scratch_parent())
+
+    case create_scratch(parent, opts[:scratch_name]) do
+      {:ok, scratch} ->
+        {:ok, new_state(scratch)}
+
+      {:error, reason} ->
+        {:stop, {:scratch_unavailable, parent, reason}}
+    end
+  end
+
+  # The VM may halt without ever running terminate/2, so a fresh owned
+  # scratch also registers an at_exit sweep. Only `scratch` — a directory
+  # this init proved it created — is ever removed, here and in terminate/2.
+  # The at_exit registry only exists once the Elixir application is up;
+  # without it (a bare erl peer, an escript), cleanup falls back to
+  # terminate/2.
+  defp new_state(scratch) do
+    if Process.whereis(:elixir_config) do
+      System.at_exit(fn _status -> File.rm_rf(scratch) end)
+    end
+
+    %{
+      scratch: scratch,
+      ffmpeg: System.find_executable("ffmpeg"),
+      entries: %{},
+      requests: 0,
+      hits: 0,
+      attempts: 0,
+      generated: 0,
+      retained_bytes: 0
+    }
   end
 
   @impl GenServer
-  def handle_call({:fetch, recipe, generator}, _from, state) do
+  def handle_call({:fetch, recipe, opts}, _from, state) do
     case state.entries do
       %{^recipe => bytes} ->
         receipt(%{event: "cache", result: "hit", recipe: recipe})
@@ -148,7 +171,7 @@ defmodule SoundShelf.FixtureCatalogue do
       _other ->
         receipt(%{event: "cache", result: "miss", recipe: recipe})
 
-        case generate(recipe, generator, state) do
+        case generate(recipe, opts, state) do
           {:ok, bytes, elapsed_us} ->
             state = %{
               state
@@ -209,16 +232,58 @@ defmodule SoundShelf.FixtureCatalogue do
     :ok
   end
 
+  # Exclusively creates a fresh private scratch directory. The generated name
+  # carries the OS pid, so two BEAMs cannot pick the same name; the exclusive
+  # mkdir rejects anything that already exists — file, directory or symlink —
+  # instead of adopting it, and a collision simply retries a new name. Only a
+  # directory this function created is returned, so cleanup can never sweep
+  # another instance's (or another VM's) root.
+  defp create_scratch(parent, explicit_name) do
+    File.mkdir_p(parent)
+    attempts = if explicit_name, do: [explicit_name], else: scratch_names()
+
+    Enum.reduce_while(attempts, {:error, :eexist}, fn name, _acc ->
+      candidate = Path.join(parent, name)
+
+      case File.mkdir(candidate) do
+        :ok ->
+          File.chmod!(candidate, 0o700)
+          {:halt, {:ok, candidate}}
+
+        {:error, :eexist} ->
+          {:cont, {:error, :eexist}}
+
+        {:error, reason} ->
+          {:halt, {:error, reason}}
+      end
+    end)
+  end
+
+  defp scratch_names do
+    partition = System.get_env("MIX_TEST_PARTITION") || "0"
+
+    for _attempt <- 1..@scratch_attempts do
+      "fixture-catalogue-#{partition}-#{System.pid()}-#{System.unique_integer([:positive])}"
+    end
+  end
+
   # The generator writes exactly `path`. A miss runs inside the server, which
   # serializes generations: a later request queues in the mailbox and becomes
-  # a hit once this generation publishes.
-  defp generate(recipe, generator, state) do
+  # a hit once this generation publishes. The actual work happens in a
+  # monitored child with a finite lifetime, so one stuck generator can delay
+  # — never indefinitely block — the whole catalogue, and its OS child is
+  # reaped (Audio.Runner TERM/KILLs ffmpeg when its caller dies).
+  defp generate(recipe, opts, state) do
     extension = if is_map(recipe), do: Map.get(recipe, :extension)
     suffix = if extension in [nil, ""], do: "", else: ".#{extension}"
-    path = Path.join(state.scratch, "gen-#{state.requests}#{suffix}")
+    path = Path.join(state.scratch, "gen-#{System.unique_integer([:positive])}#{suffix}")
     started = System.monotonic_time()
-    generator = generator || (&ffmpeg_generate(state.ffmpeg, recipe, &1))
-    outcome = generator |> run(path) |> resolve(path)
+    timeout = Keyword.get(opts, :generate_timeout, @generate_timeout)
+
+    generator =
+      opts[:generate] || (&ffmpeg_generate(state.ffmpeg, recipe, timeout, &1))
+
+    outcome = generate_bounded(generator, path, timeout)
     File.rm(path)
 
     elapsed_us =
@@ -227,6 +292,33 @@ defmodule SoundShelf.FixtureCatalogue do
     case outcome do
       {:ok, bytes} -> {:ok, bytes, elapsed_us}
       {:error, reason} -> {:error, reason, elapsed_us}
+    end
+  end
+
+  defp generate_bounded(generator, path, timeout) do
+    server = self()
+
+    {pid, ref} =
+      spawn_monitor(fn -> send(server, {self(), generator |> run(path) |> resolve(path)}) end)
+
+    receive do
+      {^pid, outcome} ->
+        Process.demonitor(ref, [:flush])
+        outcome
+
+      {:DOWN, ^ref, :process, ^pid, reason} ->
+        {:error, {:generator_crashed, reason}}
+    after
+      timeout ->
+        Process.exit(pid, :kill)
+
+        receive do
+          {:DOWN, ^ref, :process, ^pid, _reason} -> :ok
+        after
+          5_000 -> :ok
+        end
+
+        {:error, :generation_timeout}
     end
   end
 
@@ -249,12 +341,12 @@ defmodule SoundShelf.FixtureCatalogue do
 
   defp resolve(other, _path), do: {:error, {:unexpected_generator_result, other}}
 
-  defp ffmpeg_generate(nil, _recipe, _path), do: {:error, :ffmpeg_unavailable}
+  defp ffmpeg_generate(nil, _recipe, _timeout, _path), do: {:error, :ffmpeg_unavailable}
 
-  defp ffmpeg_generate(executable, recipe, path) do
-    case System.cmd(executable, recipe_args(recipe, path), stderr_to_stdout: true) do
-      {_output, 0} -> :ok
-      {output, status} -> {:error, {:command_failed, status, output}}
+  defp ffmpeg_generate(executable, recipe, timeout, path) do
+    case Runner.run(executable, recipe_args(recipe, path), timeout: timeout) do
+      {:ok, _output} -> :ok
+      {:error, reason} -> {:error, {:ffmpeg, reason}}
     end
   end
 

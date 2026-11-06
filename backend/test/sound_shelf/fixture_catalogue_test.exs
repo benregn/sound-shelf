@@ -1,10 +1,15 @@
 defmodule SoundShelf.FixtureCatalogueTest do
   @moduledoc """
-  Isolation, identity and failure coverage for the generated-input catalogue.
+  Isolation, identity, failure and lifecycle coverage for the generated-input
+  catalogue.
 
   Most tests use deterministic injected generators on anonymous instances, so
   they do not run FFmpeg or touch the suite-wide catalogue. The real-media
   contract checks at the end exercise the actual helper recipes.
+
+  Generation runs inside a spawned child in the catalogue, so a generator can
+  never be released by messaging the server; barriers rendezvous through the
+  filesystem instead.
   """
 
   use ExUnit.Case, async: true
@@ -13,11 +18,16 @@ defmodule SoundShelf.FixtureCatalogueTest do
   alias SoundShelf.FixtureCatalogue
   alias SoundShelf.MediaFixtures
 
+  @moduletag :catalogue
   @moduletag :tmp_dir
 
-  defp start_catalogue(root) do
-    {:ok, catalogue} = FixtureCatalogue.start_link(name: nil, scratch_parent: root)
-    catalogue
+  defp start_catalogue(root, opts \\ []) do
+    spec =
+      Supervisor.child_spec({FixtureCatalogue, [name: nil, scratch_parent: root] ++ opts},
+        id: make_ref()
+      )
+
+    start_supervised!(spec)
   end
 
   defp write_once(contents) do
@@ -27,6 +37,17 @@ defmodule SoundShelf.FixtureCatalogueTest do
       send(test_pid, {:generated, path})
       File.write!(path, contents)
       :ok
+    end
+  end
+
+  # A cross-process barrier for injected generators: the generation child has
+  # its own mailbox, so tests release it by creating a file it polls for.
+  defp wait_for_file(path) do
+    if File.exists?(path) do
+      :ok
+    else
+      Process.sleep(2)
+      wait_for_file(path)
     end
   end
 
@@ -76,16 +97,11 @@ defmodule SoundShelf.FixtureCatalogueTest do
     catalogue = start_catalogue(root)
     test_pid = self()
     recipe = %{family: :fake, barrier: true}
+    release = Path.join(root, "release")
 
     generator = fn path ->
       send(test_pid, :generation_started)
-
-      receive do
-        :release -> :ok
-      after
-        10_000 -> raise "barrier was never released"
-      end
-
+      wait_for_file(release)
       File.write!(path, "shared")
       :ok
     end
@@ -101,7 +117,7 @@ defmodule SoundShelf.FixtureCatalogueTest do
     for _index <- 1..6, do: assert_receive({:calling, _index})
     assert_receive :generation_started
 
-    send(catalogue, :release)
+    File.touch!(release)
     assert tasks |> Task.await_many(15_000) |> Enum.all?(&(&1 == {:ok, "shared"}))
     assert %{generated: 1, hits: 5, requests: 6} = FixtureCatalogue.stats(catalogue)
   end
@@ -138,7 +154,7 @@ defmodule SoundShelf.FixtureCatalogueTest do
     assert %{generated: 2} = FixtureCatalogue.stats(catalogue)
   end
 
-  test "consumer copies are private writable files that cannot disturb the catalogue or each other",
+  test "fetched bytes stay private: one consumer's files cannot disturb the catalogue or others",
        %{tmp_dir: root} do
     catalogue = start_catalogue(root)
     recipe = %{family: :fake, marker: :isolation}
@@ -231,7 +247,6 @@ defmodule SoundShelf.FixtureCatalogueTest do
 
   test "failed generation removes its partial file", %{tmp_dir: root} do
     catalogue = start_catalogue(root)
-    %{scratch: _scratch} = FixtureCatalogue.stats(catalogue)
     test_pid = self()
 
     partial = fn path ->
@@ -245,6 +260,75 @@ defmodule SoundShelf.FixtureCatalogueTest do
 
     assert_received {:partial, path}
     refute File.exists?(path)
+  end
+
+  test "a stuck generation is bounded and later requests are not blocked forever",
+       %{tmp_dir: root} do
+    catalogue = start_catalogue(root)
+    cached = %{family: :fake, marker: :cached}
+    stuck = %{family: :fake, marker: :stuck}
+
+    assert {:ok, "warm"} =
+             FixtureCatalogue.fetch(cached, server: catalogue, generate: write_once("warm"))
+
+    hanging = fn _path -> Process.sleep(:infinity) end
+
+    miss =
+      Task.async(fn ->
+        FixtureCatalogue.fetch(stuck,
+          server: catalogue,
+          generate: hanging,
+          generate_timeout: 100
+        )
+      end)
+
+    # The same-recipe hit queues behind the serialized miss, so it waits — but
+    # only until the generation deadline, never indefinitely.
+    hit = Task.async(fn -> FixtureCatalogue.fetch(cached, server: catalogue) end)
+
+    assert {:error, :generation_timeout} = Task.await(miss, 15_000)
+    assert {:ok, "warm"} = Task.await(hit, 15_000)
+
+    # The failed recipe stores nothing and a retry succeeds.
+    assert {:ok, "recovered"} =
+             FixtureCatalogue.fetch(stuck, server: catalogue, generate: write_once("recovered"))
+
+    assert %{generated: 2} = FixtureCatalogue.stats(catalogue)
+  end
+
+  test "a dead requester does not poison the catalogue", %{tmp_dir: root} do
+    catalogue = start_catalogue(root)
+    test_pid = self()
+    recipe = %{family: :fake, marker: :abandoned}
+    release = Path.join(root, "release-abandoned")
+
+    generator = fn path ->
+      send(test_pid, :abandoned_generation_started)
+      wait_for_file(release)
+      File.write!(path, "completed")
+      :ok
+    end
+
+    requester =
+      Task.async(fn ->
+        FixtureCatalogue.fetch(recipe,
+          server: catalogue,
+          generate: generator,
+          generate_timeout: 30_000
+        )
+      end)
+
+    assert_receive :abandoned_generation_started
+    Task.shutdown(requester, :brutal_kill)
+
+    # The bounded generation still runs to completion and stores its bytes;
+    # the reply to the dead caller is dropped harmlessly.
+    File.touch!(release)
+
+    assert {:ok, "completed"} =
+             FixtureCatalogue.fetch(recipe, server: catalogue, generate: write_once("other"))
+
+    assert %{generated: 1} = FixtureCatalogue.stats(catalogue)
   end
 
   test "independent instances generate separately into disjoint scratch roots", %{tmp_dir: root} do
@@ -282,6 +366,143 @@ defmodule SoundShelf.FixtureCatalogueTest do
 
     assert {:ok, "b"} =
              FixtureCatalogue.fetch(recipe, server: second, generate: write_once("stale"))
+  end
+
+  test "two instances in the same parent never share a scratch root", %{tmp_dir: root} do
+    first = start_catalogue(root)
+    second = start_catalogue(root)
+
+    %{scratch: first_scratch} = FixtureCatalogue.stats(first)
+    %{scratch: second_scratch} = FixtureCatalogue.stats(second)
+    assert first_scratch != second_scratch
+
+    # Stale-looking content inside one instance's root is never mistaken for
+    # the other's generation, and one instance's cleanup leaves the other's
+    # root alone.
+    first_scratch |> Path.join("gen-0.mp3") |> File.write!("not media; stale bytes")
+
+    recipe = %{family: :fake, stale: true}
+
+    assert {:ok, "fresh"} =
+             FixtureCatalogue.fetch(recipe, server: second, generate: write_once("fresh"))
+
+    GenServer.stop(first)
+    refute File.exists?(first_scratch)
+    assert File.dir?(second_scratch)
+  end
+
+  test "an existing object is never adopted as the scratch root", %{tmp_dir: root} do
+    test_pid = self()
+
+    for object <- [:directory, :file, :symlink] do
+      name = "claimed-#{object}"
+      path = Path.join(root, name)
+
+      case object do
+        :directory -> File.mkdir!(path)
+        :file -> File.write!(path, "not a scratch dir")
+        :symlink -> root |> Path.join("elsewhere") |> File.ln_s!(path)
+      end
+
+      # A refused start returns the error and asynchronously propagates the
+      # stop reason through the caller link, so a disposable trapping
+      # middleman performs it.
+      spawn(fn ->
+        Process.flag(:trap_exit, true)
+
+        result =
+          FixtureCatalogue.start_link(name: nil, scratch_parent: root, scratch_name: name)
+
+        send(test_pid, {:start_result, object, result})
+      end)
+
+      assert_receive {:start_result, ^object, {:error, {:scratch_unavailable, _parent, :eexist}}},
+                     5_000
+
+      case object do
+        :directory -> assert File.dir?(path)
+        :file -> assert File.read!(path) == "not a scratch dir"
+        :symlink -> assert File.lstat!(path).type == :symlink
+      end
+    end
+  end
+
+  @tag :peer_vm
+  test "a second BEAM with the same parent and suffix gets a different scratch root",
+       %{tmp_dir: root} do
+    {:ok, peer, _node} = :peer.start_link(%{connection: :standard_io})
+    :peer.call(peer, :code, :add_paths, [:code.get_path()])
+    {:ok, _apps} = :peer.call(peer, Application, :ensure_all_started, [:elixir])
+
+    # Unlinked start: a :peer.call caller is transient, and its normal exit
+    # would shut a trapping linked server down with it.
+    {:ok, peer_catalogue} =
+      :peer.call(
+        peer,
+        GenServer,
+        :start,
+        [FixtureCatalogue, [name: nil, scratch_parent: root], []]
+      )
+
+    peer_scratch = :peer.call(peer, FixtureCatalogue, :stats, [peer_catalogue]).scratch
+
+    own = start_catalogue(root)
+    %{scratch: own_scratch} = FixtureCatalogue.stats(own)
+
+    assert peer_scratch != own_scratch
+    assert String.contains?(peer_scratch, "fixture-catalogue-")
+    assert String.contains?(own_scratch, "fixture-catalogue-")
+
+    # Stopping the peer VM kills its catalogue; whatever litter remains can
+    # only be its own root, never this VM's.
+    assert File.dir?(peer_scratch)
+    :peer.stop(peer)
+    assert File.dir?(own_scratch)
+  end
+
+  test "a halting VM sweeps the owned scratch root through at_exit", %{tmp_dir: root} do
+    # at_exit only exists where the Elixir application does, so a real
+    # `elixir` VM — not a bare erl peer — proves the graceful-halt path.
+    code_path = Enum.flat_map(:code.get_path(), &["-pa", to_string(&1)])
+
+    script = """
+    {:ok, catalogue} =
+      SoundShelf.FixtureCatalogue.start_link(
+        name: nil,
+        scratch_parent: #{inspect(root)}
+      )
+
+    IO.puts(SoundShelf.FixtureCatalogue.stats(catalogue).scratch)
+    System.stop()
+    """
+
+    {output, 0} = System.cmd("elixir", code_path ++ ["-e", script])
+    peer_scratch = String.trim(output)
+    assert String.contains?(peer_scratch, "fixture-catalogue-")
+    refute File.exists?(peer_scratch)
+  end
+
+  test "a linked owner's shutdown exit still removes the owned scratch root", %{tmp_dir: root} do
+    test_pid = self()
+
+    owner =
+      spawn(fn ->
+        {:ok, catalogue} = FixtureCatalogue.start_link(name: nil, scratch_parent: root)
+        send(test_pid, {:catalogue, catalogue})
+
+        receive do
+          :die -> :ok
+        end
+      end)
+
+    assert_receive {:catalogue, catalogue}
+    %{scratch: scratch} = FixtureCatalogue.stats(catalogue)
+    assert File.dir?(scratch)
+
+    ref = Process.monitor(catalogue)
+    Process.exit(owner, :shutdown)
+    assert_receive {:DOWN, ^ref, :process, ^catalogue, :shutdown}
+    refute File.exists?(scratch)
   end
 
   test "helper recipes cover every output-affecting field" do
@@ -331,44 +552,118 @@ defmodule SoundShelf.FixtureCatalogueTest do
   end
 
   test "every routed helper gives each consumer a private writable 0600 copy", %{tmp_dir: root} do
-    first_root = Path.join(root, "first")
-    second_root = Path.join(root, "second")
-    File.mkdir!(first_root)
-    File.mkdir!(second_root)
+    producers = [
+      &MediaFixtures.mono_mp3/2,
+      &MediaFixtures.mono_m4a/2,
+      &MediaFixtures.audio(&1, String.trim_leading(Path.extname(&2), "."), "libmp3lame")
+    ]
 
-    first = MediaFixtures.mono_mp3(first_root)
-    second = MediaFixtures.mono_mp3(second_root, "book.mp3")
+    for {producer, family} <- Enum.zip(producers, ["mono.mp3", "mono.m4a", "tone.mp3"]) do
+      first_root = Path.join(root, "first-#{family}")
+      second_root = Path.join(root, "second-#{family}")
+      File.mkdir!(first_root)
+      File.mkdir!(second_root)
 
-    for path <- [first, second] do
-      stat = File.stat!(path)
-      assert stat.type == :regular
-      assert Bitwise.band(stat.mode, 0o777) == 0o600
+      first = producer.(first_root, family)
+      second = producer.(second_root, "renamed#{Path.extname(family)}")
+
+      for path <- [first, second] do
+        stat = File.stat!(path)
+        assert stat.type == :regular
+        assert Bitwise.band(stat.mode, 0o777) == 0o600
+      end
+
+      # Caller-owned copies are independent files with identical bytes.
+      assert File.read!(first) == File.read!(second)
+      assert File.stat!(first).inode != File.stat!(second).inode
+
+      # Mutating or deleting one consumer's copy leaves the other usable.
+      File.write!(first, "corrupted")
+      File.rm_rf!(first_root)
+      assert File.stat!(second).type == :regular
+      refute File.read!(second) == "corrupted"
     end
+  end
 
-    # An existing destination is kept untouched and returned, the way the
-    # FFmpeg refusal always left it — no overwrite, no error.
-    assert MediaFixtures.mono_mp3(first_root) == first
-    File.write!(first, "corrupted")
-    assert MediaFixtures.mono_mp3(first_root) == first
-    assert File.read!(first) == "corrupted"
+  test "concurrent helper calls to distinct destinations each get a private copy",
+       %{tmp_dir: root} do
+    results =
+      1..6
+      |> Enum.map(fn index ->
+        dir = Path.join(root, "concurrent-#{index}")
+        File.mkdir!(dir)
 
-    sentinel = Path.join(first_root, "sentinel.bin")
-    File.write!(sentinel, "untouched")
-    link = Path.join(first_root, "linked.mp3")
-    File.ln_s!(sentinel, link)
-    assert MediaFixtures.mono_mp3(first_root, "linked.mp3") == link
+        Task.async(fn -> MediaFixtures.mono_mp3(dir, "call-#{index}.mp3") end)
+      end)
+      |> Task.await_many(60_000)
+
+    assert results |> Enum.uniq() |> Enum.count_until(7) == 6
+
+    stats = Enum.map(results, &File.stat!/1)
+    assert Enum.all?(stats, &(&1.type == :regular))
+    assert Enum.all?(stats, &(Bitwise.band(&1.mode, 0o777) == 0o600))
+    assert stats |> Enum.uniq_by(& &1.inode) |> Enum.count_until(7) == 6
+
+    payload = results |> hd() |> File.read!()
+    assert Enum.all?(results, &(File.read!(&1) == payload))
+  end
+
+  test "destination policy: existing objects are kept, stat failures raise", %{tmp_dir: root} do
+    # Existing regular file: kept untouched and returned.
+    existing = Path.join(root, "mono.mp3")
+    File.write!(existing, "sentinel")
+    assert MediaFixtures.mono_mp3(root) == existing
+    assert File.read!(existing) == "sentinel"
+
+    # Existing directory: kept untouched and returned.
+    dir_root = Path.join(root, "dir-root")
+    dir_root |> Path.join("mono.mp3") |> File.mkdir_p!()
+    dir = Path.join(dir_root, "mono.mp3")
+    assert MediaFixtures.mono_mp3(dir_root) == dir
+    assert File.dir?(dir)
+
+    # Symlink to a file: kept untouched, never written through.
+    link_root = Path.join(root, "link-root")
+    File.mkdir!(link_root)
+    target = Path.join(link_root, "real.bin")
+    File.write!(target, "untouched")
+    link = Path.join(link_root, "mono.mp3")
+    File.ln_s!(target, link)
+    assert MediaFixtures.mono_mp3(link_root) == link
     assert File.lstat!(link).type == :symlink
-    assert File.read!(sentinel) == "untouched"
+    assert File.read!(target) == "untouched"
 
-    # Parent directories are never auto-created.
+    # Dangling symlink: kept untouched — the deliberate departure from the
+    # old helper, which let FFmpeg create the target through the link.
+    dangling_root = Path.join(root, "dangling-root")
+    File.mkdir!(dangling_root)
+    dangling = Path.join(dangling_root, "mono.mp3")
+    missing_target = Path.join(dangling_root, "phantom.bin")
+    File.ln_s!(missing_target, dangling)
+    assert MediaFixtures.mono_mp3(dangling_root) == dangling
+    assert File.lstat!(dangling).type == :symlink
+    refute File.exists?(missing_target)
+
+    # A destination under a path component that is not a directory cannot
+    # pretend to exist: stat errors raise instead of returning success.
+    notdir = Path.join(root, "notdir")
+    File.write!(notdir, "a file, not a directory")
+    assert_raise File.Error, fn -> MediaFixtures.mono_mp3(notdir) end
+
+    # Missing parents are never created and still raise.
     missing = Path.join(root, "missing")
-    assert catch_error(MediaFixtures.mono_mp3(missing))
+    assert_raise File.Error, fn -> MediaFixtures.mono_mp3(missing) end
     refute File.exists?(missing)
+  end
 
-    # Deleting the first consumer's tree leaves the second copy usable.
-    File.rm_rf!(first_root)
-    assert {:ok, media} = Audio.probe(second)
-    assert media.codec == "mp3"
+  test "unsupported destinations still fail loudly through generation", %{tmp_dir: root} do
+    # An absent destination drives a real FFmpeg invocation, so an
+    # uninferrable container or codec errors instead of producing a file.
+    assert catch_error(MediaFixtures.audio(root, "unknownzz", "aac"))
+    refute root |> Path.join("tone.unknownzz") |> File.exists?()
+
+    assert catch_error(MediaFixtures.audio(root, "mp3", "not_a_codec"))
+    refute root |> Path.join("tone.mp3") |> File.exists?()
   end
 
   test "generated helper files keep their real media contract", %{tmp_dir: root} do
