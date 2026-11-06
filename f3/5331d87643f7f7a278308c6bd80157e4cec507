@@ -1,0 +1,19 @@
+docs/vendor/yoto/AGENTS.md
+  s_07266ac2863658::t_d4b646e10fc3ed 1-7
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "f35331d87643f7f7a278308c6bd80157e4cec507",
+  "prompts": {},
+  "sessions": {
+    "s_07266ac2863658": {
+      "agent_id": {
+        "tool": "devin",
+        "id": "s_07266ac2863658",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
