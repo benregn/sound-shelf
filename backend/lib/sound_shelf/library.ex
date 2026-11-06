@@ -4,7 +4,8 @@ defmodule SoundShelf.Library do
 
   This domain owns the audiobook rules. Clients accept approved uploads and
   approved HLS imports, read the library, read the transient execution status
-  of an import, resolve the owned ready master of an audiobook, name the
+  of an import, resolve the owned ready master and the owned supplied cover
+  of an audiobook, name the
   announcement topics, record activity and retry failed imports through the
   functions generated here.
   Internal processing uses the same actions, with private arguments that only
@@ -33,6 +34,7 @@ defmodule SoundShelf.Library do
       define :list_audiobooks, action: :list
       define :execution_status, action: :execution_status, args: [:audiobook_id]
       define :master_download, action: :master_download, args: [:audiobook_id]
+      define :cover_read, action: :cover_read, args: [:audiobook_id]
       define :record_activity, action: :record_activity
       define :mark_ready, action: :mark_ready
       define :mark_failed, action: :mark_failed

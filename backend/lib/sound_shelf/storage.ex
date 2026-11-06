@@ -346,6 +346,18 @@ defmodule SoundShelf.Storage do
 
   @doc "Resolves a book's known private supplied cover without following symlinks."
   def resolve_cover(reference, opts \\ []) do
+    case resolve_cover_checked(reference, opts) do
+      {:ok, path, _checked} -> {:ok, path}
+      error -> error
+    end
+  end
+
+  @doc """
+  Resolves a book's known private supplied cover like `resolve_cover/2`,
+  and also returns the checked file metadata so a caller can bind a later
+  open to the file that passed the checks.
+  """
+  def resolve_cover_checked(reference, opts \\ []) do
     stat_fun = stat_fun(opts)
 
     with {:ok, root} <- storage_root(opts),
@@ -355,8 +367,8 @@ defmodule SoundShelf.Storage do
          book_path = Path.join(root, directory),
          :ok <- validate_owned_book(book_path, identity, directory, stat_fun),
          path = Path.join(root, cover_path),
-         :ok <- regular_private_file(path, stat_fun) do
-      {:ok, path}
+         {:ok, checked} <- checked_regular_private_file(path, stat_fun) do
+      {:ok, path, checked}
     else
       _invalid -> {:error, :cover_unavailable}
     end
@@ -834,11 +846,18 @@ defmodule SoundShelf.Storage do
   end
 
   defp regular_private_file(path, stat_fun) do
+    case checked_regular_private_file(path, stat_fun) do
+      {:ok, _checked} -> :ok
+      error -> error
+    end
+  end
+
+  defp checked_regular_private_file(path, stat_fun) do
     with :ok <- safe_path_components(Path.dirname(path), stat_fun),
-         {:ok, %File.Stat{type: :regular, mode: mode, uid: uid}} <- stat_fun.(path),
+         {:ok, %File.Stat{type: :regular, mode: mode, uid: uid} = stat} <- stat_fun.(path),
          true <- uid == current_uid(),
          true <- private_mode?(mode) do
-      :ok
+      {:ok, stat}
     else
       _invalid_result -> {:error, :unsafe_file}
     end

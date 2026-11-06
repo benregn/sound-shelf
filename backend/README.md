@@ -54,6 +54,12 @@ mix ci
 
 `mix ci` runs the quality checks defined in [`mix.exs`](mix.exs). Tests use `sound_shelf_test` (with an optional `MIX_TEST_PARTITION` suffix). The test alias runs `ash.setup`; a separate `mix setup` is not needed for validation.
 
+`mix ci` also runs the JavaScript hook tests in `test/js/` through the repository's mise-pinned Node:
+
+```sh
+node --test test/js/*_test.mjs
+```
+
 Before real-media work, confirm both executables are available:
 
 ```sh

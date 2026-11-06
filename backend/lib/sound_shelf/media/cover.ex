@@ -18,6 +18,9 @@ defmodule SoundShelf.Media.Cover do
   @max_redirects 3
   @safe_errors [:invalid_url, :blocked_address, :fetch_failed, :too_large, :invalid_image]
 
+  @doc "The byte bound a supplied cover is accepted and served under."
+  def max_bytes, do: @max_bytes
+
   @doc "Fetches an HTTPS JPEG/PNG and stores it in the audiobook's owned directory."
   def fetch(url, reservation, opts \\ []) do
     opts = Keyword.put(opts, :cover_deadline, System.monotonic_time(:millisecond) + @timeout)

@@ -96,6 +96,13 @@ defmodule SoundShelf.Library.Audiobook do
   checked owned-master resolution. It writes nothing and decodes nothing.
   Its result is technical file information for trusted server code, never a
   public response.
+
+  The owned supplied cover of an audiobook is resolved by the `cover_read`
+  action in the same way. It takes the audiobook ID and nothing else, and
+  it resolves the recorded cover through the storage module's checked
+  owned-cover resolution, whatever the audiobook's state: a saved cover is
+  independent of audio readiness. Its result is technical file information
+  for trusted server code, never a public response.
   """
 
   use Ash.Resource,
@@ -106,6 +113,7 @@ defmodule SoundShelf.Library.Audiobook do
 
   alias Ash.Notifier.PubSub.Info
   alias SoundShelf.Library.Audiobook.Actions.CleanupOutcome
+  alias SoundShelf.Library.Audiobook.Actions.CoverRead
   alias SoundShelf.Library.Audiobook.Actions.ExecutionStatus
   alias SoundShelf.Library.Audiobook.Actions.MasterDownload
   alias SoundShelf.Library.Audiobook.Calculations.AudioError
@@ -700,6 +708,47 @@ defmodule SoundShelf.Library.Audiobook do
 
       run fn input, _context ->
         MasterDownload.resolve(input.arguments.audiobook_id, input.arguments[:storage_root])
+      end
+    end
+
+    action :cover_read, CoverRead do
+      description "Resolves the owned supplied cover of an audiobook."
+
+      argument :audiobook_id, :string do
+        allow_nil? false
+
+        description """
+        The ID of the audiobook whose owned cover is resolved. It is the only
+        ordinary input: no caller chooses a path, a filename or a root.
+        """
+      end
+
+      argument :storage_root, :string do
+        allow_nil? true
+        public? false
+
+        description """
+        The storage root of this call. Production leaves it unset and uses the
+        configured root.
+        """
+      end
+
+      argument :stat_fun, :function do
+        allow_nil? true
+        public? false
+
+        description """
+        The stat function the storage checks of this call use. Production
+        leaves it unset and `File.lstat/1` is used.
+        """
+      end
+
+      run fn input, _context ->
+        CoverRead.resolve(
+          input.arguments.audiobook_id,
+          input.arguments[:storage_root],
+          stat_fun: input.arguments[:stat_fun]
+        )
       end
     end
 

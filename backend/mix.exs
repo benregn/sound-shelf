@@ -142,6 +142,7 @@ defmodule SoundShelf.MixProject do
         "compile --warnings-as-errors",
         "format --check-formatted",
         "test",
+        "cmd node --test test/js/*_test.mjs",
         "credo --strict",
         "ex_dna --max-clones 0",
         "reach.check --arch --smells"

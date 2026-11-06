@@ -25,13 +25,7 @@ defmodule SoundShelfWeb.AudiobookDownloadController do
   use SoundShelfWeb, :controller
 
   alias SoundShelf.Library
-
-  # The trusted storage root of this call.
-  #
-  # The key lives in `conn.private`, which no client can write, so it is a
-  # server-private seam and not a public override. Production never sets it,
-  # so the configured root is used.
-  @storage_root_key :sound_shelf_storage_root
+  alias SoundShelfWeb.StorageRoot
 
   @not_found_message "This audiobook does not exist."
 
@@ -42,7 +36,9 @@ defmodule SoundShelfWeb.AudiobookDownloadController do
                          "Please try again later."
 
   def download(conn, %{"id" => audiobook_id}) do
-    case Library.master_download(audiobook_id, private_arguments: private_arguments(conn)) do
+    case Library.master_download(audiobook_id,
+           private_arguments: StorageRoot.private_arguments(conn)
+         ) do
       {:ok, %{outcome: :available} = master} -> send_master(conn, master)
       {:ok, %{outcome: :not_found}} -> respond(conn, :not_found, @not_found_message)
       {:ok, %{outcome: :not_ready}} -> respond(conn, :conflict, @not_ready_message)
@@ -61,13 +57,5 @@ defmodule SoundShelfWeb.AudiobookDownloadController do
     conn
     |> put_status(status)
     |> text(message)
-  end
-
-  # The trusted arguments of this call.
-  defp private_arguments(conn) do
-    case conn.private[@storage_root_key] do
-      root when is_binary(root) -> %{storage_root: root}
-      _other -> %{}
-    end
   end
 end
