@@ -1,12 +1,25 @@
 defmodule SoundShelf.MediaFixtures do
+  alias SoundShelf.FixtureCatalogue
+
   @doc "A real mono MP3 with a varying level, long enough to measure loudness."
   def mono_mp3(root, name \\ "mono.mp3") do
-    generate_mp3(
-      root,
-      name,
-      "aevalsrc=exprs=0.15*sin(440*2*PI*t)*(0.6+0.4*sin(2*PI*t/4)):d=12:s=44100",
-      ["-b:a", "128k"]
-    )
+    produce(root, name, mono_mp3_recipe(name))
+  end
+
+  @doc false
+  # The complete resolved description of the mono_mp3 input: the FFmpeg
+  # invocation minus the output path, including every output-affecting value.
+  # The container is inferred from the output suffix, so the caller's
+  # extension stays part of the recipe while its root and basename do not.
+  def mono_mp3_recipe(name) do
+    %{
+      family: :mono_mp3,
+      input: "aevalsrc=exprs=0.15*sin(440*2*PI*t)*(0.6+0.4*sin(2*PI*t/4)):d=12:s=44100",
+      args: ["-c:a", "libmp3lame", "-b:a", "128k"],
+      extension: extension_of(name),
+      chapters: :none,
+      artwork: :none
+    }
   end
 
   @doc "A real stereo MP3 with a varying level, long enough to measure loudness."
@@ -26,11 +39,31 @@ defmodule SoundShelf.MediaFixtures do
   that the entered values win.
   """
   def mono_m4a(root, name \\ "mono.m4a") do
-    generate_m4a(
-      root,
-      name,
-      "aevalsrc=exprs=0.15*sin(440*2*PI*t)*(0.6+0.4*sin(2*PI*t/4)):d=12:s=44100"
-    )
+    produce(root, name, mono_m4a_recipe(name))
+  end
+
+  @doc false
+  # The complete resolved description of the mono_m4a input. The source
+  # carries its own title and artist, so the metadata arguments are part of
+  # the recipe identity.
+  def mono_m4a_recipe(name) do
+    %{
+      family: :mono_m4a,
+      input: "aevalsrc=exprs=0.15*sin(440*2*PI*t)*(0.6+0.4*sin(2*PI*t/4)):d=12:s=44100",
+      args: [
+        "-c:a",
+        "aac",
+        "-b:a",
+        "128k",
+        "-metadata",
+        "title=Source Title",
+        "-metadata",
+        "artist=Source Artist"
+      ],
+      extension: extension_of(name),
+      chapters: :none,
+      artwork: :none
+    }
   end
 
   @doc """
@@ -482,29 +515,21 @@ defmodule SoundShelf.MediaFixtures do
   end
 
   def audio(root, extension, codec) do
-    path = Path.join(root, "tone.#{extension}")
+    produce(root, "tone.#{extension}", audio_recipe(extension, codec))
+  end
 
-    {_output, 0} =
-      System.cmd(
-        "ffmpeg",
-        [
-          "-nostdin",
-          "-v",
-          "error",
-          "-f",
-          "lavfi",
-          "-i",
-          "sine=duration=0.3",
-          "-c:a",
-          codec,
-          "-metadata",
-          "title=Test tone",
-          path
-        ],
-        stderr_to_stdout: true
-      )
-
-    path
+  @doc false
+  # The complete resolved description of the short tone input: a 0.3-second
+  # sine in the caller's codec and container with its `Test tone` tag.
+  def audio_recipe(extension, codec) do
+    %{
+      family: :audio,
+      input: "sine=duration=0.3",
+      args: ["-c:a", codec, "-metadata", "title=Test tone"],
+      extension: extension,
+      chapters: :none,
+      artwork: :none
+    }
   end
 
   def wav_wrapped_mp3(root) do
@@ -778,6 +803,79 @@ defmodule SoundShelf.MediaFixtures do
     dref = atom_box("dref", <<0::32, 1::32>> <> atom_box("alis", alias_data))
     File.write!(destination, rewrite(File.read!(source), dref))
     destination
+  end
+
+  # Produces a recipe input for a caller. The first request for a recipe
+  # generates its bytes once through the suite's fixture catalogue; every
+  # later request for the same resolved recipe reuses those immutable bytes.
+  # Each caller still gets its own private writable file at the requested
+  # path — never a link, a shared path or someone else's copy.
+  defp produce(root, name, recipe) do
+    path = Path.join(root, name)
+    FixtureCatalogue.receipt(%{event: "request", cache: "catalogue", recipe: recipe})
+
+    if present?(path) do
+      FixtureCatalogue.receipt(%{event: "copy", result: "exists", recipe: recipe})
+      path
+    else
+      write_copy(path, FixtureCatalogue.fetch!(recipe), recipe)
+    end
+  end
+
+  # An existing destination — a regular file, a directory, a symlink whether
+  # or not its target resolves — is kept untouched, the way FFmpeg's own
+  # refusal left it. Symlinks count even when dangling so a generated file
+  # can never be written through one.
+  defp present?(path) do
+    File.lstat(path) != {:error, :enoent}
+  end
+
+  # Writes the recipe's bytes to a newly created regular file the caller
+  # owns: private and owner-writable. A destination that appeared since the
+  # earlier presence check is kept untouched for the same reason. Parent
+  # directories are never created.
+  defp write_copy(path, bytes, recipe) do
+    if present?(path) do
+      FixtureCatalogue.receipt(%{event: "copy", result: "exists", recipe: recipe})
+      path
+    else
+      started = System.monotonic_time()
+
+      try do
+        File.write!(path, bytes, [:exclusive])
+        File.chmod!(path, 0o600)
+      rescue
+        error ->
+          FixtureCatalogue.receipt(%{
+            event: "copy",
+            result: "error",
+            recipe: recipe,
+            elapsed_us: elapsed_us(started),
+            error: Exception.message(error)
+          })
+
+          reraise error, __STACKTRACE__
+      else
+        _ok ->
+          FixtureCatalogue.receipt(%{
+            event: "copy",
+            result: "ok",
+            recipe: recipe,
+            elapsed_us: elapsed_us(started),
+            bytes: byte_size(bytes)
+          })
+      end
+
+      path
+    end
+  end
+
+  defp elapsed_us(started) do
+    System.convert_time_unit(System.monotonic_time() - started, :native, :microsecond)
+  end
+
+  defp extension_of(name) do
+    name |> Path.extname() |> String.trim_leading(".")
   end
 
   defp generate_tagged_mp3(root, name, source, title, author, extra \\ []) do
