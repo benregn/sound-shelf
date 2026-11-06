@@ -19,16 +19,11 @@ Local cache of the Yoto developer documentation at <https://yoto.dev>, fetched
 ## Refreshing
 
 ```sh
-cd docs/vendor/yoto
-curl -sL https://yoto.dev/llms.txt -o llms.txt
-curl -sL https://yoto.dev/openapi.json -o openapi.json
-# Re-download every .md page listed in llms.txt:
-grep -o 'https://yoto\.dev/[^)]*\.md' llms.txt | while read -r url; do
-  path="${url#https://yoto.dev/}"
-  mkdir -p "$(dirname "$path")"
-  curl -sL "$url" -o "$path"
-done
+./refresh.sh
 ```
+
+Re-fetches `llms.txt`, `openapi.json`, every `.md` page listed in `llms.txt`,
+and the GitHub org context.
 
 Note: the rendered pages under <https://yoto.dev/api/> have no `.md` variants;
 `openapi.json` is their authoritative source.
