@@ -1,0 +1,91 @@
+docs/vendor/yoto/authentication/auth.md
+  s_17bdaad6d15fc7::t_0467ffdcb9b977 1-39
+docs/vendor/yoto/authentication/browser-auth.md
+  s_17bdaad6d15fc7::t_44f5bbb5a01e28 1-162
+docs/vendor/yoto/authentication/device-code-migration.md
+  s_17bdaad6d15fc7::t_0edd9b7e20cacb 1-36
+docs/vendor/yoto/authentication/headless-cli-auth.md
+  s_17bdaad6d15fc7::t_9d56e597d6eb87 1-203
+docs/vendor/yoto/authentication/scopes.md
+  s_17bdaad6d15fc7::t_391162433d332f 1-42
+docs/vendor/yoto/get-started/api-guidelines.md
+  s_17bdaad6d15fc7::t_8c03cd48c19485 1-108
+docs/vendor/yoto/get-started/data-privacy.md
+  s_17bdaad6d15fc7::t_d0c8b40019e191 1-45
+docs/vendor/yoto/get-started/glossary.md
+  s_17bdaad6d15fc7::t_d7c6aef03b17f9 1-41
+docs/vendor/yoto/get-started/sample-apps.md
+  s_17bdaad6d15fc7::t_78bb9147d01adf 1-23
+docs/vendor/yoto/get-started/start-here.md
+  s_17bdaad6d15fc7::t_5270a51ef27c04 1-24
+docs/vendor/yoto/get-started/verification-status.md
+  s_17bdaad6d15fc7::t_f4f7efb1331e73 1-67
+docs/vendor/yoto/github/examples-README.md
+  s_17bdaad6d15fc7::t_5698810f30e4b8 1-19
+docs/vendor/yoto/github/repos.md
+  s_17bdaad6d15fc7::t_d5e563cf7b63e2 1-15
+docs/vendor/yoto/github/yoto-sdk-README.md
+  s_17bdaad6d15fc7::t_1f91206f235ffb 1-205
+docs/vendor/yoto/icons/dynamic-icons.md
+  s_17bdaad6d15fc7::t_ed60f7ff61ea84 1-19
+docs/vendor/yoto/icons/uploading-animated-gifs.md
+  s_17bdaad6d15fc7::t_248dc6f5f41d3e 1-88
+docs/vendor/yoto/icons/uploading-icons.md
+  s_17bdaad6d15fc7::t_b923c40e9099a7 1-103
+docs/vendor/yoto/icons/using-icons.md
+  s_17bdaad6d15fc7::t_7c7c1032089366 1-50
+docs/vendor/yoto/llms.txt
+  s_17bdaad6d15fc7::t_b79fcda6e14c0d 1-42
+docs/vendor/yoto/myo/how-playlists-work.md
+  s_17bdaad6d15fc7::t_4e43c27757fb54 1-177
+docs/vendor/yoto/myo/how-shuffle-works.md
+  s_17bdaad6d15fc7::t_138f72d7b8c064 1-86
+docs/vendor/yoto/myo/labs-tts.md
+  s_17bdaad6d15fc7::t_33f6225145bc8f 1-111
+docs/vendor/yoto/myo/streaming-tracks.md
+  s_17bdaad6d15fc7::t_213b5612d1f371 1-26
+docs/vendor/yoto/myo/uploading-cover-images.md
+  s_17bdaad6d15fc7::t_e3078435980a1f 1-115
+docs/vendor/yoto/myo/uploading-to-cards.md
+  s_17bdaad6d15fc7::t_370a856788b46a 1-174
+docs/vendor/yoto/openapi.json
+  s_17bdaad6d15fc7::t_21a8c6c7942b21 1-10298
+docs/vendor/yoto/players-mqtt/connecting-to-players.md
+  s_17bdaad6d15fc7::t_3fe6a67eb6fdd1 1-149
+docs/vendor/yoto/players-mqtt/getting-player-status.md
+  s_17bdaad6d15fc7::t_ad3d73a7e30b93 1-56
+docs/vendor/yoto/players-mqtt/mqtt-docs.md
+  s_17bdaad6d15fc7::t_402da62e4f4cfa 1-881
+docs/vendor/yoto/reference/card-content-schema.md
+  s_17bdaad6d15fc7::t_c89d456077cec8 1-175
+docs/vendor/yoto/reference/family-images.md
+  s_17bdaad6d15fc7::t_4004e57fcd0aaf 1-15
+docs/vendor/yoto/reference/terms-and-conditions.md
+  s_17bdaad6d15fc7::t_f9879b2f0298db 1-202
+docs/vendor/yoto/README.md
+  s_6e697e54e61d54::t_cc431927f8259d 1-34
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d23de738237fe485a3a87193fde7423a0d797e38",
+  "prompts": {},
+  "sessions": {
+    "s_17bdaad6d15fc7": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "leaf-knee",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_6e697e54e61d54": {
+      "agent_id": {
+        "tool": "devin",
+        "id": "s_6e697e54e61d54",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
