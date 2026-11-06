@@ -1,6 +1,6 @@
 # Bib Grabber
 
-Bib Grabber is a personal Chrome extension for helsbib.dk audiobook pages. Its toolbar popup opens the site's internal player, displays the title, author, optional series, and a suggested filename, and lets you copy the HLS stream URL. It does not download audio.
+Bib Grabber is a personal Chrome extension for helsbib.dk audiobook pages. Its toolbar popup opens the site's internal player, displays the title, author, optional series, and a suggested filename, and lets you copy the HLS stream URL. On a build configured with a Sound Shelf backend, the popup can also submit one explicitly approved import to that backend. It does not download audio.
 
 ## Tooling and commands
 
@@ -36,16 +36,40 @@ To drive the popup against an already-open helsbib.dk tab from Chrome DevTools, 
 4. After installing or updating the extension, **reload the helsbib.dk page**. The content script is injected on fresh page loads.
 5. Open an audiobook material page and click the Bib Grabber toolbar icon.
 
+## Backend submission configuration
+
+Import submission targets exactly one Sound Shelf backend origin, fixed at build time via `WXT_SOUND_SHELF_BACKEND_ORIGIN`. The value must be a plain HTTPS origin — scheme, host, and optional port only; no path, query, fragment, or credentials. Plain `http` is permitted only for loopback development hosts such as `localhost`. A malformed value fails the build.
+
+```sh
+cd extension
+WXT_SOUND_SHELF_BACKEND_ORIGIN=http://localhost:4000 pnpm build
+```
+
+The configured origin is added to the manifest as a narrow `host_permissions` entry so the popup can reach it. Chrome host permissions cannot express a port, so the permission covers every port on the configured scheme and hostname while requests and links still use the exact configured origin including its port. A build without the variable contains no backend permission and behaves exactly like the extraction-only build — the Import action stays disabled with an explanation. After rebuilding with a different configuration, reload the extension in `chrome://extensions` (and reload the helsbib.dk page) before opening the popup.
+
 ## Use
 
-Open a material page while signed in if the site requires it, then click the toolbar icon and wait for extraction. Review the result and choose **Copy URL**. Errors are shown in the popup; if an error asks you to reload, reload the page and try again.
+Open a material page while signed in if the site requires it, then click the toolbar icon and wait for extraction. Review the result and choose **Copy URL** to copy the stream URL as before. Errors are shown in the popup; if an error asks you to reload, reload the page and try again.
+
+### Submitting an import
+
+On a configured build, review the extracted metadata — title and author are required, the rest may be edited or left blank — then click **Import** once. Nothing is submitted automatically: not on popup opening, not on extraction, and not while editing. While the request runs, fields and the button stay disabled; a second click cannot fire.
+
+The popup then reports one of three outcomes:
+
+- **Rejected:** the backend refused the submission. Field-level problems are flagged on the matching inputs; your edits are preserved so you can correct and approve again.
+- **Accepted:** the backend durably recorded the import. A validated **Open in Sound Shelf** link to the new item appears — it opens only when you choose it. Acceptance means the backend recorded the import; it does _not_ mean audio has been downloaded, processed, or is ready.
+- **Uncertain:** the request timed out or the response could not be verified. The import may already be recorded on the backend. Check your Sound Shelf web library (for example, the configured origin's `/audiobooks` page) before approving again — the extension never retries on its own.
+
+Closing the popup never cancels an accepted import; processing continues on the backend. Reopening the popup starts a fresh extraction and cannot replay a previous submission.
 
 ## Limits
 
 - Chrome only; supported pages are HTTPS `helsbib.dk` and `www.helsbib.dk` material pages.
 - One extraction per popup opening; there is no automatic retry loop.
-- The result is discarded when the popup closes. Nothing is persisted.
-- The extension does not download audio or fetch the HLS playlist.
+- The result is discarded when the popup closes. Nothing is persisted — no submission history, tokens, or settings.
+- There is no import polling, progress display, background completion work, or retry layer; processing, retries, and downloads belong to the backend and its web library.
+- The extension does not download audio or fetch the HLS playlist, artwork, or any other media. Its only backend request is the single approved Import submission.
 - An unambiguous already-open player is read without clicking; otherwise the site player is activated once and observed for a new modal.
 - If an activation was dispatched but no result was delivered, further extraction is blocked until the helsbib.dk document is reloaded.
 - The extension does not close the player. Modal closure and whether it stops audio have not been verified. Opening the site's player may trigger the site's own audio requests; the extension makes none.

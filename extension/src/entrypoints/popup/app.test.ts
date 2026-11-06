@@ -2,6 +2,7 @@ import { mount, tick, unmount } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AudiobookResult, SerializedValue } from "../../lib/audiobook";
+import { SUBMIT_IMPORT_TIMEOUT_MS } from "../../lib/submit-import";
 import App from "./App.svelte";
 
 class FakeEvent<T> {
@@ -150,6 +151,42 @@ const allLoggedText = (spies: ReturnType<typeof spyOnConsole>): string =>
     ...spies.warn.mock.calls,
   ]);
 
+const jsonApiResponse = (body: SerializedValue, status: number): Response =>
+  Response.json(body, {
+    headers: { "Content-Type": "application/vnd.api+json" },
+    status,
+  });
+
+const isRequestBodyString = (
+  value: BodyInit | null | undefined
+): value is string =>
+  Object.prototype.toString.call(value) === "[object String]";
+
+interface SentDocument {
+  readonly data?: {
+    readonly attributes?: Readonly<Record<string, null | string>>;
+    readonly type?: string;
+  };
+}
+
+const isSentDocument = (value: unknown): value is SentDocument =>
+  Object.prototype.toString.call(value) === "[object Object]";
+
+const importButton = () => buttonByText("Import");
+
+const remount = async () => {
+  port = createFakePort();
+  vi.stubGlobal("browser", {
+    tabs: {
+      connect: vi.fn(() => port),
+      query: vi
+        .fn()
+        .mockResolvedValue([{ id: 7, url: "https://helsbib.dk/work/example" }]),
+    },
+  });
+  await mountApp();
+};
+
 beforeEach(() => {
   port = createFakePort();
   vi.stubGlobal("browser", {
@@ -170,7 +207,9 @@ afterEach(() => {
   target?.remove();
   target = undefined;
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
   document.body.replaceChildren();
 });
 
@@ -253,17 +292,18 @@ describe("App", () => {
     }
   });
 
-  it("shows a disabled primary Import action with a visible explanation", async () => {
+  it("shows a disabled primary Import action with configuration guidance", async () => {
     await mountApp();
     await deliverResult();
 
-    const importButton = buttonByText("Import");
-    expect(importButton.disabled).toBe(true);
-    expect(importButton.classList.contains("primary")).toBe(true);
-    expect(importButton.getAttribute("type")).toBe("button");
+    const button = buttonByText("Import");
+    expect(button.disabled).toBe(true);
+    expect(button.classList.contains("primary")).toBe(true);
+    expect(button.getAttribute("type")).toBe("button");
     const note = target?.querySelector("#import-note");
-    expect(note?.textContent).toContain("Import is not available yet.");
-    expect(importButton.getAttribute("aria-describedby")).toBe("import-note");
+    expect(note?.textContent).toContain("Import needs a configured backend.");
+    expect(note?.textContent).toContain("WXT_SOUND_SHELF_BACKEND_ORIGIN");
+    expect(button.getAttribute("aria-describedby")).toBe("import-note");
     const copyButton = buttonByText("Copy URL");
     expect(copyButton.classList.contains("secondary")).toBe(true);
   });
@@ -506,5 +546,546 @@ describe("App", () => {
     app = undefined;
 
     expect(port.disconnect).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("App import submission", () => {
+  const backendOrigin = "https://sound.test:8443";
+  const acceptedId = "01900000-0000-7000-8000-000000000001";
+
+  const acceptedResponse = () =>
+    jsonApiResponse(
+      {
+        data: {
+          attributes: {
+            activity: null,
+            audio_error: null,
+            cover_warning: null,
+            execution_status: {
+              activity: null,
+              last_error: null,
+              status: "queued",
+            },
+            state: "processing",
+            web_path: `/audiobooks/${acceptedId}`,
+          },
+          id: acceptedId,
+          type: "audiobooks",
+        },
+      },
+      201
+    );
+
+  const stubBackend = (origin: string | undefined = backendOrigin) => {
+    if (origin === undefined) {
+      vi.stubEnv("WXT_SOUND_SHELF_BACKEND_ORIGIN", "");
+    } else {
+      vi.stubEnv("WXT_SOUND_SHELF_BACKEND_ORIGIN", origin);
+    }
+  };
+
+  type FetchImpl = (url: string, init: RequestInit) => Promise<Response>;
+
+  type FetchStub = (
+    url: string,
+    init: RequestInit
+  ) => Promise<Response> | Response;
+
+  const stubImportFetch = (implementation?: FetchStub) => {
+    const mock = vi.fn<FetchImpl>(async (url, init) =>
+      implementation === undefined
+        ? await Promise.resolve(acceptedResponse())
+        : await Promise.resolve(implementation(url, init))
+    );
+    vi.stubGlobal("fetch", mock);
+    return mock;
+  };
+
+  it("never requests on mount, extraction, or editing", async () => {
+    const fetchMock = stubImportFetch();
+    stubBackend();
+    await mountApp();
+    await deliverResult();
+    setFieldValue("title-field", "Edited");
+    setFieldValue("author-field", "Edited");
+    await tick();
+
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("enables Import with the explicit approval note once configured", async () => {
+    stubBackend();
+    await mountApp();
+    await deliverResult();
+
+    const button = importButton();
+    expect(button.disabled).toBe(false);
+    expect(target?.querySelector("#import-note")?.textContent).toContain(
+      "Clicking Import sends this audiobook to Sound Shelf"
+    );
+  });
+
+  it("disables Import and explains an invalid configured origin", async () => {
+    stubBackend("https://sound.test/bad-path");
+    await mountApp();
+    await deliverResult();
+
+    expect(importButton().disabled).toBe(true);
+    expect(target?.querySelector("#import-note")?.textContent).toContain(
+      "configured backend origin is invalid"
+    );
+  });
+
+  it("disables Import while a required field is blank and re-enables on entry", async () => {
+    stubBackend();
+    await mountApp();
+    await deliverResult();
+
+    setFieldValue("title-field", "   ");
+    await tick();
+    expect(importButton().disabled).toBe(true);
+    expect(buttonByText("Copy URL").disabled).toBe(false);
+
+    setFieldValue("title-field", "Restored");
+    await tick();
+    expect(importButton().disabled).toBe(false);
+  });
+
+  it("posts the reviewed draft once to the configured endpoint", async () => {
+    const fetchMock = stubImportFetch();
+    stubBackend();
+    await mountApp();
+    await deliverResult();
+    setFieldValue("title-field", "Edited Title");
+    setFieldValue("cover-url-field", "");
+    setFieldValue("source-page-url-field", "https://helsbib.dk/work/edited");
+
+    importButton().click();
+    await tick();
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [call] = fetchMock.mock.calls;
+    if (call === undefined) {
+      throw new Error("expected one fetch call");
+    }
+    const [url, init] = call;
+    expect(url).toBe(`${backendOrigin}/api/audiobooks`);
+    expect(init.method).toBe("POST");
+    expect(init.headers).toMatchObject({
+      Accept: "application/vnd.api+json",
+      "Content-Type": "application/vnd.api+json",
+      "X-Sound-Shelf-Client": "extension",
+    });
+    if (!isRequestBodyString(init.body)) {
+      throw new TypeError("expected a serialized request body");
+    }
+    const parsed: unknown = JSON.parse(init.body);
+    if (!isSentDocument(parsed) || parsed.data === undefined) {
+      throw new TypeError("expected a JSON:API resource document");
+    }
+    const body = parsed.data;
+    expect(body.type).toBe("audiobooks");
+    expect(body.attributes).toEqual({
+      author: "Frank Herbert",
+      cover_image_url: null,
+      playlist_url: streamUrl,
+      series: "Dune 3",
+      source_url: "https://helsbib.dk/work/edited",
+      title: "Edited Title",
+    });
+  });
+
+  it("collapses rapid activations into one pending request", async () => {
+    const deferred = Promise.withResolvers<Response>();
+    const fetchMock = stubImportFetch(async () => await deferred.promise);
+    stubBackend();
+    await mountApp();
+    await deliverResult();
+
+    const button = importButton();
+    button.click();
+    button.click();
+    button.click();
+    await tick();
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(button.disabled).toBe(true);
+    expect(field("title-field").disabled).toBe(true);
+    expect(field("cover-url-field").disabled).toBe(true);
+    expect(target?.querySelector('[role="status"]')?.textContent).toContain(
+      "Submitting the import to Sound Shelf"
+    );
+
+    deferred.resolve(acceptedResponse());
+    await vi.waitFor(() => {
+      expect(target?.querySelector(".submit-status")?.textContent).toContain(
+        "Import accepted"
+      );
+    });
+    expect(field("title-field").disabled).toBe(false);
+  });
+
+  it("locks out after acceptance, keeps the popup open, and offers the item link", async () => {
+    const fetchMock = stubImportFetch();
+    stubBackend();
+    await mountApp();
+    await deliverResult();
+
+    importButton().click();
+    await vi.waitFor(() => {
+      expect(target?.querySelector(".submit-status")?.textContent).toContain(
+        "Import accepted"
+      );
+    });
+
+    const status = target?.querySelector(".submit-status");
+    expect(status?.textContent).toContain("Import accepted");
+    expect(status?.textContent?.replaceAll(/\s+/gu, " ")).toContain(
+      "audio is not ready yet"
+    );
+    const link = target?.querySelector<HTMLAnchorElement>(".submit-link a");
+    expect(link?.getAttribute("href")).toBe(
+      `${backendOrigin}/audiobooks/${acceptedId}`
+    );
+    expect(link?.getAttribute("target")).toBe("_blank");
+    expect(link?.getAttribute("rel")).toContain("noopener");
+    expect(importButton().disabled).toBe(true);
+    expect(field("title-field").readOnly).toBe(true);
+    expect(field("title-field").disabled).toBe(false);
+    // The popup stays open with the review visible; Copy URL still works.
+    expect(buttonByText("Copy URL").disabled).toBe(false);
+
+    setFieldValue("title-field", "Post-acceptance edit");
+    await tick();
+    expect(importButton().disabled).toBe(true);
+    importButton().click();
+    await tick();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("maps validation pointers to fields, preserves edits, and refocuses", async () => {
+    stubImportFetch(() =>
+      jsonApiResponse(
+        {
+          errors: [
+            {
+              detail: "private detail text",
+              source: { pointer: "/data/attributes/cover_image_url" },
+            },
+            { source: { pointer: "/data/attributes/unknown" } },
+          ],
+        },
+        400
+      )
+    );
+    stubBackend();
+    await mountApp();
+    await deliverResult();
+    setFieldValue("cover-url-field", "https://example.test/edited.jpg");
+
+    importButton().click();
+    await vi.waitFor(() => {
+      expect(target?.querySelector('[role="alert"]')?.textContent).toContain(
+        "Sound Shelf rejected this import"
+      );
+    });
+
+    const alert = target?.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain("Review the highlighted fields");
+    expect(alert?.textContent).not.toContain("private detail text");
+    const cover = field("cover-url-field");
+    expect(cover.getAttribute("aria-invalid")).toBe("true");
+    expect(cover.getAttribute("aria-describedby")).toBe(
+      "cover-url-field-error"
+    );
+    expect(
+      target?.querySelector("#cover-url-field-error")?.textContent
+    ).toContain("Sound Shelf rejected this value");
+    expect(field("title-field").getAttribute("aria-invalid")).toBeNull();
+    expect(field("title-field").disabled).toBe(false);
+    expect(cover.value).toBe("https://example.test/edited.jpg");
+    expect(document.activeElement).toBe(cover);
+    expect(importButton().disabled).toBe(false);
+  });
+
+  it("explains a playlist rejection at form level without exposing it", async () => {
+    stubImportFetch(() =>
+      jsonApiResponse(
+        {
+          errors: [{ source: { pointer: "/data/attributes/playlist_url" } }],
+        },
+        400
+      )
+    );
+    stubBackend();
+    await mountApp();
+    await deliverResult();
+
+    importButton().click();
+    await vi.waitFor(() => {
+      expect(target?.querySelector('[role="alert"]')?.textContent).toContain(
+        "extracted stream was rejected"
+      );
+    });
+
+    expect(target?.innerHTML ?? "").not.toContain("playlist.m3u8");
+  });
+
+  it("uses a generic validation summary when no known field is named", async () => {
+    stubImportFetch(() =>
+      jsonApiResponse(
+        {
+          errors: [
+            { source: { pointer: "/data/type" } },
+            { detail: "server detail not echoed" },
+          ],
+        },
+        400
+      )
+    );
+    stubBackend();
+    await mountApp();
+    await deliverResult();
+
+    importButton().click();
+    await vi.waitFor(() => {
+      expect(target?.querySelector('[role="alert"]')?.textContent).toContain(
+        "Sound Shelf rejected this import"
+      );
+    });
+    const alert = target?.querySelector('[role="alert"]');
+    expect(alert?.textContent).not.toContain("highlighted");
+    expect(alert?.textContent).not.toContain("server detail not echoed");
+    expect(target?.querySelector('[aria-invalid="true"]')).toBeNull();
+    expect(target?.querySelector(".field-error")).toBeNull();
+    expect(field("title-field").disabled).toBe(false);
+  });
+
+  it("distinguishes forbidden and refused responses from validation", async () => {
+    stubImportFetch(() => jsonApiResponse({ errors: [{ title: "x" }] }, 403));
+    stubBackend();
+    await mountApp();
+    await deliverResult();
+
+    importButton().click();
+    await vi.waitFor(() => {
+      expect(target?.querySelector('[role="alert"]')?.textContent).toContain(
+        "Sound Shelf refused this import request"
+      );
+    });
+    expect(field("title-field").getAttribute("aria-invalid")).toBeNull();
+
+    if (app) {
+      await unmount(app);
+      app = undefined;
+    }
+
+    stubImportFetch(() => jsonApiResponse({ errors: [{ title: "x" }] }, 404));
+    stubBackend();
+    await remount();
+    await deliverResult();
+    importButton().click();
+    await vi.waitFor(() => {
+      expect(target?.querySelector('[role="alert"]')?.textContent).toContain(
+        "backend refused the request"
+      );
+    });
+  });
+
+  it("reports unreachable and server-error outcomes as unconfirmed", async () => {
+    stubImportFetch(() => {
+      throw new TypeError("failed to fetch");
+    });
+    stubBackend();
+    await mountApp();
+    await deliverResult();
+
+    importButton().click();
+    await vi.waitFor(() => {
+      expect(target?.querySelector('[role="alert"]')?.textContent).toContain(
+        "backend could not be reached"
+      );
+    });
+
+    const alert = target?.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain(
+      "couldn't confirm whether Sound Shelf accepted this import"
+    );
+    const link = alert?.querySelector<HTMLAnchorElement>("a");
+    expect(link?.getAttribute("href")).toBe(`${backendOrigin}/audiobooks`);
+    expect(importButton().disabled).toBe(false);
+    // The warning stays visible while the user edits; nothing replays.
+    setFieldValue("title-field", "Another edit");
+    await tick();
+    expect(target?.querySelector('[role="alert"]')?.textContent).toContain(
+      "couldn't confirm"
+    );
+  });
+
+  it("treats a malformed 201 as unconfirmed, never as acceptance", async () => {
+    stubImportFetch(() =>
+      jsonApiResponse(
+        {
+          data: {
+            attributes: {
+              state: "processing",
+              web_path: "/audiobooks/wrong",
+            },
+            id: "not-a-uuid",
+            type: "audiobooks",
+          },
+        },
+        201
+      )
+    );
+    stubBackend();
+    await mountApp();
+    await deliverResult();
+
+    importButton().click();
+    await vi.waitFor(() => {
+      expect(target?.querySelector('[role="alert"]')?.textContent).toContain(
+        "couldn't confirm whether Sound Shelf accepted"
+      );
+    });
+    expect(target?.textContent).not.toContain("Import accepted");
+  });
+
+  it("permits a separate explicit approval after an uncertain outcome", async () => {
+    const fetchMock = stubImportFetch(() =>
+      jsonApiResponse({ errors: [{ title: "x" }] }, 500)
+    );
+    stubBackend();
+    await mountApp();
+    await deliverResult();
+
+    importButton().click();
+    await vi.waitFor(() => {
+      expect(target?.querySelector('[role="alert"]')?.textContent).toContain(
+        "reported a server error"
+      );
+    });
+
+    fetchMock.mockImplementation(
+      async () => await Promise.resolve(acceptedResponse())
+    );
+    importButton().click();
+    await vi.waitFor(() => {
+      expect(target?.querySelector(".submit-status")?.textContent).toContain(
+        "Import accepted"
+      );
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("surfaces a request timeout as unconfirmed, preserves the draft, and never replays", async () => {
+    vi.useFakeTimers();
+    const fetchMock = stubImportFetch(async (_url, init) => {
+      const deferred = Promise.withResolvers<Response>();
+      init.signal?.addEventListener("abort", () => {
+        deferred.reject(new DOMException("aborted", "AbortError"));
+      });
+      return await deferred.promise;
+    });
+    stubBackend();
+    await mountApp();
+    await deliverResult();
+    setFieldValue("title-field", "Edited Title");
+
+    importButton().click();
+    await tick();
+    expect(field("title-field").disabled).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(SUBMIT_IMPORT_TIMEOUT_MS);
+    await tick();
+
+    const alert = target?.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain("timed out");
+    expect(alert?.textContent?.replaceAll(/\s+/gu, " ")).toContain(
+      "couldn't confirm whether Sound Shelf accepted this import"
+    );
+    expect(target?.textContent).not.toContain("Import accepted");
+    expect(target?.textContent).not.toContain("rejected this import");
+    const link = alert?.querySelector<HTMLAnchorElement>("a");
+    expect(link?.getAttribute("href")).toBe(`${backendOrigin}/audiobooks`);
+    expect(link?.getAttribute("href")).not.toContain("/api/");
+
+    // The draft survives for review; a further timeout fires nothing.
+    expect(field("title-field").disabled).toBe(false);
+    expect(field("title-field").value).toBe("Edited Title");
+    expect(field("author-field").value).toBe("Frank Herbert");
+    await vi.advanceTimersByTimeAsync(SUBMIT_IMPORT_TIMEOUT_MS * 4);
+    setFieldValue("author-field", "Different Author");
+    await tick();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(target?.querySelector('[role="alert"]')).not.toBeNull();
+
+    // Only a separate explicit approval submits again.
+    importButton().click();
+    await tick();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("ignores a late completion after the popup unmounts", async () => {
+    const deferred = Promise.withResolvers<Response>();
+    const fetchMock = stubImportFetch(async () => await deferred.promise);
+    stubBackend();
+    const mounted = await mountApp();
+    await deliverResult();
+
+    importButton().click();
+    await tick();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    await unmount(mounted);
+    app = undefined;
+    deferred.resolve(acceptedResponse());
+    await tick();
+    // Unmounted: the late resolution is discarded without error.
+    expect(port.postedMessages).toEqual([{ type: "extract" }]);
+  });
+
+  it("ignores late extraction messages once a result is under review", async () => {
+    stubBackend();
+    await mountApp();
+    await deliverResult();
+    setFieldValue("title-field", "Edited Title");
+
+    port.emit({
+      data: toSerializedResult({ ...completeResult, title: "Replacement" }),
+      type: "result",
+    });
+    port.emit({
+      code: "page-access",
+      message: "late failure",
+      type: "error",
+    });
+    await tick();
+
+    expect(field("title-field").value).toBe("Edited Title");
+    expect(target?.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("re-extracts on a fresh mount and never replays a submission", async () => {
+    const fetchMock = stubImportFetch();
+    stubBackend();
+    const first = await mountApp();
+    await deliverResult();
+    importButton().click();
+    await vi.waitFor(() => {
+      expect(target?.querySelector(".submit-status")?.textContent).toContain(
+        "Import accepted"
+      );
+    });
+    await unmount(first);
+    app = undefined;
+
+    await remount();
+    await deliverResult();
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(port.postedMessages).toEqual([{ type: "extract" }]);
+    expect(importButton().disabled).toBe(false);
   });
 });
