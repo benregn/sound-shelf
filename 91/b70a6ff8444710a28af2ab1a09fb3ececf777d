@@ -1,0 +1,19 @@
+AGENTS.md
+  s_17bdaad6d15fc7::t_cd965ebdb0e597 11
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "91b70a6ff8444710a28af2ab1a09fb3ececf777d",
+  "prompts": {},
+  "sessions": {
+    "s_17bdaad6d15fc7": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "leaf-knee",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
