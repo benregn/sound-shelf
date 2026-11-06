@@ -1,0 +1,42 @@
+backend/test/sound_shelf/media/master_aac_rejection_test.exs
+  s_c207af0d051880::t_10bbfbe91927b5 1-152
+backend/test/sound_shelf/media/master_preparation_test.exs
+  s_c207af0d051880::t_10bbfbe91927b5 1-272
+backend/test/sound_shelf/media/master_aac_preparation_test.exs
+  s_c207af0d051880::t_10bbfbe91927b5 1-383
+docs/issue-151-test-split-evidence.md
+  s_c207af0d051880::t_a4f3ba9c62db8d 1-64
+backend/test/support/master_helpers.ex
+  s_c207af0d051880::t_ad528cd2bd6a62 460-773
+  s_c207af0d051880::t_0dd538f864e8b9 10,12
+backend/test/sound_shelf/media/master_candidate_rejection_test.exs
+  s_c207af0d051880::t_10bbfbe91927b5 1-365
+backend/test/sound_shelf/media/master_published_master_test.exs
+  s_c207af0d051880::t_10bbfbe91927b5 1-218
+backend/test/sound_shelf/media/master_chapter_test.exs
+  s_c207af0d051880::t_10bbfbe91927b5 1-240
+backend/test/sound_shelf/media/master_input_isolation_test.exs
+  s_c207af0d051880::t_10bbfbe91927b5 1-308
+backend/test/support/module_timing_formatter.ex
+  s_c207af0d051880::t_215bc7b990b7d5 51-52,56
+  s_c207af0d051880::t_ee07ffbb26750b 1-12,14-15,17-20,22-42,45-50,53-55,57-61
+  s_c207af0d051880::t_d97d93ac71b7a2 13,16
+  s_c207af0d051880::t_275c37338e91c2 43-44
+  s_c207af0d051880::t_b47d1be45312d4 21
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "dae23db3d28de177de93c5d219a73850765d3d57",
+  "prompts": {},
+  "sessions": {
+    "s_c207af0d051880": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "careful-polka",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
