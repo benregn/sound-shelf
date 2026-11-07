@@ -80,8 +80,9 @@ Token exchange/refresh — `POST https://login.yotoplay.com/oauth/token`,
   401 is `invalid_client`. [policy] Distinguish credential/configuration
   failures (`invalid_grant`, `invalid_client`) from retryable transport
   failures, and bound/sanitize `error_description` in diagnostics.
-- Access token is a JWT with `exp` (seconds); guides refresh ~30 s early —
-  expiry bookkeeping only, not JWT verification. [doc]
+- Access token is a JWT with `exp` (seconds); the headless guide refreshes
+  ~30 s early, while the browser example waits until expiry. This is expiry
+  bookkeeping, not JWT verification. [doc]
   `vendor:authentication/headless-cli-auth.md`
 - Refresh tokens are single-use and rotating: each refresh returns a new
   pair and invalidates the old refresh token. [doc] same file.
@@ -143,7 +144,8 @@ established for it:
 - The guide polls every 500 ms for 30 attempts. [policy] Bounded backoff
   with a finite total deadline instead (spec proposes 30 min); respect
   `Retry-After` — no published numeric rate limit or guaranteed
-  `Retry-After` behavior is documented.
+  `Retry-After` behavior is documented. The spec also proposes 30 seconds
+  for API/token requests and 10 minutes for an audio PUT. [policy]
 
 Transcode output [doc] `vendor:openapi.json` `.tags[6].description` (Media
 tag prose, not live observation): MP4 container, AAC `libfdk_aac`, 128 Kbps;
@@ -202,11 +204,13 @@ documented required scope `user:content:manage`
   updatedAt, userId}}`; 400 body `{error: {code, message}}` (example:
   deleted card cannot be restored). No response `required` arrays exist —
   [policy] validate the returned `card.cardId` before reporting success
-  rather than assuming field presence.
-- For later milestones only: `GET /content/mine` returns `{cards: [...]}`
-  whose example `content` omits `chapters`; `GET /content/{cardId}` returns
-  `{card: ...}` with a `chapters` property (200/400/404 documented).
-  [doc] These reads are outside v0.1 delivery.
+  rather than assuming field presence. The response schema's `content.chapters`
+  items are untyped. [doc]
+- For later milestones only: `GET /content/mine` returns `{cards: [...]}`;
+  its description says card objects omit `chapters`. `GET /content/{cardId}`
+  returns `{card: ...}` with a `chapters` property (200/400/404 documented).
+  Both document `user:content:view` scope. [doc] These reads are outside
+  v0.1 delivery.
 
 ## Schema/example conflicts
 
