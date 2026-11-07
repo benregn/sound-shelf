@@ -1,0 +1,23 @@
+extension/SPEC.md
+  s_17bdaad6d15fc7::t_445d0f87202c7a 5,20-21,42,53-54,85-87,100,118,138-140,142
+SPEC-extension-import.md
+  s_17bdaad6d15fc7::t_445d0f87202c7a 18,25-31,35,53,55,58-60,62,67
+SPEC.md
+  s_17bdaad6d15fc7::t_445d0f87202c7a 21
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ebaef069a43e030fa872ed27048cba17b7343241",
+  "prompts": {},
+  "sessions": {
+    "s_17bdaad6d15fc7": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "leaf-knee",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
