@@ -1,0 +1,103 @@
+.agents/skills/agent-skills/skills/security-and-hardening/references/security-checklist.md
+  s_4766c7528571a2::t_bf7e03b7ac8e9d 1-248
+.agents/skills/agent-skills/skills/code-review-and-quality/references/security-checklist.md
+  s_4766c7528571a2::t_bf7e03b7ac8e9d 1-248
+.agents/skills/agent-skills/skills/incremental-implementation/references/definition-of-done.md
+  s_4766c7528571a2::t_bf7e03b7ac8e9d 1-67
+.agents/skills/agent-skills/skills/observability-and-instrumentation/references/observability-checklist.md
+  s_4766c7528571a2::t_bf7e03b7ac8e9d 1-92
+.agents/skills/agent-skills/skills/performance-optimization/SKILL.md
+  s_4766c7528571a2::t_bf7e03b7ac8e9d 131,208-209,214
+.agents/skills/agent-skills/skills/shipping-and-launch/references/performance-checklist.md
+  s_4766c7528571a2::t_bf7e03b7ac8e9d 1-239
+.agents/skills/agent-skills/skills/code-review-and-quality/SKILL.md
+  s_4766c7528571a2::t_bf7e03b7ac8e9d 181-182,355-356
+.agents/skills/agent-skills/skills/shipping-and-launch/references/security-checklist.md
+  s_4766c7528571a2::t_bf7e03b7ac8e9d 1-248
+.agents/skills/agent-skills/skills/idea-refine/SKILL.md
+  s_4766c7528571a2::t_bf7e03b7ac8e9d 31-34
+.agents/skills/agent-skills/skills/using-agent-skills/references/definition-of-done.md
+  s_4766c7528571a2::t_bf7e03b7ac8e9d 1-67
+.agents/skills/agent-skills/skills/deprecation-and-migration/SKILL.md
+  s_4766c7528571a2::t_bf7e03b7ac8e9d 148-152,165
+.agents/skills/agent-skills/skills/code-simplification/SKILL.md
+  s_4766c7528571a2::t_bf7e03b7ac8e9d 3
+.agents/skills/agent-skills/skills/test-driven-development/references/testing-patterns.md
+  s_4766c7528571a2::t_bf7e03b7ac8e9d 1-236
+.agents/skills/agent-skills/skills/code-review-and-quality/references/performance-checklist.md
+  s_4766c7528571a2::t_bf7e03b7ac8e9d 1-239
+.agents/skills/agent-skills/skills/security-and-hardening/SKILL.md
+  s_4766c7528571a2::t_bf7e03b7ac8e9d 3,119,140,166
+.agents/skills/agent-skills/skills/api-and-interface-design/SKILL.md
+  s_4766c7528571a2::t_bf7e03b7ac8e9d 199-201
+.agents/skills/agent-skills/skills/context-engineering/SKILL.md
+  s_4766c7528571a2::t_bf7e03b7ac8e9d 53,202,324
+.agents/skills/agent-skills/skills/doubt-driven-development/SKILL.md
+  s_4766c7528571a2::t_bf7e03b7ac8e9d 46,85-86,231
+.agents/skills/agent-skills/skills/incremental-implementation/SKILL.md
+  s_4766c7528571a2::t_bf7e03b7ac8e9d 249
+.agents/skills/agent-skills/skills/constraint-driven-development/references/floor-guard.md
+  s_4766c7528571a2::t_bf7e03b7ac8e9d 126-127
+.agents/skills/agent-skills/skills/planning-and-task-breakdown/SKILL.md
+  s_4766c7528571a2::t_bf7e03b7ac8e9d 257
+.agents/skills/agent-skills/skills/documentation-and-adrs/SKILL.md
+  s_4766c7528571a2::t_bf7e03b7ac8e9d 114-116
+.agents/skills/agent-skills/skills/observability-and-instrumentation/SKILL.md
+  s_4766c7528571a2::t_bf7e03b7ac8e9d 238
+.agents/skills/agent-skills/skills/source-driven-development/SKILL.md
+  s_4766c7528571a2::t_bf7e03b7ac8e9d 161-163
+.agents/skills/agent-skills/skills/debugging-and-error-recovery/SKILL.md
+  s_4766c7528571a2::t_bf7e03b7ac8e9d 84
+.agents/skills/agent-skills/skills/frontend-ui-engineering/references/accessibility-checklist.md
+  s_4766c7528571a2::t_bf7e03b7ac8e9d 1-160
+.agents/skills/agent-skills/skills/spec-driven-development/SKILL.md
+  s_4766c7528571a2::t_bf7e03b7ac8e9d 92
+.agents/skills/agent-skills/skills/performance-optimization/references/optimization-patterns.md
+  s_4766c7528571a2::t_bf7e03b7ac8e9d 5,250
+.agents/skills/agent-skills/skills/test-driven-development/SKILL.md
+  s_4766c7528571a2::t_bf7e03b7ac8e9d 248-249,363
+.agents/skills/agent-skills/skills/shipping-and-launch/SKILL.md
+  s_4766c7528571a2::t_bf7e03b7ac8e9d 192,287-290
+.agents/skills/agent-skills/skills/shipping-and-launch/references/definition-of-done.md
+  s_4766c7528571a2::t_bf7e03b7ac8e9d 1-67
+.agents/skills/agent-skills/skills/git-workflow-and-versioning/SKILL.md
+  s_4766c7528571a2::t_bf7e03b7ac8e9d 3,219-220
+.agents/skills/agent-skills/skills/doubt-driven-development/references/orchestration-patterns.md
+  s_4766c7528571a2::t_bf7e03b7ac8e9d 1-370
+.agents/skills/agent-skills/skills/using-agent-skills/SKILL.md
+  s_4766c7528571a2::t_bf7e03b7ac8e9d 114
+.agents/skills/agent-skills/skills/constraint-driven-development/scripts/quality-gate.mjs
+  s_4766c7528571a2::t_bf7e03b7ac8e9d 1-45
+.agents/skills/agent-skills/skills/planning-and-task-breakdown/references/definition-of-done.md
+  s_4766c7528571a2::t_bf7e03b7ac8e9d 1-67
+.agents/skills/agent-skills/skills/constraint-driven-development/SKILL.md
+  s_4766c7528571a2::t_bf7e03b7ac8e9d 116,118,120,151,153-154,158,170-172,178,180-182,187-189,310
+.agents/skills/agent-skills/skills/browser-testing-with-devtools/SKILL.md
+  s_4766c7528571a2::t_bf7e03b7ac8e9d 140-141
+.agents/skills/agent-skills/skills/frontend-ui-engineering/SKILL.md
+  s_4766c7528571a2::t_bf7e03b7ac8e9d 82,88,92,95,237,275,308
+.agents/skills/agent-skills/skills/shipping-and-launch/references/accessibility-checklist.md
+  s_4766c7528571a2::t_bf7e03b7ac8e9d 1-160
+.agents/skills/agent-skills/skills/performance-optimization/references/performance-checklist.md
+  s_4766c7528571a2::t_bf7e03b7ac8e9d 1-239
+.agents/skills/agent-skills/skills/security-and-hardening/references/hardening-patterns.md
+  s_4766c7528571a2::t_bf7e03b7ac8e9d 5,9,68-72,213,296-299
+.agents/skills/agent-skills/skills/ci-cd-and-automation/SKILL.md
+  s_4766c7528571a2::t_bf7e03b7ac8e9d 187,266-267,269-271,319
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "f239675d9f1bfe84ef771875e2e5b667e54bd2df",
+  "prompts": {},
+  "sessions": {
+    "s_4766c7528571a2": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "longhaired-fuchsia",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
