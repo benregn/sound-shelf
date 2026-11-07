@@ -1,0 +1,19 @@
+backend/docs/yoto.md
+  s_e6b2f741729eda::t_b979599bb3fa6f 1-249
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "82e0a7738510231cb96cdeb6c9ac6905368adeca",
+  "prompts": {},
+  "sessions": {
+    "s_e6b2f741729eda": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a1ad18-dd1b-7228-995c-dcabc8f03457",
+        "model": "gpt-6.1-terra"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
