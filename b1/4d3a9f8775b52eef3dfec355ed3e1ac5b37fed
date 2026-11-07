@@ -1,0 +1,35 @@
+scripts/install-agent-skills/install-agent-skills.mjs
+  s_4766c7528571a2::t_5bb04be53bc520 173-188
+  s_4766c7528571a2::t_d58d9dcfda2101 200
+  s_4766c7528571a2::t_82a608bcee4093 5
+  s_4766c7528571a2::t_d68da4d707a016 28-31
+scripts/install-agent-skills/package.json
+  s_4766c7528571a2::t_d0fff23724622a 2-6
+scripts/install-agent-skills/test/bundle.test.mjs
+  s_4766c7528571a2::t_2a1c12b2336914 160-179
+  s_4766c7528571a2::t_0edefb8516a7ef 1-159,180-229
+README.md
+  s_4766c7528571a2::t_f3f8b675f36384 26
+.agents/skills/.install-agent-skills-generated.json
+  s_4766c7528571a2::t_f597a5737f8b74 1-27
+scripts/install-agent-skills/README.md
+  s_4766c7528571a2::t_1d7d85d4449b9b 1-57
+scripts/install-agent-skills/test/agents.test.mjs
+  s_4766c7528571a2::t_0edefb8516a7ef 1-52
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b14d3a9f8775b52eef3dfec355ed3e1ac5b37fed",
+  "prompts": {},
+  "sessions": {
+    "s_4766c7528571a2": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "longhaired-fuchsia",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
