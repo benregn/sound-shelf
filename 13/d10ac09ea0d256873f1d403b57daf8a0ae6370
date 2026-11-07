@@ -1,0 +1,29 @@
+scripts/toml2pi/README.md
+  s_4766c7528571a2::t_f2c810bd034b82 19
+  s_4766c7528571a2::t_8a8c2acc58df40 33
+  s_4766c7528571a2::t_ebcf27260ead94 49
+  s_4766c7528571a2::t_3c14decf900167 3
+scripts/toml2pi/test/bundle.test.mjs
+  s_4766c7528571a2::t_988b7d8d3bd3e6 46,64-67,70,74,80-93,96,99-117,124,133-135,146,149-151,158-190,194,203-208
+scripts/toml2pi/toml2pi.mjs
+  s_4766c7528571a2::t_866343b140faff 238-239
+  s_4766c7528571a2::t_cb7273d7038847 85-168,171-175,177-178
+  s_4766c7528571a2::t_c2f9ed57b1b2e2 23-28
+  s_4766c7528571a2::t_5e9e05fb08f040 32
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "13d10ac09ea0d256873f1d403b57daf8a0ae6370",
+  "prompts": {},
+  "sessions": {
+    "s_4766c7528571a2": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "longhaired-fuchsia",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
