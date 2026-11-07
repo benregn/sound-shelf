@@ -188,7 +188,7 @@ defmodule SoundShelf.Library.ImportWorkerTest do
         |> Plug.Conn.resp(:ok, bytes)
       end)
 
-      source = MediaFixtures.decorated(tmp_dir, extension, encoder, measurable: true)
+      source = MediaFixtures.decorated(tmp_dir, extension, encoder, measurable: true, duration: 4)
 
       {audiobook, reference} =
         accept_upload(tmp_dir, storage_root, source, cover_image_url: "https://covers.example/new-#{extension}.png")
@@ -261,7 +261,7 @@ defmodule SoundShelf.Library.ImportWorkerTest do
       |> Plug.Conn.resp(:ok, cover_bytes)
     end)
 
-    source = MediaFixtures.decorated(tmp_dir, "mp3", "libmp3lame", measurable: true)
+    source = MediaFixtures.decorated(tmp_dir, "mp3", "libmp3lame", measurable: true, duration: 4)
 
     {audiobook, _reference} =
       accept_upload(tmp_dir, storage_root, source, cover_image_url: "https://covers.example/remux-fails.jpg")
@@ -302,7 +302,7 @@ defmodule SoundShelf.Library.ImportWorkerTest do
       &Plug.Conn.resp(&1, :service_unavailable, "private transport detail")
     )
 
-    source = MediaFixtures.decorated(tmp_dir, "mp3", "libmp3lame", measurable: true)
+    source = MediaFixtures.decorated(tmp_dir, "mp3", "libmp3lame", measurable: true, duration: 4)
 
     {audiobook, _reference} =
       accept_upload(tmp_dir, storage_root, source, cover_image_url: "https://covers.example/fail.jpg")
@@ -331,7 +331,11 @@ defmodule SoundShelf.Library.ImportWorkerTest do
       capture = capture_executable(tmp_dir, log)
 
       source =
-        MediaFixtures.decorated(tmp_dir, extension, encoder, measurable: true, image: :png)
+        MediaFixtures.decorated(tmp_dir, extension, encoder,
+          measurable: true,
+          image: :png,
+          duration: 4
+        )
 
       {audiobook, reference} =
         accept_upload(tmp_dir, storage_root, source,
@@ -410,7 +414,7 @@ defmodule SoundShelf.Library.ImportWorkerTest do
     tmp_dir: tmp_dir,
     storage_root: storage_root
   } do
-    source = MediaFixtures.decorated(tmp_dir, "mp3", "libmp3lame", measurable: true)
+    source = MediaFixtures.decorated(tmp_dir, "mp3", "libmp3lame", measurable: true, duration: 4)
     {audiobook, _reference} = accept_upload(tmp_dir, storage_root, source)
     test_pid = self()
 
@@ -439,7 +443,7 @@ defmodule SoundShelf.Library.ImportWorkerTest do
     tmp_dir: tmp_dir,
     storage_root: storage_root
   } do
-    source = MediaFixtures.decorated(tmp_dir, "mp3", "libmp3lame", measurable: true)
+    source = MediaFixtures.decorated(tmp_dir, "mp3", "libmp3lame", measurable: true, duration: 4)
     {audiobook, reference} = accept_upload(tmp_dir, storage_root, source)
 
     master_path =
@@ -589,7 +593,7 @@ defmodule SoundShelf.Library.ImportWorkerTest do
       |> Plug.Conn.resp(:ok, bytes)
     end)
 
-    source = MediaFixtures.decorated(tmp_dir, "mp3", "libmp3lame", measurable: true)
+    source = MediaFixtures.decorated(tmp_dir, "mp3", "libmp3lame", measurable: true, duration: 4)
 
     {audiobook, _reference} =
       accept_upload(tmp_dir, storage_root, source, cover_image_url: "https://covers.example/retry.jpg")
@@ -662,7 +666,11 @@ defmodule SoundShelf.Library.ImportWorkerTest do
     # A GIF attached picture is a genuine unsupported case: only the JPEG and
     # PNG pictures are supported.
     source =
-      MediaFixtures.decorated(tmp_dir, "mp3", "libmp3lame", measurable: true, image: :gif)
+      MediaFixtures.decorated(tmp_dir, "mp3", "libmp3lame",
+        measurable: true,
+        image: :gif,
+        duration: 4
+      )
 
     {audiobook, reference} = accept_upload(tmp_dir, storage_root, source)
 
