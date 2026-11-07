@@ -1,0 +1,20 @@
+backend/docs/yoto.md
+  s_629d2ca0047c40::t_eabdeef4aac6b2 152-154
+  s_629d2ca0047c40::t_07725bb3554da9 5-6,12,22-25,36-56,63-67,69-96,100-101,104-107,110-111,113-114,117-119,124-128,134-146,149-151,159,163-172,179-180,185-195,198-200,202-209,214-232,234-235,238-245,247,249-255,265-270,280-287,291,293-299,302-303,305-310,316-318,324-325,329-330,332-334,342-343,345-346,349-352
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "980d06e333efd486de4e17b152294e8f6b85c384",
+  "prompts": {},
+  "sessions": {
+    "s_629d2ca0047c40": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "marmalade-baron",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
