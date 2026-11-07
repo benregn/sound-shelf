@@ -1,0 +1,31 @@
+SPEC-audiobook-backend.md
+  s_17bdaad6d15fc7::t_445d0f87202c7a 39,41-43,45,49,67,69,73,77,79,83,85,87,89,91,178,182
+SPEC-extension-import.md
+  s_33c8832faebfcc::t_7be1f6b80bd973 20,57
+SPEC.md
+  s_33c8832faebfcc::t_50ae8958d22a8c 29,62,77
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "2c1bf3ee3bde45f506586653578233ae6c840af7",
+  "prompts": {},
+  "sessions": {
+    "s_17bdaad6d15fc7": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "leaf-knee",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_33c8832faebfcc": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "easy-course",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
