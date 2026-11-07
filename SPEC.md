@@ -1,4 +1,4 @@
-# Spec: Personal audiobook acquisition and preparation
+# Spec: Personal audiobook acquisition, preparation, and delivery
 
 Status: Approved by the user.
 
@@ -10,6 +10,8 @@ For one personal user, remove the manual downloading and processing between find
 
 Collection preservation is a requirement; advanced collection management is not the initial goal.
 
+The approved Yoto extension adds explicit delivery of short, ready audiobooks to one connected personal Yoto account. It does not change the acquisition/preparation contract or make delivery automatic.
+
 ## Approved capability map
 
 These are specification boundaries inside one application, not services or a generic module framework.
@@ -17,21 +19,25 @@ These are specification boundaries inside one application, not services or a gen
 - `audiobook-backend`: Import acceptance, HLS/upload acquisition, durable execution, preparation, verification, storage, and master access. Depends on no other capability. Spec: [SPEC-audiobook-backend.md](SPEC-audiobook-backend.md).
 - `web-library`: Import forms, library, activity, errors, retries, and downloads. Depends on `audiobook-backend`. Spec: [SPEC-web-library.md](SPEC-web-library.md).
 - `extension-import`: Review/edit extracted metadata, explicitly approve submission, and confirm acceptance. Depends on `audiobook-backend`. Spec: [SPEC-extension-import.md](SPEC-extension-import.md).
+- `yoto-connection`: Connect one personal Yoto account, retain encrypted credentials, refresh them safely, and expose safe connection status through a small settings page. Depends on no other capability. Spec: [SPEC-yoto-connection.md](SPEC-yoto-connection.md).
+- `yoto-delivery`: Explicitly deliver a ready audiobook shorter than 60 minutes to one new MYO playlist, remember its association, and prevent duplicate sends without progress UI. Depends on `audiobook-backend` and `yoto-connection`. Spec: [SPEC-yoto-delivery.md](SPEC-yoto-delivery.md).
 
-Build order: `audiobook-backend` → `web-library` → `extension-import`. The two clients may be developed independently after the backend contract exists.
+Import build order: `audiobook-backend` → `web-library` → `extension-import`. The two clients may be developed independently after the backend contract exists.
+
+Yoto build order: `yoto-connection` → `yoto-delivery`, with the existing `audiobook-backend` as delivery's other prerequisite. These are specification boundaries in the same application, not services or separate runtime frameworks. The connection spec owns its consumer contract; it does not depend on the delivery resource. Follow the [Yoto implementation plan](tasks/plan.md) for its reviewed vertical slices and GitHub issue order.
 
 The next API milestone is backend-only: expose HLS submission, individual audiobook status, and failed-import retry through AshJsonApi using native JSON:API conventions. Include automated tests and documented contracts. Do not expose library listing, uploads, metadata updates, deletion, or internal lifecycle actions over this API. Extension implementation/integration remains a separate step; the extension spec describes that later consumer.
 
 ## Scope and deferred work
 
-The initial workflows are capture an audiobook URL, approve acquisition/preparation, and return to a stored master that can be exported locally; local-file uploads use the same preparation pipeline. The basic library, activity, errors, retries, and downloads remain in scope. All audiobook sources use the same preparation policy rather than source-specific processing pipelines.
+The initial workflows are capture an audiobook URL, approve acquisition/preparation, and return to a stored master that can be exported locally; local-file uploads use the same preparation pipeline. The basic library, activity, errors, retries, and downloads remain in scope. All audiobook sources use the same preparation policy rather than source-specific processing pipelines. The approved Yoto v0.1 extension connects one account and explicitly sends an eligible ready book as one track in one new playlist, subject to the delivery spec's runtime/byte limits. It preserves the master, shows the final association, and uses minimal durable duplicate prevention without a progress display.
 
 Later work, not deliverables of this initiative:
 
 - Deployment and access remain for a later effort, backup operation stays outside the application.
 - Additional audiobook sources, with source-specific acquisition only when demonstrated necessary.
 - Music, with a separate preservation/preparation policy rather than audiobook defaults.
-- Yoto upload and basic playlist management (list, create, update).
+- Yoto delivery to existing playlists and broader playlist management; v0.5 silence-based automatic splitting; v1.0 split selection with five-second audio previews on either side. These are roadmap milestones, not v0.1 deliverables.
 - Post-import metadata editing using the existing master, without acquiring/uploading again. No reimport-and-delete workaround or deletion behavior has been agreed.
 - Advanced collection management. Audiobookshelf is a possible integration, not planned.
 
@@ -63,7 +69,7 @@ Later work, not deliverables of this initiative:
 
 - Change product scope, processing policy, access policy, or the public-HTTPS destination restriction.
 - Add dependencies, migrations, permissions, or integrations not explicitly required by the approved module specs; change CI configuration or weaken quality gates.
-- Add accounts, music, Yoto automation, deletion, post-import metadata editing, or advanced recovery workflows.
+- Add SoundShelf accounts, music, Yoto behavior beyond the approved module specs, deletion, post-import metadata editing, or advanced recovery workflows.
 
 ### Never do
 
@@ -71,7 +77,7 @@ Later work, not deliverables of this initiative:
 - Fetch or enqueue an import before user approval, accept client-supplied storage paths, or treat Tailscale reachability as sufficient browser-request protection.
 - Add a custom reconciliation subsystem, cleanup scheduler, format registry, or idempotency infrastructure for this initial workflow. Do not add services, plugin systems, generic workflow engines, or source-specific acquisition without demonstrated need and approval.
 
-Minimal local/build-time backend configuration is included; persistent settings/history remain out of scope.
+Minimal local/build-time backend configuration is included. Persistent settings/history remain out of scope except for the explicitly approved Yoto connection credentials and per-book delivery association/outcome.
 
 Only explicit approved backend submission and its minimal configuration/permissions are permitted additions to the extraction workflow. Extension-side media fetching and all other extraction safeguards remain unchanged.
 
