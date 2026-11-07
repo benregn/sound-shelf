@@ -1,4 +1,4 @@
-// Offline tests for the skill-bundle output of toml2pi.
+// Offline tests for the skills-root output of toml2pi.
 //
 // They exercise the exported bundle-copy function directly against temp
 // fixtures, so they never touch the network, the /tmp/agent-skills clone,
@@ -8,10 +8,10 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { refreshSkillBundle } from "../toml2pi.mjs";
+import { refreshSkills } from "../toml2pi.mjs";
 
 // Creates scratch dirs for one test: a fake upstream checkout is written
-// under <temp>/source by writeSource, and the bundle root lives at
+// under <temp>/source by writeSource, and the skills root lives at
 // <temp>/bundle. Cleans everything up afterwards.
 function freshDirs(t) {
   const root = mkdtempSync(join(tmpdir(), "toml2pi-bundle-"));
@@ -43,7 +43,7 @@ function snapshotTree(root) {
   return files;
 }
 
-test("copies skills/ into the bundle but never writes a bundle-root references/ tree", (t) => {
+test("copies each upstream skill directly into the skills root", (t) => {
   const { source, bundle } = freshDirs(t);
   writeSource(source, {
     "skills/alpha/SKILL.md": "---\ndescription: Alpha skill\n---\n# Alpha\n",
@@ -54,17 +54,19 @@ test("copies skills/ into the bundle but never writes a bundle-root references/ 
     "references/testing-patterns.md": "# Testing Patterns\n",
   });
 
-  refreshSkillBundle(source, bundle);
+  refreshSkills(source, bundle);
 
-  // skills keep their per-skill directory, including supporting files
-  assert.equal(readFileSync(join(bundle, "skills/alpha/SKILL.md"), "utf8"), "---\ndescription: Alpha skill\n---\n# Alpha\n");
-  assert.equal(readFileSync(join(bundle, "skills/alpha/scripts/run.sh"), "utf8"), "#!/bin/sh\necho alpha\n");
-  assert.equal(readFileSync(join(bundle, "skills/beta/SKILL.md"), "utf8"), "---\ndescription: Beta skill\n---\n# Beta\n");
-  assert.equal(readFileSync(join(bundle, "skills/beta/references/notes.md"), "utf8"), "per-skill reference note\n");
-  // the shared references tree is not copied to the bundle root; nothing
-  // referenced it, so the files appear nowhere in the bundle
-  assert.ok(!existsSync(join(bundle, "references")), "no bundle-root references/ tree");
-  assert.ok(!existsSync(join(bundle, "skills/alpha/references")), "unreferenced files are not inlined");
+  // skills land as <root>/<name>/ with their per-skill directory intact
+  assert.equal(readFileSync(join(bundle, "alpha/SKILL.md"), "utf8"), "---\ndescription: Alpha skill\n---\n# Alpha\n");
+  assert.equal(readFileSync(join(bundle, "alpha/scripts/run.sh"), "utf8"), "#!/bin/sh\necho alpha\n");
+  assert.equal(readFileSync(join(bundle, "beta/SKILL.md"), "utf8"), "---\ndescription: Beta skill\n---\n# Beta\n");
+  assert.equal(readFileSync(join(bundle, "beta/references/notes.md"), "utf8"), "per-skill reference note\n");
+  // no intermediate skills/ wrapper and no shared tree anywhere
+  assert.ok(!existsSync(join(bundle, "skills")), "no skills/ wrapper dir");
+  assert.ok(!existsSync(join(bundle, "references")), "no root references/ tree");
+  assert.ok(!existsSync(join(bundle, "alpha/references")), "unreferenced files are not inlined");
+  // the manifest records what was generated
+  assert.deepEqual(JSON.parse(readFileSync(join(bundle, ".toml2pi-generated.json"), "utf8")), ["alpha", "beta"]);
 });
 
 test("a ../../references/... link gets the file inlined and rewritten to the skill-local path", (t) => {
@@ -75,9 +77,9 @@ test("a ../../references/... link gets the file inlined and rewritten to the ski
     "references/definition-of-done.md": "distinctive shared reference content\n",
   });
 
-  refreshSkillBundle(source, bundle);
+  refreshSkills(source, bundle);
 
-  const skillDir = join(bundle, "skills/alpha");
+  const skillDir = join(bundle, "alpha");
   // the shared file was copied into the skill's own references/ dir
   assert.equal(
     readFileSync(join(skillDir, "references/definition-of-done.md"), "utf8"),
@@ -101,9 +103,9 @@ test("links from inside a skill's own references/ dir are inlined and rewritten 
     "references/checklist.md": "shared checklist content\n",
   });
 
-  refreshSkillBundle(source, bundle);
+  refreshSkills(source, bundle);
 
-  const refDir = join(bundle, "skills/alpha/references");
+  const refDir = join(bundle, "alpha/references");
   assert.equal(readFileSync(join(refDir, "checklist.md"), "utf8"), "shared checklist content\n");
   // one copy serves both referrers; the deeper file links to its sibling
   const patterns = readFileSync(join(refDir, "patterns.md"), "utf8");
@@ -111,7 +113,7 @@ test("links from inside a skill's own references/ dir are inlined and rewritten 
   assert.doesNotMatch(patterns, /\.\.\//);
 });
 
-test("a re-run replaces generated content and removes a stale bundle-root references/ tree", (t) => {
+test("a re-run replaces only manifest-listed skills and drops stale generated ones", (t) => {
   const { source, bundle } = freshDirs(t);
   writeSource(source, {
     "skills/keep/SKILL.md": "keeping me, linking `../../references/keep-reference.md`\n",
@@ -120,37 +122,37 @@ test("a re-run replaces generated content and removes a stale bundle-root refere
     "references/old-reference.md": "removed upstream in the second run\n",
   });
 
-  refreshSkillBundle(source, bundle);
-  assert.equal(readFileSync(join(bundle, "skills/keep/references/keep-reference.md"), "utf8"), "keeping me too\n");
+  refreshSkills(source, bundle);
+  assert.equal(readFileSync(join(bundle, "keep/references/keep-reference.md"), "utf8"), "keeping me too\n");
 
-  // Unrelated content the user or other tools put in the bundle root must
-  // survive a re-run.
-  const custom = join(bundle, "my-custom-skill");
-  mkdirSync(join(custom, "references"), { recursive: true });
-  writeFileSync(join(custom, "SKILL.md"), "custom skill\n");
-  writeFileSync(join(custom, "references/custom-note.md"), "custom note\n");
+  // A hand-installed skill sharing the root must survive re-runs untouched.
+  mkdirSync(join(bundle, "my-custom-skill/references"), { recursive: true });
+  writeFileSync(join(bundle, "my-custom-skill/SKILL.md"), "custom skill\n");
+  writeFileSync(join(bundle, "my-custom-skill/references/custom-note.md"), "custom note\n");
   writeFileSync(join(bundle, "notes.txt"), "local notes\n");
-  // A bundle-root references/ tree from an older converter version is stale.
-  mkdirSync(join(bundle, "references"), { recursive: true });
-  writeFileSync(join(bundle, "references/leftover.md"), "from before inlining\n");
+  // A custom skill is never scanned for shared-tree links, even if it has one.
+  writeFileSync(join(bundle, "my-custom-skill/SKILL.md"), "custom skill\n\nsee `../../references/keep-reference.md`\n");
 
   // Upstream changed: one skill and one shared reference removed, one added.
   rmSync(join(source, "skills/old"), { recursive: true });
   rmSync(join(source, "references/old-reference.md"));
   writeSource(source, { "skills/new/SKILL.md": "brand new skill\n" });
 
-  refreshSkillBundle(source, bundle);
+  refreshSkills(source, bundle);
 
-  // stale generated content is gone
-  assert.ok(!readdirSync(join(bundle, "skills")).includes("old"), "skills/old was removed by the re-run");
-  assert.ok(!existsSync(join(bundle, "references")), "stale bundle-root references/ was removed by the re-run");
+  // stale generated content is gone via the manifest
+  assert.ok(!existsSync(join(bundle, "old")), "old was removed by the re-run");
+  assert.ok(!readdirSync(bundle).includes("skills"), "no skills/ wrapper appeared");
   // new upstream content lands
-  assert.equal(readFileSync(join(bundle, "skills/new/SKILL.md"), "utf8"), "brand new skill\n");
+  assert.equal(readFileSync(join(bundle, "new/SKILL.md"), "utf8"), "brand new skill\n");
   // surviving upstream content is still there, inlined
-  assert.equal(readFileSync(join(bundle, "skills/keep/SKILL.md"), "utf8"), "keeping me, linking `references/keep-reference.md`\n");
-  assert.equal(readFileSync(join(bundle, "skills/keep/references/keep-reference.md"), "utf8"), "keeping me too\n");
-  // unrelated bundle-root content was untouched
-  assert.equal(readFileSync(join(bundle, "my-custom-skill/SKILL.md"), "utf8"), "custom skill\n");
+  assert.equal(readFileSync(join(bundle, "keep/SKILL.md"), "utf8"), "keeping me, linking `references/keep-reference.md`\n");
+  assert.equal(readFileSync(join(bundle, "keep/references/keep-reference.md"), "utf8"), "keeping me too\n");
+  // unrelated root content was untouched — including its shared-tree-looking link
+  assert.equal(
+    readFileSync(join(bundle, "my-custom-skill/SKILL.md"), "utf8"),
+    "custom skill\n\nsee `../../references/keep-reference.md`\n"
+  );
   assert.equal(readFileSync(join(bundle, "my-custom-skill/references/custom-note.md"), "utf8"), "custom note\n");
   assert.equal(readFileSync(join(bundle, "notes.txt"), "utf8"), "local notes\n");
 });
@@ -163,10 +165,10 @@ test("inlining aborts on a name collision with a skill-local file", (t) => {
     "references/checklist.md": "the shared checklist\n",
   });
 
-  assert.throws(() => refreshSkillBundle(source, bundle), /name collision/);
+  assert.throws(() => refreshSkills(source, bundle), /name collision/);
   // nothing was copied over the skill-local file
   assert.equal(
-    readFileSync(join(bundle, "skills/alpha/references/checklist.md"), "utf8"),
+    readFileSync(join(bundle, "alpha/references/checklist.md"), "utf8"),
     "the skill's own checklist\n"
   );
 });
@@ -178,14 +180,14 @@ test("a link to a shared file missing upstream is left untouched", (t) => {
     "references/checklist.md": "unrelated shared file\n",
   });
 
-  refreshSkillBundle(source, bundle);
+  refreshSkills(source, bundle);
 
   assert.equal(
-    readFileSync(join(bundle, "skills/alpha/SKILL.md"), "utf8"),
+    readFileSync(join(bundle, "alpha/SKILL.md"), "utf8"),
     "# Alpha\n\nSee `../../references/ghost.md`.\n",
     "the broken link is preserved as-is"
   );
-  assert.ok(!existsSync(join(bundle, "skills/alpha/references")), "nothing was inlined");
+  assert.ok(!existsSync(join(bundle, "alpha/references")), "nothing was inlined");
 });
 
 test("reads the source tree without modifying it", (t) => {
@@ -196,13 +198,12 @@ test("reads the source tree without modifying it", (t) => {
   });
   const before = snapshotTree(source);
 
-  refreshSkillBundle(source, bundle);
+  refreshSkills(source, bundle);
 
   assert.deepEqual(snapshotTree(source), before, "the source tree is read-only input");
-  assert.ok(existsSync(join(bundle, "skills/alpha/SKILL.md")), "bundle/skills was generated");
+  assert.ok(existsSync(join(bundle, "alpha/SKILL.md")), "the skill was generated");
   assert.ok(
-    existsSync(join(bundle, "skills/alpha/references/definition-of-done.md")),
+    existsSync(join(bundle, "alpha/references/definition-of-done.md")),
     "the shared reference was inlined into the skill"
   );
-  assert.ok(!existsSync(join(bundle, "references")), "no bundle-root references/ tree");
 });

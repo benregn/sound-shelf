@@ -2,10 +2,11 @@
 // Convert addyosmani/agent-skills command TOMLs into Pi prompt templates.
 //
 // Usage:
-//   node toml2pi.mjs [prompts-dir] [agents-dir] [bundle-dir]
+//   node toml2pi.mjs [prompts-dir] [agents-dir] [skills-dir]
 //   prompts-dir defaults to ../../.pi/prompts (project prompts)
 //   agents-dir  defaults to ../../.pi/agents (pi-subagents definitions)
-//   bundle-dir  defaults to ../../.agents/skills/agent-skills (skill bundle)
+//   skills-dir  defaults to ../../.agents/skills (generated skills root;
+//               pass ~/.agents/skills for the global install)
 //
 // What it does:
 //   1. Shallow-clones the source repo into /tmp/agent-skills (reused if
@@ -20,12 +21,13 @@
 //   4. Converts agents/*.md subagent definitions into subagent prompt
 //      templates and pi-subagents agent definitions (name + description +
 //      system prompt, with project context and skill catalog inheritance).
-//   5. Copies the upstream skills/ tree into the skill bundle directory.
-//      Each skill's relative ../../references/... links into the shared
-//      references/ tree are resolved: the linked file is copied into that
-//      skill's own references/ dir and the link rewritten to point there,
-//      so every skill in the bundle is self-contained and the bundle-root
-//      references/ tree is never written.
+//   5. Copies each upstream skill directly into the skills root (each
+//      skill's relative ../../references/... links into the shared
+//      references/ tree are inlined into that skill's own references/ dir
+//      and the link rewritten), so every generated skill is
+//      self-contained. A .toml2pi-generated.json manifest records which
+//      top-level skill dirs the converter owns, so re-runs replace only
+//      those and leave sibling skills installed by other means alone.
 
 import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync, writeFileSync, mkdirSync, existsSync, rmSync } from "node:fs";
@@ -101,33 +103,37 @@ function markdownFiles(dir) {
 // Plain `references/foo.md` links are already skill-local and never match.
 const SHARED_REF_PATTERN = /(?:\.\.\/)+references\/([^)\s`'"#]+\.md)(#[\w-]+)?/g;
 
-// Distributes the shared references/ tree: every skill that links into it via
-// ../-relative paths gets its own copy under <skill>/references/, and each
-// matching link is rewritten to that per-skill location. Refs nobody links to
-// are dropped with the shared tree. A destination file that already exists in
-// the skill is a collision: the whole run fails before anything is written.
-export function inlineSharedReferences(sourceDir, bundleDir) {
+// Distributes the shared references/ tree: every generated skill that links
+// into it via ../-relative paths gets its own copy under <skill>/references/,
+// and each matching link is rewritten to that per-skill location. Refs nobody
+// links to are dropped with the shared tree. A destination file that already
+// exists in the skill is a collision: the whole run fails before anything is
+// written. skillNames limits the scan to dirs this converter generated, so
+// hand-installed sibling skills in the same root are never touched.
+export function inlineSharedReferences(sourceDir, skillsRoot, skillNames) {
   const sharedSource = join(sourceDir, "references");
-  const sharedResolveBase = join(bundleDir, "references");
-  const skillsRoot = join(bundleDir, "skills");
-  if (!existsSync(sharedSource) || !existsSync(skillsRoot)) return;
+  // In upstream, references/ sits beside skills/. In the flat skills root the
+  // shared tree has no on-disk home, so links are validated against this
+  // virtual sibling path instead.
+  const sharedResolveBase = join(dirname(skillsRoot), "references");
+  if (!existsSync(sharedSource)) return;
 
   // Pass 1: per skill, map each needed shared file to its link occurrences.
   const plans = [];
-  for (const entry of readdirSync(skillsRoot, { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue;
-    const skillDir = join(skillsRoot, entry.name);
+  for (const skillName of skillNames) {
+    const skillDir = join(skillsRoot, skillName);
+    if (!existsSync(skillDir)) continue;
     const needed = new Map(); // basename -> Map<mdPath, Array<{from, frag}>>
     for (const md of markdownFiles(skillDir)) {
       for (const m of readFileSync(md, "utf8").matchAll(SHARED_REF_PATTERN)) {
-        const [, name, frag = ""] = m;
-        if (resolve(dirname(md), m[0].slice(0, -frag.length || undefined)) !== resolve(sharedResolveBase, name)) continue;
-        if (!existsSync(join(sharedSource, name))) {
-          console.error(`warn: ${md} links ${name}, missing from upstream references/`);
+        const [, refName, frag = ""] = m;
+        if (resolve(dirname(md), m[0].slice(0, -frag.length || undefined)) !== resolve(sharedResolveBase, refName)) continue;
+        if (!existsSync(join(sharedSource, refName))) {
+          console.error(`warn: ${md} links ${refName}, missing from upstream references/`);
           continue;
         }
-        if (!needed.has(name)) needed.set(name, new Map());
-        const uses = needed.get(name);
+        if (!needed.has(refName)) needed.set(refName, new Map());
+        const uses = needed.get(refName);
         if (!uses.has(md)) uses.set(md, []);
         uses.get(md).push({ from: m[0], frag });
       }
@@ -161,21 +167,35 @@ export function inlineSharedReferences(sourceDir, bundleDir) {
   }
 }
 
-// Replaces <bundle>/skills with the upstream tree, then inlines the shared
-// references each skill links to into that skill's own references/ dir. The
-// bundle-root references/ tree is removed rather than refreshed. Only these
-// generated subtrees are touched, so unrelated bundle-root content (e.g.
-// hand-written skills) survives re-runs.
-export function refreshSkillBundle(sourceDir, bundleDir) {
-  mkdirSync(bundleDir, { recursive: true });
+// Manifest recording which top-level dirs in the skills root this converter
+// generated, so re-runs can replace exactly those and leave skills installed
+// by other means (or by hand) untouched.
+const GENERATED_MANIFEST = ".toml2pi-generated.json";
+
+// Copies each upstream skill directly into skillsRoot as <skillsRoot>/<name>,
+// then inlines each skill's links into the shared references/ tree into that
+// skill's own references/ dir. A .toml2pi-generated.json manifest records the
+// generated names: dirs listed there are removed before copying (covering
+// skills dropped upstream), and every other entry in skillsRoot is left
+// alone.
+export function refreshSkills(sourceDir, skillsRoot) {
+  mkdirSync(skillsRoot, { recursive: true });
+  const manifestPath = join(skillsRoot, GENERATED_MANIFEST);
+  const previous = existsSync(manifestPath) ? JSON.parse(readFileSync(manifestPath, "utf8")) : [];
+  for (const name of previous) rmSync(join(skillsRoot, name), { recursive: true, force: true });
+
   const src = join(sourceDir, "skills");
-  if (existsSync(src)) {
-    rmSync(join(bundleDir, "skills"), { recursive: true, force: true });
-    copyTree(src, join(bundleDir, "skills"));
-    console.log(`wrote ${resolve(join(bundleDir, "skills"))}`);
+  const names = existsSync(src)
+    ? readdirSync(src, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name)
+    : [];
+  for (const name of names) {
+    rmSync(join(skillsRoot, name), { recursive: true, force: true });
+    copyTree(join(src, name), join(skillsRoot, name));
   }
-  rmSync(join(bundleDir, "references"), { recursive: true, force: true });
-  inlineSharedReferences(sourceDir, bundleDir);
+  writeFileSync(manifestPath, `${JSON.stringify(names, null, 2)}\n`);
+  console.log(`wrote ${resolve(skillsRoot)} (${names.length} skill(s))`);
+
+  inlineSharedReferences(sourceDir, skillsRoot, names);
 }
 
 // Tests import this module for its exported helpers without triggering the
@@ -184,7 +204,7 @@ export function refreshSkillBundle(sourceDir, bundleDir) {
 function main() {
   const outDir = resolve(process.argv[2] ?? join(here, "..", "..", ".pi", "prompts"));
   const agentsDir = resolve(process.argv[3] ?? join(here, "..", "..", ".pi", "agents"));
-  const bundleDir = resolve(process.argv[4] ?? join(here, "..", "..", ".agents", "skills", "agent-skills"));
+  const skillsRoot = resolve(process.argv[4] ?? join(here, "..", "..", ".agents", "skills"));
 
   // 1. Clone or refresh
   if (existsSync(join(cloneDir, ".git"))) {
@@ -235,11 +255,11 @@ function main() {
     console.log(`wrote ${resolve(tpl)} (template) and ${resolve(agent)} (agent)`);
   }
 
-  // 5. Copy the skill bundle: upstream skills/, with each skill's links into
+  // 5. Copy the skills into the skills root, with each skill's links into
   //    the shared references/ tree inlined into its own references/ dir.
-  refreshSkillBundle(cloneDir, bundleDir);
+  refreshSkills(cloneDir, skillsRoot);
 
-  console.log(`\n${files.length} command(s), ${agentFiles.length} agent(s) -> ${resolve(outDir)} + ${resolve(agentsDir)} + ${resolve(bundleDir)}`);
+  console.log(`\n${files.length} command(s), ${agentFiles.length} agent(s) -> ${resolve(outDir)} + ${resolve(agentsDir)} + ${resolve(skillsRoot)}`);
   console.log("Run /reload (or restart Pi) to pick up the new slash commands.");
 }
 
