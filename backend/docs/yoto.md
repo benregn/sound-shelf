@@ -2,14 +2,14 @@
 
 Contract facts for the v0.1 MYO delivery integration, recorded from the vendored
 yoto.dev snapshot in `docs/vendor/yoto/` (fetched 2026-11-06, read-only) per
-issue #165 and the approved spec `specs/yoto-delivery.md`. No live provider,
-account, or portal verification has been performed.
+issue #165 and the approved spec snapshot. No live provider, account, or portal
+verification has been performed.
 
 Tags:
 
 - **[doc]** — documented in the cached sources cited
 - **[conflict]** — cached sources disagree; see Conflicts
-- **[policy]** — SoundShelf proposed policy from the spec, not provider fact
+- **[policy]** — SoundShelf proposed policy from the approved spec, not provider fact
 - **[unverified]** — only the operator's live account/service can confirm
 
 Citations use `vendor:` for `docs/vendor/yoto/` and jq paths into
@@ -19,7 +19,10 @@ Citations use `vendor:` for `docs/vendor/yoto/` and jq paths into
 
 - `https://login.yotoplay.com` — `/authorize` and `/oauth/token` (per-path
   `servers`). [doc] `vendor:openapi.json` `.paths."/authorize"`, `.paths."/oauth/token"`
-- `https://api.yotoplay.com` — all API operations (per-path `servers`). [doc]
+- `https://api.yotoplay.com` — server for the delivery-flow operations in this
+  contract (per-path `servers`). [doc] The vendored Labs TTS guide uses a
+  different host (`labs.api.yotoplay.com`) that is not part of this flow.
+  [doc] `vendor:myo/labs-tts.md`
 - `https://dashboard.yoto.dev/` — developer portal for client/callback
   registration. [doc] `vendor:get-started/start-here.md`,
   `vendor:authentication/headless-cli-auth.md`
@@ -30,145 +33,226 @@ Authorization request — `GET https://login.yotoplay.com/authorize`
 [doc] `vendor:openapi.json` `.paths."/authorize".get`,
 `vendor:authentication/browser-auth.md`:
 
-- Query params: `audience`=`https://api.yotoplay.com`, `scope`,
-  `response_type`=`code`, `client_id`, `redirect_uri`, `code_challenge`,
-  `code_challenge_method`=`S256`; OpenAPI also lists `state`, `nonce`,
-  `prompt`, `max_age`. Responses 302/400.
-- Requested scopes: `user:content:manage offline_access`
-  (`user:content:manage` includes `user:content:view` and `user:icons:manage`;
-  `offline_access` yields refresh tokens). [doc] `vendor:authentication/scopes.md`
-- The guide examples omit `state`. [policy] The spec requires an unpredictable
-  session-bound `state`; do not copy the omission.
+- OpenAPI-required query params: `audience` (=`https://api.yotoplay.com`),
+  `scope`, `response_type` (=`code`), `client_id`, `redirect_uri`, and
+  **`state`** (`required: true`, "Opaque value for preventing CSRF attacks").
+  Also listed, not flagged required: `code_challenge` (S256 challenge used by
+  the guides), `code_challenge_method`, `nonce`, `prompt`, `max_age`.
+- [conflict] Both authentication guide examples omit `state`, which OpenAPI
+  marks required. [policy] Per the spec, send an unpredictable session-bound
+  `state` and validate it on callback; reject missing, mismatched, expired,
+  or replayed callbacks. Do not copy the guides' omission.
+- Responses 302/400. The 302 `Location` returns `code` and `state` for the
+  code flow (the same description also lists implicit `token`/`id_token`
+  response types — [policy] do not use them; the spec approves code+PKCE
+  only). The 400 body is an OAuth error object `{error: <enum string>,
+  error_description?, error_uri?}` — different from the media
+  `{error:{code,message}}` shape.
+- Requested scopes [policy per spec]: `user:content:manage offline_access`.
+  [doc] `user:content:manage` permits view/create/edit/**delete** of MYO
+  content and includes `user:content:view` and `user:icons:manage`;
+  `offline_access` yields refresh tokens. [doc]
+  `vendor:authentication/scopes.md`. Requested ≠ granted — see granted-scope
+  handling below.
 
 Token exchange/refresh — `POST https://login.yotoplay.com/oauth/token`,
 `application/x-www-form-urlencoded`
 [doc] `vendor:openapi.json` `.paths."/oauth/token".post`,
 `vendor:authentication/headless-cli-auth.md`:
 
-- `grant_type=authorization_code`: `client_id`, `code`, `redirect_uri`
-  (required per schema) + `code_verifier`; `client_secret` documented
-  "Optional for public clients".
-- `grant_type=refresh_token`: `client_id`, `refresh_token` (required);
-  optional `scope`.
+- `grant_type=authorization_code`: required `grant_type`, `client_id`,
+  `code`, `redirect_uri`; `code_verifier` for PKCE; `client_secret`
+  documented "Optional for public clients".
+- `grant_type=refresh_token`: required `grant_type`, `client_id`,
+  `refresh_token`; optional `scope`, `client_secret`.
 - Third grant `urn:ietf:params:oauth:grant-type:device_code` exists but the
-  device-code flow is deprecated. [doc] `vendor:authentication/device-code-migration.md`
-- Responses: 200/400/401. 200 body fields: `access_token` (required),
-  `token_type`=`Bearer` (required), `expires_in` seconds (required),
-  `refresh_token`, `scope`, `id_token`, `expires_at`.
-- Access token is a JWT with `exp` (seconds); guides refresh ~30 s early.
-  [doc] `vendor:authentication/headless-cli-auth.md`
-- Refresh tokens are single-use and rotating: each refresh returns a new pair
-  and invalidates the old refresh token. [doc] same file. [policy] Serialize
-  refresh use; an ambiguous result requires reconnection, not reuse.
+  device-code flow is deprecated; its `authorization_pending`/`slow_down`
+  polling pattern does not apply here. [doc]
+  `vendor:authentication/device-code-migration.md`
+- 200 body: `access_token`, `token_type`=`Bearer`, `expires_in` (seconds)
+  are the schema-required fields; optional: `refresh_token`, `scope`
+  (described as the space-separated **granted** scopes), `id_token`,
+  `expires_at`.
+- Error bodies (400/401): `{error: <enum string>, error_description?,
+  error_uri?}`. 400 enum includes `invalid_request`, `invalid_client`,
+  `invalid_grant`, `unauthorized_client`, `unsupported_grant_type`,
+  `invalid_scope`, `authorization_pending`, `slow_down`, `expired_token`;
+  401 is `invalid_client`. [policy] Distinguish credential/configuration
+  failures (`invalid_grant`, `invalid_client`) from retryable transport
+  failures, and bound/sanitize `error_description` in diagnostics.
+- Access token is a JWT with `exp` (seconds); guides refresh ~30 s early —
+  expiry bookkeeping only, not JWT verification. [doc]
+  `vendor:authentication/headless-cli-auth.md`
+- Refresh tokens are single-use and rotating: each refresh returns a new
+  pair and invalidates the old refresh token. [doc] same file.
+  [policy] Per the spec: serialize refresh use; atomically persist each
+  rotated pair before reuse; never auto-retry a possibly-consumed refresh
+  token; an ambiguous result, lost rotated token, malformed replacement, or
+  invalid grant requires reconnection. These are application decisions, not
+  provider guarantees.
+- Granted scopes [policy]: the optional `scope` field reports granted
+  scopes; establish that the needed grants are present (when the field is
+  absent, treat grant state as unconfirmed rather than assuming requested =
+  granted). Do not broaden requested scopes to fix authorization failures.
 
 ## Checksum upload
 
-`GET https://api.yotoplay.com/media/transcode/audio/uploadUrl`, required scope
-`user:content:manage`
+`GET https://api.yotoplay.com/media/transcode/audio/uploadUrl`, documented
+required scope `user:content:manage`
 [doc] `vendor:openapi.json` `.paths."/media/transcode/audio/uploadUrl".get`:
 
-- Query: `sha256` — SHA256 of the source file, used server-side for an
-  existence check; `filename` — optional. Neither is flagged `required`.
+- Query: `sha256` — SHA256 of the source file; the parameter description
+  says Yoto re-hashes the uploaded file and compares it, so compute it over
+  the actual uploaded source bytes. `filename` — optional. Neither is
+  flagged `required`.
 - 200 body `{upload: {uploadId, uploadUrl}}`; `uploadUrl` is `nullable`:
   `null` when a file matching the checksum already exists in Yoto's store —
-  reuse `uploadId` without a PUT (documented checksum reuse).
+  reuse `uploadId` without a PUT (documented checksum reuse). The reuse path
+  skips the PUT only; transcode polling and media validation still apply.
 - Example `uploadUrl` is an S3 presigned PUT (`x-id=PutObject`,
-  `X-Amz-Expires=900`, host `yoto-media-api-test-uploads.s3.eu-west-2.amazonaws.com`).
+  `X-Amz-Expires=900`, host `yoto-media-api-test-uploads.s3.eu-west-2.amazonaws.com`) —
+  an example, not a production guarantee.
 - The SDK signature `getUploadUrlForTranscode(sha256, filename)` agrees with
   the OpenAPI parameters. [doc] `vendor:github/yoto-sdk-README.md`
-- [conflict] The upload guide calls this endpoint with no query parameters.
+- [conflict] The upload guide calls this endpoint with no query parameters,
+  and its example throws on a falsy `uploadUrl` — the very `null` that
+  OpenAPI documents as the checksum-reuse path.
   [doc] `vendor:myo/uploading-to-cards.md`
 
 File upload — `PUT <uploadUrl>` with the file bytes and `Content-Type`
 matching the file's media type. [doc] `vendor:myo/uploading-to-cards.md`
-No Authorization header is documented on the PUT. [policy] Never forward the
-Yoto bearer token to the signed host.
+No Authorization header is documented on the PUT, and the PUT
+response/error contract is not specified in the cache. [policy] Require an
+appropriate successful HTTP result before polling, use a separate client
+from the bearer-authenticated API calls, and never forward the Yoto bearer
+token to the signed host.
 
 ## Transcode
 
 `GET https://api.yotoplay.com/media/upload/{uploadId}/transcoded?loudnorm=false`
 [doc] `vendor:myo/uploading-to-cards.md` — **this path is absent from the
-cached OpenAPI** (verified `jq '.paths | keys'`); its response shape is
-guide-documented only:
+cached OpenAPI** (verified `jq '.paths | keys'`); no required scope, typed
+response schema, pending/error taxonomy, or `loudnorm` semantics is
+established for it:
 
-- Completion signal: `transcode.transcodedSha256` present.
-- Media info: `transcode.transcodedInfo` with `duration`, `fileSize`,
-  `channels`, `format`, `metadata.title`.
-- The guide polls every 500 ms for 30 attempts. [policy] Bounded backoff with
-  a finite total deadline instead; respect `Retry-After`.
+- Guide flow: bearer auth, check `response.ok`, complete when
+  `transcode.transcodedSha256` is present.
+- Expected media info (guide property usage, not a typed schema):
+  `transcode.transcodedInfo` with `duration`, `fileSize`, `channels`,
+  `format`, `metadata.title`.
+- The guide polls every 500 ms for 30 attempts. [policy] Bounded backoff
+  with a finite total deadline instead (spec proposes 30 min); respect
+  `Retry-After` — no published numeric rate limit or guaranteed
+  `Retry-After` behavior is documented.
 
 Transcode output [doc] `vendor:openapi.json` `.tags[6].description` (Media
-tag): MP4 container, AAC `libfdk_aac`, 128 Kbps; supported sample rates
-11025/22050/44100/48000 Hz (others resampled to 44100); channels preserved.
-Upload ceiling: an "arbitrary" 1 GB file-size limit; large transcodes can
-time out or corrupt.
+tag prose, not live observation): MP4 container, AAC `libfdk_aac`, 128 Kbps;
+the source literally lists sample rates "11,025kHz, 22,050kHz, 44,100kHz,
+48,000kHz" (units as written — plausibly Hz values) with resampling to
+"44,100kHz"; channels preserved. Upload ceiling: the source's "arbitary"
+limit, written literally as "1Gb" (sic — unit unverified); large transcodes
+can time out or corrupt.
 
 ## Cover
 
 `POST https://api.yotoplay.com/media/coverImage/user/me/upload?autoconvert=true&coverType=default`,
-required scope `user:content:manage`
+documented required scope `user:content:manage`
 [doc] `vendor:openapi.json` `.paths."/media/coverImage/user/me/upload".post`,
 `vendor:myo/uploading-cover-images.md`:
 
-- Body: raw image bytes with an image `Content-Type`; alternative `imageUrl`
-  query parameter (unused — the spec uploads saved bytes only). Optional
-  `filename` param.
-- `coverType` → dimensions table: default/activities/music/sfx/stories
-  1011×638, `myo` 400×520, podcast/radio 600×600.
-- 200 body `{coverImage: {mediaId, mediaUrl}}`; use `mediaUrl` as
-  `metadata.cover.imageL` on create. Example mediaUrl host
+- Body: raw image bytes with an image `Content-Type` — established by guide
+  code only; the OpenAPI `requestBody.content` is `{}` (empty), so no
+  machine-readable binary-body schema exists (see Conflicts). Alternative
+  `imageUrl` query parameter (unused — the spec uploads saved bytes only).
+  Optional `filename` param.
+- `coverType` → dimensions table (the columns are **height × width**):
+  default/activities/music/sfx/stories height 1011 × width 638, `myo`
+  400 × 520, podcast/radio 600 × 600.
+- 200 body `{coverImage: {mediaId, mediaUrl}}`; the guide places `mediaUrl`
+  at `metadata.cover.imageL` on create. Example mediaUrl host
   `card-content.aws.fooropa.com` is a serving host, not an upload target.
 - Errors: 400 (missing body and `imageUrl`), 403 (media-account access
   denied), body `{error: {code, message}}`.
 
 ## Create
 
-`POST https://api.yotoplay.com/content`, required scope `user:content:manage`
+`POST https://api.yotoplay.com/content`, documented required scope
+`user:content:manage`
 [doc] `vendor:openapi.json` `.paths."/content".post`,
 `vendor:reference/card-content-schema.md`, `vendor:myo/how-playlists-work.md`:
 
 - Absent `cardId` creates; present `cardId` updates (overwrites). v0.1 sends
-  no `cardId`. `cardId` format `^[a-zA-Z0-9]+$`, exactly 5 characters.
-- Request (v0.1 subset): `title` (required, 1–140 chars);
-  `content.chapters` (required, ≥1); `metadata.media.{duration,fileSize}`;
-  `metadata.cover.imageL`.
-- Chapter: `key`, `title`, `tracks` (required); examples also send
-  `overlayLabel`, `duration`, `fileSize`, `display.icon16x16`.
+  no `cardId`. The `cardId` format `^[a-zA-Z0-9]+$`/exactly-5-characters and
+  the 1–140 `title` bound are reference-guide constraints, not OpenAPI
+  request constraints.
+- Request (v0.1 subset): `title` (required per reference guide, 1–140
+  chars); `content.chapters` (required, ≥1 per guide prose);
+  `metadata.media.{duration,fileSize}`; `metadata.cover.imageL` when a cover
+  was uploaded — see conflict #6 for the schema coverage gap.
+- Chapter: `key`, `title`, `tracks`, and `display` (object containing
+  `icon16x16`, which may be `null`) are required by both the playlists zod
+  schema and the reference table; examples also send `overlayLabel`,
+  `duration`, `fileSize`.
 - Track: `key`, `title`, `trackUrl`=`yoto:#<transcodedSha256>`,
   `type`=`audio`, `format`, `duration`, `fileSize`, `overlayLabel`;
-  `channels` documented as enum `stereo|mono`; `uid`, `display` appear in
-  examples. `format` enum: mp3, aac, alac, flac, pcm_s16le, opus, ogg,
-  x-m4a, wav, aiff, mpeg, or empty string.
+  `channels` documented as enum `stereo|mono` (see conflict #1); `uid`,
+  `display` appear in examples. `format` enum: mp3, aac, alac, flac,
+  pcm_s16le, opus, ogg, x-m4a, wav, aiff, mpeg, or empty string.
 - 200 body `{card: {_id, cardId, content, createdAt, metadata, title,
-  updatedAt, userId}}`. 400 body `{error: {code, message}}` (example:
-  deleted card cannot be restored).
-- For later milestones only: `GET /content/mine` lists cards whose `content`
-  omits `chapters` in the OpenAPI example; `GET /content/{cardId}` returns
-  the full `card` including `chapters`. [doc]
+  updatedAt, userId}}`; 400 body `{error: {code, message}}` (example:
+  deleted card cannot be restored). No response `required` arrays exist —
+  [policy] validate the returned `card.cardId` before reporting success
+  rather than assuming field presence.
+- For later milestones only: `GET /content/mine` returns `{cards: [...]}`
+  whose example `content` omits `chapters`; `GET /content/{cardId}` returns
+  `{card: ...}` with a `chapters` property (200/400/404 documented).
+  [doc] These reads are outside v0.1 delivery.
 
 ## Schema/example conflicts
 
 1. `channels`: `how-playlists-work.md` examples use the number `2`; its own
-   zod schema, `card-content-schema.md`, and the OpenAPI create example use
-   the enum `stereo|mono`. [policy] Use the transcode-returned channel
-   representation; confirm on first real delivery.
-2. Upload URL request: the guide omits the `sha256`/`filename` parameters
-   that the OpenAPI and SDK document; checksum reuse depends on `sha256`.
-3. Chapter `defaultTrackDisplay`, `defaultTrackAmbient`, `display`: required
-   in `card-content-schema.md`; optional/nullable in the playlists zod
-   schema; `null`/absent in OpenAPI and guide examples.
+   zod schema and `card-content-schema.md` declare the enum
+   `stereo|mono` (optional); the OpenAPI create property is a plain string
+   with example `"mono"`. The transcode response's actual `channels`
+   representation is unverified. **Unresolved proposed choice** [policy]:
+   passthrough of the transcode value is one option, not a resolution —
+   before implementation, decide handling for string, numeric, absent, and
+   unsupported values (validate known `stereo|mono` strings, an explicitly
+   approved mapping, or omitting this optional field). No numeric→string
+   mapping is provider-documented; gate the first real create on the
+   selected representation.
+2. Upload URL request: the guide calls it with no query parameters and its
+   example throws on falsy `uploadUrl`; the OpenAPI and SDK document
+   `sha256`/optional `filename` and a `null`-URL checksum-reuse branch.
+3. Chapter `defaultTrackDisplay` and `defaultTrackAmbient`: required in
+   `card-content-schema.md`; `.optional().nullable()` in the playlists zod
+   schema; `null`/absent in OpenAPI and guide examples. Chapter `display`
+   is **not** part of this drift — it is required by both guide schemas
+   (OpenAPI examples send `{icon16x16: null}`); only the nested icon is
+   nullable.
 4. Track `uid`, `display`: required in `card-content-schema.md`;
-   optional/empty/absent in the zod schema and examples.
+   optional/empty/`null` in the zod schema (`uid` `""` in OpenAPI examples,
+   `display` `nullable` there).
 5. Track `overlayLabel`: optional in `card-content-schema.md`; required in
    the zod schema; `""`/`"1"` in examples.
-6. `metadata.media.readableFileSize`: sent by the upload guide; absent from
+6. Cover placement: the OpenAPI `/content` request schema's `metadata`
+   contains only `creators`, `description`, `media` — no `cover` property.
+   `metadata.cover.imageL` comes only from the cover guide and
+   `card-content-schema.md`. Omission from `properties` is incomplete
+   coverage, not proof of invalidity (no `additionalProperties: false`).
+   [policy] Include cover retention in the approved first-create
+   verification.
+7. `metadata.media.readableFileSize`: sent by the upload guide; absent from
    the `Media` schema (only `duration`, `fileSize`).
-7. Transcode poll path documented only in the guide; no OpenAPI operation
+8. Transcode poll path documented only in the guide; no OpenAPI operation
    covers `/media/upload/{uploadId}/transcoded` or its response fields.
-8. The OpenAPI `/content` body schema declares no `required` array — all
-   requiredness above derives from the schema guide and examples.
-9. `coverType=default` (spec choice) targets 1011×638; a `myo` 400×520
-   option exists. Keep `default` per spec; change only with approval.
+9. `state`: required by the `/authorize` OpenAPI operation but omitted by
+   both guide examples (see Token).
+10. The OpenAPI `/content` body schema declares no `required` arrays — all
+    requiredness above derives from the schema guide and examples.
+11. `coverType=default` (spec choice) targets height 1011 × width 638; a
+    `myo` 400 × 520 option exists. Keep `default` per spec; change only
+    with approval.
 
 ## Strict runtime/byte policy
 
@@ -178,11 +262,12 @@ required scope `user:content:manage`
   is ineligible; decide on the unrounded FFprobe value.
 - Bytes: conservative ceiling of **100,000,000 bytes** for both the source
   upload and the transcoded track; unknown size/duration is ineligible.
-- Basis: MYO support limits (support.yotoplay.com article cited in the spec,
-  consulted 2026-11-06; not part of the vendored cache) — 100 MB and 60 min
-  per track, 100 tracks and 500 MB / 5 h per card. The provider's 1 GB
-  upload ceiling is looser, so the MYO limits govern. [unverified] Whether
-  the provider's "MB" means 10^6 or 2^20 bytes.
+- Basis: MYO support limits (support.yotoplay.com article cited in the
+  spec, consulted 2026-11-06; not part of the vendored cache) — 100 MB and
+  60 min per track, 100 tracks and 500 MB / 5 h per card. The provider's
+  "1Gb" upload ceiling is looser, so the MYO limits govern. [unverified]
+  Exact byte-unit interpretation on both sides ("MB"/"Gb" = 10^6 vs 2^20,
+  bit vs byte as literally written).
 - Shape: v0.1 sends exactly one chapter with one `audio` track.
 
 ## Candidate upload hosts
@@ -192,44 +277,61 @@ required scope `user:content:manage`
   eu-west-2). The name contains "test" — [unverified] whether production
   returns this host, a sibling bucket, or a CDN hostname.
 - [policy] Signed-URL destination policy: HTTPS only, port 443, no userinfo,
-  no redirects, hostname must match an approved allowlist confirmed on the
-  first real `uploadUrl` response, and never forward the bearer token. A
-  different host stops delivery for approval.
+  no redirects, hostname must match an approved allowlist, and never forward
+  the bearer token. Observing a hostname in the first `uploadUrl` response
+  does not approve it — require explicit operator approval before sending
+  bytes to a newly observed host, and never infer a wildcard S3/CDN
+  allowlist from the example bucket. A different host stops delivery for
+  approval. Use ordinary TLS verification; the cache and spec establish no
+  DNS/address pinning. Redact signed query strings from errors, logs, and
+  telemetry.
 
 ## Callback registration prerequisites
 
-- A **public client** must exist in the developer portal
+- A client must exist in the developer portal
   (`https://dashboard.yoto.dev/`), yielding the `client_id` used by
-  authorize/token calls. [doc] `vendor:authentication/headless-cli-auth.md`,
-  `vendor:get-started/start-here.md`
+  authorize/token calls. The portal offers **public or confidential**
+  clients (confidential clients keep a `client_secret` server-side without
+  PKCE). [doc] `vendor:get-started/glossary.md`,
+  `vendor:authentication/headless-cli-auth.md`. [policy] The approved spec
+  chooses a **public** client with server-side PKCE — an application choice,
+  not a provider mandate; do not silently switch client types.
+  [unverified] The actual registered client type/ID.
 - The exact `redirect_uri` must be registered with that client; wildcard
   entries (e.g. `https://*.netlify.app/api/auth/callback/yoto`) are
-  documented as allowed. [doc] `vendor:authentication/headless-cli-auth.md`
+  documented as allowed in the loopback guide's registration note.
+  [doc] `vendor:authentication/headless-cli-auth.md`
 - Unverified apps show a consent-screen warning and the developer email;
-  users can still grant access after explicitly accepting.
-  [doc] `vendor:get-started/verification-status.md`
-- [unverified] The actual client ID and registered callback for the private
-  SoundShelf deployment — an implementation gate.
+  users can still grant access after explicitly accepting. For verified
+  apps, approved scopes are locked and changes need another review —
+  [unverified] the permitted/locked scope set for this app is an account
+  fact to confirm. [doc] `vendor:get-started/verification-status.md`
+- [unverified] The actual client ID, registered callback, and granted scope
+  set for the private SoundShelf deployment — implementation gates.
 
 ## Permission gates for real operations
 
 This document required none of these. Per the spec's "Ask first"/"Never"
 boundaries and issue #165, each of the following needs **separate explicit
-operator approval** before it happens, and none occurred here:
+operator approval** before it happens, and none occurred here. Operator
+permission, provider app verification, OAuth consent/grants, and user
+delivery approval are distinct gates — none substitutes for another:
 
 - Real browser consent/login against the operator's Yoto account.
 - Real token exchange or refresh using that account.
 - Real `uploadUrl` requests, PUT uploads, transcode polls on real uploads,
   cover uploads, or `POST /content` creates.
-- Any developer-portal change: client registration, callback registration,
-  or verification submission.
+- Any developer-portal change: client registration/type change, callback
+  registration, or verification submission.
 - First-real-delivery verification gates (spec): registered client/callback
   config on the private deployment, signed-upload hostname policy, MYO
   byte-limit interpretation, actual transcode response/channel
-  representation/accepted source formats/minimal playlist payload.
+  representation/accepted source formats/minimal playlist payload (incl.
+  cover `imageL` retention).
 - Never regardless of approval: committing credentials or signed URLs,
-  logging secrets/codes/verifiers, client-supplied paths, automatic
-  delivery, playlist overwrite in v0.1, blind retry of uncertain creates,
+  logging secrets/codes/verifiers/signed query strings, client-supplied
+  paths, automatic delivery, playlist overwrite in v0.1, blind retry of
+  uncertain creates (no provider idempotency guarantee is documented),
   master modification.
 
 ## Unverified account facts
@@ -237,13 +339,14 @@ operator approval** before it happens, and none occurred here:
 Not established by the cache; confirm during the first approved real
 operations:
 
-- Registered public-client ID and exact registered redirect URI.
-- App verification status (consent-warning presence).
+- Registered public-client ID, client type, and exact registered redirect
+  URI; app verification status and permitted/locked scope set.
 - Production signed-upload hostname(s) and URL TTL (example shows
-  `X-Amz-Expires=900` ≈ 15 min).
+  `X-Amz-Expires=900` ≈ 15 min) — operator approval required for any newly
+  observed host before bytes are sent.
 - Live transcode response fields (`transcodedSha256`,
   `transcodedInfo.{duration,fileSize,channels,format,metadata.title}`),
-  `loudnorm` effect, and accepted source formats.
-- Provider byte-limit interpretation, live create-response shape, and
-  rate-limit/`Retry-After` behavior — the ToS reserves unilateral limits.
-  [doc] `vendor:reference/terms-and-conditions.md`
+  `channels` representation, `loudnorm` effect, and accepted source formats.
+- Provider byte-unit interpretation, live create-response shape/field
+  presence, and rate-limit/`Retry-After` behavior — the ToS reserves
+  unilateral limits. [doc] `vendor:reference/terms-and-conditions.md`
