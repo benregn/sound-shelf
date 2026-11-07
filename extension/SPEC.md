@@ -2,7 +2,7 @@
 
 Status: Approved by the user.
 
-The [extension submission spec](../SPEC-extension-import.md) owns the approved addition of metadata review and explicit backend submission, including its minimal backend configuration/permission exception. It does not change extraction safeguards or permit playlist/media requests.
+The [extension submission spec](../SPEC-extension-import.md) owns the approved addition of metadata review and explicit backend submission, including source-page/cover-URL extraction, the primary Import action, and its minimal backend configuration/permission exception. The popup no longer shows a suggested filename or playlist URL; Copy URL remains available as a small secondary button. Player extraction safeguards remain unchanged, and playlist/media requests remain prohibited.
 
 ## Objective
 
@@ -17,7 +17,8 @@ Success means obtaining the URL and useful metadata without opening developer to
 - Start extraction when the toolbar popup opens on the active helsbib.dk tab.
 - Simulate the supplied player-button mouse-event sequence.
 - Wait for the player modal and extract its UUID.
-- Display title, author, optional series, suggested `.ts` filename, and stream URL.
+- Extract title, author, optional series, the source-page URL, and an optional cover URL for review in the popup.
+- Keep the extracted stream URL hidden and do not generate or display a suggested filename.
 - Provide a Copy URL button with success or failure feedback.
 - Show clear errors when extraction cannot complete.
 
@@ -38,7 +39,7 @@ Close the site's player after extraction if practical, using only a verified clo
 - Target Chrome first; Firefox verification is deferred.
 - Support HTTPS pages on `helsbib.dk` and `www.helsbib.dk`, not arbitrary subdomains.
 - Wait at most 10 seconds for the modal after dispatching the click sequence.
-- Missing title or author does not block extraction of a valid stream URL. Display missing fields as “Not available” and construct the filename from available fields, falling back to `Audiobook.ts`.
+- Missing title or author does not block extraction or copying of a valid stream URL. Leave missing metadata blank for correction in the review form; the submission spec requires title and author before import approval.
 - Closing the popup discards its result. Reopening it performs a fresh extraction; no background completion or persistence is promised.
 
 ## User flow
@@ -49,8 +50,8 @@ Close the site's player after extraction if practical, using only a verified clo
 4. If the player button is absent, show “No audiobook player button found on this page.”
 5. Census matching player modal elements before activation. If visible candidates identify exactly one UUID and there is no ownership conflict, read and revalidate that already-open player without dispatching events. This no-click path avoids toggling an already-open player.
 6. Only when no visible candidate exists, dispatch `mousedown`, `mouseup`, and `click`, in that order, using `MouseEvent` with `bubbles: true`, `cancelable: true`, and the page's `window` as `view`; observe new candidates and wait for the matching player modal.
-7. Display the extracted information. Enable Copy URL only when a valid result exists.
-8. Copy URL copies only the stream URL, without labels, filename, or extra whitespace. Report “URL copied” only after the clipboard write succeeds. On failure, keep the URL visible and selectable and report the copy error.
+7. Display the extracted metadata using the submission spec's review form. Keep the playlist URL hidden. Enable Copy URL only when a valid result exists.
+8. Copy URL copies only the stream URL, without labels, filename, or extra whitespace. Report “URL copied” only after the clipboard write succeeds. On failure, preserve the result, report the copy error, and allow another explicit copy attempt; do not reveal the playlist URL.
 
 Extraction runs once per popup opening. There is no automatic retry loop. A visible error may direct the user to reopen the popup to try again.
 
@@ -81,17 +82,9 @@ This URL is derived from the DOM. Extraction success does not establish that the
 - Trim text and collapse excess whitespace.
 - Series is optional. Missing elements or a missing numeric match must not throw; retain a series name if available and omit the number if unavailable.
 - Verify representative materials, including a no-series page. If unrelated numbers or selector mismatches appear, report them before broadening the approved parsing rule.
-
-### Suggested filename
-
-```text
-Author - Series Name Number - Title.ts
-Author - Title.ts                       (no series)
-```
-
-Omit unavailable parts rather than inserting `undefined`, `null`, or empty separators. Replace path separators, control characters, and filename-invalid characters (`<>:"/\\|?*`) with safe separators and remove trailing spaces or periods before adding `.ts`.
-
-The filename is a suggestion for an external tool; it does not imply that the extension downloads or converts the HLS stream to a transport-stream file.
+- Source-page URL: retain the current book-details URL, excluding transient player-modal state, and keep it distinct from the generated playlist URL.
+- Cover URL: extract the current book's cover when unambiguously identifiable in the page. Resolve relative image references against the source page. Missing, malformed, or ambiguous cover data leaves the optional field blank and must not fail extraction. Do not fetch images or introduce broader page crawling. Verify the selector against a representative authorized material page during implementation.
+- Source-page and cover metadata share the existing material-binding, cancellation, and final revalidation safeguards. Do not combine a prior book's cover or source URL with a new player's UUID.
 
 ## Errors and UI requirements
 
@@ -104,7 +97,7 @@ Distinguish at least these cases:
 - Page access or script execution failure: report that the page could not be read. If an activation was dispatched without delivering a result, latch extraction until the user reloads the helsbib.dk document.
 - Clipboard failure: report a copy error without discarding the result.
 
-The popup has loading, result, and error states. It must not display a previous tab's result while extracting a new one. Long titles, filenames, and URLs must wrap or remain accessible without horizontal layout overflow. Buttons must be keyboard accessible and loading/error/copy feedback must be exposed to assistive technology.
+The popup has loading, result, and error states. It must not display a previous tab's result while extracting a new one. Long metadata and editable URLs must wrap or remain accessible without horizontal layout overflow. Buttons must be keyboard accessible and loading/error/copy feedback must be exposed to assistive technology. The submission spec defines the review fields, primary Import action, secondary Copy URL button, and acceptance feedback.
 
 ## Execution constraints
 
@@ -122,7 +115,7 @@ The approved extraction design uses a popup connection to the top-frame content 
 
 ## Testing strategy
 
-- Unit/DOM-fixture tests: metadata parsing, UUID validation, URL construction, optional series, missing fields, filename sanitization, and malformed DOM.
+- Unit/DOM-fixture tests: metadata parsing, source-page/cover-URL extraction, UUID validation, URL construction, optional series/cover, missing fields, and malformed DOM.
 - Interaction tests: event order/options, delayed modal creation, already-open player, stale/ambiguous modals, timeout, and clipboard success/failure.
 - Popup tests or browser checks: loading, result, error, unsupported-tab behavior, keyboard operation, and long content.
 - Real Chrome verification on helsbib.dk: confirm synthetic events open the player, identify the correct modal, and copy the expected URL. Use the user's signed-in session only with permission; never save credentials or private session data in fixtures.
@@ -142,11 +135,11 @@ No numerical coverage threshold is proposed for this small personal extension; e
 ## Acceptance criteria
 
 1. Opening the popup on a supported audiobook page reads and displays an unambiguous already-open player without clicking, or—when no visible player candidate exists—triggers the supplied mouse events once and displays a result after new matching candidates become available.
-2. The displayed URL ends in `/playlist.m3u8` and contains the validated UUID from that player modal.
-3. Title, author, series when available, and suggested filename are displayed from the current page.
-4. A book without series succeeds and uses `Author - Title.ts` when both fields exist.
+2. The extracted URL ends in `/playlist.m3u8` and contains the validated UUID from that player modal; it is available through Copy URL without being displayed.
+3. Title, author, series when available, source-page URL, and an identifiable optional cover URL are prefilled from the current page. No suggested filename is generated or displayed.
+4. A book without series succeeds with the series field blank.
 5. Missing metadata and malformed DOM do not cause an uncaught exception or block an otherwise valid URL.
-6. Copy URL copies the exact URL and reports success only when the clipboard write succeeds; failure preserves a selectable URL.
+6. Copy URL copies the exact URL and reports success only when the clipboard write succeeds; failure preserves the result and permits another explicit copy attempt while keeping the URL hidden.
 7. Unsupported pages, missing buttons, timeouts, invalid identifiers, and page-access failures produce readable errors with Copy URL unavailable.
 8. Waiting is bounded to 10 seconds and temporary observers/timers are cleaned up after success, failure, or cancellation.
 9. The extension does not download audio, issue stream/playlist requests, or inject an in-page button. Opening the site's player may trigger the site's own audio requests.

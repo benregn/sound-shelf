@@ -18,7 +18,7 @@ These are specification boundaries inside one application, not services or a gen
 
 - `audiobook-backend`: Import acceptance, HLS/upload acquisition, durable execution, preparation, verification, storage, and master access. Depends on no other capability. Spec: [SPEC-audiobook-backend.md](SPEC-audiobook-backend.md).
 - `web-library`: Import forms, library, activity, errors, retries, and downloads. Depends on `audiobook-backend`. Spec: [SPEC-web-library.md](SPEC-web-library.md).
-- `extension-import`: Review/edit extracted metadata, explicitly approve submission, and confirm acceptance. Depends on `audiobook-backend`. Spec: [SPEC-extension-import.md](SPEC-extension-import.md).
+- `extension-import`: Review/edit extracted metadata, including an optional extracted cover URL, inside the popup. Explicitly approve submission through the primary Import action and confirm acceptance without automatic navigation. Keep Copy URL as a small secondary action; show no filename or playlist URL. Depends on `audiobook-backend`. Spec: [SPEC-extension-import.md](SPEC-extension-import.md).
 - `yoto-connection`: Connect one personal Yoto account, retain encrypted credentials, refresh them safely, and expose safe connection status through a small settings page. Depends on no other capability. Spec: [SPEC-yoto-connection.md](SPEC-yoto-connection.md).
 - `yoto-delivery`: Explicitly deliver a ready audiobook shorter than 60 minutes to one new MYO playlist, remember its association, and prevent duplicate sends without progress UI. Depends on `audiobook-backend` and `yoto-connection`. Spec: [SPEC-yoto-delivery.md](SPEC-yoto-delivery.md).
 
