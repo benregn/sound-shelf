@@ -20,14 +20,16 @@
 //   4. Converts agents/*.md subagent definitions into subagent prompt
 //      templates and pi-subagents agent definitions (name + description +
 //      system prompt, with project context and skill catalog inheritance).
-//   5. Copies the upstream skills/ and references/ trees into the skill
-//      bundle directory, preserving the source layout so a skill's relative
-//      ../../references/... links resolve inside the bundle and Pi's native
-//      skill discovery loads each nested SKILL.md.
+//   5. Copies the upstream skills/ tree into the skill bundle directory.
+//      Each skill's relative ../../references/... links into the shared
+//      references/ tree are resolved: the linked file is copied into that
+//      skill's own references/ dir and the link rewritten to point there,
+//      so every skill in the bundle is self-contained and the bundle-root
+//      references/ tree is never written.
 
 import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync, writeFileSync, mkdirSync, existsSync, rmSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse } from "smol-toml";
 
@@ -80,19 +82,100 @@ function copyTree(src, dest) {
   }
 }
 
-// Replaces <bundle>/skills and <bundle>/references with the upstream trees.
-// Only those two generated subtrees are touched, so unrelated bundle-root
-// content (e.g. hand-written skills) survives re-runs. A subtree missing from
-// the source is skipped rather than deleted.
+// Lists every .md file under dir, recursively.
+function markdownFiles(dir) {
+  const out = [];
+  const walk = (d) => {
+    for (const entry of readdirSync(d, { withFileTypes: true })) {
+      const p = join(d, entry.name);
+      if (entry.isDirectory()) walk(p);
+      else if (entry.name.endsWith(".md")) out.push(p);
+    }
+  };
+  walk(dir);
+  return out;
+}
+
+// A path that climbs out of the skill via ../ into the shared references tree,
+// e.g. `../../references/foo.md` or `../../../references/foo.md#section`.
+// Plain `references/foo.md` links are already skill-local and never match.
+const SHARED_REF_PATTERN = /(?:\.\.\/)+references\/([^)\s`'"#]+\.md)(#[\w-]+)?/g;
+
+// Distributes the shared references/ tree: every skill that links into it via
+// ../-relative paths gets its own copy under <skill>/references/, and each
+// matching link is rewritten to that per-skill location. Refs nobody links to
+// are dropped with the shared tree. A destination file that already exists in
+// the skill is a collision: the whole run fails before anything is written.
+export function inlineSharedReferences(sourceDir, bundleDir) {
+  const sharedSource = join(sourceDir, "references");
+  const sharedResolveBase = join(bundleDir, "references");
+  const skillsRoot = join(bundleDir, "skills");
+  if (!existsSync(sharedSource) || !existsSync(skillsRoot)) return;
+
+  // Pass 1: per skill, map each needed shared file to its link occurrences.
+  const plans = [];
+  for (const entry of readdirSync(skillsRoot, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const skillDir = join(skillsRoot, entry.name);
+    const needed = new Map(); // basename -> Map<mdPath, Array<{from, frag}>>
+    for (const md of markdownFiles(skillDir)) {
+      for (const m of readFileSync(md, "utf8").matchAll(SHARED_REF_PATTERN)) {
+        const [, name, frag = ""] = m;
+        if (resolve(dirname(md), m[0].slice(0, -frag.length || undefined)) !== resolve(sharedResolveBase, name)) continue;
+        if (!existsSync(join(sharedSource, name))) {
+          console.error(`warn: ${md} links ${name}, missing from upstream references/`);
+          continue;
+        }
+        if (!needed.has(name)) needed.set(name, new Map());
+        const uses = needed.get(name);
+        if (!uses.has(md)) uses.set(md, []);
+        uses.get(md).push({ from: m[0], frag });
+      }
+    }
+    if (needed.size) plans.push({ skillDir, needed });
+  }
+
+  // Pass 2: fail loudly on name collisions before copying anything.
+  const collisions = [];
+  for (const { skillDir, needed } of plans)
+    for (const name of needed.keys())
+      if (existsSync(join(skillDir, "references", name)))
+        collisions.push(join(skillDir, "references", name));
+  if (collisions.length)
+    throw new Error(`shared reference name collision(s), aborting:\n${collisions.join("\n")}`);
+
+  // Pass 3: copy each referenced file into the skill and rewrite the links.
+  for (const { skillDir, needed } of plans) {
+    for (const [name, uses] of needed) {
+      const dest = join(skillDir, "references", name);
+      mkdirSync(dirname(dest), { recursive: true });
+      writeFileSync(dest, readFileSync(join(sharedSource, name)));
+      for (const [md, occurrences] of uses) {
+        let text = readFileSync(md, "utf8");
+        for (const { from, frag } of occurrences)
+          text = text.split(from).join(relative(dirname(md), dest) + frag);
+        writeFileSync(md, text);
+      }
+      console.log(`inlined references/${name} -> ${join(skillDir, "references")}`);
+    }
+  }
+}
+
+// Replaces <bundle>/skills with the upstream tree, then inlines the shared
+// references each skill links to into that skill's own references/ dir. The
+// bundle-root references/ tree is removed rather than refreshed. Only these
+// generated subtrees are touched, so unrelated bundle-root content (e.g.
+// hand-written skills) survives re-runs.
 export function refreshSkillBundle(sourceDir, bundleDir) {
   mkdirSync(bundleDir, { recursive: true });
-  for (const subtree of ["skills", "references"]) {
-    const src = join(sourceDir, subtree);
-    if (!existsSync(src)) continue;
-    rmSync(join(bundleDir, subtree), { recursive: true, force: true });
-    copyTree(src, join(bundleDir, subtree));
-    console.log(`wrote ${resolve(join(bundleDir, subtree))}`);
+  const src = join(sourceDir, "skills");
+  if (existsSync(src)) {
+    rmSync(join(bundleDir, "skills"), { recursive: true, force: true });
+    copyTree(src, join(bundleDir, "skills"));
+    console.log(`wrote ${resolve(join(bundleDir, "skills"))}`);
   }
+  rmSync(join(bundleDir, "references"), { recursive: true, force: true });
+  inlineSharedReferences(sourceDir, bundleDir);
 }
 
 // Tests import this module for its exported helpers without triggering the
@@ -152,8 +235,8 @@ function main() {
     console.log(`wrote ${resolve(tpl)} (template) and ${resolve(agent)} (agent)`);
   }
 
-  // 5. Copy the skill bundle: upstream skills/ plus the shared references/ it
-  //    links into, keeping the source-relative layout.
+  // 5. Copy the skill bundle: upstream skills/, with each skill's links into
+  //    the shared references/ tree inlined into its own references/ dir.
   refreshSkillBundle(cloneDir, bundleDir);
 
   console.log(`\n${files.length} command(s), ${agentFiles.length} agent(s) -> ${resolve(outDir)} + ${resolve(agentsDir)} + ${resolve(bundleDir)}`);
