@@ -1,0 +1,21 @@
+backend/test/sound_shelf/library/import_worker_test.exs
+  s_f4f86c1e7b9f1c::t_e9e37de76b3012 334-335,338,669-670,673
+  s_f4f86c1e7b9f1c::t_34d59c2e24a7dc 336-337
+  s_f4f86c1e7b9f1c::t_e974b4538f35f9 671-672
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "fa40b87b9bb2dc60d1a5328779a14e018b5cf485",
+  "prompts": {},
+  "sessions": {
+    "s_f4f86c1e7b9f1c": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "shocking-zydeco",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
