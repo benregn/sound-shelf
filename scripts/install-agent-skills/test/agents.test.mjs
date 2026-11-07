@@ -1,7 +1,7 @@
 // Offline tests for agent conversion; importing never runs the clone or CLI.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { convertAgent } from "../toml2pi.mjs";
+import { convertAgent } from "../install-agent-skills.mjs";
 
 const source = [
   "---",

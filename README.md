@@ -23,5 +23,5 @@ Each project owns its dependencies and build commands. Git, Mise, editor, Chrome
 - [Extraction spec](extension/SPEC.md): source-page workflow and safeguards.
 - [Architecture](docs/system-design.md): responsibilities and design rationale.
 - [Extraction verification](extension/docs/verification.md): recorded checks and remaining gaps.
-- [`scripts/toml2pi/`](scripts/toml2pi/README.md): utility for regenerating agent templates.
+- [`scripts/install-agent-skills/`](scripts/install-agent-skills/README.md): utility for installing the agent-skills commands, agents, and skills.
 - [Yoto developer docs](docs/vendor/yoto/): vendored snapshot of yoto.dev guides, `openapi.json` spec, and GitHub context; refresh via `docs/vendor/yoto/refresh.sh`.

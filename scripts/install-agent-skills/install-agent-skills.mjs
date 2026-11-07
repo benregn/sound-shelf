@@ -2,7 +2,7 @@
 // Convert addyosmani/agent-skills command TOMLs into Pi prompt templates.
 //
 // Usage:
-//   node toml2pi.mjs [prompts-dir] [agents-dir] [skills-dir]
+//   node install-agent-skills.mjs [prompts-dir] [agents-dir] [skills-dir]
 //   prompts-dir defaults to ../../.pi/prompts (project prompts)
 //   agents-dir  defaults to ../../.pi/agents (pi-subagents definitions)
 //   skills-dir  defaults to ../../.agents/skills (generated skills root;
@@ -25,9 +25,10 @@
 //      skill's relative ../../references/... links into the shared
 //      references/ tree are inlined into that skill's own references/ dir
 //      and the link rewritten), so every generated skill is
-//      self-contained. A .toml2pi-generated.json manifest records which
-//      top-level skill dirs the converter owns, so re-runs replace only
-//      those and leave sibling skills installed by other means alone.
+//      self-contained. A .install-agent-skills-generated.json manifest
+//      records which top-level skill dirs the converter owns, so re-runs
+//      replace only those and leave sibling skills installed by other
+//      means alone.
 
 import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync, writeFileSync, mkdirSync, existsSync, rmSync } from "node:fs";
@@ -169,19 +170,22 @@ export function inlineSharedReferences(sourceDir, skillsRoot, skillNames) {
 
 // Manifest recording which top-level dirs in the skills root this converter
 // generated, so re-runs can replace exactly those and leave skills installed
-// by other means (or by hand) untouched.
-const GENERATED_MANIFEST = ".toml2pi-generated.json";
+// by other means (or by hand) untouched. LEGACY_MANIFEST is the pre-rename
+// name; its entries are still honored so an upgrade doesn't orphan dirs.
+const GENERATED_MANIFEST = ".install-agent-skills-generated.json";
+const LEGACY_MANIFEST = ".toml2pi-generated.json";
 
 // Copies each upstream skill directly into skillsRoot as <skillsRoot>/<name>,
 // then inlines each skill's links into the shared references/ tree into that
-// skill's own references/ dir. A .toml2pi-generated.json manifest records the
-// generated names: dirs listed there are removed before copying (covering
-// skills dropped upstream), and every other entry in skillsRoot is left
-// alone.
+// skill's own references/ dir. The manifest records the generated names: dirs
+// listed there are removed before copying (covering skills dropped upstream),
+// and every other entry in skillsRoot is left alone.
 export function refreshSkills(sourceDir, skillsRoot) {
   mkdirSync(skillsRoot, { recursive: true });
   const manifestPath = join(skillsRoot, GENERATED_MANIFEST);
-  const previous = existsSync(manifestPath) ? JSON.parse(readFileSync(manifestPath, "utf8")) : [];
+  const legacyPath = join(skillsRoot, LEGACY_MANIFEST);
+  const readManifest = (p) => (existsSync(p) ? JSON.parse(readFileSync(p, "utf8")) : []);
+  const previous = [...readManifest(manifestPath), ...readManifest(legacyPath)];
   for (const name of previous) rmSync(join(skillsRoot, name), { recursive: true, force: true });
 
   const src = join(sourceDir, "skills");
@@ -193,6 +197,7 @@ export function refreshSkills(sourceDir, skillsRoot) {
     copyTree(join(src, name), join(skillsRoot, name));
   }
   writeFileSync(manifestPath, `${JSON.stringify(names, null, 2)}\n`);
+  rmSync(legacyPath, { force: true });
   console.log(`wrote ${resolve(skillsRoot)} (${names.length} skill(s))`);
 
   inlineSharedReferences(sourceDir, skillsRoot, names);

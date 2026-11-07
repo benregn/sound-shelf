@@ -1,4 +1,4 @@
-# toml2pi
+# install-agent-skills
 
 Converts [addyosmani/agent-skills](https://github.com/addyosmani/agent-skills) `commands/*.toml` and `agents/*.md` files into [Pi prompt templates](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/prompt-templates.md) — a built-in Pi feature where Markdown files in a prompt directory become `/` slash commands — and copies the source repo's `skills/` tree directly into a skills root so the skills the commands refer to resolve under Pi, inlining each skill's links into the shared `references/` tree so every generated skill is self-contained.
 
@@ -8,15 +8,15 @@ Requires Git, network access to the source repository, and the Node/pnpm tools m
 
 ```sh
 mise install
-cd scripts/toml2pi
+cd scripts/install-agent-skills
 pnpm install
 pnpm convert                                   # default output (see below)
 # Alternatively, choose output directories:
-# node toml2pi.mjs [prompts-dir] [agents-dir] [skills-dir]
+# node install-agent-skills.mjs [prompts-dir] [agents-dir] [skills-dir]
 pnpm test                                      # offline agent and bundle tests
 ```
 
-Conversion overwrites same-named output files. Each generated skill lands directly in the skills root as `<skills-dir>/<skill-name>/`, alongside any skills installed by other means. A `.toml2pi-generated.json` manifest inside the skills root records which top-level dirs the converter owns: on re-run those are replaced (so skills dropped upstream disappear) and everything else — hand-installed skills, notes, other files — is left alone. It also hard-resets an existing `/tmp/agent-skills` clone to `origin/main`; do not keep unrelated work there. Review generated diffs before committing.
+Conversion overwrites same-named output files. Each generated skill lands directly in the skills root as `<skills-dir>/<skill-name>/`, alongside any skills installed by other means. A `.install-agent-skills-generated.json` manifest inside the skills root records which top-level dirs the converter owns: on re-run those are replaced (so skills dropped upstream disappear) and everything else — hand-installed skills, notes, other files — is left alone. It also hard-resets an existing `/tmp/agent-skills` clone to `origin/main`; do not keep unrelated work there. Review generated diffs before committing.
 
 Run `/reload` in an active Pi session (or restart Pi) after converting to pick up the new slash commands and skills.
 
@@ -38,17 +38,17 @@ Defaults (relative to this directory, i.e. the project root's `.pi/` and `.agent
 
 - `../../.pi/prompts/` — project-local prompt templates (loaded after project trust is granted)
 - `../../.pi/agents/` — pi-subagents definitions
-- `../../.agents/skills/` — the skills root described above; generated skills sit directly inside it next to the `.toml2pi-generated.json` manifest
+- `../../.agents/skills/` — the skills root described above; generated skills sit directly inside it next to the `.install-agent-skills-generated.json` manifest
 
 For global commands, pass `~/.pi/agent/prompts` as the first argument (and `~/.pi/agent/agents` as the second). For a global skills root, pass `~/.agents/skills` as the third argument:
 
 ```sh
-node toml2pi.mjs ~/.pi/agent/prompts ~/.pi/agent/agents ~/.agents/skills
+node install-agent-skills.mjs ~/.pi/agent/prompts ~/.pi/agent/agents ~/.agents/skills
 ```
 
 The third argument is the directory that will directly contain the generated skill dirs (`<name>/SKILL.md`) — it can be shared with skills installed by other means, since only manifest-listed dirs are replaced. Because shared references are inlined into each skill, a generated skill directory can also be moved or copied elsewhere on its own and its links still resolve.
 
-The source repository determines the generated names. The [converter](toml2pi.mjs) owns the transformation; inspect `.pi/prompts/`, `.pi/agents/`, and `.agents/skills/` for current output rather than maintaining a separate inventory here.
+The source repository determines the generated names. The [converter](install-agent-skills.mjs) owns the transformation; inspect `.pi/prompts/`, `.pi/agents/`, and `.agents/skills/` for current output rather than maintaining a separate inventory here.
 
 ## Caveats
 

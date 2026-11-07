@@ -1,9 +1,9 @@
 {
-  "name": "toml2pi",
+  "name": "install-agent-skills",
   "private": true,
   "type": "module",
   "scripts": {
-    "convert": "node toml2pi.mjs",
+    "convert": "node install-agent-skills.mjs",
     "test": "node --test"
   },
   "dependencies": {
