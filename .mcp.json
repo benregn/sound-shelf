@@ -5,11 +5,9 @@
       "args": [
         "-y",
         "chrome-devtools-mcp@latest",
-        "--isolated",
         "--categoryExtensions",
-        "--workspace=/Users/tomas/projects/bib-grabber-ext",
-        "--ignore-default-chrome-arg=--disable-extensions",
-        "--chrome-arg=--load-extension=/Users/tomas/projects/bib-grabber-ext/extension/.output/chrome-mv3"
+        "--workspace=/Users/tomas/projects/sound-shelf",
+        "--workspace=/Users/tomas/projects/sound-shelf.worktrees"
       ]
     }
   }
