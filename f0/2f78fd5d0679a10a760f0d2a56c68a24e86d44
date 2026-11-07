@@ -1,0 +1,20 @@
+.mcp.json
+  s_093254abba959e::t_37b5588ced18f9 9
+  s_093254abba959e::t_a8f3174f954903 10
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "f02f78fd5d0679a10a760f0d2a56c68a24e86d44",
+  "prompts": {},
+  "sessions": {
+    "s_093254abba959e": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "skitter-fedora",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
