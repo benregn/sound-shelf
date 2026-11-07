@@ -26,7 +26,7 @@ Import build order: `audiobook-backend` → `web-library` → `extension-import`
 
 Yoto build order: `yoto-connection` → `yoto-delivery`, with the existing `audiobook-backend` as delivery's other prerequisite. These are specification boundaries in the same application, not services or separate runtime frameworks. The connection spec owns its consumer contract; it does not depend on the delivery resource. Follow the [Yoto implementation plan](tasks/plan.md) for its reviewed vertical slices and GitHub issue order.
 
-The next API milestone is backend-only: expose HLS submission, individual audiobook status, and failed-import retry through AshJsonApi using native JSON:API conventions. Include automated tests and documented contracts. Do not expose library listing, uploads, metadata updates, deletion, or internal lifecycle actions over this API. Extension implementation/integration remains a separate step; the extension spec describes that later consumer.
+The next API milestone is backend-only and has two steps. First expose HLS submission, individual audiobook status, and failed-import retry through AshJsonApi using the existing Ash actions. After all three routes work, add only the minimal request check in the backend spec. Do not expose library listing, uploads, metadata updates, deletion, or internal lifecycle actions. Extension implementation remains separate.
 
 ## Scope and deferred work
 
@@ -59,7 +59,7 @@ Later work, not deliverables of this initiative:
 
 ### Always do
 
-- Validate external input on the server; preserve browser request protections for both clients.
+- Validate external input through the existing Ash actions and preserve the web interface's existing Phoenix protections. The private LAN/Tailscale boundary is the API's access control; do not build a new authentication or authorization system.
 - Apply the [backend HTTPS/TLS policies](SPEC-audiobook-backend.md#security-and-resource-limits) to server-side remote requests: HLS uses its approved ordinary-HTTPS Req policy; supplied covers use the explicitly operator-approved [personal-use Req profile](SPEC-audiobook-backend.md#personal-use-supplied-cover-policy), with its documented limits.
 - Publish only verified, usable masters, never unfinished candidates; preserve approved metadata, retry identity, and storage ownership. Verification concerns the supplied recording, not proof that the source contains the entire original book.
 - Run relevant tests/checks before commits and report verification gaps honestly. Do not weaken the existing quality gates.
@@ -74,7 +74,7 @@ Later work, not deliverables of this initiative:
 ### Never do
 
 - Bypass source authentication/DRM, overwrite another audiobook, expose temporary masters, commit secrets/private session data, or silence failing checks to claim completion.
-- Fetch or enqueue an import before user approval, accept client-supplied storage paths, or treat Tailscale reachability as sufficient browser-request protection.
+- Fetch or enqueue an import before user approval, accept client-supplied storage paths, or weaken the existing web interface's CSRF/session protections.
 - Add a custom reconciliation subsystem, cleanup scheduler, format registry, or idempotency infrastructure for this initial workflow. Do not add services, plugin systems, generic workflow engines, or source-specific acquisition without demonstrated need and approval.
 
 Minimal local/build-time backend configuration is included. Persistent settings/history remain out of scope except for the explicitly approved Yoto connection credentials and per-book delivery association/outcome.
