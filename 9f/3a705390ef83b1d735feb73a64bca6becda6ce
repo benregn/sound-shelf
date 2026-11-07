@@ -1,0 +1,33 @@
+tasks/todo.md
+  s_33c8832faebfcc::t_2ecf3dcb4cdec0 1-4,6-9,11,13,17-20
+  s_33c8832faebfcc::t_ad6f9918493454 5,10,12,14-16,21
+SPEC-yoto-connection.md
+  s_33c8832faebfcc::t_4a57783f14a8e9 1-124
+SPEC.md
+  s_33c8832faebfcc::t_9e75d8aa2e9194 1,13-14,22-24
+  s_33c8832faebfcc::t_164c015a9bd296 25,27,33,40,72,80
+SPEC-yoto-delivery.md
+  s_33c8832faebfcc::t_f7b8cd87ae1d42 1-6,8-169,172-182,185,187-233
+  s_33c8832faebfcc::t_5982c836288093 7,170-171,183-184
+  s_33c8832faebfcc::t_41b845fefb1076 186
+tasks/plan.md
+  s_33c8832faebfcc::t_ee2b5bb94cc881 9,49-51,53,55,63,67,83,100,133
+  s_33c8832faebfcc::t_f5fab88170e5fd 1-2,4-8,10,19-26,28-43,46,48,54,57,59,66,68,70,72,76,78,80,82,84-86,99,101-116,118-131,134
+  s_33c8832faebfcc::t_a2d062dc713940 3,11-18,27,44-45,47,52,56,58,60-62,64-65,69,71,73-75,77,79,81,87-98,117,132,135
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "9f3a705390ef83b1d735feb73a64bca6becda6ce",
+  "prompts": {},
+  "sessions": {
+    "s_33c8832faebfcc": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "easy-course",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
