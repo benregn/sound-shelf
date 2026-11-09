@@ -67,6 +67,10 @@ ffmpeg -version
 ffprobe -version
 ```
 
+## Mix test partitions
+
+Mix can split tests across four processes: run `mix test --partitions 4 --seed SEED` once for each `MIX_TEST_PARTITION=1`…`4`, with a distinct `MIX_BUILD_PATH` for each; test databases and storage roots are partition-suffixed by default. Budget database connections and CPU across all four processes, and avoid overlapping runs that share their test resources.
+
 ## Storage configuration
 
 - `SOUND_SHELF_STORAGE_ROOT`: absolute directory outside `priv/static`, required in production. Without it, development/tests can start but upload staging is unavailable.
