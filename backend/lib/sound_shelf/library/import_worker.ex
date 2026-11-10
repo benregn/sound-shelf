@@ -95,6 +95,7 @@ defmodule SoundShelf.Library.ImportWorker do
   alias SoundShelf.Media
   alias SoundShelf.Media.Cover
   alias SoundShelf.Storage
+  alias SoundShelf.Storage.Source
 
   require Logger
 
@@ -677,8 +678,7 @@ defmodule SoundShelf.Library.ImportWorker do
   defp discard_candidate(nil, _reference, _opts), do: :ok
 
   defp discard_candidate(prepared, reference, opts) do
-    attempt =
-      Map.merge(reference, %{attempt_directory: Path.dirname(prepared.candidate_reference)})
+    attempt = %{source: reference, attempt_directory: Path.dirname(prepared.candidate_reference)}
 
     case deletion(
            :candidate,
@@ -782,17 +782,17 @@ defmodule SoundShelf.Library.ImportWorker do
   end
 
   defp source_reference(record) do
-    %{
+    %Source{
       audiobook_id: record.id,
       storage_directory: record.storage_directory,
       source_path: record.upload_path
     }
   end
 
-  # The publication carries the owned identity, the reserved directory, the
-  # source reference and the relative candidate reference.
+  # The publication carries the validated source reference and the relative
+  # candidate reference.
   defp publication(reference, prepared) do
-    Map.merge(reference, %{candidate_reference: prepared.candidate_reference})
+    %{source: reference, candidate_reference: prepared.candidate_reference}
   end
 
   # The approved metadata of the record. The entered title and author always

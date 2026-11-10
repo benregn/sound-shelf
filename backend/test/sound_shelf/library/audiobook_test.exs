@@ -6,6 +6,7 @@ defmodule SoundShelf.Library.AudiobookTest do
   alias SoundShelf.Library
   alias SoundShelf.Library.Audiobook
   alias SoundShelf.Library.Audiobook.Changes.RecordHlsSource
+  alias SoundShelf.Storage.Source
   alias SoundShelfWeb.Endpoint
 
   @master_path "A. Writer/The Long Book/The Long Book.m4a"
@@ -206,20 +207,26 @@ defmodule SoundShelf.Library.AudiobookTest do
       assert invalid_inputs(error) == [:staged_source]
     end
 
-    test "rejects a staged source that is not exactly shaped" do
+    test "rejects a staged source that is not the typed reference" do
       for reference <- [
-            # an extra value
-            staged_reference(%{extra: "boom"}),
+            # a plain map of the same fields is not the reference
+            Map.from_struct(staged_reference()),
+            # an extra value on a plain map
+            staged_reference() |> Map.from_struct() |> Map.put(:extra, "boom"),
             # a missing value
             Map.delete(staged_reference(), :source_path),
-            # a struct tag stays an extra key
-            staged_reference(%{__struct__: SoundShelf.Storage.Source}),
+            # a struct tag on a map with extra keys
+            staged_reference()
+            |> Map.from_struct()
+            |> Map.merge(%{__struct__: Source, extra: "boom"}),
             # a value that is not a string
-            staged_reference(%{storage_directory: 42}),
+            %Source{staged_reference() | storage_directory: 42},
+            # no staged source
+            %Source{staged_reference() | source_path: nil},
             # an identity that is not a reserved one
-            staged_reference(%{audiobook_id: "not-an-identity"}),
+            %Source{staged_reference() | audiobook_id: "not-an-identity"},
             # a source outside the reserved directory
-            staged_reference(%{source_path: "A. Writer/Another Book/source.mp3"}),
+            %Source{staged_reference() | source_path: "A. Writer/Another Book/source.mp3"},
             # not a map at all
             "A. Writer/The Long Book/source.mp3"
           ] do
@@ -253,7 +260,7 @@ defmodule SoundShelf.Library.AudiobookTest do
     end
 
     test "rejects a staged source whose identity is a valid non-v7 UUID" do
-      reference = staged_reference(%{audiobook_id: Ecto.UUID.generate()})
+      reference = %Source{staged_reference() | audiobook_id: Ecto.UUID.generate()}
 
       assert {:error, error} =
                Library.accept_upload(
@@ -281,10 +288,11 @@ defmodule SoundShelf.Library.AudiobookTest do
         # every source names its directory, so it passes the prefix rule and
         # only the reservation shape can refuse it
         reference =
-          staged_reference(%{
-            storage_directory: directory,
-            source_path: directory <> "/source.mp3"
-          })
+          %Source{
+            staged_reference()
+            | storage_directory: directory,
+              source_path: directory <> "/source.mp3"
+          }
 
         assert {:error, error} =
                  Library.accept_upload(
@@ -588,18 +596,25 @@ defmodule SoundShelf.Library.AudiobookTest do
       assert reload(recording).upload_path == reference.source_path
     end
 
-    test "rejects a source reference that is not exactly shaped" do
+    test "rejects a source reference that is not the typed reference" do
       audiobook = generate(hls_audiobook())
 
       for reference <- [
-            # an extra value
-            audiobook |> source_reference() |> Map.put(:extra, "boom"),
+            # a plain map of the same fields is not the reference
+            audiobook |> source_reference() |> Map.from_struct(),
+            # an extra value on a plain map
+            audiobook |> source_reference() |> Map.from_struct() |> Map.put(:extra, "boom"),
             # a missing value
             audiobook |> source_reference() |> Map.delete(:source_path),
-            # a struct tag stays an extra key
-            audiobook |> source_reference() |> Map.put(:__struct__, SoundShelf.Storage.Source),
+            # a struct tag on a map with extra keys
+            audiobook
+            |> source_reference()
+            |> Map.from_struct()
+            |> Map.merge(%{__struct__: Source, extra: "boom"}),
             # a value that is not a string
-            audiobook |> source_reference() |> Map.put(:storage_directory, 42),
+            %Source{source_reference(audiobook) | storage_directory: 42},
+            # no acquired source
+            %Source{source_reference(audiobook) | source_path: nil},
             # not a map at all
             "A. Writer/The Long Book/source.mp3"
           ] do
@@ -625,7 +640,7 @@ defmodule SoundShelf.Library.AudiobookTest do
 
       refused =
         Ash.Changeset.for_update(audiobook, :record_hls_source, %{},
-          private_arguments: %{source_reference: Map.put(reference, :extra, "boom")}
+          private_arguments: %{source_reference: Map.from_struct(reference)}
         )
 
       assert {:error, error} = RecordHlsSource.atomic(refused, [], nil)
@@ -1658,13 +1673,13 @@ defmodule SoundShelf.Library.AudiobookTest do
                Library.accept_upload(
                  %{title: "Another Book", author: "A. Writer"},
                  private_arguments: %{
-                   staged_source:
-                     staged_reference(%{
-                       storage_directory: audiobook.storage_directory,
+                   staged_source: %Source{
+                     staged_reference()
+                     | storage_directory: audiobook.storage_directory,
                        source_path:
                          audiobook.storage_directory <>
                            "/.source-#{Ash.UUIDv7.generate()}/source.mp3"
-                     })
+                   }
                  }
                )
 
@@ -1865,18 +1880,16 @@ defmodule SoundShelf.Library.AudiobookTest do
     Repo.update_all(query, set: [state: "discarded", attempted_at: DateTime.utc_now()])
   end
 
-  # A staged reference has the shape of a staged source, but names no file.
-  defp staged_reference(overrides \\ %{}) do
+  # A staged reference is the typed source reference of a staged source, but
+  # names no file.
+  defp staged_reference do
     directory = "A. Writer/The Long Book #{System.unique_integer([:positive])}"
 
-    Map.merge(
-      %{
-        audiobook_id: Ash.UUIDv7.generate(),
-        storage_directory: directory,
-        source_path: "#{directory}/.source-#{Ash.UUIDv7.generate()}/source.mp3"
-      },
-      overrides
-    )
+    %Source{
+      audiobook_id: Ash.UUIDv7.generate(),
+      storage_directory: directory,
+      source_path: "#{directory}/.source-#{Ash.UUIDv7.generate()}/source.mp3"
+    }
   end
 
   # A reservation has the shape of a reserved identity, but names no
@@ -1887,9 +1900,10 @@ defmodule SoundShelf.Library.AudiobookTest do
     %{audiobook_id: Ash.UUIDv7.generate(), storage_directory: directory}
   end
 
-  # A source reference has the shape of an acquired source of one audiobook.
+  # A source reference is the typed reference of an acquired source of one
+  # audiobook.
   defp source_reference(audiobook) do
-    %{
+    %Source{
       audiobook_id: audiobook.id,
       storage_directory: audiobook.storage_directory,
       source_path:

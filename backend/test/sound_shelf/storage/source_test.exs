@@ -3,6 +3,10 @@ defmodule SoundShelf.Storage.SourceTest do
 
   alias SoundShelf.Storage.Source
 
+  defmodule Foreign do
+    defstruct [:audiobook_id, :storage_directory, :source_path]
+  end
+
   @fields %{
     audiobook_id: "01900000-0000-7000-8000-000000000001",
     storage_directory: "A. Writer/The Long Book",
@@ -10,27 +14,30 @@ defmodule SoundShelf.Storage.SourceTest do
   }
 
   describe "cast/1" do
-    test "answers the canonical fields of an exact three-key map" do
-      assert {:ok, fields} = Source.cast(@fields)
+    test "answers the typed reference of a valid struct" do
+      reference = struct(Source, @fields)
 
-      assert fields == @fields
-      refute is_struct(fields)
+      assert {:ok, ^reference} = Source.cast(reference)
+      assert %Source{} = reference
     end
 
-    test "checks keys only; the values are the caller's rule" do
-      assert {:ok, fields} = Source.cast(%{@fields | source_path: nil})
-      assert fields.source_path == nil
-    end
-
-    test "refuses anything but the exact three-key map" do
+    test "refuses anything but the typed struct with string values" do
       for reference <- [
-            # an extra key
+            # a plain map of the same fields is not the reference
+            @fields,
+            # an extra value on a plain map
             Map.put(@fields, :extra, "boom"),
-            # a missing key
-            Map.delete(@fields, :source_path),
-            # a struct tag stays an extra key
-            Map.put(@fields, :__struct__, SoundShelf.Storage.Source),
-            # string keys are not the atom keys
+            # a struct tag on a map with extra keys
+            @fields |> Map.merge(%{__struct__: Source, extra: "boom"}),
+            # a missing value
+            Source |> struct(@fields) |> Map.delete(:source_path),
+            # a value that is not a string
+            struct(Source, %{@fields | storage_directory: 42}),
+            # no source
+            struct(Source, %{@fields | source_path: nil}),
+            # another struct
+            struct(Foreign, @fields),
+            # string keys are not the struct
             Map.new(@fields, fn {key, value} -> {Atom.to_string(key), value} end),
             # not a map at all
             @fields.source_path,

@@ -774,14 +774,8 @@ defmodule SoundShelf.StorageTest do
       output = Path.join(attempt.absolute_directory, "source.#{extension}")
       File.cp!(input, output)
 
-      assert {:ok, reference} =
+      assert {:ok, %Storage.Source{} = reference} =
                Storage.finish_source_attempt(attempt, format, root: storage_root)
-
-      assert reference |> Map.keys() |> Enum.sort() == [
-               :audiobook_id,
-               :source_path,
-               :storage_directory
-             ]
 
       assert reference.audiobook_id == reservation.audiobook_id
       assert reference.storage_directory == reservation.storage_directory
@@ -1206,9 +1200,9 @@ defmodule SoundShelf.StorageTest do
       assert Path.dirname(attempt_path) == book_path
       assert File.dir?(attempt_path)
       assert File.stat!(attempt_path).mode |> Bitwise.band(0o077) == 0
-      assert attempt.audiobook_id == reference.audiobook_id
-      assert attempt.storage_directory == reference.storage_directory
-      assert attempt.source_path == reference.source_path
+      assert attempt.source.audiobook_id == reference.audiobook_id
+      assert attempt.source.storage_directory == reference.storage_directory
+      assert attempt.source.source_path == reference.source_path
 
       refute File.exists?(attempt.candidate_path)
       assert Path.basename(attempt.candidate_path) == basename
@@ -1389,7 +1383,13 @@ defmodule SoundShelf.StorageTest do
 
     assert {:error, :not_owned} =
              Storage.discard_candidate_attempt(
-               %{attempt | audiobook_id: "00000000-0000-7000-8000-000000000000"},
+               %{
+                 attempt
+                 | source: %{
+                     attempt.source
+                     | audiobook_id: "00000000-0000-7000-8000-000000000000"
+                   }
+               },
                root: storage_root
              )
 
@@ -1501,7 +1501,10 @@ defmodule SoundShelf.StorageTest do
     File.write!(attempt.candidate_path, "candidate bytes")
     attempt_path = Path.dirname(attempt.candidate_path)
 
-    forged_owner = %{attempt | audiobook_id: "00000000-0000-7000-8000-000000000000"}
+    forged_owner = %{
+      attempt
+      | source: %{attempt.source | audiobook_id: "00000000-0000-7000-8000-000000000000"}
+    }
 
     assert {:error, :not_owned} =
              Storage.discard_candidate_attempt(forged_owner, root: storage_root)
@@ -1709,7 +1712,11 @@ defmodule SoundShelf.StorageTest do
     attempt_name = Path.basename(attempt.attempt_directory)
 
     assert {:error, :not_owned} =
-             Storage.publish_master(%{attempt | audiobook_id: other.audiobook_id}, "Book", root: storage_root)
+             Storage.publish_master(
+               %{attempt | source: %{attempt.source | audiobook_id: other.audiobook_id}},
+               "Book",
+               root: storage_root
+             )
 
     assert {:error, :invalid_reference} =
              Storage.publish_master(

@@ -128,6 +128,7 @@ defmodule SoundShelf.Library.Audiobook do
   alias SoundShelf.Library.Audiobook.Validations.MustBeProcessing
   alias SoundShelf.Library.Audiobook.Validations.MustBeReady
   alias SoundShelf.Library.Audiobook.Validations.PlaylistURL
+  alias SoundShelf.Storage.Source
 
   # A canonical relative path: not absolute, no parent directory segment, no
   # current directory segment, no empty segment, no backslashes.
@@ -276,9 +277,11 @@ defmodule SoundShelf.Library.Audiobook do
         where present(:cover_image_url)
       end
 
-      argument :staged_source, :map do
+      argument :staged_source, :struct do
         allow_nil? false
         public? false
+
+        constraints instance_of: Source
 
         description """
         The staged reservation of the upload, exactly as
@@ -438,9 +441,11 @@ defmodule SoundShelf.Library.Audiobook do
 
       public? false
 
-      argument :reference, :map do
+      argument :reference, :struct do
         allow_nil? false
         public? false
+
+        constraints instance_of: Source
 
         description """
         The staged reservation of the upload, exactly as
@@ -651,9 +656,11 @@ defmodule SoundShelf.Library.Audiobook do
 
       public? false
 
-      argument :source_reference, :map do
+      argument :source_reference, :struct do
         allow_nil? false
         public? false
+
+        constraints instance_of: Source
 
         description """
         The neutral source reference of the acquired recording, exactly as

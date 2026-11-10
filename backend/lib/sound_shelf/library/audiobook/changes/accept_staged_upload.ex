@@ -93,16 +93,14 @@ defmodule SoundShelf.Library.Audiobook.Changes.AcceptStagedUpload do
     end
   end
 
-  # The reference has to be exactly the three values of a staged source on a
-  # valid reserved identity, and the source has to live inside the reserved
-  # directory. The cast answers the canonical fields.
+  # The reference has to be the typed source struct with all three values as
+  # strings, on a valid reserved identity, and the source has to live inside
+  # the reserved directory. The cast checks the type and the field values.
   defp validate_reference(reference) do
-    with {:ok, fields} <- Source.cast(reference),
-         %{source_path: source_path, storage_directory: directory} <- fields,
-         true <- is_binary(source_path),
-         :ok <- ReservedIdentity.validate(fields) do
-      if String.starts_with?(source_path, directory <> "/") do
-        {:ok, fields}
+    with {:ok, reference} <- Source.cast(reference),
+         :ok <- ReservedIdentity.validate(reference) do
+      if String.starts_with?(reference.source_path, reference.storage_directory <> "/") do
+        {:ok, reference}
       else
         {:error, :invalid_source_path}
       end
