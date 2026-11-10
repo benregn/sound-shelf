@@ -327,7 +327,8 @@ defmodule SoundShelf.Media do
   callback stops the verification, removes the candidate and keeps the
   source.
   """
-  @spec prepare_source(map(), map(), keyword()) :: {:ok, Prepared.t()} | {:error, atom()}
+  @spec prepare_source(Storage.Source.t(), map(), keyword()) ::
+          {:ok, Prepared.t()} | {:error, atom()}
   def prepare_source(reference, metadata, opts \\ []) do
     with {:ok, attempt} <- prepare(reference, metadata, opts) do
       case verify(attempt, opts) do
@@ -349,7 +350,7 @@ defmodule SoundShelf.Media do
   the resulting candidate passes the same full verification before it can be
   published. A failed remux leaves the original candidate untouched.
   """
-  @spec embed_cover(map(), Prepared.t(), String.t(), keyword()) ::
+  @spec embed_cover(Storage.Source.t(), Prepared.t(), String.t(), keyword()) ::
           {:ok, Prepared.t()} | {:error, atom()}
   def embed_cover(reference, %Prepared{} = prepared, cover_path, opts \\ []) do
     with {:ok, source} <- resolve(reference, opts),
@@ -411,7 +412,7 @@ defmodule SoundShelf.Media do
   The trusted per-call `before_verification` callback runs immediately before
   the real check, exactly as it does for the preparation.
   """
-  @spec verify_published_master(map(), map(), keyword()) ::
+  @spec verify_published_master(Storage.Source.t(), map(), keyword()) ::
           {:ok, Verified.t()} | {:error, atom()}
   def verify_published_master(reference, supplied, opts \\ []) do
     with {:ok, metadata} <- metadata(supplied),

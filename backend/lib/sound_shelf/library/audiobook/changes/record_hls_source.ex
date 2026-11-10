@@ -25,8 +25,7 @@ defmodule SoundShelf.Library.Audiobook.Changes.RecordHlsSource do
   use Ash.Resource.Change
 
   alias Ash.Error.Changes.InvalidArgument
-
-  @reference_keys [:audiobook_id, :source_path, :storage_directory]
+  alias SoundShelf.Storage.Source
 
   @impl Ash.Resource.Change
   def change(changeset, _opts, _context) do
@@ -63,20 +62,14 @@ defmodule SoundShelf.Library.Audiobook.Changes.RecordHlsSource do
     end
   end
 
-  defp validate_shape(reference) when is_map(reference) do
-    keys = reference |> Map.keys() |> Enum.sort()
-
-    with true <- keys == @reference_keys,
-         %{audiobook_id: audiobook_id, storage_directory: directory, source_path: source_path} <-
-           reference,
-         true <- is_binary(audiobook_id) and is_binary(directory) and is_binary(source_path) do
-      {:ok, %{audiobook_id: audiobook_id, storage_directory: directory, source_path: source_path}}
+  defp validate_shape(reference) do
+    with {:ok, fields} <- Source.cast(reference),
+         true <- Enum.all?(fields, fn {_key, value} -> is_binary(value) end) do
+      {:ok, fields}
     else
       _invalid -> {:error, invalid_reference()}
     end
   end
-
-  defp validate_shape(_reference), do: {:error, invalid_reference()}
 
   # The record is the one the action updates. Its identity and its directory
   # never change, so the reference is checked against facts that cannot go
