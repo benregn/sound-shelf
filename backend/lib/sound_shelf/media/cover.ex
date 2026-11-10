@@ -34,10 +34,10 @@ defmodule SoundShelf.Media.Cover do
       {:error, reason} when reason in @safe_errors -> {:error, reason}
       _unexpected -> {:error, :fetch_failed}
     end
-  rescue
-    _exception -> {:error, :fetch_failed}
   catch
     :throw, :cover_too_large -> {:error, :too_large}
+    # The one total boundary of the fetch: raises, exits and throws all become
+    # the safe fetch failure, so a supplied cover never fails the import.
     _kind, _reason -> {:error, :fetch_failed}
   end
 
@@ -231,7 +231,9 @@ defmodule SoundShelf.Media.Cover do
       true -> {:ok, URI.to_string(uri)}
     end
   rescue
-    _exception -> {:error, :invalid_url}
+    # URI.parse accepts invalid-UTF-8 hosts, which String.to_charlist/1
+    # rejects; the rest of the chain is ordinary String/URI argument errors.
+    _exception in [UnicodeConversionError, ArgumentError] -> {:error, :invalid_url}
   end
 
   defp validate_url(_invalid_url), do: {:error, :invalid_url}

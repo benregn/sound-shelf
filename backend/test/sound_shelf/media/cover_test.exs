@@ -140,6 +140,31 @@ defmodule SoundShelf.Media.CoverTest do
              )
   end
 
+  test "rejects a host carrying invalid UTF-8 without requesting", %{
+    reservation: reservation,
+    root: root
+  } do
+    # URI.parse accepts an invalid-UTF-8 host, which String.to_charlist/1 then
+    # rejects; the refusal must still land on the safe :invalid_url.
+    assert {:error, :invalid_url} =
+             Cover.fetch_test(
+               "https://" <> <<0xFF, 0xFE, 0x61>> <> "/x",
+               reservation,
+               fn _request -> flunk("requested") end,
+               root: root
+             )
+  end
+
+  test "maps a raising request step to the fixed safe error", %{
+    root: root,
+    reservation: reservation
+  } do
+    Req.Test.stub(__MODULE__, fn _request -> raise "boom" end)
+
+    assert {:error, :fetch_failed} =
+             Cover.fetch_test("https://covers.example/a", reservation, {Req.Test, __MODULE__}, root: root)
+  end
+
   test "rejects unsupported MIME and malformed image bytes", %{
     root: root,
     reservation: reservation
