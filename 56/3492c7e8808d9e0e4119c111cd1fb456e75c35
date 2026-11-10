@@ -1,0 +1,21 @@
+backend/test/sound_shelf/media/cover_test.exs
+  s_94f3556f9733ec::t_2b8c131183a742 143-167
+backend/lib/sound_shelf/media/cover.ex
+  s_94f3556f9733ec::t_e8b60da07c6c62 39-40,230-232
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "563492c7e8808d9e0e4119c111cd1fb456e75c35",
+  "prompts": {},
+  "sessions": {
+    "s_94f3556f9733ec": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "galvanized-flag",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
