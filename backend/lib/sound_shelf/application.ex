@@ -16,6 +16,7 @@ defmodule SoundShelf.Application do
 
     children = [
       SoundShelfWeb.Telemetry,
+      SoundShelf.Yoto.Vault,
       SoundShelf.Repo,
       # Oban needs the repo, so it starts after it. The queue, engine and rescue settings come
       # from the application environment.

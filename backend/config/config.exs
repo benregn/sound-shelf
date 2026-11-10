@@ -59,7 +59,7 @@ config :sound_shelf,
   generators: [timestamp_type: :utc_datetime]
 
 config :sound_shelf,
-  ash_domains: [SoundShelf.Library]
+  ash_domains: [SoundShelf.Library, SoundShelf.Yoto]
 
 # Configure Oban for durable import jobs.
 #
