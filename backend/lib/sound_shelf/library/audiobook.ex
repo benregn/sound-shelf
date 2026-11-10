@@ -282,10 +282,11 @@ defmodule SoundShelf.Library.Audiobook do
 
         description """
         The staged reservation of the upload, exactly as
-        `SoundShelf.Storage.stage_upload/3` returned it: the reserved
-        `audiobook_id`, the reserved `storage_directory` and the relative
-        `source_path` of the staged source. The action copies these into the
-        record's identity, its directory and its retained source reference.
+        `SoundShelf.Storage.stage_upload/3` returned it: the
+        `SoundShelf.Storage.Source` carrying the reserved `audiobook_id`,
+        the reserved `storage_directory` and the relative `source_path` of
+        the staged source. The action copies these into the record's
+        identity, its directory and its retained source reference.
         """
       end
 
@@ -443,7 +444,8 @@ defmodule SoundShelf.Library.Audiobook do
 
         description """
         The staged reservation of the upload, exactly as
-        `SoundShelf.Storage.stage_upload/3` returned it. The cleanup is
+        `SoundShelf.Storage.stage_upload/3` returned it: the
+        `SoundShelf.Storage.Source` of the staged source. The cleanup is
         skipped when a committed audiobook owns the source.
         """
       end
@@ -655,7 +657,8 @@ defmodule SoundShelf.Library.Audiobook do
 
         description """
         The neutral source reference of the acquired recording, exactly as
-        `SoundShelf.HLS.acquire/3` returned it: the `audiobook_id`, the
+        `SoundShelf.HLS.acquire/3` returned it: the
+        `SoundShelf.Storage.Source` carrying the `audiobook_id`, the
         `storage_directory` and the relative `source_path` of the acquired
         source. The action stores the source of this audiobook only.
         """

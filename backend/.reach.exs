@@ -25,7 +25,7 @@
     hls: ["SoundShelf.HLS", "SoundShelf.HLS.*"],
     data: ["SoundShelf.Repo"],
     media: ["SoundShelf.Media", "SoundShelf.Media.*"],
-    storage: ["SoundShelf.Storage", "SoundShelf.UploadTempDir"],
+    storage: ["SoundShelf.Storage", "SoundShelf.Storage.*", "SoundShelf.UploadTempDir"],
     audio: ["SoundShelf.Audio", "SoundShelf.Audio.*"],
     shared: ["SoundShelf.HTTPSURL"]
   ],

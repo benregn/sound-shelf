@@ -36,6 +36,7 @@ defmodule SoundShelf.StorageTest do
       assert {:ok, reference} = Task.await(task)
       File.rm!(upload)
 
+      assert %Storage.Source{} = reference
       assert reference.audiobook_id =~ ~r/^[0-9a-f-]{36}$/
       assert String.starts_with?(reference.storage_directory, "A. Writer/The Long Book")
 
@@ -777,12 +778,7 @@ defmodule SoundShelf.StorageTest do
       assert {:ok, reference} =
                Storage.finish_source_attempt(attempt, format, root: storage_root)
 
-      assert reference |> Map.keys() |> Enum.sort() == [
-               :audiobook_id,
-               :source_path,
-               :storage_directory
-             ]
-
+      assert %Storage.Source{} = reference
       assert reference.audiobook_id == reservation.audiobook_id
       assert reference.storage_directory == reservation.storage_directory
       assert reference.source_path == attempt.source_directory <> "/source.#{extension}"

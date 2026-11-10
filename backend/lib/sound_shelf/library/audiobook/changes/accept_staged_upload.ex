@@ -43,10 +43,9 @@ defmodule SoundShelf.Library.Audiobook.Changes.AcceptStagedUpload do
   alias SoundShelf.Library.Audiobook.AcceptanceOutcome
   alias SoundShelf.Library.Audiobook.ReservedIdentity
   alias SoundShelf.Storage
+  alias SoundShelf.Storage.Source
 
   require Logger
-
-  @reference_keys [:audiobook_id, :source_path, :storage_directory]
 
   @impl Ash.Resource.Change
   def change(changeset, _opts, _context) do
@@ -96,17 +95,15 @@ defmodule SoundShelf.Library.Audiobook.Changes.AcceptStagedUpload do
 
   # The reference has to be exactly the three values of a staged source on a
   # valid reserved identity, and the source has to live inside the reserved
-  # directory.
-  defp validate_reference(reference) when is_map(reference) do
-    keys = reference |> Map.keys() |> Enum.sort()
-
-    with true <- keys == @reference_keys,
-         %{audiobook_id: audiobook_id, storage_directory: directory, source_path: source_path} <-
-           reference,
+  # directory. A %Source{} and its plain-map equivalent are the same
+  # reference; the cast canonicalizes both.
+  defp validate_reference(reference) do
+    with {:ok, fields} <- Source.cast(reference),
+         %{source_path: source_path, storage_directory: directory} <- fields,
          true <- is_binary(source_path),
-         :ok <- ReservedIdentity.validate(reference) do
+         :ok <- ReservedIdentity.validate(fields) do
       if String.starts_with?(source_path, directory <> "/") do
-        {:ok, %{audiobook_id: audiobook_id, storage_directory: directory, source_path: source_path}}
+        {:ok, fields}
       else
         {:error, :invalid_source_path}
       end
@@ -114,8 +111,6 @@ defmodule SoundShelf.Library.Audiobook.Changes.AcceptStagedUpload do
       _invalid -> {:error, :invalid_reference}
     end
   end
-
-  defp validate_reference(_reference), do: {:error, :invalid_reference}
 
   defp invalid_reference(:invalid_source_path),
     do:

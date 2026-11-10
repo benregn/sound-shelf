@@ -40,8 +40,9 @@ defmodule SoundShelf.HLS do
   ## Results and diagnostics
 
   The successful result is the existing neutral source reference of
-  `SoundShelf.Storage`: the generated identity, the storage directory and the
-  relative source path. It carries no absolute path.
+  `SoundShelf.Storage`, a `SoundShelf.Storage.Source`: the generated
+  identity, the storage directory and the relative source path. It carries
+  no absolute path.
 
   The error reasons are plain atoms, or a status tuple for an ordinary HTTP
   error status. They never contain a URL, a host, a key, a token, a path or
@@ -87,12 +88,13 @@ defmodule SoundShelf.HLS do
   the local `ffmpeg` and `ffprobe` executables, the `timeout` of one local
   invocation and the `storage_opts` of the storage path.
 
-  The result is the existing neutral source reference. A failure removes the
-  owned scratch and the failed source, keeps the reservation and every
-  sibling attempt, and returns the primary reason even when the cleanup
-  itself is refused.
+  The result is the existing neutral `SoundShelf.Storage.Source` reference.
+  A failure removes the owned scratch and the failed source, keeps the
+  reservation and every sibling attempt, and returns the primary reason
+  even when the cleanup itself is refused.
   """
-  @spec acquire(map(), String.t(), keyword()) :: {:ok, map()} | {:error, reason()}
+  @spec acquire(map(), String.t(), keyword()) ::
+          {:ok, Storage.Source.t()} | {:error, reason()}
   def acquire(reservation, url, opts \\ []) do
     with {:ok, settings} <- settings(opts),
          {:ok, attempt} <- Storage.allocate_source_attempt(reservation, storage_options(settings)) do
