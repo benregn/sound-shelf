@@ -490,15 +490,15 @@ defmodule SoundShelf.Storage do
   defp truncate_utf8(value, max_bytes) when byte_size(value) <= max_bytes, do: value
 
   defp truncate_utf8(value, max_bytes) do
-    value
-    |> String.graphemes()
-    |> Enum.reduce_while(<<>>, fn grapheme, acc ->
-      if byte_size(acc) + byte_size(grapheme) <= max_bytes do
-        {:cont, acc <> grapheme}
-      else
-        {:halt, acc}
-      end
-    end)
+    kept =
+      value
+      |> String.graphemes()
+      |> Enum.reduce_while(0, fn grapheme, size ->
+        next = size + byte_size(grapheme)
+        if next <= max_bytes, do: {:cont, next}, else: {:halt, size}
+      end)
+
+    binary_part(value, 0, kept)
   end
 
   defp ensure_root(root, stat_fun) do

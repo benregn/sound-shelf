@@ -675,6 +675,44 @@ defmodule SoundShelf.StorageTest do
     end
   end
 
+  test "truncates long reservation titles on grapheme boundaries, keeping suffix room", %{
+    tmp_dir: root
+  } do
+    storage_root = Path.join(root, "storage")
+    options = [root: storage_root]
+
+    assert {:ok, accented} =
+             Storage.reserve_audiobook(
+               %{author: "Author", title: String.duplicate("é", 100)},
+               options
+             )
+
+    assert accented.storage_directory == "Author/" <> String.duplicate("é", 90)
+    assert String.valid?(accented.storage_directory)
+    assert byte_size(Path.basename(accented.storage_directory)) == 180
+
+    assert {:ok, suffixed} =
+             Storage.reserve_audiobook(
+               %{author: "Author", title: String.duplicate("é", 100)},
+               options
+             )
+
+    assert suffixed.storage_directory ==
+             "Author/" <> String.duplicate("é", 88) <> " (1)"
+
+    assert String.valid?(suffixed.storage_directory)
+
+    assert {:ok, boundary} =
+             Storage.reserve_audiobook(
+               %{author: "Author", title: String.duplicate("a", 179) <> "é"},
+               options
+             )
+
+    assert boundary.storage_directory == "Author/" <> String.duplicate("a", 179)
+    assert String.valid?(boundary.storage_directory)
+    assert byte_size(Path.basename(boundary.storage_directory)) == 179
+  end
+
   test "discards only an owned empty reservation", %{tmp_dir: root} do
     storage_root = Path.join(root, "storage")
     metadata = %{author: "Author", title: "Book"}
