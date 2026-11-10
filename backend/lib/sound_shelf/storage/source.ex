@@ -15,9 +15,11 @@ defmodule SoundShelf.Storage.Source do
   @typedoc """
   The source reference of a reservation.
 
-  Every field names a relative value inside the reserved directory. The
-  `source_path` may be `nil` for a record that has no retained source yet:
-  such a reference still resolves against the reservation but never passes
+  Every field names a relative value inside the reserved directory. A
+  `source_path` of `nil` is an internal no-source claim: the record has not
+  retained a source yet, or released it after cleanup. Internal callers can
+  still read its identity and directory, but it resolves no source file —
+  `SoundShelf.Storage.resolve_source/2` refuses it — and it never passes
   `cast/1`, which requires all three values to be strings.
   """
   @type t :: %__MODULE__{
@@ -27,8 +29,9 @@ defmodule SoundShelf.Storage.Source do
         }
 
   # The boundary schema: the struct itself, with exactly its declared fields
-  # and every value a string. `unrecognized_keys: :error` refuses a map that
-  # only claims the `__struct__` tag while carrying extra keys.
+  # and every value a string. `unrecognized_keys: :error` is load-bearing —
+  # Zoi's default `:strip` would silently drop extra keys, so a tagged term
+  # carrying more than the declared fields must fail here instead.
   @schema Zoi.struct(
             __MODULE__,
             %{
@@ -42,11 +45,12 @@ defmodule SoundShelf.Storage.Source do
   @doc """
   Validates a source reference at a private boundary.
 
-  Only the `SoundShelf.Storage.Source` struct is accepted, and only when all
-  three values are strings. A plain map of the same fields, a map that merely
-  claims the `__struct__` tag, a struct with a missing or non-string value,
-  another struct and any non-map input are all refused. Identity, directory
-  and path rules beyond the type stay with the caller.
+  A `SoundShelf.Storage.Source` term with all three values as strings is
+  accepted — including a map that spells the `__struct__` tag and exactly the
+  declared fields, which is the same Elixir term as the struct. A plain map
+  without the tag, a tagged term with extra or missing fields, a non-string
+  value, another struct and any non-map input are all refused. Identity,
+  directory and path rules beyond the type stay with the caller.
   """
   @spec cast(term()) :: {:ok, t()} | :error
   def cast(reference) do

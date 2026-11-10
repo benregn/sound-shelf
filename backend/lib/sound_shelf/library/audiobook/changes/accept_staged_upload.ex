@@ -77,7 +77,7 @@ defmodule SoundShelf.Library.Audiobook.Changes.AcceptStagedUpload do
   outcome of the acceptance could not be read, and `{:error, reason}` when
   the cleanup was refused.
   """
-  @spec cleanup_rejected_source(map(), keyword()) :: :ok | {:error, atom()}
+  @spec cleanup_rejected_source(Source.t(), keyword()) :: :ok | {:error, atom()}
   def cleanup_rejected_source(reference, opts \\ []) do
     with {:ok, reference} <- validate_reference(reference),
          :ok <- AcceptanceOutcome.ensure_uncommitted(reference.audiobook_id) do
