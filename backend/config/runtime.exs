@@ -33,6 +33,12 @@ commit_sha =
 
 config :sound_shelf, :commit_sha, commit_sha
 
+# Explicit nils clear any inherited defaults when the operator removes configuration.
+config :sound_shelf, SoundShelf.Yoto.Credentials,
+  client_id: System.get_env("SOUND_SHELF_YOTO_CLIENT_ID"),
+  redirect_uri: System.get_env("SOUND_SHELF_YOTO_REDIRECT_URI"),
+  token_key: System.get_env("SOUND_SHELF_YOTO_TOKEN_KEY")
+
 # Plug writes the temporary files of an upload into this directory, so it
 # holds private media. The storage module refuses an upload whose path runs
 # through a symbolic link, and the temporary directory of macOS does, so the

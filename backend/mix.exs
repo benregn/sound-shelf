@@ -83,6 +83,8 @@ defmodule SoundShelf.MixProject do
       {:ash_json_api, "~> 1.8"},
       {:open_api_spex, "~> 3.16"},
       {:ash, "~> 3.0"},
+      {:ash_cloak, "~> 0.5.0"},
+      {:cloak, "~> 1.1.4"},
       {:igniter, "~> 0.6", only: [:dev, :test]},
       {:phoenix, "~> 1.8.15"},
       {:phoenix_ecto, "~> 4.5"},

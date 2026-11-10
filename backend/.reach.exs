@@ -2,7 +2,7 @@
 #
 # The layer graph is acyclic at this granularity:
 #
-#   app     -> web, domain, data, storage
+#   app     -> web, domain, yoto, data, storage
 #   web     -> domain, storage, audio
 #   domain  -> hls, shared, data, media, storage, audio
 #   hls     -> shared, storage, audio
@@ -11,6 +11,7 @@
 #   storage -> audio
 #   audio   -> (nothing)
 #   shared  -> (nothing)
+#   yoto    -> (nothing)
 #
 # `audio` is the FFmpeg/FFprobe substrate: bounded process execution, probing
 # and the supported-format allowlist. `SoundShelf.Audio` is its only entry
@@ -22,6 +23,7 @@
     app: ["SoundShelf", "SoundShelf.Application", "SoundShelf.Mailer", "SoundShelf.Release"],
     web: ["SoundShelfWeb", "SoundShelfWeb.*"],
     domain: ["SoundShelf.Library", "SoundShelf.Library.*"],
+    yoto: ["SoundShelf.Yoto", "SoundShelf.Yoto.*"],
     hls: ["SoundShelf.HLS", "SoundShelf.HLS.*"],
     data: ["SoundShelf.Repo"],
     media: ["SoundShelf.Media", "SoundShelf.Media.*"],
@@ -32,9 +34,10 @@
   deps: [
     mode: :allowlist,
     allowed: [
-      app: [:web, :domain, :data, :storage],
+      app: [:web, :domain, :yoto, :data, :storage],
       web: [:domain, :storage, :audio],
       domain: [:hls, :shared, :data, :media, :storage, :audio],
+      yoto: [],
       hls: [:shared, :storage, :audio],
       data: [],
       media: [:storage, :audio],
@@ -44,13 +47,20 @@
     ]
   ],
   boundaries: [
-    public: ["SoundShelf.Audio", "SoundShelf.Library", "SoundShelf.Library.Audiobook"],
+    public: [
+      "SoundShelf.Audio",
+      "SoundShelf.Library",
+      "SoundShelf.Library.Audiobook",
+      "SoundShelf.Yoto"
+    ],
     internal: [
       "SoundShelf.Audio.*",
+      "SoundShelf.Yoto.*",
       "SoundShelf.Library.Audiobook.*",
       "SoundShelf.Library.ImportJobEvents"
     ],
     internal_callers: [
+      {"SoundShelf.Yoto.*", ["SoundShelf.Yoto", "SoundShelf.Yoto.*", "SoundShelf.Application"]},
       {"SoundShelf.Audio.*", ["SoundShelf.Audio", "SoundShelf.Audio.*"]},
       {"SoundShelf.Library.Audiobook.*",
        [
@@ -89,13 +99,15 @@
        ]},
       # External processes stay behind Audio/HLS/Storage.
       {["SoundShelfWeb", "SoundShelfWeb.*"], ["System.cmd"]},
-      {["SoundShelf.Library", "SoundShelf.Library.*"], ["System.cmd"]}
+      {["SoundShelf.Library", "SoundShelf.Library.*"], ["System.cmd"]},
+      {["SoundShelf.Yoto", "SoundShelf.Yoto.*"], ["System.cmd"]}
     ]
   ],
   tests: [
     hints: [
       {"lib/sound_shelf_web/**", ["test/sound_shelf_web"]},
       {"lib/sound_shelf/library/**", ["test/sound_shelf/library"]},
+      {"lib/sound_shelf/yoto/**", ["test/sound_shelf/yoto"]},
       {"lib/sound_shelf/media/**", ["test/sound_shelf/media"]},
       {"lib/sound_shelf/audio/**", ["test/sound_shelf/audio"]},
       {"lib/sound_shelf/hls/**", ["test/sound_shelf/hls"]},

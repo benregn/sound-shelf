@@ -15,6 +15,87 @@ Tags:
 Citations use `vendor:` for `docs/vendor/yoto/` and jq paths into
 `vendor:openapi.json`.
 
+## Runtime Configuration And Token Key
+
+The backend reads `SOUND_SHELF_YOTO_CLIENT_ID`,
+`SOUND_SHELF_YOTO_REDIRECT_URI`, and `SOUND_SHELF_YOTO_TOKEN_KEY` in every
+environment, under the `SoundShelf.Yoto.Credentials` application namespace.
+All unset means Yoto is unavailable. Partial, blank or invalid values fail
+closed for Yoto only; they add no startup requirement for imports/downloads.
+There is no client secret or separate enable flag.
+
+Use a nonempty client ID without whitespace/control characters and an exact
+registered callback URI. SoundShelf accepts HTTPS, or HTTP only on
+`127.0.0.1`, `[::1]`, or `localhost`; it rejects userinfo, queries, fragments,
+wildcards, whitespace/control characters and backslashes. The original URI
+is retained unchanged. Validation does not establish callback registration,
+routing or reachability; those remain OAuth implementation gates.
+
+Provision one CSPRNG-generated 32-byte token key, encoded as canonical standard
+padded Base64 (44 characters), through the private environment/secret mechanism.
+Generate it once, not on startup. Do not use a password, derive it from the
+client ID or `SECRET_KEY_BASE`, store it in Postgres, or put it in shell
+arguments, logs or source control. Keep it stable across restarts and back it
+up securely, with restricted access separate from database backups.
+
+`SoundShelf.Yoto.Vault` is a supervised Cloak vault. Absent/invalid Yoto
+configuration starts it without a usable cipher; imports/downloads still boot.
+Each credential operation validates current configuration and refuses use if
+it differs from the vault's startup configuration. Restart the application
+after any configuration change; live key reload/rotation is not supported.
+Key loss or replacement makes old ciphertext unreadable and requires reconnecting
+Yoto, never resetting the library. Reconnect after changing client registration
+too: at-rest encryption does not establish OAuth grant ownership.
+
+AshCloak uses this vault for resource attribute encryption. Cloak owns the
+ciphertext format and AES-256-GCM implementation, configured with a fresh random
+12-byte IV and a full 16-byte authentication tag. Only the dedicated GCM cipher
+is configured; there is no CTR, legacy SSYT or plaintext fallback. The vault
+checks canonical Cloak framing and accepts only authenticated binary results.
+Its non-bang calls return bounded errors; bang calls required by AshCloak raise
+only `SoundShelf.Yoto.CredentialError` with a bounded reason, never input values.
+Vault status redacts key-bearing state. Protect host configuration access and
+crash dumps separately.
+
+Use one encrypted typed token-pair payload in the future connection resource,
+with sensitive inputs/backing attributes/calculations and no default decryption.
+Cloak's fixed AAD does not bind independent access/refresh fields to their
+purpose; its key-selection tag is not purpose authentication. Random IV
+uniqueness is probabilistic, and encryption does not prevent replay of an older
+valid pair. There is no key rotation service or public credential-read API.
+
+This #166 foundation uses AshCloak/Cloak and a vault process by explicit operator
+approval. It adds no production token resource, migration, persistence, OAuth
+flow, provider call, worker or UI. The test-only embedded resource exercises
+actual AshCloak without a table; production connection actions/persistence stay
+in #167. Callback/request logging needs its own privacy tests.
+
+### Required Security Gates For #167
+
+- F4: use `SoundShelf.Yoto.Vault`, not direct Cloak decrypt/bang calls on stored
+  bytes. Upstream `Cloak.MissingCipher` includes ciphertext in its exception
+  message; never log or expose the original Cloak exception.
+- F5: the vault's bounded exception contract does not cover all of AshCloak.
+  Its stored-Base64 decoder uses `Base.decode64!`; its serialization/type-cast
+  error paths can interpolate decrypted values via `inspect(other)`. #167 must
+  safely map these expected upstream failures at the trusted resource/action
+  boundary before public status, HTTP error handling, logging or telemetry.
+  Do not forward raw exceptions, changesets or decrypted records. Add synthetic
+  canary tests for corrupt stored Base64 and typed-payload dump/cast failures;
+  keep safe decoding enabled and decryption explicit/private.
+- F6: retain one encrypted typed token-pair payload with named access/refresh
+  members and atomic replacement. A shared vault/tag does not authenticate the
+  attribute, resource or row identity: two separately cloaked token attributes
+  would accept each other's ciphertext. No field-swap protection follows from
+  successful GCM authentication. Whole-pair replay remains outside this cipher's
+  guarantees. A multi-field design requires a separate binding/security review.
+
+These are #167 acceptance/review requirements, not implemented persistence or
+connection actions in #166.
+
+Library references: [AshCloak setup](https://hexdocs.pm/ash_cloak/0.5.0/getting-started-with-ash-cloak.html)
+and [Cloak vault](https://hexdocs.pm/cloak/1.1.4/Cloak.Vault.html).
+
 ## Hosts
 
 - `https://login.yotoplay.com` — `/authorize` and `/oauth/token` (per-path
