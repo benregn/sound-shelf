@@ -22,6 +22,7 @@ defmodule SoundShelf.Storage do
   """
 
   alias SoundShelf.Audio
+  alias SoundShelf.Storage.Source
 
   require Logger
 
@@ -114,7 +115,7 @@ defmodule SoundShelf.Storage do
          :ok <- sync_file(source),
          :ok <- sync_directory_check(sync_fun, attempt_path) do
       {:ok,
-       %{
+       %Source{
          audiobook_id: identity,
          storage_directory: directory,
          source_path: directory <> "/" <> name <> "/source." <> extension
@@ -123,6 +124,7 @@ defmodule SoundShelf.Storage do
   end
 
   @doc "Resolves and revalidates an owned local source under the supplied root."
+  @spec resolve_source(Source.t(), keyword()) :: {:ok, String.t()} | {:error, atom()}
   def resolve_source(reference, opts \\ []) do
     stat_fun = stat_fun(opts)
 
@@ -141,7 +143,15 @@ defmodule SoundShelf.Storage do
     end
   end
 
-  @doc "Removes only the declared source and its now-empty attempt directory."
+  @doc """
+  Removes only the declared source and its now-empty attempt directory.
+
+  The target is either a finished source reference (`Source.t()`) or a
+  source-allocation attempt map carrying `:source_directory`. Both are
+  revalidated against the owned reservation before anything is removed.
+  """
+  @spec discard_source_attempt(Source.t() | map(), atom(), keyword()) ::
+          :ok | {:error, atom()}
   def discard_source_attempt(attempt, format, opts \\ []) do
     stat_fun = stat_fun(opts)
 
@@ -182,13 +192,14 @@ defmodule SoundShelf.Storage do
   Allocates a private, exclusively created attempt directory beneath the owned
   reservation and returns its fixed, absent candidate path.
 
-  The returned map carries the owned identity of the reservation, the relative
-  attempt directory and candidate reference, and the absolute candidate path
-  for the encoder. The fixed candidate name keeps the source's format:
-  candidate.mp3 or candidate.m4a. No caller-supplied output path or flag is
-  accepted.
+  The returned map carries the validated source reference under `:source`, the
+  relative attempt directory and candidate reference, and the absolute
+  candidate path for the encoder. The fixed candidate name keeps the source's
+  format: candidate.mp3 or candidate.m4a. No caller-supplied output path or
+  flag is accepted.
   """
-  @spec allocate_candidate_attempt(map(), keyword()) :: {:ok, map()} | {:error, atom()}
+  @spec allocate_candidate_attempt(Source.t(), keyword()) ::
+          {:ok, map()} | {:error, atom()}
   def allocate_candidate_attempt(reference, opts \\ []) do
     stat_fun = stat_fun(opts)
 
@@ -201,9 +212,7 @@ defmodule SoundShelf.Storage do
          {:ok, name, attempt_path} <- open_attempt(book_path, basename, stat_fun) do
       {:ok,
        %{
-         audiobook_id: identity,
-         storage_directory: directory,
-         source_path: reference.source_path,
+         source: reference,
          attempt_directory: directory <> "/" <> name,
          candidate_path: Path.join(attempt_path, basename),
          candidate_reference: directory <> "/" <> name <> "/" <> basename
@@ -214,16 +223,19 @@ defmodule SoundShelf.Storage do
   @doc """
   Removes only this attempt's known candidate and its empty attempt directory.
 
-  Unexpected files are left alone and keep the attempt directory in place.
-  The source and every other reservation are never touched. The result
-  is a safe reason, so a caller can keep its primary error when cleanup fails.
+  The attempt carries the source reference under `:source` and the relative
+  attempt directory under `:attempt_directory`. Unexpected files are left
+  alone and keep the attempt directory in place. The source and every other
+  reservation are never touched. The result is a safe reason, so a caller can
+  keep its primary error when cleanup fails.
   """
   @spec discard_candidate_attempt(map(), keyword()) :: :ok | {:error, atom()}
   def discard_candidate_attempt(attempt, opts \\ []) do
     stat_fun = stat_fun(opts)
 
     with {:ok, root} <- storage_root(opts),
-         {:ok, identity, directory, _source_name, extension} <- source_reference_parts(attempt),
+         {:ok, identity, directory, _source_name, extension} <-
+           source_reference_parts(Map.get(attempt, :source)),
          {:ok, name} <- attempt_name(directory, attempt),
          :ok <- validate_root(root, stat_fun),
          book_path = Path.join(root, directory),
@@ -243,7 +255,8 @@ defmodule SoundShelf.Storage do
   reserved directory. It does not depend on the master existing, so a rerun
   can look for the expected master before anything was published.
   """
-  @spec expected_master_path(map(), String.t()) :: {:ok, String.t()} | {:error, atom()}
+  @spec expected_master_path(Source.t(), String.t()) ::
+          {:ok, String.t()} | {:error, atom()}
   def expected_master_path(reference, title) do
     with {:ok, _identity, directory, _name, extension} <- source_reference_parts(reference),
          {:ok, master} <- master_basename(title, extension) do
@@ -256,9 +269,9 @@ defmodule SoundShelf.Storage do
   @doc """
   Publishes a verified candidate as the book's owned master.
 
-  The reference carries the owned identity, the reserved directory, the source
-  reference and the relative candidate reference. The absolute candidate path
-  is never taken from the caller.
+  The reference carries the validated source reference under `:source` and the
+  relative candidate reference under `:candidate_reference`. The absolute
+  candidate path is never taken from the caller.
 
   The candidate is validated as an owned, private regular file in a generated
   attempt directory before it is linked, and the published file and its
@@ -923,7 +936,7 @@ defmodule SoundShelf.Storage do
 
   defp source_attempt_parts(_attempt), do: {:error, :invalid_reference}
 
-  defp source_reference_parts(%{source_path: source_path} = reference)
+  defp source_reference_parts(%Source{source_path: source_path} = reference)
        when is_binary(source_path) do
     with {:ok, identity, directory} <- reservation_parts(reference),
          [relative_directory, basename] <-
@@ -952,7 +965,7 @@ defmodule SoundShelf.Storage do
     end
   end
 
-  defp source_cleanup_parts(%{source_path: _source_path} = reference, extension) do
+  defp source_cleanup_parts(%Source{} = reference, extension) do
     case source_reference_parts(reference) do
       {:ok, identity, directory, name, ^extension} -> {:ok, identity, directory, name}
       _invalid_result -> {:error, :invalid_reference}
@@ -1133,7 +1146,7 @@ defmodule SoundShelf.Storage do
   # The publication needs the owned identity, the reserved directory and the
   # source codec, which decides the master extension.
   defp publication_parts(reference) do
-    case source_reference_parts(reference) do
+    case source_reference_parts(Map.get(reference, :source)) do
       {:ok, identity, directory, _name, extension} -> {:ok, identity, directory, extension}
       _invalid_result -> {:error, :invalid_reference}
     end

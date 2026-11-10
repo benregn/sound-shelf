@@ -1158,7 +1158,7 @@ defmodule SoundShelf.Media do
 
       {:error, reason} ->
         Logger.warning(
-          "candidate_cleanup_failed event=candidate_cleanup_failed id=#{attempt.audiobook_id} operation=discard reason=#{reason}"
+          "candidate_cleanup_failed event=candidate_cleanup_failed id=#{attempt.source.audiobook_id} operation=discard reason=#{reason}"
         )
 
         :ok

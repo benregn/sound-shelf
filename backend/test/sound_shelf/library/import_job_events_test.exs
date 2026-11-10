@@ -381,7 +381,7 @@ defmodule SoundShelf.Library.ImportJobEventsTest do
   defp accept_upload do
     directory = "A. Writer/The Long Book #{System.unique_integer([:positive])}"
 
-    reference = %{
+    reference = %SoundShelf.Storage.Source{
       audiobook_id: Ash.UUIDv7.generate(),
       storage_directory: directory,
       source_path: "#{directory}/source.mp3"

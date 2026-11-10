@@ -380,7 +380,7 @@ defmodule SoundShelf.Library.CoverReadTest do
     assert {:ok, stored} =
              Storage.store_cover(reservation, bytes, content_type, root: storage_root)
 
-    staged = %{
+    staged = %SoundShelf.Storage.Source{
       audiobook_id: reservation.audiobook_id,
       storage_directory: reservation.storage_directory,
       source_path: reservation.storage_directory <> "/.source-#{Ash.UUIDv7.generate()}/source.mp3"

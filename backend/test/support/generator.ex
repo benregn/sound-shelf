@@ -105,7 +105,7 @@ defmodule SoundShelf.Generator do
   defp staged_reference(index) do
     directory = "A. Writer/The Long Book #{index}"
 
-    %{
+    %SoundShelf.Storage.Source{
       audiobook_id: Ash.UUIDv7.generate(),
       storage_directory: directory,
       source_path: "#{directory}/.source-#{Ash.UUIDv7.generate()}/source.mp3"

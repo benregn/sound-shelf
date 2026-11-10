@@ -63,11 +63,9 @@ defmodule SoundShelf.Library.Audiobook.Changes.RecordHlsSource do
   end
 
   defp validate_shape(reference) do
-    with {:ok, fields} <- Source.cast(reference),
-         true <- Enum.all?(fields, fn {_key, value} -> is_binary(value) end) do
-      {:ok, fields}
-    else
-      _invalid -> {:error, invalid_reference()}
+    case Source.cast(reference) do
+      {:ok, reference} -> {:ok, reference}
+      :error -> {:error, invalid_reference()}
     end
   end
 

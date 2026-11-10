@@ -19,7 +19,7 @@ defmodule SoundShelf.Library.GeneratorTest do
         audiobook(
           title: "Another Title",
           author: "Another Writer",
-          staged_source: %{
+          staged_source: %SoundShelf.Storage.Source{
             audiobook_id: Ash.UUIDv7.generate(),
             storage_directory: directory,
             source_path: source_path
