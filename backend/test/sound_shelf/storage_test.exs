@@ -6,6 +6,7 @@ defmodule SoundShelf.StorageTest do
   alias SoundShelf.Audio
   alias SoundShelf.MediaFixtures
   alias SoundShelf.Storage
+  alias SoundShelf.Storage.Source
 
   @moduletag :tmp_dir
 
@@ -1005,6 +1006,28 @@ defmodule SoundShelf.StorageTest do
     end
   end
 
+  # Builds an owned reservation, a private source attempt holding plain bytes
+  # and the matching finished reference — no media probe needed.
+  defp finished_source(storage_root) do
+    {:ok, reservation} =
+      Storage.reserve_audiobook(%{author: "Author", title: "Book"}, root: storage_root)
+
+    {:ok, attempt} = Storage.allocate_source_attempt(reservation, root: storage_root)
+    source = Path.join(attempt.absolute_directory, "source.mp3")
+    File.write!(source, "source bytes")
+    File.chmod!(source, 0o600)
+
+    reference = %Source{
+      audiobook_id: reservation.audiobook_id,
+      storage_directory: reservation.storage_directory,
+      source_path: attempt.source_directory <> "/source.mp3"
+    }
+
+    assert {:ok, ^source} = Storage.resolve_source(reference, root: storage_root)
+
+    {reference, source}
+  end
+
   test "discard removes only its owned reservation and leaves sibling books intact", %{
     tmp_dir: root
   } do
@@ -1300,6 +1323,72 @@ defmodule SoundShelf.StorageTest do
     assert [storage_root, reference.storage_directory, ".sound-shelf-owner"]
            |> Path.join()
            |> File.regular?()
+  end
+
+  test "source entry points refuse plain maps and keep every source byte", %{
+    tmp_dir: root
+  } do
+    storage_root = Path.join(root, "storage")
+    {reference, source} = finished_source(storage_root)
+    plain = Map.from_struct(reference)
+
+    assert {:error, :invalid_reference} = Storage.resolve_source(plain, root: storage_root)
+    assert {:error, :invalid_reference} = Storage.expected_master_path(plain, "Book")
+
+    assert {:error, :invalid_reference} =
+             Storage.allocate_candidate_attempt(plain, root: storage_root)
+
+    assert {:error, :invalid_reference} =
+             Storage.discard_source_attempt(plain, :mp3, root: storage_root)
+
+    assert File.read!(source) == "source bytes"
+    assert {:ok, ^source} = Storage.resolve_source(reference, root: storage_root)
+  end
+
+  test "candidate and publication descriptors require the nested source struct", %{
+    tmp_dir: root
+  } do
+    storage_root = Path.join(root, "storage")
+    {reference, source} = finished_source(storage_root)
+
+    assert {:ok, attempt} = Storage.allocate_candidate_attempt(reference, root: storage_root)
+    File.write!(attempt.candidate_path, "candidate bytes")
+
+    # The descriptor carries the identical struct, not a projected copy.
+    assert %Source{} = attempt.source
+    assert attempt.source == reference
+
+    plain = Map.from_struct(reference)
+    nested_plain = %{attempt | source: plain}
+
+    flat =
+      Map.merge(plain, %{
+        attempt_directory: attempt.attempt_directory,
+        candidate_reference: attempt.candidate_reference
+      })
+
+    for descriptor <- [nested_plain, flat] do
+      assert {:error, :invalid_reference} =
+               Storage.discard_candidate_attempt(descriptor, root: storage_root)
+
+      assert {:error, :invalid_reference} =
+               Storage.publish_master(descriptor, "Book", root: storage_root)
+    end
+
+    # Non-map outer descriptors get the same bounded refusal, not an error.
+    for term <- [nil, [], "descriptor"] do
+      assert {:error, :invalid_reference} =
+               Storage.discard_candidate_attempt(term, root: storage_root)
+
+      assert {:error, :invalid_reference} =
+               Storage.publish_master(term, "Book", root: storage_root)
+    end
+
+    assert File.read!(attempt.candidate_path) == "candidate bytes"
+    assert File.read!(source) == "source bytes"
+
+    {:ok, master} = Storage.expected_master_path(reference, "Book")
+    refute storage_root |> Path.join(master) |> File.exists?()
   end
 
   test "candidate cleanup works after its source is absent and retains the reservation", %{

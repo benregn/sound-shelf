@@ -638,12 +638,44 @@ defmodule SoundShelf.Library.AudiobookTest do
 
       assert upload_path == reference.source_path
 
-      refused =
-        Ash.Changeset.for_update(audiobook, :record_hls_source, %{},
-          private_arguments: %{source_reference: Map.from_struct(reference)}
+      tagged = reference |> Map.from_struct() |> Map.put(:__struct__, Source)
+
+      for malformed <- [
+            # a plain map of the same fields is not the reference
+            Map.from_struct(reference),
+            # a tagged term with an extra field
+            Map.put(tagged, :extra, "boom"),
+            # a tagged term missing a field
+            Map.delete(tagged, :source_path),
+            # a real struct naming another audiobook
+            %Source{reference | audiobook_id: Ash.UUIDv7.generate()},
+            # a real struct naming another directory
+            %Source{reference | storage_directory: "A. Writer/Another Book"},
+            # a real struct naming a source outside the directory
+            %Source{
+              reference
+              | source_path: "A. Writer/Another Book/.source-x/source.mp3"
+            }
+          ] do
+        refused =
+          Ash.Changeset.for_update(audiobook, :record_hls_source, %{},
+            private_arguments: %{source_reference: malformed}
+          )
+
+        assert {:error, error} = RecordHlsSource.atomic(refused, [], nil)
+        assert %Ash.Error.Changes.InvalidArgument{field: :source_reference} = error
+      end
+
+      # A valid reference on a record of the wrong acquisition kind is refused
+      # by the callback's own identity check.
+      upload = generate(audiobook())
+
+      kind_refused =
+        Ash.Changeset.for_update(upload, :record_hls_source, %{},
+          private_arguments: %{source_reference: source_reference(upload)}
         )
 
-      assert {:error, error} = RecordHlsSource.atomic(refused, [], nil)
+      assert {:error, error} = RecordHlsSource.atomic(kind_refused, [], nil)
       assert %Ash.Error.Changes.InvalidArgument{field: :source_reference} = error
     end
 

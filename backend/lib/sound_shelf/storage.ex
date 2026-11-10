@@ -235,7 +235,7 @@ defmodule SoundShelf.Storage do
 
     with {:ok, root} <- storage_root(opts),
          {:ok, identity, directory, _source_name, extension} <-
-           source_reference_parts(Map.get(attempt, :source)),
+           descriptor_source(attempt),
          {:ok, name} <- attempt_name(directory, attempt),
          :ok <- validate_root(root, stat_fun),
          book_path = Path.join(root, directory),
@@ -954,6 +954,11 @@ defmodule SoundShelf.Storage do
 
   defp source_reference_parts(_reference), do: {:error, :invalid_reference}
 
+  # Wider descriptors carry the validated reference under :source. A descriptor
+  # that is not a map carrying it is refused before its fields are read.
+  defp descriptor_source(%{source: source}), do: source_reference_parts(source)
+  defp descriptor_source(_descriptor), do: {:error, :invalid_reference}
+
   defp generated_source_name(directory, source_directory) do
     with name when is_binary(name) <-
            String.replace_prefix(source_directory, directory <> "/", ""),
@@ -1143,7 +1148,7 @@ defmodule SoundShelf.Storage do
   # The publication needs the owned identity, the reserved directory and the
   # source codec, which decides the master extension.
   defp publication_parts(reference) do
-    case source_reference_parts(Map.get(reference, :source)) do
+    case descriptor_source(reference) do
       {:ok, identity, directory, _name, extension} -> {:ok, identity, directory, extension}
       _invalid_result -> {:error, :invalid_reference}
     end

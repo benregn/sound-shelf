@@ -23,7 +23,7 @@ output = Path.join(attempt.absolute_directory, "source.m4a")
 {:ok, absolute_source_path} = Storage.resolve_source(reference, root: storage_root)
 ```
 
-The attempt handle carries the relative `source_directory` and an `absolute_directory` for the trusted writer. Completion accepts only `:mp3` or `:m4a`, checks the owned regular file, hardens its permissions, probes the actual codec/container pair, and syncs the file and directory. The completed reference contains only `audiobook_id`, `storage_directory`, and relative `source_path`:
+The attempt handle carries the relative `source_directory` and an `absolute_directory` for the trusted writer. Completion accepts only `:mp3` or `:m4a`, checks the owned regular file, hardens its permissions, probes the actual codec/container pair, and syncs the file and directory. The completed reference is a `%SoundShelf.Storage.Source{}` struct containing only `audiobook_id`, `storage_directory`, and relative `source_path`:
 
 ```text
 A. Writer/Book/.source-<uuid v7>/source.m4a
@@ -33,7 +33,7 @@ Resolution accepts only that exact generated-directory/fixed-basename shape and 
 
 ### Upload staging
 
-`SoundShelf.Storage.stage_upload/3` uses the same reserve → allocate → finish path for a trusted server-side upload. It validates the submitted filename, streams the input with a byte cap, probes the durable copy, and returns the same three-field source reference. There is no upload HTTP endpoint at this boundary.
+`SoundShelf.Storage.stage_upload/3` uses the same reserve → allocate → finish path for a trusted server-side upload. It validates the submitted filename, streams the input with a byte cap, probes the durable copy, and returns the same `%SoundShelf.Storage.Source{}` source reference. There is no upload HTTP endpoint at this boundary.
 
 ```elixir
 {:ok, reference} =
@@ -63,7 +63,7 @@ Submitted filenames supply only a validated `.mp3` or `.m4a` extension, case-ins
   )
 ```
 
-`reference` is exactly the three-field reference of `Storage.stage_upload/3`: the reserved `audiobook_id`, the reserved `storage_directory` and the relative `source_path`. The action copies them into the record's identity, its directory and its retained source reference. Ordinary input cannot set the identity, the paths, the state, the activity, the master, the errors, the acquisition kind, or the staged reference itself.
+`reference` is exactly the `%SoundShelf.Storage.Source{}` reference of `Storage.stage_upload/3`: the reserved `audiobook_id`, the reserved `storage_directory` and the relative `source_path`. The action copies them into the record's identity, its directory and its retained source reference. Ordinary input cannot set the identity, the paths, the state, the activity, the master, the errors, the acquisition kind, or the staged reference itself.
 
 A known rejection leaves nothing behind. After its transaction the action removes the known source and then the empty reservation. It never removes the source of a committed audiobook: a record with the same identity keeps it, and a lookup that cannot read the outcome keeps the files too. Only a known rejection is cleaned up. An unknown outcome, such as a database error that cannot say whether the record was written, keeps the staged source and stays uncertain.
 
