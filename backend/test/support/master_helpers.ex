@@ -15,18 +15,13 @@ defmodule SoundShelf.MasterHelpers do
   # Publishes the prepared candidate as the book's master and removes the
   # candidate link, so the book holds only the source and the master.
   def publish_master!(storage_root, reference, title, prepared) do
-    publish_reference =
-      reference
-      |> Map.from_struct()
-      |> Map.merge(%{candidate_reference: prepared.candidate_reference})
+    publish_reference = Map.merge(reference, %{candidate_reference: prepared.candidate_reference})
 
     assert {:ok, %{master_path: master_path}} =
              Storage.publish_master(publish_reference, title, root: storage_root)
 
     attempt =
-      reference
-      |> Map.from_struct()
-      |> Map.merge(%{attempt_directory: Path.dirname(prepared.candidate_reference)})
+      Map.merge(reference, %{attempt_directory: Path.dirname(prepared.candidate_reference)})
 
     assert :ok = Storage.discard_candidate_attempt(attempt, root: storage_root)
 

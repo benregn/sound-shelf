@@ -22,7 +22,6 @@ defmodule SoundShelf.Storage do
   """
 
   alias SoundShelf.Audio
-  alias SoundShelf.Storage.Source
 
   require Logger
 
@@ -115,7 +114,7 @@ defmodule SoundShelf.Storage do
          :ok <- sync_file(source),
          :ok <- sync_directory_check(sync_fun, attempt_path) do
       {:ok,
-       %Source{
+       %{
          audiobook_id: identity,
          storage_directory: directory,
          source_path: directory <> "/" <> name <> "/source." <> extension

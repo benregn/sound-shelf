@@ -5,6 +5,7 @@ defmodule SoundShelf.Library.AudiobookTest do
 
   alias SoundShelf.Library
   alias SoundShelf.Library.Audiobook
+  alias SoundShelf.Library.Audiobook.Changes.RecordHlsSource
   alias SoundShelfWeb.Endpoint
 
   @master_path "A. Writer/The Long Book/The Long Book.m4a"
@@ -211,12 +212,16 @@ defmodule SoundShelf.Library.AudiobookTest do
             staged_reference(%{extra: "boom"}),
             # a missing value
             Map.delete(staged_reference(), :source_path),
+            # a struct tag stays an extra key
+            staged_reference(%{__struct__: SoundShelf.Storage.Source}),
             # a value that is not a string
             staged_reference(%{storage_directory: 42}),
             # an identity that is not a reserved one
             staged_reference(%{audiobook_id: "not-an-identity"}),
             # a source outside the reserved directory
-            staged_reference(%{source_path: "A. Writer/Another Book/source.mp3"})
+            staged_reference(%{source_path: "A. Writer/Another Book/source.mp3"}),
+            # not a map at all
+            "A. Writer/The Long Book/source.mp3"
           ] do
         assert {:error, error} =
                  Library.accept_upload(
@@ -581,6 +586,50 @@ defmodule SoundShelf.Library.AudiobookTest do
       assert recording.acquisition_kind == :hls
       assert recording.playlist_url == audiobook.playlist_url
       assert reload(recording).upload_path == reference.source_path
+    end
+
+    test "rejects a source reference that is not exactly shaped" do
+      audiobook = generate(hls_audiobook())
+
+      for reference <- [
+            # an extra value
+            audiobook |> source_reference() |> Map.put(:extra, "boom"),
+            # a missing value
+            audiobook |> source_reference() |> Map.delete(:source_path),
+            # a struct tag stays an extra key
+            audiobook |> source_reference() |> Map.put(:__struct__, SoundShelf.Storage.Source),
+            # a value that is not a string
+            audiobook |> source_reference() |> Map.put(:storage_directory, 42),
+            # not a map at all
+            "A. Writer/The Long Book/source.mp3"
+          ] do
+        assert {:error, error} =
+                 Library.record_hls_source(audiobook, %{}, private_arguments: %{source_reference: reference})
+
+        assert %Ash.Error.Invalid{} = error
+        assert reload(audiobook).upload_path == nil
+      end
+    end
+
+    test "the atomic callback applies the same shape and identity rules" do
+      audiobook = generate(hls_audiobook())
+      reference = source_reference(audiobook)
+
+      accepted =
+        Ash.Changeset.for_update(audiobook, :record_hls_source, %{}, private_arguments: %{source_reference: reference})
+
+      assert {:atomic, %{upload_path: upload_path}} =
+               RecordHlsSource.atomic(accepted, [], nil)
+
+      assert upload_path == reference.source_path
+
+      refused =
+        Ash.Changeset.for_update(audiobook, :record_hls_source, %{},
+          private_arguments: %{source_reference: Map.put(reference, :extra, "boom")}
+        )
+
+      assert {:error, error} = RecordHlsSource.atomic(refused, [], nil)
+      assert %Ash.Error.Changes.InvalidArgument{field: :source_reference} = error
     end
 
     test "refuses a source of another audiobook" do

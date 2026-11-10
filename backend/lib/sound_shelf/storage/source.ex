@@ -1,8 +1,8 @@
 defmodule SoundShelf.Storage.Source do
   @moduledoc """
-  The owned reference of a finished source inside a reservation.
+  The named shape of a finished source reference inside a reservation.
 
-  `SoundShelf.Storage.finish_source_attempt/3` returns it,
+  `SoundShelf.Storage.finish_source_attempt/3` returns the reference,
   `SoundShelf.Storage.stage_upload/3` and `SoundShelf.HLS.acquire/3` return
   it through, and the acceptance actions take it as their private source
   argument. It names values only: the storage operations resolve it against
@@ -11,10 +11,15 @@ defmodule SoundShelf.Storage.Source do
 
   @reference_keys [:audiobook_id, :source_path, :storage_directory]
 
-  @enforce_keys [:audiobook_id, :storage_directory, :source_path]
-  defstruct [:audiobook_id, :storage_directory, :source_path]
+  @typedoc """
+  The exact three-key map of a source reference.
 
-  @type t :: %__MODULE__{
+  Storage resolvers keep their own map tolerance: they extract the keys
+  they need and revalidate ownership on every use, so a caller-facing map
+  may carry additional keys past this type. The acceptance boundaries use
+  `cast/1`, which requires exactly these keys.
+  """
+  @type t :: %{
           audiobook_id: String.t(),
           storage_directory: String.t(),
           source_path: String.t()
@@ -23,13 +28,11 @@ defmodule SoundShelf.Storage.Source do
   @doc """
   Answers the canonical fields of a source reference.
 
-  A `%Source{}` and its plain-map equivalent are the same reference; any
-  other extra or missing key is refused. The values themselves are checked
-  by the caller's own rules.
+  Only the exact three-key map is accepted; any extra or missing key is
+  refused. The shape gate checks keys only — the values themselves are
+  checked by the caller's own rules.
   """
   @spec cast(term()) :: {:ok, map()} | :error
-  def cast(%__MODULE__{} = reference), do: cast(Map.from_struct(reference))
-
   def cast(reference) when is_map(reference) do
     if reference |> Map.keys() |> Enum.sort() == @reference_keys do
       {:ok, Map.take(reference, @reference_keys)}

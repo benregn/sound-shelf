@@ -95,8 +95,7 @@ defmodule SoundShelf.Library.Audiobook.Changes.AcceptStagedUpload do
 
   # The reference has to be exactly the three values of a staged source on a
   # valid reserved identity, and the source has to live inside the reserved
-  # directory. A %Source{} and its plain-map equivalent are the same
-  # reference; the cast canonicalizes both.
+  # directory. The cast answers the canonical fields.
   defp validate_reference(reference) do
     with {:ok, fields} <- Source.cast(reference),
          %{source_path: source_path, storage_directory: directory} <- fields,
