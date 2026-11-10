@@ -711,6 +711,15 @@ defmodule SoundShelf.StorageTest do
     assert boundary.storage_directory == "Author/" <> String.duplicate("a", 179)
     assert String.valid?(boundary.storage_directory)
     assert byte_size(Path.basename(boundary.storage_directory)) == 179
+
+    assert {:ok, cluster} =
+             Storage.reserve_audiobook(
+               %{author: "Author", title: String.duplicate("b", 179) <> "q̇z"},
+               options
+             )
+
+    assert cluster.storage_directory == "Author/" <> String.duplicate("b", 179)
+    assert String.valid?(cluster.storage_directory)
   end
 
   test "discards only an owned empty reservation", %{tmp_dir: root} do
