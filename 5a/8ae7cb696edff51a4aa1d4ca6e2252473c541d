@@ -1,0 +1,50 @@
+backend/lib/sound_shelf/library/audiobook.ex
+  s_41f5d26d71b9f6::t_619232833bf971 285,447-448
+  s_41f5d26d71b9f6::t_ff0eeee457b03a 660-661
+  s_41f5d26d71b9f6::t_49185debf1fb26 286-288
+backend/lib/sound_shelf/hls.ex
+  s_41f5d26d71b9f6::t_94d4e0a5060dee 43-45
+  s_41f5d26d71b9f6::t_1e7d6ff547d810 91-94,96-97
+backend/lib/sound_shelf/library/audiobook/changes/record_hls_source.ex
+  s_41f5d26d71b9f6::t_9c9aaf9556eb85 28
+  s_41f5d26d71b9f6::t_5674d9a8cde59b 65-66,68
+  s_41f5d26d71b9f6::t_6df4c980efb9cb 67
+backend/lib/sound_shelf/library/audiobook/changes/accept_staged_upload.ex
+  s_41f5d26d71b9f6::t_57a43ccdb41231 98-102,104,106
+  s_41f5d26d71b9f6::t_d6535b719f7af5 46
+backend/lib/sound_shelf/storage/source.ex
+  s_41f5d26d71b9f6::t_bc6a41aed5e24b 1-42
+backend/.reach.exs
+  s_41f5d26d71b9f6::t_0c39418e9f8ed4 28
+backend/lib/sound_shelf/storage.ex
+  s_41f5d26d71b9f6::t_df51680fdc9c0d 118
+  s_41f5d26d71b9f6::t_649fb168050ab0 25
+backend/lib/sound_shelf/library/import_worker.ex
+  s_41f5d26d71b9f6::t_b703ce820bc03a 681-683
+  s_41f5d26d71b9f6::t_e66c51ceaf10db 787,797-799
+backend/test/support/master_helpers.ex
+  s_41f5d26d71b9f6::t_8c6136eefd5e1e 18-21,27-29
+backend/lib/sound_shelf/media.ex
+  s_41f5d26d71b9f6::t_8d7ce5b156c050 330-331
+  s_41f5d26d71b9f6::t_76714fe4de277f 353
+  s_41f5d26d71b9f6::t_b4503507638850 415
+backend/test/sound_shelf/storage_test.exs
+  s_41f5d26d71b9f6::t_59f99b5b71715e 781
+  s_41f5d26d71b9f6::t_fcc0b6dae9bf98 39
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "5a8ae7cb696edff51a4aa1d4ca6e2252473c541d",
+  "prompts": {},
+  "sessions": {
+    "s_41f5d26d71b9f6": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "petal-mapusaurus",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
