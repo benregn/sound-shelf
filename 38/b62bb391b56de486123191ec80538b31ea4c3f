@@ -1,0 +1,22 @@
+backend/test/sound_shelf/storage_test.exs
+  s_44228149803b69::t_e6e8a46923ca08 678-715
+backend/lib/sound_shelf/storage.ex
+  s_44228149803b69::t_47e3ef75d437b0 493,497-501
+  s_44228149803b69::t_6098d1f2537480 494-496
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "38b62bb391b56de486123191ec80538b31ea4c3f",
+  "prompts": {},
+  "sessions": {
+    "s_44228149803b69": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "powerful-sheet",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
