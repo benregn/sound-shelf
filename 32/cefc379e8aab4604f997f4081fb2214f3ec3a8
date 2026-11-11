@@ -1,0 +1,67 @@
+backend/lib/sound_shelf/storage/source.ex
+  s_41f5d26d71b9f6::t_611728db25f8b4 12-23,35,38-51,65
+backend/lib/sound_shelf/storage/master.ex
+  s_41f5d26d71b9f6::t_59fbbb42e8aac7 1-31
+backend/lib/sound_shelf_web/live/import_live/new.ex
+  s_41f5d26d71b9f6::t_6f9753e88e51fa 37-53
+  s_41f5d26d71b9f6::t_de92b3e0d35301 550
+  s_41f5d26d71b9f6::t_9b91c92bd08c2f 206,215
+  s_41f5d26d71b9f6::t_8c2dd03e226fab 519
+  s_41f5d26d71b9f6::t_07d00187062d34 565
+  s_41f5d26d71b9f6::t_f3b2f63b24c052 276
+  s_41f5d26d71b9f6::t_db25cf0f01b131 534
+backend/test/sound_shelf/storage_test.exs
+  s_41f5d26d71b9f6::t_b50ee08a2f2711 1424,1427
+  s_41f5d26d71b9f6::t_2a2cbb2167fa3b 1963
+  s_41f5d26d71b9f6::t_712913049ab502 1398-1423,1425-1426,1428-1436
+backend/lib/sound_shelf/storage/source_attempt.ex
+  s_41f5d26d71b9f6::t_b3d869db6e36e7 13-24,34
+backend/lib/sound_shelf/storage/cover.ex
+  s_41f5d26d71b9f6::t_fccc972fdb4dee 1-31
+backend/lib/sound_shelf/storage.ex
+  s_41f5d26d71b9f6::t_6d94d493e290f7 1271-1272
+  s_41f5d26d71b9f6::t_ec76b170a896c3 26-27
+  s_41f5d26d71b9f6::t_92a141a1acf562 316-317
+  s_41f5d26d71b9f6::t_52305251ebf15e 335
+  s_41f5d26d71b9f6::t_1c8a5197c1bb51 351
+  s_41f5d26d71b9f6::t_ea889b901d8baa 372
+  s_41f5d26d71b9f6::t_570cbac8f691e9 390
+backend/lib/sound_shelf/media/cover.ex
+  s_41f5d26d71b9f6::t_1d8f5a2eeb608e 140-144
+  s_41f5d26d71b9f6::t_913f667d0e80d2 58
+backend/test/sound_shelf/storage/source_test.exs
+  s_41f5d26d71b9f6::t_a5a8aaf947cc4c 18-19,21-22,24-25,27-30,32-42
+  s_41f5d26d71b9f6::t_d1085074c567d7 20,23,26,31
+  s_41f5d26d71b9f6::t_341c3997acc1c7 4,6
+backend/lib/sound_shelf/library/import_worker.ex
+  s_41f5d26d71b9f6::t_d5f65e426c04dc 478
+  s_41f5d26d71b9f6::t_26d6083624f899 548
+  s_41f5d26d71b9f6::t_0a221e43d78e48 782
+backend/lib/sound_shelf/media.ex
+  s_41f5d26d71b9f6::t_04ec10287d19e3 786
+backend/lib/sound_shelf/library/audiobook/actions/cover_read.ex
+  s_41f5d26d71b9f6::t_027eb9428d7ba2 103
+backend/lib/sound_shelf/storage/candidate_attempt.ex
+  s_41f5d26d71b9f6::t_adf02af38ca42c 11-25,36
+backend/lib/sound_shelf/library/audiobook/actions/master_download.ex
+  s_41f5d26d71b9f6::t_7b1483a72bc40b 125
+backend/docs/local-media.md
+  s_41f5d26d71b9f6::t_38b395509ace63 479
+  s_41f5d26d71b9f6::t_aea03b339651b0 635
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "32cefc379e8aab4604f997f4081fb2214f3ec3a8",
+  "prompts": {},
+  "sessions": {
+    "s_41f5d26d71b9f6": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "petal-mapusaurus",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
