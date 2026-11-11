@@ -26,3 +26,26 @@ pnpm build
 ```
 
 Use the [backend README](backend/README.md#checks-and-media-prerequisites) for backend checks. Follow the component READMEs for full procedures and prerequisites.
+
+## Devbox workspace
+
+- On the exe.dev devbox, the persistent checkout is `/home/exedev/workspace/sound-shelf`.
+- Read [the devbox guide](docs/devbox.md) for installed tools, local services,
+  private media paths, and service management. These machine-specific settings
+  are not production deployment defaults.
+- Use the versions in `mise.toml`; `mise exec -- COMMAND` also works in
+  noninteractive shells. Do not upgrade dependencies or rewrite lockfiles as
+  part of environment setup.
+- Backend setup/build/run: from `backend/`, run `mix setup`,
+  `mix compile --warnings-as-errors`, `mix assets.build`, and `mix phx.server`.
+  PostgreSQL and FFmpeg/FFprobe must be available. Run `mix ci` for the full
+  quality gate, or `mix test` for ExUnit and
+  `node --test test/js/*_test.mjs` for the JavaScript hooks.
+- Extension setup: from `extension/`, run `pnpm install --frozen-lockfile`,
+  then the checks above. Install repository hooks with
+  `pnpm exec lefthook install`.
+- Keep database files, media, credentials, generated files, and dependency
+  caches out of Git. Never point tests at the development media root.
+- GitHub access on this VM uses the attached integration's HTTPS remote,
+  without a personal access token on disk. Push environment changes on a
+  topic branch; do not force-push or change unrelated application code.
