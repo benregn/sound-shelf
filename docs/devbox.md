@@ -16,7 +16,7 @@ pkg-config, SQLite, jq, ripgrep, fd (`fdfind` on Ubuntu), fzf, tmux,
 ShellCheck, FFmpeg/FFprobe, and inotify-tools. Docker is preinstalled.
 Use Python virtual environments instead of installing into system Python.
 
-FFmpeg and FFprobe 8.1.3 are built from source under `/opt/ffmpeg/8.1.3`,
+FFmpeg and FFprobe 8.1.1 are built from source under `/opt/ffmpeg/8.1.1`,
 with `/usr/local/bin` symlinks taking precedence over Ubuntu's packages.
 Ubuntu 24.04's FFmpeg 6.1 lacks the `loudnorm` filter's `stats_file` option,
 which backend media processing needs. The `/opt` installation is not updated
