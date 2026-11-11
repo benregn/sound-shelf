@@ -7,6 +7,8 @@ defmodule SoundShelf.StorageTest do
   alias SoundShelf.MediaFixtures
   alias SoundShelf.Storage
   alias SoundShelf.Storage.CandidateAttempt
+  alias SoundShelf.Storage.Cover
+  alias SoundShelf.Storage.Master
   alias SoundShelf.Storage.Source
   alias SoundShelf.Storage.SourceAttempt
 
@@ -1393,6 +1395,45 @@ defmodule SoundShelf.StorageTest do
     assert {:ok, ^source} = Storage.resolve_source(reference, root: storage_root)
   end
 
+  test "cover and master entry points refuse plain maps and keep every file", %{
+    tmp_dir: root
+  } do
+    storage_root = Path.join(root, "storage")
+
+    {:ok, reservation} =
+      Storage.reserve_audiobook(%{author: "Author", title: "Book"}, root: storage_root)
+
+    {:ok, cover} = Storage.store_cover(reservation, <<1, 2, 3>>, "image/png", root: storage_root)
+    assert %Cover{} = cover
+
+    {reference, _source} = finished_source(storage_root)
+
+    assert {:ok, attempt} = Storage.allocate_candidate_attempt(reference, root: storage_root)
+    File.write!(attempt.candidate_path, "candidate bytes")
+
+    assert {:ok, %{master_path: master_path}} =
+             Storage.publish_master(attempt, "Book", root: storage_root)
+
+    master = %Master{
+      audiobook_id: reference.audiobook_id,
+      storage_directory: reference.storage_directory,
+      master_path: master_path
+    }
+
+    assert {:error, :cover_unavailable} =
+             cover |> Map.from_struct() |> Storage.resolve_cover(root: storage_root)
+
+    assert {:error, :invalid_reference} =
+             master |> Map.from_struct() |> Storage.resolve_master(root: storage_root)
+
+    # The typed references still resolve the same owned files.
+    assert {:ok, cover_path} = Storage.resolve_cover(cover, root: storage_root)
+    assert File.read!(cover_path) == <<1, 2, 3>>
+
+    assert {:ok, master_path_absolute} = Storage.resolve_master(master, root: storage_root)
+    assert File.read!(master_path_absolute) == "candidate bytes"
+  end
+
   test "candidate and publication descriptors require the nested source struct", %{
     tmp_dir: root
   } do
@@ -1919,7 +1960,7 @@ defmodule SoundShelf.StorageTest do
 
     master = Path.join(storage_root, master_path)
 
-    owned = %{
+    owned = %Master{
       audiobook_id: reference.audiobook_id,
       storage_directory: reference.storage_directory,
       master_path: master_path

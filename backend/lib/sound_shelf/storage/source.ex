@@ -9,8 +9,18 @@ defmodule SoundShelf.Storage.Source do
   the owned marker on every use, so a reference is a claim, never proof.
   """
 
-  @enforce_keys [:audiobook_id, :storage_directory, :source_path]
-  defstruct [:audiobook_id, :storage_directory, :source_path]
+  # The definition schema derives the struct, its enforced keys and the `t/0`
+  # type below. `source_path` is nullable because an internal reference can
+  # name a record that has not retained a source yet, or released it after
+  # cleanup; the boundary schema below stays strict about it.
+  @schema Zoi.struct(__MODULE__, %{
+            audiobook_id: Zoi.string(),
+            storage_directory: Zoi.string(),
+            source_path: Zoi.string() |> Zoi.nullable()
+          })
+
+  @enforce_keys Zoi.Struct.enforce_keys(@schema)
+  defstruct Zoi.Struct.struct_fields(@schema)
 
   @typedoc """
   The source reference of a reservation.
@@ -22,25 +32,23 @@ defmodule SoundShelf.Storage.Source do
   `SoundShelf.Storage.resolve_source/2` refuses it — and it never passes
   `cast/1`, which requires all three values to be strings.
   """
-  @type t :: %__MODULE__{
-          audiobook_id: String.t(),
-          storage_directory: String.t(),
-          source_path: String.t() | nil
-        }
+  @type t :: unquote(Zoi.type_spec(@schema))
 
   # The boundary schema: the struct itself, with exactly its declared fields
-  # and every value a string. `unrecognized_keys: :error` is load-bearing —
-  # Zoi's default `:strip` would silently drop extra keys, so a tagged term
-  # carrying more than the declared fields must fail here instead.
-  @schema Zoi.struct(
-            __MODULE__,
-            %{
-              audiobook_id: Zoi.string(),
-              storage_directory: Zoi.string(),
-              source_path: Zoi.string()
-            },
-            unrecognized_keys: :error
-          )
+  # and every value a string — stricter than the definition schema, which
+  # permits an internal nil source. `unrecognized_keys: :error` is
+  # load-bearing — Zoi's default `:strip` would silently drop extra keys, so
+  # a tagged term carrying more than the declared fields must fail here
+  # instead.
+  @cast_schema Zoi.struct(
+                 __MODULE__,
+                 %{
+                   audiobook_id: Zoi.string(),
+                   storage_directory: Zoi.string(),
+                   source_path: Zoi.string()
+                 },
+                 unrecognized_keys: :error
+               )
 
   @doc """
   Validates a source reference at a private boundary.
@@ -54,7 +62,7 @@ defmodule SoundShelf.Storage.Source do
   """
   @spec cast(term()) :: {:ok, t()} | :error
   def cast(reference) do
-    case Zoi.parse(@schema, reference) do
+    case Zoi.parse(@cast_schema, reference) do
       {:ok, reference} -> {:ok, reference}
       {:error, _errors} -> :error
     end

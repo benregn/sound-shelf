@@ -55,7 +55,7 @@ defmodule SoundShelf.Media.Cover do
   def obtain(record, reservation, opts \\ [])
 
   def obtain(%{cover_path: path} = record, _reservation, _opts) when is_binary(path) do
-    {:ok, %{audiobook_id: record.id, storage_directory: record.storage_directory, cover_path: path}}
+    {:ok, cover_reference(record, path)}
   end
 
   def obtain(%{cover_image_url: url} = record, reservation, opts) when is_binary(url) do
@@ -137,7 +137,11 @@ defmodule SoundShelf.Media.Cover do
   end
 
   defp cover_reference(record, path) do
-    %{audiobook_id: record.id, storage_directory: record.storage_directory, cover_path: path}
+    %Storage.Cover{
+      audiobook_id: record.id,
+      storage_directory: record.storage_directory,
+      cover_path: path
+    }
   end
 
   defp storage_options(opts) do

@@ -1,7 +1,9 @@
 defmodule SoundShelf.Storage.SourceTest do
   use ExUnit.Case, async: true
 
+  alias SoundShelf.Storage.CandidateAttempt
   alias SoundShelf.Storage.Source
+  alias SoundShelf.Storage.SourceAttempt
 
   defmodule Foreign do
     defstruct [:audiobook_id, :storage_directory, :source_path]
@@ -12,6 +14,31 @@ defmodule SoundShelf.Storage.SourceTest do
     storage_directory: "A. Writer/The Long Book",
     source_path: "A. Writer/The Long Book/.source-01900000-0000-7000-8000-000000000002/source.mp3"
   }
+
+  describe "schema-derived structs" do
+    test "the definition schemas derive the lifecycle struct fields" do
+      assert Enum.sort(Map.keys(Source.__struct__()) -- [:__struct__]) ==
+               [:audiobook_id, :source_path, :storage_directory]
+
+      assert Enum.sort(Map.keys(SourceAttempt.__struct__()) -- [:__struct__]) ==
+               [:absolute_directory, :audiobook_id, :source_directory, :storage_directory]
+
+      assert Enum.sort(Map.keys(CandidateAttempt.__struct__()) -- [:__struct__]) ==
+               [:attempt_directory, :candidate_path, :candidate_reference, :source]
+    end
+
+    test "every declared field is enforced except the optional candidate path" do
+      assert_raise ArgumentError, fn -> struct!(SourceAttempt, %{}) end
+
+      attempt = %CandidateAttempt{
+        source: struct(Source, @fields),
+        attempt_directory: "A. Writer/The Long Book/.attempt-01900000-0000-7000-8000-000000000003",
+        candidate_reference: "A. Writer/The Long Book/.attempt-01900000-0000-7000-8000-000000000003/candidate.mp3"
+      }
+
+      assert attempt.candidate_path == nil
+    end
+  end
 
   describe "cast/1" do
     test "answers the typed reference of a valid struct" do

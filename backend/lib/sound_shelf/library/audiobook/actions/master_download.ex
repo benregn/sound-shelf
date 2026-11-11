@@ -122,7 +122,7 @@ defmodule SoundShelf.Library.Audiobook.Actions.MasterDownload do
   # The checked owned-master resolution of the storage module. The reference
   # carries the record's own identity and its own published master.
   defp resolve_owned_master(record, master_path, storage_root) do
-    reference = %{
+    reference = %Storage.Master{
       audiobook_id: record.id,
       storage_directory: record.storage_directory,
       master_path: master_path
