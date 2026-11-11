@@ -95,6 +95,7 @@ defmodule SoundShelf.Library.ImportWorker do
   alias SoundShelf.Media
   alias SoundShelf.Media.Cover
   alias SoundShelf.Storage
+  alias SoundShelf.Storage.CandidateAttempt
   alias SoundShelf.Storage.Source
 
   require Logger
@@ -678,7 +679,11 @@ defmodule SoundShelf.Library.ImportWorker do
   defp discard_candidate(nil, _reference, _opts), do: :ok
 
   defp discard_candidate(prepared, reference, opts) do
-    attempt = %{source: reference, attempt_directory: Path.dirname(prepared.candidate_reference)}
+    attempt = %CandidateAttempt{
+      source: reference,
+      attempt_directory: Path.dirname(prepared.candidate_reference),
+      candidate_reference: prepared.candidate_reference
+    }
 
     case deletion(
            :candidate,
@@ -792,7 +797,11 @@ defmodule SoundShelf.Library.ImportWorker do
   # The publication carries the validated source reference and the relative
   # candidate reference.
   defp publication(reference, prepared) do
-    %{source: reference, candidate_reference: prepared.candidate_reference}
+    %CandidateAttempt{
+      source: reference,
+      attempt_directory: Path.dirname(prepared.candidate_reference),
+      candidate_reference: prepared.candidate_reference
+    }
   end
 
   # The approved metadata of the record. The entered title and author always
@@ -807,7 +816,7 @@ defmodule SoundShelf.Library.ImportWorker do
     }
   end
 
-  defp source_format(%{source_path: source_path}) when is_binary(source_path) do
+  defp source_format(%Source{source_path: source_path}) when is_binary(source_path) do
     case Path.extname(source_path) do
       ".mp3" -> :mp3
       ".m4a" -> :m4a

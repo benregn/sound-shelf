@@ -6,7 +6,9 @@ defmodule SoundShelf.StorageTest do
   alias SoundShelf.Audio
   alias SoundShelf.MediaFixtures
   alias SoundShelf.Storage
+  alias SoundShelf.Storage.CandidateAttempt
   alias SoundShelf.Storage.Source
+  alias SoundShelf.Storage.SourceAttempt
 
   @moduletag :tmp_dir
 
@@ -1325,6 +1327,52 @@ defmodule SoundShelf.StorageTest do
            |> File.regular?()
   end
 
+  test "unfinished source attempts are typed allocations, not maps", %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+
+    {:ok, reservation} =
+      Storage.reserve_audiobook(%{author: "Author", title: "Book"}, root: storage_root)
+
+    {:ok, attempt} = Storage.allocate_source_attempt(reservation, root: storage_root)
+    assert %SourceAttempt{} = attempt
+
+    source = Path.join(attempt.absolute_directory, "source.mp3")
+    File.write!(source, "source bytes")
+    File.chmod!(source, 0o600)
+
+    plain = Map.from_struct(attempt)
+
+    assert {:error, :invalid_reference} =
+             Storage.finish_source_attempt(plain, :mp3, root: storage_root)
+
+    assert {:error, :invalid_reference} =
+             Storage.discard_source_attempt(plain, :mp3, root: storage_root)
+
+    assert File.read!(source) == "source bytes"
+
+    # The typed allocation cleans the unfinished source lifecycle only.
+    assert :ok = Storage.discard_source_attempt(attempt, :mp3, root: storage_root)
+    refute File.exists?(source)
+    refute storage_root |> Path.join(attempt.source_directory) |> File.exists?()
+    assert storage_root |> Path.join(reservation.storage_directory) |> File.dir?()
+  end
+
+  test "the finished-source lifecycle resolves, then discards only its source", %{
+    tmp_dir: root
+  } do
+    storage_root = Path.join(root, "storage")
+    {reference, source} = finished_source(storage_root)
+    attempt_directory = Path.dirname(source)
+
+    assert {:ok, ^source} = Storage.resolve_source(reference, root: storage_root)
+
+    assert :ok = Storage.discard_source_attempt(reference, :mp3, root: storage_root)
+
+    refute File.exists?(source)
+    refute File.dir?(attempt_directory)
+    assert storage_root |> Path.join(reference.storage_directory) |> File.dir?()
+  end
+
   test "source entry points refuse plain maps and keep every source byte", %{
     tmp_dir: root
   } do
@@ -1354,12 +1402,14 @@ defmodule SoundShelf.StorageTest do
     assert {:ok, attempt} = Storage.allocate_candidate_attempt(reference, root: storage_root)
     File.write!(attempt.candidate_path, "candidate bytes")
 
-    # The descriptor carries the identical struct, not a projected copy.
+    # The descriptor is a typed attempt carrying the identical source struct.
+    assert %CandidateAttempt{} = attempt
     assert %Source{} = attempt.source
     assert attempt.source == reference
 
     plain = Map.from_struct(reference)
     nested_plain = %{attempt | source: plain}
+    descriptor_plain = Map.from_struct(attempt)
 
     flat =
       Map.merge(plain, %{
@@ -1367,7 +1417,7 @@ defmodule SoundShelf.StorageTest do
         candidate_reference: attempt.candidate_reference
       })
 
-    for descriptor <- [nested_plain, flat] do
+    for descriptor <- [nested_plain, descriptor_plain, flat] do
       assert {:error, :invalid_reference} =
                Storage.discard_candidate_attempt(descriptor, root: storage_root)
 

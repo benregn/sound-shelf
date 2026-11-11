@@ -116,6 +116,7 @@ defmodule SoundShelf.Media do
 
   alias SoundShelf.Audio
   alias SoundShelf.Storage
+  alias SoundShelf.Storage.CandidateAttempt
 
   require Logger
 
@@ -245,10 +246,10 @@ defmodule SoundShelf.Media do
   end
 
   # The attempt context stays private. It carries the absolute candidate path
-  # and the storage attempt map, and never leaves this module.
+  # and the storage candidate attempt, and never leaves this module.
   defmodule Attempt do
     @type t :: %__MODULE__{
-            attempt: map(),
+            attempt: CandidateAttempt.t(),
             expected_tags: [{String.t(), String.t()}],
             expected_chapters: [map()],
             expected_artwork: map(),
