@@ -14,8 +14,15 @@ defmodule SoundShelf.Storage.CandidateAttempt do
   # trusted encoder uses, so it is not an enforced key. The attempt is
   # produced inside the storage boundary only, so the schema is never parsed
   # against external input.
+  # `source` keeps the nested `Source.t()` field types in the derived `t/0`
+  # spec: the field-less struct schema would otherwise degrade to the bare
+  # `%Source{}` shape. The `typespec` option only names the generated type;
+  # it does not validate.
   @schema Zoi.struct(__MODULE__, %{
-            source: Zoi.struct(SoundShelf.Storage.Source),
+            source:
+              Zoi.struct(SoundShelf.Storage.Source,
+                typespec: quote(do: SoundShelf.Storage.Source.t())
+              ),
             attempt_directory: Zoi.string(),
             candidate_path: Zoi.string() |> Zoi.optional(),
             candidate_reference: Zoi.string()
