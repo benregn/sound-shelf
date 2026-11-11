@@ -1,0 +1,23 @@
+backend/test/sound_shelf/storage/source_test.exs
+  s_41f5d26d71b9f6::t_1c193fcf133e91 33-34,38
+  s_41f5d26d71b9f6::t_658a9b78ed93fa 43
+  s_41f5d26d71b9f6::t_d3b76d7aa6ae75 30-32,35-37,39-42,44-45
+backend/lib/sound_shelf/storage/candidate_attempt.ex
+  s_41f5d26d71b9f6::t_a006184a17c3a5 17-20,22-25
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "44168577b0b748acc653957dba995600a46a93dc",
+  "prompts": {},
+  "sessions": {
+    "s_41f5d26d71b9f6": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "petal-mapusaurus",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
