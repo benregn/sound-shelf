@@ -27,6 +27,22 @@ defmodule SoundShelf.Storage.SourceTest do
                [:attempt_directory, :candidate_path, :candidate_reference, :source]
     end
 
+    test "the candidate attempt typespec keeps the nested source type" do
+      {:ok, types} = Code.Typespec.fetch_types(CandidateAttempt)
+
+      {:type, {:t, {:type, _line, :map, fields}, _variables}} =
+        Enum.find(types, &match?({:type, {:t, _definition, _vars}}, &1))
+
+      source_type =
+        Enum.find_value(fields, fn
+          {:type, _line, :map_field_exact, [{:atom, _key_line, :source}, type]} -> type
+          _other_field -> nil
+        end)
+
+      assert source_type ==
+               {:remote_type, 0, [{:atom, 0, SoundShelf.Storage.Source}, {:atom, 0, :t}, []]}
+    end
+
     test "every declared field is enforced except the optional candidate path" do
       assert_raise ArgumentError, fn -> struct!(SourceAttempt, %{}) end
 
