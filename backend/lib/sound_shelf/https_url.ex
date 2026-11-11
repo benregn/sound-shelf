@@ -21,14 +21,11 @@ defmodule SoundShelf.HTTPSURL do
   """
   @spec https_url?(term()) :: boolean()
   def https_url?(url) when is_binary(url) do
-    case URI.new(url) do
+    match?(
       {:ok, %URI{scheme: "https", host: host, port: port, userinfo: nil}}
-      when is_binary(host) and host != "" and port in [nil, 443] ->
-        true
-
-      _other ->
-        false
-    end
+      when is_binary(host) and host != "" and port in [nil, 443],
+      URI.new(url)
+    )
   rescue
     # URI.new raises only on a value that is not UTF-8 text, which is not a URL.
     FunctionClauseError -> false
