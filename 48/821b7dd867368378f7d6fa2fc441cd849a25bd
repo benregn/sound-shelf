@@ -1,0 +1,59 @@
+backend/lib/sound_shelf/storage.ex
+  s_41f5d26d71b9f6::t_c6e7c3af474369 232-236,238-239
+  s_41f5d26d71b9f6::t_e5175f4349c907 1156-1157
+  s_41f5d26d71b9f6::t_a086acec62db57 245
+  s_41f5d26d71b9f6::t_41719651db44d5 297-298
+  s_41f5d26d71b9f6::t_be754f7fbcb868 25,27
+  s_41f5d26d71b9f6::t_5418d51f7bfe05 91,101-102
+  s_41f5d26d71b9f6::t_d101c47359a794 279
+  s_41f5d26d71b9f6::t_d15b1f79c31d99 937
+  s_41f5d26d71b9f6::t_6a5b1a24c51d6e 984-985
+  s_41f5d26d71b9f6::t_88f1ebf87ae141 155-157,159
+  s_41f5d26d71b9f6::t_ccb41e7b19705d 993-996
+  s_41f5d26d71b9f6::t_08f1b4f64fdf2c 201-205,208
+  s_41f5d26d71b9f6::t_81e4b166dc56e9 220
+  s_41f5d26d71b9f6::t_7920ca29fd0c2e 1170
+  s_41f5d26d71b9f6::t_ddfd3fbc6d0b8f 1179-1180
+  s_41f5d26d71b9f6::t_7017667f43e6f3 965-971
+  s_41f5d26d71b9f6::t_6c6d018faae845 77-78
+backend/lib/sound_shelf/storage/candidate_attempt.ex
+  s_41f5d26d71b9f6::t_d707a0207af5f5 1-29
+backend/test/sound_shelf/storage_test.exs
+  s_41f5d26d71b9f6::t_dce69f8eaa18a5 9,11
+  s_41f5d26d71b9f6::t_04f5622b6e81f7 1405-1406,1412,1420
+  s_41f5d26d71b9f6::t_c0281186955faf 1330-1375
+backend/lib/sound_shelf/storage/source_attempt.ex
+  s_41f5d26d71b9f6::t_8df9df7d2761c3 1-30
+backend/lib/sound_shelf/media.ex
+  s_41f5d26d71b9f6::t_66a32f2e0c9de6 119
+  s_41f5d26d71b9f6::t_520645988250c8 249
+  s_41f5d26d71b9f6::t_3073bb79c866cc 252
+backend/docs/local-media.md
+  s_41f5d26d71b9f6::t_f040932378540f 478
+  s_41f5d26d71b9f6::t_32fc57fe0e5232 26
+  s_41f5d26d71b9f6::t_0f39c58d20c44c 213
+backend/lib/sound_shelf/library/import_worker.ex
+  s_41f5d26d71b9f6::t_64ce97d41d9ff8 98
+  s_41f5d26d71b9f6::t_4c95e4320ebd35 682-686
+  s_41f5d26d71b9f6::t_7950a0af3ef5f7 819
+  s_41f5d26d71b9f6::t_22729ba2ae8bfa 800-804
+backend/test/support/master_helpers.ex
+  s_41f5d26d71b9f6::t_8085616d6ba984 14
+  s_41f5d26d71b9f6::t_4cd2a85dd6521f 19-23,28-32
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "48821b7dd867368378f7d6fa2fc441cd849a25bd",
+  "prompts": {},
+  "sessions": {
+    "s_41f5d26d71b9f6": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "petal-mapusaurus",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
