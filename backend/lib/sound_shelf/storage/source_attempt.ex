@@ -10,8 +10,18 @@ defmodule SoundShelf.Storage.SourceAttempt do
   exists.
   """
 
-  @enforce_keys [:audiobook_id, :storage_directory, :source_directory, :absolute_directory]
-  defstruct [:audiobook_id, :storage_directory, :source_directory, :absolute_directory]
+  # The definition schema derives the struct, its enforced keys and the `t/0`
+  # type below. The attempt is produced inside the storage boundary only, so
+  # the schema is never parsed against external input.
+  @schema Zoi.struct(__MODULE__, %{
+            audiobook_id: Zoi.string(),
+            storage_directory: Zoi.string(),
+            source_directory: Zoi.string(),
+            absolute_directory: Zoi.string()
+          })
+
+  @enforce_keys Zoi.Struct.enforce_keys(@schema)
+  defstruct Zoi.Struct.struct_fields(@schema)
 
   @typedoc """
   The allocation of a source attempt.
@@ -21,10 +31,5 @@ defmodule SoundShelf.Storage.SourceAttempt do
   the only value a trusted writer uses. The reserved identity and directory
   are repeated from the reservation for revalidation on every use.
   """
-  @type t :: %__MODULE__{
-          audiobook_id: String.t(),
-          storage_directory: String.t(),
-          source_directory: String.t(),
-          absolute_directory: String.t()
-        }
+  @type t :: unquote(Zoi.type_spec(@schema))
 end

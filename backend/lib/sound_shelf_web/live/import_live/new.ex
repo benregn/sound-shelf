@@ -34,6 +34,23 @@ defmodule SoundShelfWeb.ImportLive.New do
   alias SoundShelf.Library.Audiobook
   alias SoundShelf.Storage
 
+  # The refused-acceptance outcome stays private. It carries the page status,
+  # the field errors of the form, the presented messages and whether the
+  # consumed file has to be chosen again, and never leaves this view.
+  defmodule Outcome do
+    @schema Zoi.struct(__MODULE__, %{
+              status: Zoi.enum([:rejected, :uncertain]),
+              field_errors: Zoi.list(Zoi.any()),
+              messages: Zoi.list(Zoi.string()),
+              reselect: Zoi.boolean()
+            })
+
+    @enforce_keys Zoi.Struct.enforce_keys(@schema)
+    defstruct Zoi.Struct.struct_fields(@schema)
+
+    @type t :: unquote(Zoi.type_spec(@schema))
+  end
+
   @upload :audio
   @metadata_fields ~w(title author series source_url cover_image_url playlist_url)
   @default_byte_limit 1_073_741_824
@@ -186,7 +203,7 @@ defmodule SoundShelfWeb.ImportLive.New do
         # The reason of the storage module never reaches the page. The file
         # was already consumed, so it has to be chosen again.
         {:error,
-         %{
+         %Outcome{
            status: :rejected,
            field_errors: [],
            messages: [staging_message(reason)],
@@ -195,7 +212,7 @@ defmodule SoundShelfWeb.ImportLive.New do
 
       [] ->
         {:error,
-         %{
+         %Outcome{
            status: :rejected,
            field_errors: [],
            messages: ["Choose one audio file to upload."],
@@ -256,7 +273,7 @@ defmodule SoundShelfWeb.ImportLive.New do
         # A storage that cannot hold the reservation is refused before the
         # acceptance starts, so nothing was committed and no file was consumed.
         {:error,
-         %{
+         %Outcome{
            status: :rejected,
            field_errors: [],
            messages: [reservation_message(reason)],
@@ -507,7 +524,7 @@ defmodule SoundShelfWeb.ImportLive.New do
       # The outcome is unknown, so the upload is neither refused nor
       # replayed. The page only says that the file was kept and where the
       # library is.
-      %{status: :uncertain, field_errors: [], messages: [], reselect: false}
+      %Outcome{status: :uncertain, field_errors: [], messages: [], reselect: false}
     else
       # An argument that the action never received is refused before the
       # action runs, so the action's own cleanup never reached the staged
@@ -522,7 +539,7 @@ defmodule SoundShelfWeb.ImportLive.New do
 
       field_errors = acceptance_field_errors(error)
 
-      %{
+      %Outcome{
         status: :rejected,
         field_errors: field_errors,
         messages: fallback_messages(field_errors, "upload"),
@@ -538,7 +555,7 @@ defmodule SoundShelfWeb.ImportLive.New do
   # reservation, so it is never replayed blindly.
   defp hls_outcome(error, reservation, options) do
     if uncertain?(error) do
-      %{status: :uncertain, field_errors: [], messages: [], reselect: false}
+      %Outcome{status: :uncertain, field_errors: [], messages: [], reselect: false}
     else
       # An argument that the action never received is refused before the
       # action runs, so the action's own cleanup never reached the
@@ -553,7 +570,7 @@ defmodule SoundShelfWeb.ImportLive.New do
 
       field_errors = acceptance_field_errors(error)
 
-      %{
+      %Outcome{
         status: :rejected,
         field_errors: field_errors,
         messages: fallback_messages(field_errors, "hls"),

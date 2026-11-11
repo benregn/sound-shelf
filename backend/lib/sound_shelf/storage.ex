@@ -23,6 +23,8 @@ defmodule SoundShelf.Storage do
 
   alias SoundShelf.Audio
   alias SoundShelf.Storage.CandidateAttempt
+  alias SoundShelf.Storage.Cover
+  alias SoundShelf.Storage.Master
   alias SoundShelf.Storage.Source
   alias SoundShelf.Storage.SourceAttempt
 
@@ -311,7 +313,8 @@ defmodule SoundShelf.Storage do
   end
 
   @doc "Stores a validated supplied cover as an exclusive private file beside the book."
-  @spec store_cover(map(), binary(), binary(), keyword()) :: {:ok, map()} | {:error, atom()}
+  @spec store_cover(map(), binary(), binary(), keyword()) ::
+          {:ok, Cover.t()} | {:error, atom()}
   def store_cover(reference, bytes, content_type, opts \\ [])
 
   def store_cover(reference, bytes, content_type, opts)
@@ -329,7 +332,7 @@ defmodule SoundShelf.Storage do
          :ok <- publish_cover_exclusive(book_path, path, bytes),
          :ok <- regular_private_file(path, stat_fun),
          :ok <- sync_directory(book_path) do
-      {:ok, %{audiobook_id: identity, storage_directory: directory, cover_path: relative}}
+      {:ok, %Cover{audiobook_id: identity, storage_directory: directory, cover_path: relative}}
     else
       _storage_error -> {:error, :cover_store_failed}
     end
@@ -345,7 +348,7 @@ defmodule SoundShelf.Storage do
   file inside the reserved directory. A missing master, a foreign directory
   and a symlink are refused with distinct safe reasons.
   """
-  @spec resolve_master(map(), keyword()) :: {:ok, String.t()} | {:error, atom()}
+  @spec resolve_master(Master.t(), keyword()) :: {:ok, String.t()} | {:error, atom()}
   def resolve_master(reference, opts \\ []) do
     stat_fun = stat_fun(opts)
 
@@ -366,6 +369,7 @@ defmodule SoundShelf.Storage do
   end
 
   @doc "Resolves a book's known private supplied cover without following symlinks."
+  @spec resolve_cover(Cover.t(), keyword()) :: {:ok, String.t()} | {:error, atom()}
   def resolve_cover(reference, opts \\ []) do
     stat_fun = stat_fun(opts)
 
@@ -383,7 +387,7 @@ defmodule SoundShelf.Storage do
     end
   end
 
-  defp cover_reference_parts(%{cover_path: path}, directory)
+  defp cover_reference_parts(%Cover{cover_path: path}, directory)
        when path == directory <> "/cover.jpg" or path == directory <> "/cover.png",
        do: {:ok, path}
 
@@ -1261,8 +1265,8 @@ defmodule SoundShelf.Storage do
   # The stored master path is only used inside the reserved directory, and its
   # name has to look like a generated master name.
   defp master_reference_parts(reference, directory) do
-    with true <- is_map(reference),
-         master_path when is_binary(master_path) <- Map.get(reference, :master_path),
+    with %Master{master_path: master_path} <- reference,
+         true <- is_binary(master_path),
          true <- String.starts_with?(master_path, directory <> "/"),
          basename <- String.replace_prefix(master_path, directory <> "/", ""),
          true <- basename != master_path,

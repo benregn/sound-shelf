@@ -783,7 +783,7 @@ defmodule SoundShelf.Media do
   # own safe reason.
   defp resolve_published_master(reference, title, opts) do
     with {:ok, master_reference} <- Storage.expected_master_path(reference, title),
-         master = %{
+         master = %Storage.Master{
            audiobook_id: reference.audiobook_id,
            storage_directory: reference.storage_directory,
            master_path: master_reference

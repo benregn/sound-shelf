@@ -100,7 +100,7 @@ defmodule SoundShelf.Library.Audiobook.Actions.CoverRead do
   # The checked owned-cover resolution of the storage module. The reference
   # carries the record's own identity and its own recorded cover.
   defp resolve_owned_cover(record, cover_path, storage_root) do
-    reference = %{
+    reference = %Storage.Cover{
       audiobook_id: record.id,
       storage_directory: record.storage_directory,
       cover_path: cover_path

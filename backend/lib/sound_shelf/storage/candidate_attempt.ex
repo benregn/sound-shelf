@@ -8,8 +8,21 @@ defmodule SoundShelf.Storage.CandidateAttempt do
   `:source` — never an inlined copy of its fields.
   """
 
-  @enforce_keys [:source, :attempt_directory, :candidate_reference]
-  defstruct [:source, :attempt_directory, :candidate_path, :candidate_reference]
+  # The definition schema derives the struct, its enforced keys and the `t/0`
+  # type below. `candidate_path` is optional: it is only populated by
+  # `SoundShelf.Storage.allocate_candidate_attempt/2`, the single producer a
+  # trusted encoder uses, so it is not an enforced key. The attempt is
+  # produced inside the storage boundary only, so the schema is never parsed
+  # against external input.
+  @schema Zoi.struct(__MODULE__, %{
+            source: Zoi.struct(SoundShelf.Storage.Source),
+            attempt_directory: Zoi.string(),
+            candidate_path: Zoi.string() |> Zoi.optional(),
+            candidate_reference: Zoi.string()
+          })
+
+  @enforce_keys Zoi.Struct.enforce_keys(@schema)
+  defstruct Zoi.Struct.struct_fields(@schema)
 
   @typedoc """
   The descriptor of a candidate attempt.
@@ -20,10 +33,5 @@ defmodule SoundShelf.Storage.CandidateAttempt do
   `SoundShelf.Storage.allocate_candidate_attempt/2`, the only producer a
   trusted encoder uses.
   """
-  @type t :: %__MODULE__{
-          source: SoundShelf.Storage.Source.t(),
-          attempt_directory: String.t(),
-          candidate_path: String.t() | nil,
-          candidate_reference: String.t()
-        }
+  @type t :: unquote(Zoi.type_spec(@schema))
 end

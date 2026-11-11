@@ -475,7 +475,7 @@ defmodule SoundShelf.Library.ImportWorker do
   defp cover_reference_for_path(record, path) do
     extension = Path.extname(path)
 
-    %{
+    %Storage.Cover{
       audiobook_id: record.id,
       storage_directory: record.storage_directory,
       cover_path: record.storage_directory <> "/cover" <> extension
@@ -545,7 +545,7 @@ defmodule SoundShelf.Library.ImportWorker do
        when is_binary(url) and is_binary(path) do
     extension = Path.extname(path)
 
-    cover = %{
+    cover = %Storage.Cover{
       audiobook_id: record.id,
       storage_directory: record.storage_directory,
       cover_path: record.storage_directory <> "/cover" <> extension
@@ -779,7 +779,7 @@ defmodule SoundShelf.Library.ImportWorker do
   end
 
   defp master(record, master_reference) do
-    %{
+    %Storage.Master{
       audiobook_id: record.id,
       storage_directory: record.storage_directory,
       master_path: master_reference
