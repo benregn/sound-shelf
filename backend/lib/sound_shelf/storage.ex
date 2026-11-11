@@ -1112,10 +1112,7 @@ defmodule SoundShelf.Storage do
   defp absent_candidate?(attempt_path, basename, stat_fun) do
     candidate_path = Path.join(attempt_path, basename)
 
-    case stat_fun.(candidate_path) do
-      {:error, :enoent} -> true
-      _existing_or_invalid -> false
-    end
+    match?({:error, :enoent}, stat_fun.(candidate_path))
   end
 
   defp attempt_name(directory, attempt) do

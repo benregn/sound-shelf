@@ -354,7 +354,7 @@ defmodule SoundShelfWeb.ImportLive.New do
           Enum.any?(active, fn {key, _value} -> to_string(key) not in allowed end) ->
             {:error, display, nil, ["The form contained a field that is not part of an upload."]}
 
-          not Enum.all?(active, fn {_key, value} -> is_binary(value) end) ->
+          Enum.any?(active, fn {_key, value} -> not is_binary(value) end) ->
             {:error, display, nil, ["The metadata of an upload must be text."]}
 
           true ->
