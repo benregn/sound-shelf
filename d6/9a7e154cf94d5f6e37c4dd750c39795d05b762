@@ -1,0 +1,137 @@
+backend/test/sound_shelf/yoto/credential_boundary_test.exs
+  s_8aaea6369dab3c::t_e40986aa2835e7 93-101,103-111,113,119,123-132,134-136
+  s_8aaea6369dab3c::t_bfa7fbe754cb63 16
+  s_8aaea6369dab3c::t_1692f80fd7b75a 251-272
+  s_8aaea6369dab3c::t_ddea3d3e14be6a 274,276
+  s_8aaea6369dab3c::t_7841b662ed2643 120-121,133
+  s_8aaea6369dab3c::t_b1faf8c64cf5d8 115-117
+  s_8aaea6369dab3c::t_1052c9e3183d0a 217-220
+  s_8aaea6369dab3c::t_a847cd4b08e7f0 222-224,230
+  s_8aaea6369dab3c::t_e7f17bfde33331 10-11,18-19,35,38,46
+  s_8aaea6369dab3c::t_110a3d2f1a54b1 236-250
+  s_8aaea6369dab3c::t_f9c23ca50d29a2 17
+  s_8aaea6369dab3c::t_eecb6d1c7c7cbd 47
+backend/test/support/yoto_vault_fixture.ex
+  s_8aaea6369dab3c::t_360fa2c18ddd63 52-55
+  s_8aaea6369dab3c::t_6ed4c34890cd0d 1-30,33-34,36-51,56-59
+  s_8aaea6369dab3c::t_4d5bf7e8da0816 31-32,35
+backend/test/support/yoto_child_vm.ex
+  s_8aaea6369dab3c::t_0c0f54a55e6487 380
+  s_8aaea6369dab3c::t_32f3ea91449b82 43-65
+  s_8aaea6369dab3c::t_e25bbc51e89ab6 237-240,242-244,268
+  s_8aaea6369dab3c::t_912570169f6c98 189-205
+  s_8aaea6369dab3c::t_86ba2985dd1a17 84
+  s_8aaea6369dab3c::t_389a78e3b976d3 245-267
+  s_8aaea6369dab3c::t_d5faea8fb1e536 115-119
+  s_8aaea6369dab3c::t_ecad4c394ca8ba 10-22,31-42,68,70-77,79-83,85,89-106,112,114,120-121,123-128,131-137,141-148,152-153,157-158,160-166,170-179,182-186,206,210-215,223-226,312-313,334-339,357,363-365,368-376,379,384-387
+  s_8aaea6369dab3c::t_b755beaaf1e3f5 407-410,415-416,424-428
+  s_8aaea6369dab3c::t_6dff742d3d53f0 27-28
+  s_8aaea6369dab3c::t_580a66899b0c61 107-111,113
+  s_8aaea6369dab3c::t_545fdad822eb5a 9,69,78,86-88,122,129-130,149-151,154-156,159,167-169,180-181,187,207-209,216-219,228,305-311,326,366,378,417-423,431
+  s_8aaea6369dab3c::t_17455ed27cf29a 381-383,388-400
+  s_8aaea6369dab3c::t_7b7e64c490280d 188
+  s_8aaea6369dab3c::t_7c83ba07472544 138-140
+backend/lib/sound_shelf/yoto/sql_log_filter.ex
+  s_8aaea6369dab3c::t_5d5793e72f4b5c 160-162
+  s_8aaea6369dab3c::t_5eb0b768e29985 182
+  s_8aaea6369dab3c::t_cfc7f2026ddaa4 1-2,5-6,61-63,66-67,72-73,89-91,120-122,128-129,154,169-170,179-181,183-184
+  s_8aaea6369dab3c::t_c23083132b3988 104-108,110-114
+  s_8aaea6369dab3c::t_0030ae9cc5c479 157-158,164-166,168
+  s_8aaea6369dab3c::t_ef47b1aacc64ff 3-4,10-20,28-29,33-45,64-65,92-100,102-103,109,116-118,124-127,130,133,155-156,159,163,171-178
+  s_8aaea6369dab3c::t_210f06f696baee 7-9,46-60,68-71,88,101,119,123,167
+  s_8aaea6369dab3c::t_d48f3c717bebaa 21-27,30-32
+  s_8aaea6369dab3c::t_a2e7dd40f48279 74-87
+  s_8aaea6369dab3c::t_2619c8876dfcee 135-141
+  s_8aaea6369dab3c::t_47f9573c2ec846 132
+  s_8aaea6369dab3c::t_26c7eb8bec0853 144-145,147-148
+  s_8aaea6369dab3c::t_964422d76050f1 115
+  s_8aaea6369dab3c::t_c4993f7d64e532 131,134,142-143,146,153
+  s_8aaea6369dab3c::t_92db52cb43c5e9 149-152
+backend/lib/sound_shelf/yoto/connection/actions/connection_status.ex
+  s_8aaea6369dab3c::t_8d99e0646be0ef 40
+backend/test/sound_shelf/yoto/connection_test.exs
+  s_8aaea6369dab3c::t_978517a8e2ebed 220-223
+  s_8aaea6369dab3c::t_f2eaf9680f7c57 8-9,14
+  s_8aaea6369dab3c::t_757113a66e5e50 15
+backend/test/support/yoto_failing_type.ex
+  s_8aaea6369dab3c::t_c688faa381fa7d 6-12,32-33,35-38
+  s_8aaea6369dab3c::t_87d529a9d8792f 31,34
+backend/test/sound_shelf/yoto/child_env_test.exs
+  s_8aaea6369dab3c::t_88859e0e33d35d 1-39,48-49,66-82,84-85,87-90
+  s_8aaea6369dab3c::t_94bd4a960f0147 83
+  s_8aaea6369dab3c::t_dac3b5307354ed 86
+  s_8aaea6369dab3c::t_19dc7964bce3ae 40-47,50-65
+backend/test/sound_shelf/yoto/connection_persistence_test.exs
+  s_8aaea6369dab3c::t_d523d3a2e1407f 136,142,144
+  s_8aaea6369dab3c::t_a1a8e477208198 367-369
+  s_8aaea6369dab3c::t_28bc5cfc5f1012 56
+  s_8aaea6369dab3c::t_a8e01d01506392 19-20,22,26,40-41,86-87,148-149,156-163,167,173,179-186,188-212,223-227,229-230,233,235-236,238,245,248-249,253,264,286-291,293-304,306-331,336-337,339-354,359-360,366,371-372,376-378,381-383,394,396-397,400,407,437-440,453-454
+  s_8aaea6369dab3c::t_25d0884f9ca357 134
+  s_8aaea6369dab3c::t_9dcc5a337b9388 267-270,273,275-276
+  s_8aaea6369dab3c::t_9e39eb8269776c 357-358
+  s_8aaea6369dab3c::t_663080da0c78ff 215-219
+  s_8aaea6369dab3c::t_b65dde0d54c653 7-10
+  s_8aaea6369dab3c::t_0555f67cce2563 129-131
+  s_8aaea6369dab3c::t_5981597e6b7c20 370
+  s_8aaea6369dab3c::t_00b738f5ba6730 278
+  s_8aaea6369dab3c::t_db247e744ab942 332-335,338
+  s_8aaea6369dab3c::t_de92a6dab30da2 3-6,15,21,30-31,33-39,42-45,54-55,57,63-66,68-69,73-74,79-80,83-85,90-91,99,101-102,112-117,119-128,132-133,138-141,143,145-147,152-154,165-166,168-172,174-176,178,187,213-214,220-221,228,231-232,234,237,240-244,246-247,250-252,254-257,261-263,265-266,272,274,277,279-285,305,355-356,373-375,379-380,384-393,395,403-406,408-409
+  s_8aaea6369dab3c::t_4c06641426f19e 239
+  s_8aaea6369dab3c::t_fbada1387174ff 401-402
+  s_8aaea6369dab3c::t_2e84c4c0dc0877 17,135,137,410-436,444-450,452,455-460,465-481
+  s_8aaea6369dab3c::t_6976a127d6ab54 67
+  s_8aaea6369dab3c::t_f8ea5cb8be303c 398
+  s_8aaea6369dab3c::t_dc58b821f45a21 361-365
+  s_8aaea6369dab3c::t_4ad0645b6c89a8 292
+  s_8aaea6369dab3c::t_1a00d1926c1427 441-443,451,461-464
+  s_8aaea6369dab3c::t_fdf2f4b44ce276 155
+  s_8aaea6369dab3c::t_93e7d8cf56aa61 222
+  s_8aaea6369dab3c::t_395545c562e5c8 271
+.gitignore
+  s_8aaea6369dab3c::t_d70cd93b6ea2b8 27-29
+backend/test/sound_shelf/yoto/sql_log_privacy_test.exs
+  s_8aaea6369dab3c::t_0b6b6b6e672d3d 41,78
+  s_8aaea6369dab3c::t_cfc893d9ef5910 73-76,79-86
+  s_8aaea6369dab3c::t_ca25be4c50ff64 119
+  s_8aaea6369dab3c::t_b4eae2ec15a3f9 185-198
+  s_8aaea6369dab3c::t_c9ac72dc37e660 89
+  s_8aaea6369dab3c::t_e40f0b047f855d 1-9,18-24,26-28,31-40,42-49,52-54,60-63,66-67,71-72,77,87-88,94-95,103-105,107-110,112,123,127-128,134-136,138-139,177-178,201-203,205-206,233-234,249-258
+  s_8aaea6369dab3c::t_681cf13f88b934 96-102,106
+  s_8aaea6369dab3c::t_e04c7e5f1cdfad 124-126,129-130,132-133,137,140,144-145,147-156,158,162-166,169-172,176,179-184,199-200
+  s_8aaea6369dab3c::t_846bcd2f3533f0 235-248
+  s_8aaea6369dab3c::t_16e51b0f7035f4 64-65,69-70
+  s_8aaea6369dab3c::t_dd721561afdc9e 68
+  s_8aaea6369dab3c::t_7cdf046701215d 11-17
+  s_8aaea6369dab3c::t_26b47632d4d0e1 214-216,223-229
+  s_8aaea6369dab3c::t_92db52cb43c5e9 131
+  s_8aaea6369dab3c::t_936fe0bead0803 25
+  s_8aaea6369dab3c::t_a9f83f088a1f83 10,50-51,55-59,90-93,111,113-118,120-122,141-143,146,157,159-161,167-168,173-175,204,207-213,217-222,230-232
+  s_8aaea6369dab3c::t_36af7341a54b36 29-30
+backend/lib/sound_shelf/application.ex
+  s_8aaea6369dab3c::t_129c48d8e01732 22-23
+  s_8aaea6369dab3c::t_d0b9a21a11e4d0 17-21
+backend/test/sound_shelf/yoto/credentials_test.exs
+  s_8aaea6369dab3c::t_cce54ac6ff4852 486-496
+  s_8aaea6369dab3c::t_db43996131f154 562-569,572-574
+backend/test/sound_shelf/yoto/connection_status_test.exs
+  s_8aaea6369dab3c::t_6fbd2af5b37dc5 8-9,14
+  s_8aaea6369dab3c::t_641ff651692972 79-86
+  s_8aaea6369dab3c::t_8143f42504d97e 165-166,169-170
+  s_8aaea6369dab3c::t_7eb422bf72be2f 15
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d69a7e154cf94d5f6e37c4dd750c39795d05b762",
+  "prompts": {},
+  "sessions": {
+    "s_8aaea6369dab3c": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "aquatic-chinchilla",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
