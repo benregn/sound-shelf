@@ -6,8 +6,10 @@ An Elixir/Phoenix/Ash application for the [audiobook import initiative](../SPEC.
 
 Prerequisites:
 
-- [mise](https://mise.jdx.dev/) and the repository-pinned Erlang/Elixir tools.
-- A running local Postgres service.
+- [mise](https://mise.jdx.dev/) and the repository-pinned tools, including
+  Erlang/Elixir, FFmpeg/FFprobe and PostgreSQL.
+- A running local Postgres service. Installing PostgreSQL with mise supplies
+  the binaries but does not initialize a database or start a service.
 
 From the repository root:
 
@@ -23,6 +25,30 @@ mix phx.server
 `mix setup` installs dependencies, initializes/migrates the database through `ash.setup`, installs/builds assets, and runs seeds. It changes local state; inspect [`mix.exs`](mix.exs) before using it against an existing database.
 
 Visit `http://localhost:4000`.
+
+### Optional mise-managed local PostgreSQL
+
+If no PostgreSQL server is already running on port 5432, a local cluster can
+be initialized with the pinned binaries. This creates a new database directory;
+do not run `initdb` against existing data. The development and test
+configurations expect user `postgres` with password `postgres` on localhost.
+
+```sh
+install -d -m 0700 "$HOME/.local/share/sound-shelf"
+mise exec -- initdb -D "$HOME/.local/share/sound-shelf/postgres" \
+  --username=postgres --pwprompt --auth-local=trust --auth-host=scram-sha-256
+# Enter postgres as the development-only password at both prompts.
+mise exec -- pg_ctl -D "$HOME/.local/share/sound-shelf/postgres" \
+  -l "$HOME/.local/share/sound-shelf/postgres.log" \
+  -o "-h 127.0.0.1 -p 5432" start
+```
+
+Use `mise exec -- pg_ctl -D "$HOME/.local/share/sound-shelf/postgres" stop`
+to stop it. This is a manually started local development server, not a
+boot-enabled service. Keep its data private, back it up, and do not expose
+these development credentials to a network. If another PostgreSQL server is
+already running, use it instead and do not initialize a second cluster or
+replace its data.
 
 ## Library and audiobook detail
 

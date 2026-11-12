@@ -36,6 +36,9 @@ Use the [backend README](backend/README.md#checks-and-media-prerequisites) for b
 - Use the versions in `mise.toml`; `mise exec -- COMMAND` also works in
   noninteractive shells. Do not upgrade dependencies or rewrite lockfiles as
   part of environment setup.
+- Mise installs FFmpeg/FFprobe and PostgreSQL binaries, not a running database.
+  Reuse an existing local server; follow `backend/README.md` to initialize a
+  new local cluster only when needed. Never overwrite an existing cluster.
 - Backend setup/build/run: from `backend/`, run `mix setup`,
   `mix compile --warnings-as-errors`, `mix assets.build`, and `mix phx.server`.
   PostgreSQL and FFmpeg/FFprobe must be available. Run `mix ci` for the full

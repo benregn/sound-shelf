@@ -7,7 +7,8 @@ workspace and home directory persist on the VM; persistence is not a backup.
 Use GitHub for source backups and back up private media/database data separately.
 `cwork` is an interactive Bash alias for entering the checkout.
 
-Mise manages the exact Node, pnpm, Erlang and Elixir versions in `mise.toml`.
+Mise manages the exact Node, pnpm, Erlang, Elixir, FFmpeg and PostgreSQL
+versions in `mise.toml` (`mise install` installs their binaries).
 It is activated in interactive Bash and its shims are on the login-shell PATH.
 For scripts, use `mise exec -- COMMAND`.
 
@@ -16,12 +17,13 @@ pkg-config, SQLite, jq, ripgrep, fd (`fdfind` on Ubuntu), fzf, tmux,
 ShellCheck, FFmpeg/FFprobe, and inotify-tools. Docker is preinstalled.
 Use Python virtual environments instead of installing into system Python.
 
-FFmpeg and FFprobe 8.1.1 are built from source under `/opt/ffmpeg/8.1.1-zlib`,
-with `/usr/local/bin` symlinks taking precedence over Ubuntu's packages.
-Ubuntu 24.04's FFmpeg 6.1 lacks the `loudnorm` filter's `stats_file` option,
-which backend media processing needs. The `/opt` installation is not updated
-by apt; maintain it separately and verify `ffmpeg -h filter=loudnorm` after
-an upgrade.
+The repository pins FFmpeg and FFprobe 8.1.1 through mise. Use
+`mise exec -- ffmpeg -version` to verify the active version and
+`mise exec -- ffmpeg -h filter=loudnorm` to check for `stats_file`, which the
+backend needs. The older manually built `/opt/ffmpeg` binaries and
+`/usr/local/bin` symlinks may still exist on this VM but are not the pinned
+repository toolchain; plain commands outside mise can select them. Ubuntu
+24.04's packaged FFmpeg 6.1 lacks the required option.
 
 ## GitHub integration
 
@@ -48,6 +50,10 @@ tests use the repository defaults: loopback port 5432, role `postgres`,
 password `postgres`, databases `sound_shelf_dev` and `sound_shelf_test`.
 These are local development credentials, not production credentials. Do not
 expose PostgreSQL through the VM proxy or widen its loopback listener.
+Mise supplies PostgreSQL binaries but does not manage this existing service,
+replace its server executable, or initialize its data. Do not start a second
+cluster on the same port. For a fresh machine without a running server, see
+the optional local cluster instructions in `backend/README.md`.
 
 ```sh
 sudo systemctl status postgresql

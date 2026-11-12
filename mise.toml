@@ -3,6 +3,8 @@ node = "24.21.0"
 pnpm = "12.12.1"
 erlang = "29.0.6"
 elixir = "1.20.4-otp-29"
+"conda:ffmpeg" = "8.1.1"
+"conda:postgresql" = "16.15"
 
 [env]
 NODE_ENV = "development"
