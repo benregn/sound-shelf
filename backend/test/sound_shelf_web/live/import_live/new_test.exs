@@ -947,6 +947,42 @@ defmodule SoundShelfWeb.ImportLive.NewTest do
       assert Repo.aggregate(Oban.Job, :count) == 0
       assert stored_files(storage_root) == []
     end
+
+    test "refuses the unknown field before a malformed value", %{
+      conn: conn,
+      tmp_dir: tmp_dir,
+      storage_root: storage_root
+    } do
+      source = MediaFixtures.mono_mp3(tmp_dir, "book.mp3")
+
+      session =
+        conn
+        |> visit("/imports/new")
+        |> upload("Audio file", source)
+
+      # The submission has both defects: a field the form does not offer and
+      # a nested value in a known field. The unknown field is always refused
+      # first, wherever the keys happen to sort in the map.
+      html =
+        Phoenix.LiveViewTest.render_submit(session.view, :submit, %{
+          "import" => %{
+            "title" => "The Long Book",
+            "author" => "A. Writer",
+            "state" => "ready",
+            "cover_image_url" => %{"nested" => "not text"}
+          }
+        })
+
+      assert element_text(html, "#import-messages") =~
+               "The form contained a field that is not part of an upload."
+
+      refute element_text(html, "#import-messages") =~
+               "The metadata of an upload must be text."
+
+      assert Library.list_audiobooks!().results == []
+      assert Repo.aggregate(Oban.Job, :count) == 0
+      assert stored_files(storage_root) == []
+    end
   end
 
   describe "malformed metadata" do
