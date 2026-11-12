@@ -350,11 +350,19 @@ defmodule SoundShelfWeb.ImportLive.New do
             &to_string(&1.name)
           ) ++ ["mode"]
 
+        # Both refusals are collected in a single pass before either is
+        # answered, so an unknown field is always refused first even when a
+        # malformed value would sort earlier in the map.
+        {unknown_field?, non_text?} =
+          Enum.reduce(active, {false, false}, fn {key, value}, {unknown?, non_text?} ->
+            {unknown? or to_string(key) not in allowed, non_text? or not is_binary(value)}
+          end)
+
         cond do
-          Enum.any?(active, fn {key, _value} -> to_string(key) not in allowed end) ->
+          unknown_field? ->
             {:error, display, nil, ["The form contained a field that is not part of an upload."]}
 
-          Enum.any?(active, fn {_key, value} -> not is_binary(value) end) ->
+          non_text? ->
             {:error, display, nil, ["The metadata of an upload must be text."]}
 
           true ->
