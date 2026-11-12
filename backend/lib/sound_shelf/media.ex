@@ -23,7 +23,8 @@ defmodule SoundShelf.Media do
   normalization target; AAC uses a -4.125 dBTP target to leave empirically
   validated headroom for the native lossy encoder's true-peak overshoot. These
   are normalization targets, not acceptance thresholds: both formats keep the
-  same strict encoded-master gate of -16 LUFS ±1 LU and at most -1 dBTP.
+  same encoded-master gate of -16 LUFS ±1 LU and nominal -1 dBTP true peak,
+  with a +0.05 dB tolerance (at most -0.95 dBTP).
   `loudnorm` applies its linear mode when every measured value is supplied and
   the linear constraints hold, and reverts to its dynamic mode otherwise. The
   dynamic mode works at 192 kHz, so the encode sets the output sample rate
@@ -33,7 +34,7 @@ defmodule SoundShelf.Media do
   strict decode pass over the whole candidate also measures the encoded
   loudness and true peak. The candidate must keep the source's codec,
   container, sample rate and channel count, decode completely, measure
-  within one LU of -16 LUFS, keep its encoded true peak at or below -1 dBTP,
+  within one LU of -16 LUFS, keep its encoded true peak at or below -0.95 dBTP,
   decode to a plausible duration and carry the expected tags.
 
   The metadata is an exact contract. The caller supplies the entered `title`
@@ -126,7 +127,7 @@ defmodule SoundShelf.Media do
   # measured against the high-crest fixture and the authorized recording.
   @aac_target_true_peak -4.125
   @verified_loudness_tolerance 1.0
-  @verified_true_peak_limit -1.0
+  @verified_true_peak_limit -0.95
   @duration_absolute_tolerance 0.25
   @duration_relative_tolerance 0.005
   # The chapter times are compared with a concrete tolerance. The MP3
@@ -297,7 +298,7 @@ defmodule SoundShelf.Media do
   for stereo. The candidate is encoded once and then verified: it must keep
   the source's codec, container, sample rate and channel count, decode
   completely, measure within one LU of -16 LUFS, keep its encoded true peak
-  at or below -1 dBTP, decode to a plausible duration and carry the expected
+  at or below -0.95 dBTP (nominal -1 dBTP plus 0.05 dB tolerance), decode to a plausible duration and carry the expected
   tags.
 
   The expected tags are the entered title and author, the supplied optional

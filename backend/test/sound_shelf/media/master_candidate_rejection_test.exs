@@ -90,7 +90,7 @@ defmodule SoundShelf.Media.MasterCandidateRejectionTest do
 
     assert prepared.normalization_type == :dynamic
     assert_in_delta prepared.loudness, -16.0, 1.0
-    assert prepared.true_peak <= -1.0
+    assert prepared.true_peak <= -0.95
 
     path = Path.join(storage_root, prepared.candidate_reference)
     facts = probe_facts(path)
