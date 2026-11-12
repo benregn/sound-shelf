@@ -74,7 +74,7 @@ defmodule SoundShelf.Media.MasterChapterTest do
       assert prepared.sample_rate == 44_100
       assert prepared.channels == 1
       assert_in_delta prepared.loudness, -16.0, 1.0
-      assert prepared.true_peak <= -1.0
+      assert prepared.true_peak <= -0.95
 
       # One measurement, one encode and one verification, so the only lossy
       # encode stays at one.

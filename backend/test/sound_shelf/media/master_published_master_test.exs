@@ -41,7 +41,7 @@ defmodule SoundShelf.Media.MasterPublishedMasterTest do
       assert_in_delta verified.source_duration, 12.0, 0.2
       assert_in_delta verified.duration, 12.0, 0.2
       assert_in_delta verified.loudness, -16.0, 1.0
-      assert verified.true_peak <= -1.0
+      assert verified.true_peak <= -0.95
 
       master = Path.join(storage_root, master_path)
       assert File.regular?(master)

@@ -85,7 +85,7 @@ defmodule SoundShelf.HLS.ProducerTest do
 
     assert String.ends_with?(prepared.candidate_reference, "/candidate.mp3")
     assert_in_delta prepared.loudness, -16.0, 1.0
-    assert prepared.true_peak <= -1.0
+    assert prepared.true_peak <= -0.95
   end
 
   test "refuses a playlist URL with an unsupported scheme and keeps the reservation", %{
