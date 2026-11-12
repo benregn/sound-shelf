@@ -1,0 +1,21 @@
+backend/test/sound_shelf_web/live/import_live/new_test.exs
+  s_bb9f0d937fe513::t_170f51506e0903 950-985
+backend/lib/sound_shelf_web/live/import_live/new.ex
+  s_bb9f0d937fe513::t_14ae2869e4580b 353-360,362,365
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "cc43213fdee225e63c1f3345d9c721579ec41e27",
+  "prompts": {},
+  "sessions": {
+    "s_bb9f0d937fe513": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "abstracted-mandarin",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
