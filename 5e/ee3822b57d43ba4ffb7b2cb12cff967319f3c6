@@ -1,0 +1,16 @@
+backend/AGENTS.md
+  h_9889e896d9694b 11
+docs/elixir-error-handling.md
+  h_9889e896d9694b 1-84
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "5eee3822b57d43ba4ffb7b2cb12cff967319f3c6",
+  "prompts": {},
+  "humans": {
+    "h_9889e896d9694b": {
+      "author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
