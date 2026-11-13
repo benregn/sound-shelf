@@ -13,25 +13,34 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  quality:
-    name: Linux devenv checks
+  extension:
+    name: Extension
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
-      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
-      - uses: cachix/cachix-action@3ba601ff5bbb07c7220846facfa2cd81eeee15a1 # v16
+      - uses: ./.github/actions/setup-devenv
+      - name: Install, type-check, test and build
+        shell: devenv shell -- bash -e {0}
+        run: |
+          pnpm --dir extension install --frozen-lockfile
+          pnpm --dir extension check
+          pnpm --dir extension exec vitest run
+          pnpm --dir extension build
+
+  backend-quality:
+    name: Backend build and quality
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
-          name: devenv
-      - name: Install devenv 2.4.0
-        run: nix profile add github:cachix/devenv/v2.4.0
-      - name: Check the toolchain, private storage and database
+          persist-credentials: false
+      - uses: ./.github/actions/setup-devenv
+      - name: Check toolchain, private storage and Postgres
         run: devenv test
-      # Cache only application dependencies/build outputs, not .devenv/state:
-      # that directory contains the database and private media. A changed Nix
-      # lock or Mix input requires a cold rebuild of native/BEAM artifacts.
       - name: Restore Mix dependencies and build artifacts
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
@@ -39,12 +48,60 @@ jobs:
             backend/deps
             backend/_build
             ~/.hex
-          key: mix-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('devenv.lock', 'devenv.nix', 'backend/mix.lock', 'backend/mix.exs', 'backend/config/*.exs') }}
+          key: mix-quality-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('devenv.lock', 'devenv.nix', 'backend/mix.lock', 'backend/mix.exs', 'backend/config/*.exs') }}
+      - name: Compile, build assets and run quality gates
+        shell: devenv shell -- bash -e {0}
+        run: |
+          cd backend
+          mix local.hex --force --if-missing
+          mix local.rebar --force --if-missing
+          mix deps.get --check-locked
+          mix compile --warnings-as-errors
+          mix assets.setup
+          mix assets.build
+          MIX_ENV=test mix compile --warnings-as-errors
+          mix format --check-formatted
+          node --test test/js/*_test.mjs
+          MIX_ENV=test mix credo --strict
+          MIX_ENV=test mix ex_dna --max-clones 0
+          MIX_ENV=test mix reach.check --arch --smells
+
+  backend-test:
+    name: Backend tests (${{ matrix.partition }}/4)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        partition: [1, 2, 3, 4]
+    env:
+      MIX_ENV: test
+      MIX_TEST_PARTITION: ${{ matrix.partition }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-devenv
+      # Each partition owns its compiled artifacts and test database. Never
+      # cache .devenv/state: it holds private media and Postgres data.
+      - name: Restore partition dependencies and build artifacts
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            backend/deps
+            backend/_build
+            ~/.hex
+          key: mix-test-v2-${{ matrix.partition }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('devenv.lock', 'devenv.nix', 'backend/mix.lock', 'backend/mix.exs', 'backend/config/*.exs') }}
       - name: Start Postgres
         run: devenv up --detach
-      - name: Check backend and extension
+      - name: Run test partition
         shell: devenv shell -- bash -e {0}
-        run: project-check
+        run: |
+          cd backend
+          mix local.hex --force --if-missing
+          mix local.rebar --force --if-missing
+          mix deps.get --check-locked
+          mix test --partitions 4 --seed 812347
       - name: Stop services
         if: always()
         run: |
