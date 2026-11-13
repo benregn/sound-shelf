@@ -4,16 +4,16 @@ Bib Grabber is a personal Chrome extension for helsbib.dk audiobook pages. Its t
 
 ## Tooling and commands
 
-Install [mise](https://mise.jdx.dev/) to manage the Node.js/pnpm versions pinned in [`../mise.toml`](../mise.toml). From the repository root:
+Install [Nix and devenv](../README.md#development) for the Node.js/pnpm tools pinned by [`../devenv.lock`](../devenv.lock). From the repository root:
 
 ```sh
-mise install
+devenv shell
 cd extension
 pnpm install
 pnpm exec lefthook install  # Install the repository Git hooks
 ```
 
-Run the following commands from `extension/`:
+Run the following commands from `extension/` inside `devenv shell` (Postgres is not needed for extension-only work):
 
 ```sh
 pnpm dev                 # Start WXT development mode

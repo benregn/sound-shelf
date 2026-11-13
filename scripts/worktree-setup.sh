@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Bootstrap a fresh git worktree: mise tools, extension deps, git hooks,
-# backend deps/DB/assets. backend/deps and backend/_build are cloned from the
-# main worktree to warm the first compile; Postgres must be running.
+# Bootstrap a fresh git worktree: devenv tools, extension deps, git hooks,
+# backend deps/DB/assets. backend/deps is cloned from the main worktree;
+# compiled artifacts are not shared across toolchains. Start `devenv up`
+# in the target worktree before running this script.
 #
 # Usage:
 #   scripts/worktree-setup.sh                      # run inside the worktree
@@ -27,6 +28,10 @@ fi
 
 cd "$target_root"
 
+if [[ ${DEVENV_ROOT:-} != "$target_root" ]]; then
+    exec devenv shell bash "$target_root/scripts/worktree-setup.sh" "$source_root" "$target_root"
+fi
+
 copy_dir() {
     local rel="$1" src="$source_root/$1" dst="$target_root/$1"
     if [[ ! -d $src || -e $dst ]]; then return; fi
@@ -37,22 +42,6 @@ copy_dir() {
 
 if [[ $source_root != "$target_root" ]]; then
     copy_dir backend/deps
-    copy_dir backend/_build
 fi
 
-mise trust
-mise install
-
-(
-    pnpm --dir extension install
-    pnpm --dir extension exec lefthook install
-) &
-extension_pid=$!
-
-(cd backend && mix setup) &
-backend_pid=$!
-
-status=0
-wait "$extension_pid" || { echo "extension setup failed" >&2; status=1; }
-wait "$backend_pid" || { echo "backend setup failed" >&2; status=1; }
-exit "$status"
+project-setup
