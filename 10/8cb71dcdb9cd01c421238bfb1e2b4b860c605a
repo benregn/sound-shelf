@@ -1,0 +1,50 @@
+backend/docker-compose.yml
+  s_3b04067da503de::t_a859b4de0cc6be 20,26-27
+scripts/tests/prepare-dev-storage-test.sh
+  s_3b04067da503de::t_5410c8b92654ca 1-33
+.github/workflows/ci.yml
+  s_3b04067da503de::t_3b47d8b43c0660 1-42
+backend/docs/deployment.md
+  s_3b04067da503de::t_4d128c5e4b68a6 78-79
+devenv.nix
+  s_3b04067da503de::t_7eb86054e5c9cb 34,59
+  s_3b04067da503de::t_9212c852b84cdf 35-36
+  s_3b04067da503de::t_037feda5849edc 20-21,33,53-58,60-67,72-73,81-93,96
+backend/test/sound_shelf/devenv_config_test.exs
+  s_3b04067da503de::t_ea7e0d1eca35d1 40-51
+  s_3b04067da503de::t_8fbf6cd54665ea 1-6,10-26,31-39,52-59
+  s_3b04067da503de::t_1a8f2fa06d4fc7 7-9,27-30
+backend/README.md
+  s_3b04067da503de::t_6f4689eeb6180c 25,27,78,80
+extension/README.md
+  s_3b04067da503de::t_ed85c4af2f7090 45,48
+  s_3b04067da503de::t_4c3f78a2f0ad08 49
+README.md
+  s_3b04067da503de::t_b186aa863d9d21 29,32-36,50-58
+  s_3b04067da503de::t_58ffee46c7a363 59
+backend/config/runtime.exs
+  s_3b04067da503de::t_36bcb6118dea7d 55-58,62-66
+scripts/prepare-dev-storage.sh
+  s_3b04067da503de::t_ac85100996de90 5-7
+  s_3b04067da503de::t_f840c93d9ea30c 1-4,8-21
+backend/config/dev.exs
+  s_3b04067da503de::t_b03c2014c76a06 34-39
+docs/devenv-worktrees.md
+  s_3b04067da503de::t_5dc7e2b24d18e1 1-29
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "108cb71dcdb9cd01c421238bfb1e2b4b860c605a",
+  "prompts": {},
+  "sessions": {
+    "s_3b04067da503de": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a1d43e-34ec-73e7-bb67-6718698c0a81",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
