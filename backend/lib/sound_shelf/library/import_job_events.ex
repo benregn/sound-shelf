@@ -104,45 +104,67 @@ defmodule SoundShelf.Library.ImportJobEvents do
   @doc """
   Handles one recorded import job failure.
 
-  The event is ignored when it belongs to another worker or another queue.
-  A recorded retryable failure stores the bounded error of the attempt and
+  The projector is total: an accepted outcome is persisted with a bounded
+  message for a canonical generated identity, and every other input is
+  ignored — another worker, another queue, another telemetry state, a
+  malformed job shape and any identity that is not a generated UUIDv7. A
+  recorded retryable failure stores the bounded error of the attempt and
   keeps the audiobook processing. A terminal discard fails the audiobook
-  through the guarded action. A refused persistence is reported and never
-  raises, so the job keeps the outcome Oban recorded.
+  through the guarded action. A refused persistence is reported inside the
+  persistence boundary itself, so the job keeps the outcome Oban recorded.
   """
   @spec handle_event(list(), map(), map(), term()) :: :ok
   def handle_event(@event, _measure, metadata, _config) do
-    case audiobook_id(metadata) do
-      {:ok, audiobook_id} -> record(metadata, audiobook_id)
-      :error -> :ok
+    case project(metadata) do
+      {:persist, audiobook_id, message, action, event} ->
+        persist(audiobook_id, message, action, event)
+
+      :ignore ->
+        :ok
     end
 
     :ok
-  rescue
-    _exception -> Logger.warning("import_job_outcome_failed event=import_job_outcome_failed")
+  end
+
+  # The projector is total. It accepts only an import outcome with a valid
+  # generated identity and yields exactly one fixed action/message choice;
+  # every other input is ignored. The untrusted argument identity is
+  # canonicalized here, so a crafted binary can never reach a log or the
+  # store as a raw value.
+  defp project(metadata) do
+    with {:ok, audiobook_id} <- identity(metadata),
+         {:ok, action, event} <- outcome(metadata) do
+      {:persist, audiobook_id, message(metadata), action, event}
+    else
+      :error -> :ignore
+    end
   end
 
   # The audiobook of the recorded job. Only the import worker on the imports
-  # queue is handled.
-  defp audiobook_id(%{
-         job: %{args: %{"audiobook_id" => audiobook_id}, worker: @worker, queue: @queue}
+  # queue is handled, and only a generated UUIDv7 identity is accepted —
+  # canonicalized, so the value that reaches the store or a bounded warning
+  # is always the canonical form.
+  defp identity(%{
+         job: %{args: %{"audiobook_id" => id}, worker: @worker, queue: @queue}
        })
-       when is_binary(audiobook_id),
-       do: {:ok, audiobook_id}
+       when is_binary(id) do
+    with {:ok, raw} <- Ecto.UUID.dump(id),
+         {:ok, canonical} <- Ecto.UUID.load(raw),
+         true <- String.at(canonical, 14) == "7" do
+      {:ok, canonical}
+    else
+      _unmatched -> :error
+    end
+  end
 
-  defp audiobook_id(_metadata), do: :error
+  defp identity(_metadata), do: :error
 
   # The telemetry state decides the outcome. A recorded retryable failure
-  # keeps the audiobook processing, the terminal discard fails it.
-  defp record(%{state: :failure} = metadata, audiobook_id) do
-    persist(audiobook_id, message(metadata), &attempt_error/2, "attempt_error")
-  end
-
-  defp record(%{state: :discard} = metadata, audiobook_id) do
-    persist(audiobook_id, message(metadata), &failure/2, "mark_failed")
-  end
-
-  defp record(_metadata, _audiobook_id), do: :ok
+  # keeps the audiobook processing, the terminal discard fails it. Every
+  # other state is ignored.
+  defp outcome(%{state: :failure}), do: {:ok, &attempt_error/2, "attempt_error"}
+  defp outcome(%{state: :discard}), do: {:ok, &failure/2, "mark_failed"}
+  defp outcome(_metadata), do: :error
 
   # The bounded error of the attempt. The processing-only action clears the
   # activity and keeps the audiobook processing.
@@ -176,9 +198,14 @@ defmodule SoundShelf.Library.ImportJobEvents do
   end
 
   # The recorded outcome is stored on the audiobook itself. A refused
-  # persistence is reported and leaves the audiobook where it is. An
-  # unexpected failure of the store is reported the same way, so the job
-  # keeps the outcome Oban recorded.
+  # persistence is reported and leaves the audiobook where it is. Ash
+  # re-raises any raised failure of the read or the update as
+  # `Ash.Error.Unknown`, so no narrower failure class is reachable here:
+  # a raise is a bug or an infrastructure failure surfacing as itself.
+  # Telemetry logs it and detaches this handler, and reattachment
+  # requires an application restart — an operational consequence, not
+  # data loss, so the failure is allowed to surface instead of being
+  # laundered into a store refusal.
   defp persist(audiobook_id, message, action, event) do
     case Library.get_audiobook(audiobook_id) do
       {:ok, record} ->
@@ -190,8 +217,6 @@ defmodule SoundShelf.Library.ImportJobEvents do
       {:error, error} ->
         if missing?(error), do: :ok, else: refused("outcome", audiobook_id)
     end
-  rescue
-    _exception -> refused("outcome", audiobook_id)
   end
 
   # The audiobook is gone, so there is nothing to update. Every other

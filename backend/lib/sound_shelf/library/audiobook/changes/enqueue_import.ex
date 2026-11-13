@@ -49,6 +49,13 @@ defmodule SoundShelf.Library.Audiobook.Changes.EnqueueImport do
   # An active job for this identity is a conflict, and a refused insert is
   # a failure. Both return an error, which rolls the action's own changes
   # back with the job.
+  #
+  # Anything else Oban can raise — an absent registry, a down repository,
+  # a dependency bug — is unexpected, so it crashes. The transaction still
+  # rolls the record back with the job, the acceptance keeps the staged
+  # files on an uncertain outcome, and the caller retries once the
+  # dependency recovers. A refusal would claim the caller could act on an
+  # outage it cannot see.
   defp enqueue(record, opts) do
     job = ImportWorker.new(%{"audiobook_id" => record.id})
 
@@ -57,8 +64,6 @@ defmodule SoundShelf.Library.Audiobook.Changes.EnqueueImport do
       {:ok, %{conflict?: true}} -> {:error, conflict_error(opts)}
       {:error, _changeset} -> refuse_enqueue(record)
     end
-  rescue
-    _exception -> refuse_enqueue(record)
   end
 
   # An active job for this identity already exists, so the action is refused

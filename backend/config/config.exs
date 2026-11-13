@@ -132,6 +132,23 @@ config :logger, :default_formatter,
 # Use Jason for JSON parsing in Phoenix
 config :phoenix, :json_library, Jason
 
+# Request parameters that carry signed URLs must never reach request
+# logs: playlist and cover URLs contain tokens that stay valid after the
+# request completes. Phoenix's defaults are kept alongside them.
+config :phoenix, :filter_parameters, [
+  "password",
+  "secret",
+  "playlist_url",
+  "source_url",
+  "cover_image_url"
+]
+
+# SQL query logs format bound parameters with inspect/1, and an accepted
+# playlist URL is one of those parameters. ecto_sql 3.14 offers no
+# parameter-only suppression, so query logging is off entirely: the sink
+# is closed rather than trusting every caller to keep URLs out of params.
+config :sound_shelf, SoundShelf.Repo, log: false
+
 # The backend's own upload allowlist knows that an M4A file is an MP4
 # container. The MIME library needs the same mapping, so the browser's file
 # filter offers the accepted file types. The JSON:API type mapping is the

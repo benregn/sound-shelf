@@ -37,7 +37,7 @@ defmodule SoundShelf.HLS.Client do
   contains a URL, a host, a key, a token or a path.
   """
 
-  alias HLS.Manifest
+  alias SoundShelf.HLS.Playlist
   alias SoundShelf.HTTPSURL
 
   @playlist_limit 2 * 1024 * 1024
@@ -77,64 +77,32 @@ defmodule SoundShelf.HLS.Client do
   def stream(playlist_url) do
     with :ok <- validate_url(playlist_url),
          {:ok, body} <- fetch(playlist_url, @playlist_limit),
-         {:ok, manifest} <- parse_playlist(body),
-         :ok <- validate_segments(manifest.segments),
-         {:ok, encryption} <- encryption_setup(manifest) do
-      {:ok, segment_stream(manifest.segments, encryption)}
+         {:ok, playlist} <- Playlist.parse(body, @max_segments),
+         :ok <- validate_segments(playlist.segments),
+         {:ok, encryption} <- encryption_setup(playlist.lines) do
+      {:ok, segment_stream(playlist.segments, encryption)}
     else
       {:error, %{stage: _stage} = error} -> {:error, error}
       {:error, reason} -> {:error, %{stage: :playlist, reason: reason}}
     end
-  rescue
-    _error -> {:error, %{stage: :playlist, reason: :invalid_playlist}}
   end
 
-  defp parse_playlist(body) do
-    manifest = HLS.parse(body)
-
-    with :ok <- validate_manifest(manifest) do
-      {:ok, manifest}
-    end
-  rescue
-    _error in [ArgumentError, FunctionClauseError, MatchError] -> {:error, :invalid_playlist}
-  end
-
-  defp validate_manifest(%Manifest{type: :vod, end_list: true, segments: segments} = manifest)
-       when is_list(segments) and length(segments) in 1..@max_segments do
-    cond do
-      manifest.x_map != nil ->
-        {:error, :unsupported_playlist}
-
-      unsupported_tags?(manifest.lines) or unsupported_segments?(segments) ->
-        {:error, :unsupported_playlist}
-
-      true ->
-        :ok
-    end
-  end
-
-  defp validate_manifest(_manifest), do: {:error, :unsupported_playlist}
-
-  defp unsupported_tags?(lines) do
-    Enum.any?(lines, &(&1.tag_name in ["EXT-X-MAP", "EXT-X-BYTERANGE", "EXT-X-DISCONTINUITY"]))
-  end
-
-  defp encryption_setup(manifest) do
-    keys = Enum.filter(manifest.lines, &(&1.tag_name == "EXT-X-KEY"))
+  defp encryption_setup(lines) do
+    keys = Enum.filter(lines, &(&1.tag_name == "EXT-X-KEY"))
 
     case keys do
       [] -> {:ok, nil}
-      [key] -> setup_key(manifest, key)
+      [key] -> setup_key(lines, key)
       _multiple_keys -> {:error, %{stage: :key, reason: :unsupported_playlist}}
     end
   end
 
-  defp setup_key(manifest, key_line) do
+  defp setup_key(lines, key_line) do
     attrs = key_line.attributes
     uri = Map.get(attrs, "URI")
     iv = Map.get(attrs, "IV")
-    key_index = Enum.find_index(manifest.lines, &(&1 == key_line))
-    first_segment_index = Enum.find_index(manifest.lines, &(&1.type == :uri))
+    key_index = Enum.find_index(lines, &(&1 == key_line))
+    first_segment_index = Enum.find_index(lines, &(&1.type == :uri))
     key_format = Map.get(attrs, "KEYFORMAT")
 
     with true <- Map.get(attrs, "METHOD") == "AES-128",
@@ -161,12 +129,6 @@ defmodule SoundShelf.HLS.Client do
   end
 
   defp decode_iv(_iv), do: {:error, :unsupported_playlist}
-
-  defp unsupported_segments?(segments) do
-    Enum.any?(segments, fn segment ->
-      segment.byte_range != nil or segment.discontinuity
-    end)
-  end
 
   defp validate_segments(segments) do
     if Enum.all?(segments, &(validate_url(&1.uri) == :ok)) do
@@ -228,6 +190,10 @@ defmodule SoundShelf.HLS.Client do
     request =
       Req.Request.prepend_response_steps(request, hls_size_limit: &halt_size_limited_response/1)
 
+    # Req returns transport/HTTP failures as tuples. A raised exception
+    # here is a bug in this client's option construction or a step, and
+    # it crashes so the acquisition attempt fails and Oban retries with
+    # the original stacktrace instead of a routine request_failed.
     case Req.request(request) do
       {:ok, %{body: :body_too_large}} ->
         {:error, :body_too_large}
@@ -244,8 +210,6 @@ defmodule SoundShelf.HLS.Client do
       {:error, _reason} ->
         {:error, :request_failed}
     end
-  rescue
-    _error -> {:error, :request_failed}
   end
 
   defp halt_size_limited_response({request, response}) do

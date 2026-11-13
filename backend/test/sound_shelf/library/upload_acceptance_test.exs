@@ -87,26 +87,29 @@ defmodule SoundShelf.Library.UploadAcceptanceTest do
   } do
     reference = stage_upload(tmp_dir, storage_root, "mp3")
 
-    # A controlled database failure: the job insert is refused.
+    # A controlled database failure: the job insert raises an undeclared
+    # constraint violation. That is an unexpected failure, not a refusal —
+    # it crashes the action and unwinds the transaction. Ash preserves the
+    # origin inside the Unknown error it re-raises to the caller.
     Repo.query!(
       "ALTER TABLE oban_jobs ADD CONSTRAINT blocked_imports CHECK (worker <> 'SoundShelf.Library.ImportWorker')"
     )
 
-    assert {:error, error} =
-             Library.accept_upload(
-               %{title: "The Long Book", author: "A. Writer"},
-               private_arguments: %{staged_source: reference, storage_root: storage_root}
-             )
+    assert_raise Ash.Error.Unknown, ~r/blocked_imports/, fn ->
+      Library.accept_upload(
+        %{title: "The Long Book", author: "A. Writer"},
+        private_arguments: %{staged_source: reference, storage_root: storage_root}
+      )
+    end
 
     # the record was rolled back with its job
     assert Library.list_audiobooks!().results == []
     assert Repo.aggregate(Oban.Job, :count) == 0
 
-    # the refusal is a known rejection, so the staged source is cleaned up
-    # after the transaction
-    assert %Ash.Error.Invalid{} = error
-    assert {:error, :invalid_reference} = Storage.resolve_source(reference, root: storage_root)
-    refute reservation?(storage_root, reference)
+    # the crash leaves the outcome unknown, so the staged source is kept
+    # for a later retry instead of being cleaned up as a rejection
+    assert {:ok, _source} = Storage.resolve_source(reference, root: storage_root)
+    assert reservation?(storage_root, reference)
   end
 
   test "rolls the record back when an active import job already exists", %{

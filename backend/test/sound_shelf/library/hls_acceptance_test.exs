@@ -114,25 +114,28 @@ defmodule SoundShelf.Library.HLSAcceptanceTest do
   } do
     reservation = reserve(storage_root)
 
-    # A controlled database failure: the job insert is refused.
+    # A controlled database failure: the job insert raises an undeclared
+    # constraint violation. That is an unexpected failure, not a refusal —
+    # it crashes the action and unwinds the transaction. Ash preserves the
+    # origin inside the Unknown error it re-raises to the caller.
     Repo.query!(
       "ALTER TABLE oban_jobs ADD CONSTRAINT blocked_imports CHECK (worker <> 'SoundShelf.Library.ImportWorker')"
     )
 
-    assert {:error, error} =
-             Library.accept_hls(
-               %{title: "The Long Book", author: "A. Writer", playlist_url: @playlist_url},
-               private_arguments: %{reservation: reservation, storage_root: storage_root}
-             )
+    assert_raise Ash.Error.Unknown, ~r/blocked_imports/, fn ->
+      Library.accept_hls(
+        %{title: "The Long Book", author: "A. Writer", playlist_url: @playlist_url},
+        private_arguments: %{reservation: reservation, storage_root: storage_root}
+      )
+    end
 
     # the record was rolled back with its job
     assert Library.list_audiobooks!().results == []
     assert Repo.aggregate(Oban.Job, :count) == 0
 
-    # the refusal is a known rejection, so the reservation is cleaned up
-    # after the transaction
-    assert %Ash.Error.Invalid{} = error
-    refute reservation?(storage_root, reservation)
+    # the crash leaves the outcome unknown, so the staged reservation is
+    # kept for a later retry instead of being cleaned up as a rejection
+    assert reservation?(storage_root, reservation)
   end
 
   test "rolls the record back when an active import job already exists", %{

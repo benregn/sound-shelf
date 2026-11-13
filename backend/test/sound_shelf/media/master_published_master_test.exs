@@ -203,16 +203,30 @@ defmodule SoundShelf.Media.MasterPublishedMasterTest do
                before_verification: :record_activity
              )
 
-    assert {:error, :verification_callback_failed} =
-             Media.prepare_source(reference, %{title: "The Long Book", author: "A. Writer"},
-               root: storage_root,
-               before_verification: fn -> raise "activity failed" end
-             )
-
     assert {:ok, source} = Storage.resolve_source(reference, root: storage_root)
     assert File.regular?(source)
 
     book_path = Path.join(storage_root, reference.storage_directory)
     assert_only_source(book_path, reference)
+  end
+
+  test "a raised before-verification callback crashes the attempt", %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+    reference = stage!(storage_root, MediaFixtures.mono_mp3(root), "book.mp3")
+
+    # A raise is a bug in trusted callback code: it surfaces unchanged
+    # instead of becoming a routine verification refusal, and the attempt
+    # fails the way Oban can retry.
+    assert_raise RuntimeError, ~r/activity failed/, fn ->
+      Media.prepare_source(reference, %{title: "The Long Book", author: "A. Writer"},
+        root: storage_root,
+        before_verification: fn -> raise "activity failed" end
+      )
+    end
+
+    # The source is never touched; the candidate attempt stays behind as
+    # owned scratch — nothing adopts or reaps it today.
+    assert {:ok, source} = Storage.resolve_source(reference, root: storage_root)
+    assert File.regular?(source)
   end
 end
