@@ -6,7 +6,6 @@ defmodule SoundShelf.Library.AudiobookTest do
   alias SoundShelf.Library
   alias SoundShelf.Library.Audiobook
   alias SoundShelf.Library.Audiobook.Changes.RecordHlsSource
-  alias SoundShelf.Library.ImportWorker
   alias SoundShelf.Storage.Source
   alias SoundShelfWeb.Endpoint
 
@@ -409,32 +408,6 @@ defmodule SoundShelf.Library.AudiobookTest do
         assert %Ash.Error.Invalid{} = error
         assert invalid_inputs(error) == [:cover_image_url]
       end
-    end
-
-    test "an active import job for the same identity refuses the acceptance" do
-      reservation = reservation()
-
-      {:ok, _existing} =
-        %{"audiobook_id" => reservation.audiobook_id} |> ImportWorker.new() |> Oban.insert()
-
-      log =
-        ExUnit.CaptureLog.capture_log(fn ->
-          assert {:error, error} =
-                   Library.accept_hls(
-                     %{
-                       title: "The Long Book",
-                       author: "A. Writer",
-                       playlist_url: "https://media.example.com/book/playlist.m3u8"
-                     },
-                     private_arguments: %{reservation: reservation}
-                   )
-
-          assert %Ash.Error.Invalid{} = error
-          assert invalid_inputs(error) == [:id]
-        end)
-
-      refute Repo.get(Audiobook, reservation.audiobook_id)
-      refute log =~ reservation.storage_directory
     end
 
     test "an unexpected failure inside the job insert crashes the hook" do

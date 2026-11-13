@@ -6,9 +6,9 @@ defmodule SoundShelf.HLS.ClientTest do
   custom TLS server is contacted.
   """
 
+  # The log-capturing cases live in ClientLogTest, so these tests can run
+  # beside other tests without captures interleaving.
   use ExUnit.Case, async: true
-
-  import ExUnit.CaptureLog
 
   alias SoundShelf.HLS.Client
 
@@ -231,26 +231,6 @@ defmodule SoundShelf.HLS.ClientTest do
     refute_received {:requested, _}
   end
 
-  test "keeps malformed playlist errors free of playlist content" do
-    marker = "token=secret-marker"
-
-    Req.Test.stub(
-      self(),
-      &Req.Test.text(
-        &1,
-        "#EXTM3U\n#EXT-X-TARGETDURATION:1x\n#EXTINF:1,\nhttps://cdn.test/a.ts?#{marker}\n#EXT-X-ENDLIST\n"
-      )
-    )
-
-    log =
-      capture_log(fn ->
-        assert {:error, %{stage: :playlist, reason: :invalid_playlist}} =
-                 Client.stream(@playlist_url)
-      end)
-
-    refute log =~ marker
-  end
-
   test "accepts a playlist whose unparseable numeric field becomes its default" do
     # Locked-parser find_int returns nil for a wholly nonnumeric field; the
     # playlist is otherwise valid, matching the previous accept behavior.
@@ -366,25 +346,6 @@ defmodule SoundShelf.HLS.ClientTest do
 
     assert {:ok, _stream} = Client.stream(edge)
     assert {:error, %{stage: :playlist, reason: :unsupported_playlist}} = Client.stream(over)
-  end
-
-  test "a raising playlist request crashes with the original exception" do
-    Req.Test.stub(self(), fn _conn ->
-      raise "playlist step bug #{@playlist_url}"
-    end)
-
-    # A raised request step is a bug, not a transport failure: it surfaces
-    # unchanged so Oban retries with the real stacktrace instead of a
-    # routine request_failed. The client itself logs nothing.
-    log =
-      capture_log(fn ->
-        assert_raise RuntimeError, ~r/playlist step bug/, fn ->
-          Client.stream(@playlist_url)
-        end
-      end)
-
-    refute log =~ "playlist step bug"
-    refute log =~ "signature=secret"
   end
 
   test "a raising key request crashes with the original exception" do
