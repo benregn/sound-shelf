@@ -8,6 +8,7 @@ Always consult the "ash-framework" skill before writing any Ash code (almost alw
 
 - Keep changes small and simple.
 - Preserve existing files unless the user asks you to remove them.
+- No `try`/`rescue`/`catch`/`after` in application code: return tuples and let the process crash (see [Error handling: let it crash](../docs/elixir-error-handling.md))
 
 <important if="writing Ash code">
 ## Ash Framework Guidelines
