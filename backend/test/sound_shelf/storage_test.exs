@@ -313,6 +313,110 @@ defmodule SoundShelf.StorageTest do
     assert {:ok, _second_path} = Storage.resolve_source(second, root: storage_root)
   end
 
+  test "refuses malformed, reserved and nonbinary metadata labels", %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+
+    for metadata <- [
+          %{author: <<0xFF, 0xFE>>, title: "Book"},
+          %{author: "Author", title: <<0x80>>},
+          %{author: "Author", title: <<0x61, 0xC0, 0x80>>},
+          %{author: "Author", title: <<0xE2, 0x82>>},
+          %{author: 1, title: "Book"},
+          %{author: "Author", title: nil},
+          %{author: ~c"Author", title: "Book"},
+          %{author: ".", title: "Book"},
+          %{author: "..", title: "Book"},
+          %{author: "...", title: "Book"},
+          %{author: " . ", title: "Book"},
+          %{author: "", title: "Book"},
+          %{author: "   ", title: "Book"},
+          %{author: ". . .", title: "Book"},
+          %{author: "Author", title: ". ."}
+        ] do
+      assert {:error, :invalid_metadata_labels} =
+               Storage.reserve_audiobook(metadata, root: storage_root),
+             "expected refusal for #{inspect(metadata)}"
+    end
+
+    refute File.exists?(storage_root)
+  end
+
+  test "normalizes separators, control bytes and combining marks into NFC components", %{
+    tmp_dir: root
+  } do
+    storage_root = Path.join(root, "storage")
+
+    assert {:ok, spaced} =
+             Storage.reserve_audiobook(
+               %{author: "A/B\\C", title: "D\x00E\x1FF\x7FG\nH\tI"},
+               root: storage_root
+             )
+
+    assert spaced.storage_directory == "A B C/D E F G H I"
+
+    assert {:ok, composed} =
+             Storage.reserve_audiobook(
+               %{author: "Ło" <> <<0xCC, 0x88>> <> "w", title: "e" <> <<0xCC, 0x81>> <> "l"},
+               root: storage_root
+             )
+
+    assert composed.storage_directory == "Łöw/él"
+
+    assert {:ok, stripped} =
+             Storage.reserve_audiobook(
+               %{author: "..Author", title: ".sound-shelf-owner"},
+               root: storage_root
+             )
+
+    assert stripped.storage_directory == "Author/sound-shelf-owner"
+    refute Path.basename(stripped.storage_directory) == ".sound-shelf-owner"
+  end
+
+  test "strips interleaved dot and whitespace prefixes from components", %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+
+    for label <- [
+          ". ..Author",
+          ". . \x00.sound-shelf-owner",
+          ".//\\. .◌́/ ł/. \x00\x00aa.",
+          ".. \t.Book"
+        ] do
+      assert {:ok, reservation} =
+               Storage.reserve_audiobook(%{author: "A", title: label}, root: storage_root),
+             "expected reservation for #{inspect(label)}"
+
+      for component <- Path.split(reservation.storage_directory) do
+        refute String.starts_with?(component, "."),
+               "leading dot survived in #{inspect(component)} from #{inspect(label)}"
+      end
+    end
+  end
+
+  test "clips long labels at grapheme boundaries within the component byte limit", %{
+    tmp_dir: root
+  } do
+    storage_root = Path.join(root, "storage")
+
+    assert {:ok, clipped} =
+             Storage.reserve_audiobook(
+               %{author: String.duplicate("ł", 200), title: "Book"},
+               root: storage_root
+             )
+
+    [author_component | _rest] = Path.split(clipped.storage_directory)
+    assert author_component == String.duplicate("ł", 90)
+    assert String.valid?(author_component)
+
+    assert {:ok, decomposed} =
+             Storage.reserve_audiobook(
+               %{author: "Book", title: String.duplicate("a" <> <<0xCC, 0x81>>, 200)},
+               root: storage_root
+             )
+
+    [_author, title_component] = Path.split(decomposed.storage_directory)
+    assert title_component == String.duplicate("á", 90)
+  end
+
   test "a probe failure removes only its owned reservation", %{tmp_dir: root} do
     input = MediaFixtures.audio(root, "mp3", "libmp3lame")
     executable = Path.join(root, "failed-probe")

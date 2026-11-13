@@ -488,7 +488,8 @@ defmodule SoundShelf.Storage do
 
   defp sanitize_component(value) when is_binary(value) do
     with true <- String.valid?(value),
-         normalized <- :unicode.characters_to_nfc_binary(value),
+         normalized when is_binary(normalized) <-
+           :unicode.characters_to_nfc_binary(value),
          cleaned <-
            normalized
            |> String.replace(~r/[\\\/\x00-\x1F\x7F]/u, " ")
@@ -496,8 +497,7 @@ defmodule SoundShelf.Storage do
            |> String.trim()
            |> String.trim_trailing(".")
            |> String.trim_trailing(" "),
-         cleaned <- String.trim_leading(cleaned, "."),
-         cleaned <- String.trim(cleaned),
+         cleaned <- String.replace(cleaned, ~r/^[\s.]+/u, ""),
          true <- cleaned not in ["", ".", "..", @owner_file, ".upload.mp3", ".upload.m4a"],
          clipped <- truncate_utf8(cleaned, @max_component_bytes),
          clipped <- clipped |> String.trim() |> String.trim_trailing("."),
@@ -506,8 +506,6 @@ defmodule SoundShelf.Storage do
     else
       _invalid_result -> {:error, :invalid_metadata_labels}
     end
-  rescue
-    _exception -> {:error, :invalid_metadata_labels}
   end
 
   defp sanitize_component(_value), do: {:error, :invalid_metadata_labels}

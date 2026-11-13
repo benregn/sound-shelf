@@ -160,15 +160,20 @@ defmodule SoundShelf.HLS do
 
   # The segments are written in order. A segment that cannot be acquired
   # fails the whole acquisition instead of disappearing into the recording.
+  # A write refusal is an expected failure and returns :write_failed; the
+  # named DownloadError carries the segment stage's own bounded reason.
+  # Any other raised failure is a bug: it unwinds through acquire, the
+  # attempt directory stays behind as owned scratch, and Oban retries
+  # with the original stacktrace.
   defp copy_segments(stream, file) do
-    Enum.each(stream, fn bytes ->
-      :ok = IO.binwrite(file, bytes)
+    Enum.reduce_while(stream, :ok, fn bytes, :ok ->
+      case :file.write(file, bytes) do
+        :ok -> {:cont, :ok}
+        {:error, _reason} -> {:halt, {:error, :write_failed}}
+      end
     end)
-
-    :ok
   rescue
     error in Client.DownloadError -> {:error, error.reason}
-    _other -> {:error, :write_failed}
   end
 
   defp build_source(_scratch, _attempt, _settings, {:error, reason}), do: {:error, reason}

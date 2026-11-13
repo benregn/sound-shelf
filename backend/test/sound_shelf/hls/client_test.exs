@@ -8,6 +8,8 @@ defmodule SoundShelf.HLS.ClientTest do
 
   use ExUnit.Case, async: true
 
+  import ExUnit.CaptureLog
+
   alias SoundShelf.HLS.Client
 
   @playlist_url "https://media.test/v1/playlist?signature=secret"
@@ -169,6 +171,106 @@ defmodule SoundShelf.HLS.ClientTest do
     end
   end
 
+  test "refuses malformed playlist bodies with fixed safe reasons" do
+    parent = self()
+
+    bodies = [
+      # An EXTINF chunk with no URI line: HLS.Segment.build raises BadMapError.
+      {"#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6.0,\n#EXT-X-ENDLIST\n", :invalid_playlist},
+      # A partial numeric field: Float.parse remainder match raises MatchError.
+      {"#EXTM3U\n#EXT-X-TARGETDURATION:1x\n#EXTINF:1,\n#{@first_url}\n#EXT-X-ENDLIST\n", :invalid_playlist},
+      # An attribute pair without '=': the list match raises MatchError.
+      {"#EXTM3U\n#EXT-X-KEY:METHOD=NONE,BROKEN\n#EXTINF:1,\n#{@first_url}\n#EXT-X-ENDLIST\n", :invalid_playlist},
+      # A segment chunk with no EXTINF: get_float_attribute(nil) raises
+      # FunctionClauseError.
+      {"#EXTM3U\n#EXT-X-PROGRAM-DATE-TIME:2024-01-01T00:00:00Z\n#{@first_url}\n#EXT-X-ENDLIST\n", :invalid_playlist},
+      # Not UTF-8: refused before the parser runs.
+      {<<0xFF, 0xFE, 0xFD>>, :invalid_playlist},
+      {<<0, 1, 2, 255, 254>>, :invalid_playlist},
+      # A lone URI line is a segment chunk without EXTINF:
+      # get_float_attribute(nil) raises FunctionClauseError.
+      {"plain text without any tags\n", :invalid_playlist},
+      # A complete segment without EXT-X-ENDLIST parses to a live manifest,
+      # which is unsupported rather than invalid.
+      {"#EXTM3U\n#EXTINF:1,\n#{@first_url}\n", :unsupported_playlist}
+    ]
+
+    for {body, expected} <- bodies do
+      Req.Test.stub(self(), fn conn ->
+        send(parent, {:requested, conn.request_path})
+        Req.Test.text(conn, body)
+      end)
+
+      assert {:error, %{stage: :playlist, reason: ^expected}} = Client.stream(@playlist_url)
+    end
+  end
+
+  test "refuses unsupported tag families before parser builders run" do
+    parent = self()
+
+    for {body, expected} <- [
+          # A master playlist missing its variant URI used to reach
+          # HLS.Variant.build and classify as invalid; the family screen
+          # rejects it as unsupported before any builder runs.
+          {"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=10\n#EXT-X-ENDLIST\n", :unsupported_playlist},
+          {~s(#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,URI="a.m3u8"\n#EXT-X-ENDLIST\n), :unsupported_playlist},
+          {"#EXTM3U\n#EXT-X-BYTERANGE:100@0\n#EXTINF:1,\n#{@first_url}\n#EXT-X-ENDLIST\n", :unsupported_playlist},
+          {"#EXTM3U\n#EXTINF:1,\n#EXT-X-DISCONTINUITY\n#{@first_url}\n#EXT-X-ENDLIST\n", :unsupported_playlist}
+        ] do
+      Req.Test.stub(self(), fn conn ->
+        send(parent, {:requested, conn.request_path})
+        Req.Test.text(conn, body)
+      end)
+
+      assert {:error, %{stage: :playlist, reason: ^expected}} = Client.stream(@playlist_url)
+    end
+
+    # Only the playlist request was made: unsupported bodies never reach
+    # segment or key fetches.
+    for _request <- 1..4, do: assert_received({:requested, "/v1/playlist"})
+    refute_received {:requested, _}
+  end
+
+  test "keeps malformed playlist errors free of playlist content" do
+    marker = "token=secret-marker"
+
+    Req.Test.stub(
+      self(),
+      &Req.Test.text(
+        &1,
+        "#EXTM3U\n#EXT-X-TARGETDURATION:1x\n#EXTINF:1,\nhttps://cdn.test/a.ts?#{marker}\n#EXT-X-ENDLIST\n"
+      )
+    )
+
+    log =
+      capture_log(fn ->
+        assert {:error, %{stage: :playlist, reason: :invalid_playlist}} =
+                 Client.stream(@playlist_url)
+      end)
+
+    refute log =~ marker
+  end
+
+  test "accepts a playlist whose unparseable numeric field becomes its default" do
+    # Locked-parser find_int returns nil for a wholly nonnumeric field; the
+    # playlist is otherwise valid, matching the previous accept behavior.
+    Req.Test.stub(self(), fn conn ->
+      case conn.request_path do
+        "/v1/playlist" ->
+          Req.Test.text(
+            conn,
+            "#EXTM3U\n#EXT-X-TARGETDURATION:notanum\n#EXTINF:1,\n#{@first_url}\n#EXT-X-ENDLIST\n"
+          )
+
+        "/one.ts" ->
+          Req.Test.text(conn, "audio")
+      end
+    end)
+
+    assert {:ok, stream} = Client.stream(@playlist_url)
+    assert Enum.to_list(stream) == ["audio"]
+  end
+
   test "refuses an unsupported playlist shape without requesting a key" do
     parent = self()
 
@@ -223,6 +325,96 @@ defmodule SoundShelf.HLS.ClientTest do
     end
 
     assert :atomics.get(requests, 1) == 0
+  end
+
+  test "enforces the playlist byte cap exactly at the fetch boundary" do
+    # The cap is 2 MiB. A trailing "# " line pads the body to the boundary;
+    # the parser rejects "# " lines as comments, so the pad changes nothing.
+    base = playlist([@first_url])
+    limit = 2 * 1024 * 1024
+    pad = &(base <> "# " <> String.duplicate("x", &1 - byte_size(base) - 2))
+
+    Req.Test.stub(self(), fn conn ->
+      case conn.query_string do
+        "signature=at-limit" -> Req.Test.text(conn, pad.(limit))
+        "signature=over-limit" -> Req.Test.text(conn, pad.(limit + 1))
+      end
+    end)
+
+    at_limit = String.replace(@playlist_url, "signature=secret", "signature=at-limit")
+    over_limit = String.replace(@playlist_url, "signature=secret", "signature=over-limit")
+
+    assert {:ok, _stream} = Client.stream(at_limit)
+    assert {:error, %{stage: :playlist, reason: :body_too_large}} = Client.stream(over_limit)
+  end
+
+  test "accepts the segment-count boundary and refuses one segment more" do
+    body = fn count ->
+      segments = Enum.map_join(1..count, "", &"#EXTINF:1,\nhttps://cdn.test/s#{&1}.ts\n")
+      "#EXTM3U\n#{segments}#EXT-X-ENDLIST\n"
+    end
+
+    Req.Test.stub(self(), fn conn ->
+      case conn.query_string do
+        "signature=edge" -> Req.Test.text(conn, body.(10_000))
+        "signature=over" -> Req.Test.text(conn, body.(10_001))
+      end
+    end)
+
+    edge = String.replace(@playlist_url, "signature=secret", "signature=edge")
+    over = String.replace(@playlist_url, "signature=secret", "signature=over")
+
+    assert {:ok, _stream} = Client.stream(edge)
+    assert {:error, %{stage: :playlist, reason: :unsupported_playlist}} = Client.stream(over)
+  end
+
+  test "a raising playlist request crashes with the original exception" do
+    Req.Test.stub(self(), fn _conn ->
+      raise "playlist step bug #{@playlist_url}"
+    end)
+
+    # A raised request step is a bug, not a transport failure: it surfaces
+    # unchanged so Oban retries with the real stacktrace instead of a
+    # routine request_failed. The client itself logs nothing.
+    log =
+      capture_log(fn ->
+        assert_raise RuntimeError, ~r/playlist step bug/, fn ->
+          Client.stream(@playlist_url)
+        end
+      end)
+
+    refute log =~ "playlist step bug"
+    refute log =~ "signature=secret"
+  end
+
+  test "a raising key request crashes with the original exception" do
+    Req.Test.stub(self(), fn conn ->
+      case conn.request_path do
+        "/v1/playlist" -> Req.Test.text(conn, encrypted_playlist([@first_url]))
+        "/key" -> raise "key step bug"
+      end
+    end)
+
+    assert_raise RuntimeError, ~r/key step bug/, fn ->
+      Client.stream(@playlist_url)
+    end
+  end
+
+  test "a raising segment request crashes the stream with the original exception" do
+    Req.Test.stub(self(), fn conn ->
+      case conn.request_path do
+        "/v1/playlist" -> Req.Test.text(conn, playlist([@first_url]))
+        "/one.ts" -> raise "segment step bug token=one"
+      end
+    end)
+
+    assert {:ok, stream} = Client.stream(@playlist_url)
+
+    # A bug raised inside fetch propagates through the segment stream as
+    # itself; only returned failures are wrapped into DownloadError.
+    assert_raise RuntimeError, ~r/segment step bug/, fn ->
+      Enum.to_list(stream)
+    end
   end
 
   defp playlist(urls) do

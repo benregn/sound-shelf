@@ -148,8 +148,6 @@ defmodule SoundShelf.Library.ImportWorker do
       {:ok, record} -> import_record(record, opts)
       {:error, _error} -> {:error, :unknown_audiobook}
     end
-  rescue
-    _exception -> {:error, :internal_error}
   end
 
   defp import_record(record, opts) do
@@ -634,9 +632,11 @@ defmodule SoundShelf.Library.ImportWorker do
   end
 
   # The cleanup runs only after the verified master and the ready commit.
-  # Every failure here stays bounded and keeps the job successful: the
-  # master is published and the record is ready, so a cleanup failure must
-  # not fail the job or downgrade the record.
+  # Returned failures stay bounded and keep the job successful: the master
+  # is published and the record is ready, so a cleanup refusal must not
+  # fail the job or downgrade the record. A raised failure is unexpected:
+  # the attempt fails and Oban retries, which re-enters through
+  # reuse_ready since the record is already ready.
   defp cleanup(ready, reference, prepared, opts) do
     case inspect_cleanup(opts) do
       :ok ->
@@ -648,14 +648,13 @@ defmodule SoundShelf.Library.ImportWorker do
         warning("cleanup_inspection_failed", ready.id, reason)
         :ok
     end
-  rescue
-    _exception -> warning("cleanup_failed", ready.id, :unexpected)
   end
 
   # The trusted per-call seam runs after the ready commit and before
-  # anything is removed, so a test can inspect the published master while the
-  # original source still exists. An unexpected failure of the seam belongs
-  # to the cleanup region, which keeps the job successful.
+  # anything is removed, so a test can inspect the published master while
+  # the original source still exists. A raised failure of the seam is a
+  # bug in trusted code: it fails the attempt instead of being logged as
+  # a routine cleanup refusal.
   defp inspect_cleanup(opts) do
     case Keyword.get(opts, :before_cleanup) do
       nil -> :ok
@@ -673,9 +672,9 @@ defmodule SoundShelf.Library.ImportWorker do
   end
 
   # The known candidate is removed through the storage module's targeted
-  # cleanup. It never touches the source or the published master. An
-  # unexpected failure leaves the candidate behind and keeps the job
-  # successful.
+  # cleanup. It never touches the source or the published master. A
+  # returned failure leaves the candidate behind and keeps the job
+  # successful; a raised failure is a bug and fails the attempt.
   defp discard_candidate(nil, _reference, _opts), do: :ok
 
   defp discard_candidate(prepared, reference, opts) do
@@ -693,8 +692,6 @@ defmodule SoundShelf.Library.ImportWorker do
       :ok -> :ok
       {:error, reason} -> warning("candidate_cleanup_failed", reference.audiobook_id, reason)
     end
-  rescue
-    _exception -> warning("candidate_cleanup_failed", reference.audiobook_id, :unexpected)
   end
 
   # The staged source is removed through the storage module's targeted
@@ -720,8 +717,6 @@ defmodule SoundShelf.Library.ImportWorker do
       fn -> Storage.discard_source_attempt(reference, format, storage_options(opts)) end,
       opts
     )
-  rescue
-    _exception -> {:error, :unexpected}
   end
 
   defp clear_source(record) do

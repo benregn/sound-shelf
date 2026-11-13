@@ -769,14 +769,15 @@ defmodule SoundShelf.Media do
     end
   end
 
+  # The contract is a returned outcome: a raised failure is a bug in
+  # trusted callback code, and it crashes the attempt so the job retries
+  # with the original failure visible instead of a routine refusal.
   defp invoke_callback(callback) do
     case callback.() do
       :ok -> :ok
       {:error, reason} when is_atom(reason) -> {:error, reason}
       _other -> {:error, :verification_callback_failed}
     end
-  rescue
-    _exception -> {:error, :verification_callback_failed}
   end
 
   # The published master is the book's own deterministic file. The absolute

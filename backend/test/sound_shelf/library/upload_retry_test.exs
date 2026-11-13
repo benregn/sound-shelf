@@ -101,20 +101,23 @@ defmodule SoundShelf.Library.UploadRetryTest do
     # retry writes into
     Repo.delete_all(Oban.Job)
 
-    # A controlled database failure: the job insert is refused.
+    # A controlled database failure: the job insert raises an undeclared
+    # constraint violation. That is an unexpected failure, not a refusal —
+    # it crashes the retry and unwinds the transaction; the caller decides.
+    # Ash preserves the origin inside the Unknown error it re-raises.
     Repo.query!(
       "ALTER TABLE oban_jobs ADD CONSTRAINT blocked_imports CHECK (worker <> 'SoundShelf.Library.ImportWorker')"
     )
 
     log =
       capture_log(fn ->
-        assert {:error, error} = Library.retry(failed)
-        assert %Ash.Error.Invalid{} = error
+        assert_raise Ash.Error.Unknown, ~r/blocked_imports/, fn ->
+          Library.retry(failed)
+        end
       end)
 
-    # the refusal is reported with the identity only
-    assert log =~ "import_enqueue_failed"
-    assert log =~ failed.id
+    # nothing is reported as a refusal, and no raw diagnostics reach the log
+    refute log =~ "import_enqueue_failed"
     refute log =~ "blocked_imports"
 
     # the transition was rolled back with its job

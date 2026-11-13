@@ -159,6 +159,114 @@ defmodule SoundShelf.HLS.ProducerTest do
     end
   end
 
+  test "refuses a malformed playlist body and cleans the attempt", %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+
+    for {body, expected} <- [
+          {<<0xFF, 0xFE, 0xFD>>, :invalid_playlist},
+          {"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=10\nhttps://cdn.test/a.m3u8\n", :unsupported_playlist}
+        ] do
+      Req.Test.stub(self(), &Req.Test.text(&1, body))
+
+      reservation = reserve!(storage_root, "Malformed #{expected}")
+
+      assert {:error, ^expected} =
+               HLS.acquire(reservation, @playlist_url, root: storage_root)
+
+      book = Path.join(storage_root, reservation.storage_directory)
+      assert File.ls!(book) == [".sound-shelf-owner"]
+    end
+  end
+
+  test "a raising playlist request crashes the acquisition and leaves the owned attempt", %{
+    tmp_dir: root
+  } do
+    storage_root = Path.join(root, "storage")
+
+    Req.Test.stub(self(), fn _conn ->
+      raise "playlist step bug token=secret-marker"
+    end)
+
+    reservation = reserve!(storage_root, "Raising Playlist")
+
+    # A raised request step is a bug: it unwinds the acquisition with the
+    # original exception instead of a routine request_failed. The attempt
+    # directory stays behind as owned scratch; a retried acquisition
+    # allocates a fresh attempt, and nothing adopts or reaps the old one.
+    # The producer itself logs nothing.
+    log =
+      capture_log(fn ->
+        assert_raise RuntimeError, ~r/playlist step bug/, fn ->
+          HLS.acquire(reservation, @playlist_url, root: storage_root)
+        end
+      end)
+
+    refute log =~ "secret-marker"
+    book = Path.join(storage_root, reservation.storage_directory)
+    assert book |> File.ls!() |> Enum.any?(&String.starts_with?(&1, ".source-"))
+  end
+
+  test "a raising segment request crashes the acquisition and leaves the owned attempt", %{
+    tmp_dir: root
+  } do
+    storage_root = Path.join(root, "storage")
+    segments = MediaFixtures.mpegts_segments(root, "raise-seg", :mp3, 2)
+    playlist = segments |> absolute() |> MediaFixtures.media_playlist()
+
+    Req.Test.stub(self(), fn conn ->
+      case conn.request_path do
+        "/v1/playlist" -> Req.Test.text(conn, playlist)
+        "/" <> _segment -> raise "segment step bug token=secret-marker"
+      end
+    end)
+
+    reservation = reserve!(storage_root, "Raising Segment")
+
+    log =
+      capture_log(fn ->
+        assert_raise RuntimeError, ~r/segment step bug/, fn ->
+          HLS.acquire(reservation, @playlist_url, root: storage_root)
+        end
+      end)
+
+    refute log =~ "secret-marker"
+    book = Path.join(storage_root, reservation.storage_directory)
+    assert book |> File.ls!() |> Enum.any?(&String.starts_with?(&1, ".source-"))
+  end
+
+  test "a raising key request crashes the acquisition and leaves the owned attempt", %{
+    tmp_dir: root
+  } do
+    storage_root = Path.join(root, "storage")
+    segments = MediaFixtures.mpegts_segments(root, "raise-key", :mp3, 2)
+
+    playlist =
+      segments
+      |> absolute()
+      |> MediaFixtures.media_playlist({@segment_base <> "key.bin", @key, @iv})
+
+    Req.Test.stub(self(), fn conn ->
+      case conn.request_path do
+        "/v1/playlist" -> Req.Test.text(conn, playlist)
+        "/key.bin" -> raise "key step bug token=secret-marker"
+        "/" <> _segment -> Plug.Conn.resp(conn, :ok, "unreached")
+      end
+    end)
+
+    reservation = reserve!(storage_root, "Raising Key")
+
+    log =
+      capture_log(fn ->
+        assert_raise RuntimeError, ~r/key step bug/, fn ->
+          HLS.acquire(reservation, @playlist_url, root: storage_root)
+        end
+      end)
+
+    refute log =~ "secret-marker"
+    book = Path.join(storage_root, reservation.storage_directory)
+    assert book |> File.ls!() |> Enum.any?(&String.starts_with?(&1, ".source-"))
+  end
+
   test "keeps a file that the producer did not create", %{tmp_dir: root} do
     storage_root = Path.join(root, "storage")
     parent = self()

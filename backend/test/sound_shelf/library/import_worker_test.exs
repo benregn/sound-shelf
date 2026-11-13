@@ -743,7 +743,43 @@ defmodule SoundShelf.Library.ImportWorkerTest do
     assert source_exists?(storage_root, reference)
   end
 
-  test "keeps the source and the job successful when the cleanup inspection raises", %{
+  test "a raised cleanup inspection fails the attempt and the retry converges", %{
+    tmp_dir: tmp_dir,
+    storage_root: storage_root
+  } do
+    {audiobook, reference} = accept_upload(tmp_dir, storage_root, MediaFixtures.mono_mp3(tmp_dir))
+
+    # A raised inspection is a bug in trusted code: the ready commit has
+    # already landed, so the attempt fails with the original exception and
+    # nothing is removed.
+    assert_raise RuntimeError, ~r/inspection failed/, fn ->
+      ImportWorker.import_audiobook(audiobook.id,
+        root: storage_root,
+        before_cleanup: fn -> raise "the inspection failed" end
+      )
+    end
+
+    ready = Library.get_audiobook!(audiobook.id)
+
+    # the audiobook is ready and its master is published
+    assert ready.state == :ready
+    assert ready.master_path != nil
+
+    # the interrupted cleanup kept the source and its reference
+    assert ready.upload_path == reference.source_path
+    assert source_exists?(storage_root, reference)
+
+    # the retried attempt enters through reuse_ready and finishes the
+    # pending cleanup
+    assert :ok = ImportWorker.import_audiobook(audiobook.id, root: storage_root)
+
+    converged = Library.get_audiobook!(audiobook.id)
+    assert converged.state == :ready
+    assert converged.upload_path == nil
+    refute source_exists?(storage_root, reference)
+  end
+
+  test "keeps the source and the job successful when the source deletion is refused", %{
     tmp_dir: tmp_dir,
     storage_root: storage_root
   } do
@@ -754,13 +790,13 @@ defmodule SoundShelf.Library.ImportWorkerTest do
         assert :ok =
                  ImportWorker.import_audiobook(audiobook.id,
                    root: storage_root,
-                   before_cleanup: fn -> raise "the inspection failed" end
+                   deletion: refusing_deletion(:source)
                  )
       end)
 
-    # the unexpected failure stays bounded and the job stays successful
-    assert log =~ "import_cleanup_failed"
-    assert log =~ "reason=unexpected"
+    # the returned refusal stays bounded and the job stays successful
+    assert log =~ "import_source_cleanup_failed"
+    assert log =~ "reason=refused"
     assert log =~ audiobook.id
     refute log =~ storage_root
 
@@ -770,81 +806,35 @@ defmodule SoundShelf.Library.ImportWorkerTest do
     assert ready.state == :ready
     assert ready.master_path != nil
 
-    # the uncertain cleanup kept the source and its reference
+    # the refused deletion kept the source and its reference
     assert ready.upload_path == reference.source_path
     assert source_exists?(storage_root, reference)
   end
 
-  test "keeps the source and the job successful when the source deletion raises", %{
+  test "a raised source deletion fails the attempt and the retry converges", %{
     tmp_dir: tmp_dir,
     storage_root: storage_root
   } do
     {audiobook, reference} = accept_upload(tmp_dir, storage_root, MediaFixtures.mono_mp3(tmp_dir))
 
-    log =
-      capture_log(fn ->
-        assert :ok =
-                 ImportWorker.import_audiobook(audiobook.id,
-                   root: storage_root,
-                   deletion: raising_deletion(:source)
-                 )
-      end)
-
-    # the unexpected failure stays bounded and the job stays successful
-    assert log =~ "import_source_cleanup_failed"
-    assert log =~ "reason=unexpected"
-    assert log =~ audiobook.id
-    refute log =~ storage_root
-
-    ready = Library.get_audiobook!(audiobook.id)
-
-    # the audiobook is ready and its master is published
-    assert ready.state == :ready
-    assert ready.master_path != nil
-
-    # the uncertain deletion kept the source and its reference
-    assert ready.upload_path == reference.source_path
-    assert source_exists?(storage_root, reference)
-  end
-
-  test "keeps the source and the job successful when the source deletion raises on a ready audiobook",
-       %{
-         tmp_dir: tmp_dir,
-         storage_root: storage_root
-       } do
-    {audiobook, reference} = accept_upload(tmp_dir, storage_root, MediaFixtures.mono_mp3(tmp_dir))
-
-    # the first attempt leaves the source behind, so the audiobook is ready
-    # with a source that still has to be cleaned
-    log =
-      capture_log(fn ->
-        assert :ok =
-                 ImportWorker.import_audiobook(audiobook.id,
-                   root: storage_root,
-                   deletion: raising_deletion(:source)
-                 )
-      end)
-
-    assert log =~ "import_source_cleanup_failed"
-    assert Library.get_audiobook!(audiobook.id).upload_path == reference.source_path
-
-    # the ready duplicate cleans up as well, and its failure stays bounded
-    log =
-      capture_log(fn ->
-        assert :ok =
-                 ImportWorker.import_audiobook(audiobook.id,
-                   root: storage_root,
-                   deletion: raising_deletion(:source)
-                 )
-      end)
-
-    assert log =~ "import_source_cleanup_failed"
-    assert log =~ "reason=unexpected"
+    assert_raise RuntimeError, ~r/cleanup failed/, fn ->
+      ImportWorker.import_audiobook(audiobook.id,
+        root: storage_root,
+        deletion: raising_deletion(:source)
+      )
+    end
 
     ready = Library.get_audiobook!(audiobook.id)
     assert ready.state == :ready
     assert ready.upload_path == reference.source_path
     assert source_exists?(storage_root, reference)
+
+    # the retried ready job re-enters cleanup through reuse_ready
+    assert :ok = ImportWorker.import_audiobook(audiobook.id, root: storage_root)
+
+    converged = Library.get_audiobook!(audiobook.id)
+    assert converged.upload_path == nil
+    refute source_exists?(storage_root, reference)
   end
 
   test "verifies and reuses a master that another attempt published first", %{
@@ -882,7 +872,7 @@ defmodule SoundShelf.Library.ImportWorkerTest do
     refute source_exists?(storage_root, reference)
   end
 
-  test "keeps the job successful when the late candidate deletion of a publication race raises",
+  test "a raised candidate deletion of a publication race fails the attempt",
        %{
          tmp_dir: tmp_dir,
          storage_root: storage_root
@@ -897,25 +887,32 @@ defmodule SoundShelf.Library.ImportWorkerTest do
     # publication finds a master that another attempt published first.
     capture = publishing_executable(tmp_dir, log, master_path)
 
-    output =
-      capture_log(fn ->
-        assert :ok =
-                 ImportWorker.import_audiobook(audiobook.id,
-                   root: storage_root,
-                   media_opts: [executable: capture],
-                   deletion: raising_deletion(:candidate)
-                 )
-      end)
-
-    # the late candidate deletion stays bounded and the job stays successful
-    assert output =~ "import_candidate_cleanup_failed"
-    assert output =~ "reason=unexpected"
+    # The raised candidate deletion is a bug: the ready commit already
+    # landed and the source cleanup already ran, so the attempt fails with
+    # the original exception and only the candidate attempt stays behind.
+    assert_raise RuntimeError, ~r/cleanup failed/, fn ->
+      ImportWorker.import_audiobook(audiobook.id,
+        root: storage_root,
+        media_opts: [executable: capture],
+        deletion: raising_deletion(:candidate)
+      )
+    end
 
     ready = Library.get_audiobook!(audiobook.id)
     assert ready.state == :ready
     assert ready.master_path == master_reference
     assert ready.upload_path == nil
     refute source_exists?(storage_root, reference)
+
+    # the owned candidate attempt is the documented scratch residual
+    book = Path.join(storage_root, reference.storage_directory)
+    assert book |> File.ls!() |> Enum.any?(&String.starts_with?(&1, ".attempt-"))
+
+    # the retried ready job re-enters through reuse_ready and succeeds:
+    # the source reference is already cleared and the absent source is
+    # treated as already cleaned
+    assert :ok = ImportWorker.import_audiobook(audiobook.id, root: storage_root)
+    assert Library.get_audiobook!(audiobook.id).state == :ready
   end
 
   test "runs on the imports queue with three attempts and a finite timeout" do
@@ -1058,6 +1055,15 @@ defmodule SoundShelf.Library.ImportWorkerTest do
   defp raising_deletion(kind) do
     fn
       ^kind, _operation -> raise "the cleanup failed"
+      _other, operation -> operation.()
+    end
+  end
+
+  # The same injection for an expected, returned refusal: the deletion
+  # answers with an error tuple, which the worker reports and tolerates.
+  defp refusing_deletion(kind, reason \\ :refused) do
+    fn
+      ^kind, _operation -> {:error, reason}
       _other, operation -> operation.()
     end
   end

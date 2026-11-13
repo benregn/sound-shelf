@@ -314,12 +314,15 @@ defmodule SoundShelf.Library.ImportJobEventsTest do
         )
       end)
 
-    # the failure of the store is bounded and the raw error never reaches
-    # the log
+    # AshPostgres rescues the read failure into an Ash error tuple before
+    # the handler sees it, so this is the returned-error refusal path:
+    # the fixed event and id reach the log, never the error body — the
+    # column name and the server's phrasing stay out either way.
     assert log =~ "import_job_outcome_refused"
     assert log =~ audiobook.id
-    refute log =~ "last_error"
     refute log =~ "Postgrex"
+    refute log =~ "last_error"
+    refute log =~ "does not exist"
   end
 
   test "ignores the events of other workers and queues" do
@@ -372,6 +375,176 @@ defmodule SoundShelf.Library.ImportJobEventsTest do
     record = Library.get_audiobook!(audiobook.id)
     assert record.state == :processing
     assert record.last_error == nil
+  end
+
+  test "ignores malformed and untrusted metadata without persisting or logging" do
+    audiobook = accept_upload()
+
+    malformed = [
+      failure_event(audiobook.id, %{job: %{args: %{"audiobook_id" => "not-a-uuid"}}}),
+      failure_event(audiobook.id, %{job: %{args: %{"audiobook_id" => "x\ninjected line"}}}),
+      failure_event(audiobook.id, %{job: %{args: %{"audiobook_id" => 42}}}),
+      failure_event(audiobook.id, %{job: %{args: %{}}}),
+      audiobook.id |> failure_event() |> Map.put(:job, "not a job struct"),
+      failure_event(audiobook.id, %{state: :snoozed}),
+      %{"job" => "string-keyed"},
+      %{},
+      nil,
+      "garbage"
+    ]
+
+    log =
+      capture_log(fn ->
+        for metadata <- malformed do
+          assert :ok =
+                   ImportJobEvents.handle_event(
+                     [:oban, :job, :exception],
+                     %{},
+                     metadata,
+                     nil
+                   )
+        end
+      end)
+
+    # everything was ignored before it could reach the store or a warning
+    refute log =~ "import_job_"
+
+    record = Library.get_audiobook!(audiobook.id)
+    assert record.state == :processing
+    assert record.last_error == nil
+  end
+
+  test "accepts a case-varied generated identity and rejects every other identity" do
+    # the generated id itself persists (fresh record: nothing can mask it)
+    canonical_audiobook = accept_upload()
+
+    assert :ok =
+             ImportJobEvents.handle_event(
+               [:oban, :job, :exception],
+               %{},
+               failure_event(canonical_audiobook.id),
+               nil
+             )
+
+    assert Library.get_audiobook!(canonical_audiobook.id).last_error == @missing_source
+
+    # the uppercase form of a generated id is normalized and persisted
+    uppercase_audiobook = accept_upload()
+
+    assert :ok =
+             ImportJobEvents.handle_event(
+               [:oban, :job, :exception],
+               %{},
+               failure_event(String.upcase(uppercase_audiobook.id)),
+               nil
+             )
+
+    assert Library.get_audiobook!(uppercase_audiobook.id).last_error == @missing_source
+
+    # the hyphenless form is rejected: `Ecto.UUID.dump` requires the
+    # canonical 36-character shape, so this id never reaches the store
+    hyphenless_audiobook = accept_upload()
+
+    assert :ok =
+             ImportJobEvents.handle_event(
+               [:oban, :job, :exception],
+               %{},
+               failure_event(String.replace(hyphenless_audiobook.id, "-", "")),
+               nil
+             )
+
+    assert Library.get_audiobook!(hyphenless_audiobook.id).last_error == nil
+
+    # a valid uuid of another version is not a generated identity
+    other_version_audiobook = accept_upload()
+
+    assert :ok =
+             ImportJobEvents.handle_event(
+               [:oban, :job, :exception],
+               %{},
+               failure_event(Ecto.UUID.generate()),
+               nil
+             )
+
+    assert Library.get_audiobook!(other_version_audiobook.id).last_error == nil
+  end
+
+  test "repeated refused persistence stays bounded and the handler stays attached" do
+    audiobook = accept_upload()
+
+    assert {:ok, ready} =
+             Library.mark_ready(audiobook, %{}, private_arguments: %{master_path: master_path()})
+
+    # three real emissions against a ready record: each is refused by the
+    # persisted-state guard, bounded, and the ready outcome is kept
+    log =
+      capture_log(fn ->
+        for _emission <- 1..3 do
+          :telemetry.execute(
+            [:oban, :job, :exception],
+            %{},
+            failure_event(ready.id, %{state: :discard})
+          )
+        end
+      end)
+
+    assert [_first, _second, _third] =
+             Regex.scan(~r/event=import_job_mark_failed_refused/, log)
+
+    assert log =~ ready.id
+
+    record = Library.get_audiobook!(ready.id)
+    assert record.state == :ready
+    assert record.last_error == nil
+
+    # the handler survived every refusal and still persists new outcomes
+    handlers = :telemetry.list_handlers([:oban, :job, :exception])
+    assert Enum.count(handlers, &(&1.id == "sound-shelf-import-job-events")) == 1
+
+    other = accept_upload()
+
+    :telemetry.execute(
+      [:oban, :job, :exception],
+      %{},
+      failure_event(other.id)
+    )
+
+    assert Library.get_audiobook!(other.id).last_error == @missing_source
+  end
+
+  test "a marker-bearing identity never reaches a warning or the store" do
+    audiobook = accept_upload()
+    marker = "secret-marker-#{System.unique_integer([:positive])}"
+
+    log =
+      capture_log(fn ->
+        for id <- [marker, "#{audiobook.id}-#{marker}"] do
+          assert :ok =
+                   ImportJobEvents.handle_event(
+                     [:oban, :job, :exception],
+                     %{},
+                     failure_event(id),
+                     nil
+                   )
+        end
+
+        # a marker inside the reason/result is bounded to the fixed message
+        ImportJobEvents.handle_event(
+          [:oban, :job, :exception],
+          %{},
+          failure_event(audiobook.id, %{
+            result: {:error, :invalid_arguments},
+            reason: %RuntimeError{message: "broke at #{marker}"},
+            stacktrace: [{SoundShelf.Storage, :resolve_source, 2, []}]
+          }),
+          nil
+        )
+      end)
+
+    refute log =~ marker
+
+    record = Library.get_audiobook!(audiobook.id)
+    refute record.last_error =~ marker
   end
 
   # -- helpers ------------------------------------------------------------
