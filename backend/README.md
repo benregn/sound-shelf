@@ -20,11 +20,9 @@ mix phx.server
 # iex -S mix phx.server
 ```
 
-`project-setup` installs Hex/Rebar in the project-local Mix home, installs extension dependencies and Git hooks, then runs `mix setup` in `backend/`. `mix setup` installs dependencies, initializes/migrates the database through `ash.setup`, installs/builds assets, and runs seeds. It changes local state; inspect [`mix.exs`](mix.exs) before using it against an existing database.
+`project-setup` prepares the private development media directories, installs extension dependencies and Git hooks, installs Hex/Rebar in the project-local Mix home, and runs `mix setup` in `backend/`. `mix setup` installs dependencies, initializes/migrates the database through `ash.setup`, installs/builds assets, and runs seeds. It changes local state; inspect [`mix.exs`](mix.exs) before using it against an existing database.
 
-Postgres data lives under `.devenv/state/postgres`, separate from any system cluster or other worktree. Development and test connections use devenv's `PGHOST` and `PGPORT` (normally `127.0.0.1:5433`); outside devenv they retain the `localhost:5432` fallback. Both use local-only `postgres` / `postgres` credentials. Mix owns creation and migration of the development and test databases.
-
-Visit the URL printed at startup: normally `http://localhost:4000`, but devenv allocates a free `PORT` when another server occupies it. LiveDebugger uses its separately allocated `LIVE_DEBUGGER_PORT` and stays on loopback. After setup, `devenv processes start phoenix` is an alternative to manually running Mix.
+Postgres runs from devenv's project-local cluster (`.devenv/state/postgres`) and connections use its `PGHOST`/`PGPORT`; see the [root README](../README.md#multiple-worktrees). Visit the URL printed at startup: normally `http://localhost:4000`, but devenv allocates a free `PORT` when the port is taken.
 
 ## Library and audiobook detail
 
@@ -62,7 +60,7 @@ mix ci
 node --test test/js/*_test.mjs
 ```
 
-The devenv environment supplies FFmpeg and FFprobe, including MP3/AAC encoding and the `loudnorm` filter. `devenv test` at the repository root checks those capabilities and a Postgres connection. Before real-media work, confirm both executables are available:
+The devenv environment supplies FFmpeg and FFprobe, including MP3/AAC encoding and the `loudnorm` filter. Before real-media work, confirm both executables are available:
 
 ```sh
 ffmpeg -version
@@ -71,7 +69,7 @@ ffprobe -version
 
 ## Mix test partitions
 
-Mix can split tests across four processes: run `mix test --partitions 4 --seed SEED` once for each `MIX_TEST_PARTITION=1`…`4`, with a distinct `MIX_BUILD_PATH` for each; test databases and storage roots are partition-suffixed by default. Budget database connections and CPU across all four processes, and avoid overlapping runs that share their test resources. GitHub Actions runs these four partitions on separate runners with the same seed; each runner has its own Postgres cluster and build directory. Backend build/quality and extension checks run as separate jobs.
+Mix can split tests across four processes: run `mix test --partitions 4 --seed SEED` once for each `MIX_TEST_PARTITION=1`…`4`, with a distinct `MIX_BUILD_PATH` for each; test databases and storage roots are partition-suffixed by default. Budget database connections and CPU across all four processes, and avoid overlapping runs that share their test resources.
 
 ## Storage configuration
 
