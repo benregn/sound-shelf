@@ -71,7 +71,7 @@ ffprobe -version
 
 ## Mix test partitions
 
-Mix can split tests across four processes: run `mix test --partitions 4 --seed SEED` once for each `MIX_TEST_PARTITION=1`…`4`, with a distinct `MIX_BUILD_PATH` for each; test databases and storage roots are partition-suffixed by default. Budget database connections and CPU across all four processes, and avoid overlapping runs that share their test resources.
+Mix can split tests across four processes: run `mix test --partitions 4 --seed SEED` once for each `MIX_TEST_PARTITION=1`…`4`, with a distinct `MIX_BUILD_PATH` for each; test databases and storage roots are partition-suffixed by default. Budget database connections and CPU across all four processes, and avoid overlapping runs that share their test resources. GitHub Actions runs these four partitions on separate runners with the same seed; each runner has its own Postgres cluster and build directory. Backend build/quality and extension checks run as separate jobs.
 
 ## Storage configuration
 
