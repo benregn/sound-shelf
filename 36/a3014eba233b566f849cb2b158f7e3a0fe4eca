@@ -1,0 +1,21 @@
+README.md
+  s_3b04067da503de::t_0eef3cb9619ae8 36
+.github/workflows/ci.yml
+  s_3b04067da503de::t_b9dac243d45da8 32-42
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "36a3014eba233b566f849cb2b158f7e3a0fe4eca",
+  "prompts": {},
+  "sessions": {
+    "s_3b04067da503de": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a1d43e-34ec-73e7-bb67-6718698c0a81",
+        "model": "gpt-6.1-terra"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
