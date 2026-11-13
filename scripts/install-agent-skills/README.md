@@ -4,10 +4,10 @@ Converts [addyosmani/agent-skills](https://github.com/addyosmani/agent-skills) `
 
 ## Usage
 
-Requires Git, network access to the source repository, and the Node/pnpm tools managed by the root `mise.toml`. From the repository root:
+Requires Git, network access to the source repository, and the Node/pnpm tools managed by the root `devenv.nix` and `devenv.lock`. From the repository root:
 
 ```sh
-mise install
+devenv shell
 cd scripts/install-agent-skills
 pnpm install
 pnpm convert                                   # default output (see below)

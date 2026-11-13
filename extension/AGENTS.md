@@ -8,7 +8,7 @@ Use [README.md](README.md) for setup, installation, use, and checks. Consult [SP
 
 This project uses:
 
-- mise: toolchain version management
+- devenv/Nix: toolchain version management (root `devenv.nix` and `devenv.lock`)
 - pnpm: for Node package management
 - wxt: extension framework
 - svelte: UI framework

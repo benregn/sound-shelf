@@ -13,7 +13,7 @@ This is a personal project with no public distribution or backwards compatibilit
 
 Phoenix owns the web interface; Ash owns persistent resources/actions and exposes APIs through Ash packages. Use Postgres for records, Oban for durable jobs, and local disk for files. Elixir coordinates external FFmpeg conversion/normalization.
 
-Mise owns repository tool versions; each project owns its dependencies and build commands. Keep extension dependencies and build configuration inside `extension/`. Generated extension files are in `extension/.wxt/` and `extension/.output/`.
+devenv/Nix owns repository tools through `devenv.nix` and `devenv.lock`; run project commands inside `devenv shell` and start project-local Postgres with `devenv up`. Each project owns its dependencies and build commands. Keep extension dependencies and build configuration inside `extension/`. Generated extension files are in `extension/.wxt/` and `extension/.output/`.
 
 ## Extension checks
 

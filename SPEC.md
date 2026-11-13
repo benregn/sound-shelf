@@ -45,7 +45,7 @@ Later work, not deliverables of this initiative:
 
 - Extend the existing Elixir/Phoenix/Ash application with Postgres and local disk. FFmpeg and FFprobe are external executables. Do not regenerate either project.
 - Retain AshStateMachine and add Oban for durable jobs and PhoenixTest for LiveView tests. Use AshJsonApi to expose the approved Ash actions through native JSON:API requests, resource responses, and errors rather than a custom plain-JSON adapter. Approval authorizes these required dependencies, including AshJsonApi, not arbitrary dependencies or upgrades.
-- Retain WXT, Svelte 5, TypeScript, pnpm, Vitest, and jsdom in `extension/`. Tool versions belong to `mise.toml`; dependency versions belong to each project's lockfile.
+- Retain WXT, Svelte 5, TypeScript, pnpm, Vitest, and jsdom in `extension/`. Tool selections belong to `devenv.nix`, with exact packages pinned in `devenv.lock`; dependency versions belong to each project's lockfile.
 - Follow applicable `AGENTS.md` instructions and existing formatter/linter configuration. Persistent business rules belong in Ash actions, not controllers, workers, or service-layer wrappers; technical media/storage operations remain separate.
 
 ## Testing strategy

@@ -6,21 +6,23 @@ An Elixir/Phoenix/Ash application for the [audiobook import initiative](../SPEC.
 
 Prerequisites:
 
-- [mise](https://mise.jdx.dev/) and the repository-pinned Erlang/Elixir tools.
-- A running local Postgres service.
+- [Nix and devenv](../README.md#development) for the repository-pinned Elixir/OTP, Postgres, Node and FFmpeg tools.
+- The project-local Postgres service, started with `devenv up` in a separate terminal at the repository root.
 
 From the repository root:
 
 ```sh
-mise install
+devenv shell
+project-setup
 cd backend
-mix setup
 mix phx.server
 # Alternatively, an interactive server:
 # iex -S mix phx.server
 ```
 
-`mix setup` installs dependencies, initializes/migrates the database through `ash.setup`, installs/builds assets, and runs seeds. It changes local state; inspect [`mix.exs`](mix.exs) before using it against an existing database.
+`project-setup` installs Hex/Rebar in the project-local Mix home, installs extension dependencies and Git hooks, then runs `mix setup` in `backend/`. `mix setup` installs dependencies, initializes/migrates the database through `ash.setup`, installs/builds assets, and runs seeds. It changes local state; inspect [`mix.exs`](mix.exs) before using it against an existing database.
+
+Postgres data lives under `.devenv/state/postgres`, separate from any system cluster. Development and test connections use devenv's `PGHOST` and `PGPORT` (normally `127.0.0.1:5433`); outside devenv they retain the `localhost:5432` fallback. Both use local-only `postgres` / `postgres` credentials. Mix owns creation and migration of the development and test databases.
 
 Visit `http://localhost:4000`.
 
@@ -44,7 +46,7 @@ The temporary path of an upload never reaches the form parameters or the import 
 
 ## Checks and media prerequisites
 
-Run from `backend/`, with Postgres available:
+Run from `backend/` inside `devenv shell`, with `devenv up` running:
 
 ```sh
 mix compile --warnings-as-errors
@@ -54,13 +56,13 @@ mix ci
 
 `mix ci` runs the quality checks defined in [`mix.exs`](mix.exs). Tests use `sound_shelf_test` (with an optional `MIX_TEST_PARTITION` suffix). The test alias runs `ash.setup`; a separate `mix setup` is not needed for validation.
 
-`mix ci` also runs the JavaScript hook tests in `test/js/` through the repository's mise-pinned Node:
+`mix ci` also runs the JavaScript hook tests in `test/js/` through the repository's devenv-pinned Node:
 
 ```sh
 node --test test/js/*_test.mjs
 ```
 
-Before real-media work, confirm both executables are available:
+The devenv environment supplies FFmpeg and FFprobe, including MP3/AAC encoding and the `loudnorm` filter. `devenv test` at the repository root checks those capabilities and a Postgres connection. Before real-media work, confirm both executables are available:
 
 ```sh
 ffmpeg -version
