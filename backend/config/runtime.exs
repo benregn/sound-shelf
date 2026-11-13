@@ -52,11 +52,18 @@ unless System.get_env("PLUG_TMPDIR") do
   if config_env() == :prod do
     raise "PLUG_TMPDIR is required in production"
   else
-    System.put_env("PLUG_TMPDIR", SoundShelf.UploadTempDir.default_path())
+    devenv_upload_root =
+      if config_env() == :dev, do: System.get_env("SOUND_SHELF_DEV_UPLOAD_ROOT")
+
+    System.put_env("PLUG_TMPDIR", devenv_upload_root || SoundShelf.UploadTempDir.default_path())
   end
 end
 
-storage_root = System.get_env("SOUND_SHELF_STORAGE_ROOT")
+# Devenv's development defaults must not override partitioned test storage.
+devenv_storage_root =
+  if config_env() == :dev, do: System.get_env("SOUND_SHELF_DEV_STORAGE_ROOT")
+
+storage_root = System.get_env("SOUND_SHELF_STORAGE_ROOT") || devenv_storage_root
 storage_limit = System.get_env("SOUND_SHELF_MAX_UPLOAD_BYTES", "1073741824")
 
 storage_limit =

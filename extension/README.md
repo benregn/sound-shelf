@@ -42,8 +42,10 @@ Import submission targets exactly one Sound Shelf backend origin, fixed at build
 
 ```sh
 cd extension
-WXT_SOUND_SHELF_BACKEND_ORIGIN=http://localhost:4000 pnpm build
+WXT_SOUND_SHELF_BACKEND_ORIGIN="http://127.0.0.1:$PORT" pnpm build
 ```
+
+Run the example inside that worktree's devenv shell: `PORT` is the allocated Phoenix port, which may differ from 4000 when several worktrees run at once.
 
 The configured origin is added to the manifest as a narrow `host_permissions` entry so the popup can reach it. Chrome host permissions cannot express a port, so the permission covers every port on the configured scheme and hostname while requests and links still use the exact configured origin including its port. A build without the variable contains no backend permission and behaves exactly like the extraction-only build — the Import action stays disabled with an explanation. After rebuilding with a different configuration, reload the extension in `chrome://extensions` (and reload the helsbib.dk page) before opening the popup.
 

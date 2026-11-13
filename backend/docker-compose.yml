@@ -17,13 +17,14 @@ name: sound-shelf
 
 services:
   db:
-    image: postgres:17
+    image: postgres:18
     environment:
       POSTGRES_USER: sound_shelf
       POSTGRES_DB: sound_shelf
       POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the environment or in an env file}"
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      # Postgres 18 stores PGDATA under /var/lib/postgresql/18/docker.
+      - postgres_data:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U sound_shelf -d sound_shelf"]
       interval: 5s

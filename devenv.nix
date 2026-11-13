@@ -17,6 +17,8 @@
 
   packages = with pkgs; [
     git
+    coreutils
+    curl
     ffmpeg_8 # Includes ffprobe, libmp3lame, AAC and loudnorm.
     gnumake
     stdenv.cc
@@ -28,6 +30,10 @@
     MIX_OS_DEPS_COMPILE_PARTITION_COUNT = "3";
     PGUSER = "postgres";
     PGPASSWORD = "postgres"; # Local development only.
+    PORT = toString config.processes.phoenix.ports.http.value;
+    LIVE_DEBUGGER_PORT = toString config.processes.phoenix.ports.debugger.value;
+    SOUND_SHELF_DEV_STORAGE_ROOT = lib.mkDefault "${config.devenv.state}/media";
+    SOUND_SHELF_DEV_UPLOAD_ROOT = lib.mkDefault "${config.devenv.state}/uploads";
   };
 
   services.postgres = {
@@ -44,11 +50,27 @@
     '';
   };
 
+  # Start explicitly after project-setup; `devenv up` alone starts only Postgres.
+  processes.phoenix = {
+    start.enable = false;
+    cwd = "${config.devenv.root}/backend";
+    exec = "prepare-dev-storage && exec mix phx.server";
+    ports.http.allocate = 4000;
+    ports.debugger.allocate = 4007;
+    after = [ "devenv:processes:postgres" ];
+    ready.exec = ''curl --fail --silent "http://127.0.0.1:$PORT/health" >/dev/null'';
+  };
+
+  scripts.prepare-dev-storage.exec = ''
+    exec bash "${config.devenv.root}/scripts/prepare-dev-storage.sh"
+  '';
+
   # No dependency downloads or database changes just for entering the shell.
   scripts.project-setup.exec = ''
     set -euo pipefail
     cd "${config.devenv.root}"
-    pnpm --dir extension install
+    prepare-dev-storage
+    pnpm --dir extension install --frozen-lockfile
     pnpm --dir extension exec lefthook install
     cd backend
     mix local.hex --force --if-missing
@@ -56,8 +78,22 @@
     mix setup
   '';
 
+  scripts.project-check.exec = ''
+    set -euo pipefail
+    cd "${config.devenv.root}"
+    project-setup
+    pnpm --dir extension check
+    pnpm --dir extension exec vitest run
+    pnpm --dir extension build
+    cd backend
+    mix compile --warnings-as-errors
+    mix assets.build
+    mix ci
+  '';
+
   enterTest = ''
     set -euo pipefail
+    bash "${config.devenv.root}/scripts/tests/prepare-dev-storage-test.sh"
     elixir --version
     erl -noshell -eval 'halt().'
     node --version
