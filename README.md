@@ -55,8 +55,6 @@ Start `devenv up` in each worktree before entering its shell, then run `project-
 
 The [Postgres 18 template-cloning approach](https://paagman.dev/postgres-18-database-per-worktree/) is useful for large seeded databases on a shared cluster. We currently create empty databases, so we retain independent clusters rather than coupling worktree lifecycles to one shared server. `file_copy_method = clone` is not enabled globally: it requires filesystem support and is not useful for our current initialization path.
 
-See [worktree verification](docs/devenv-worktrees.md) for the simultaneous-server checks.
-
 ## Documentation
 
 - [Initiative scope and capability map](SPEC.md): objectives, scope, and shared boundaries.
