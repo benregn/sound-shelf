@@ -75,6 +75,8 @@ docker compose exec app /app/bin/migrate
 
 ## The media and the volumes
 
+Compose uses Postgres 18, matching the development environment's major version. The database volume mounts at `/var/lib/postgresql`; the official Postgres 18 image stores its cluster in `/var/lib/postgresql/18/docker`. This is the Postgres 18 volume layout, not the `/var/lib/postgresql/data` layout of older images. Changing an image tag does not upgrade existing database files.
+
 The media of the library lives in the named volume `media_data`, below
 `/var/lib/sound-shelf`. The directory is private (`0700`) and belongs to the
 application user of the image (uid `10001`), because the storage module

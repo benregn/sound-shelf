@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    name: Linux devenv checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
+      - uses: cachix/cachix-action@3ba601ff5bbb07c7220846facfa2cd81eeee15a1 # v16
+        with:
+          name: devenv
+      - name: Install devenv 2.4.0
+        run: nix profile add github:cachix/devenv/v2.4.0
+      - name: Check the toolchain, private storage and database
+        run: devenv test
+      - name: Start Postgres
+        run: devenv up --detach
+      - name: Check backend and extension
+        shell: devenv shell -- bash -e {0}
+        run: project-check
+      - name: Stop services
+        if: always()
+        run: |
+          if command -v devenv >/dev/null; then
+            devenv processes down
+          fi

@@ -31,6 +31,12 @@ config :sound_shelf, SoundShelfWeb.Endpoint,
     tailwind: {Tailwind, :install_and_run, [:sound_shelf, ~w(--watch)]}
   ]
 
+# LiveDebugger has its own listener, separate from the Phoenix endpoint.
+config :live_debugger,
+  ip: {127, 0, 0, 1},
+  port: String.to_integer(System.get_env("LIVE_DEBUGGER_PORT", "4007")),
+  auto_port: true
+
 # ## SSL Support
 #
 # In order to use HTTPS in development, a self-signed

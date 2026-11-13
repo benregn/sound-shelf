@@ -22,9 +22,9 @@ mix phx.server
 
 `project-setup` installs Hex/Rebar in the project-local Mix home, installs extension dependencies and Git hooks, then runs `mix setup` in `backend/`. `mix setup` installs dependencies, initializes/migrates the database through `ash.setup`, installs/builds assets, and runs seeds. It changes local state; inspect [`mix.exs`](mix.exs) before using it against an existing database.
 
-Postgres data lives under `.devenv/state/postgres`, separate from any system cluster. Development and test connections use devenv's `PGHOST` and `PGPORT` (normally `127.0.0.1:5433`); outside devenv they retain the `localhost:5432` fallback. Both use local-only `postgres` / `postgres` credentials. Mix owns creation and migration of the development and test databases.
+Postgres data lives under `.devenv/state/postgres`, separate from any system cluster or other worktree. Development and test connections use devenv's `PGHOST` and `PGPORT` (normally `127.0.0.1:5433`); outside devenv they retain the `localhost:5432` fallback. Both use local-only `postgres` / `postgres` credentials. Mix owns creation and migration of the development and test databases.
 
-Visit `http://localhost:4000`.
+Visit the URL printed at startup: normally `http://localhost:4000`, but devenv allocates a free `PORT` when another server occupies it. LiveDebugger uses its separately allocated `LIVE_DEBUGGER_PORT` and stays on loopback. After setup, `devenv processes start phoenix` is an alternative to manually running Mix.
 
 ## Library and audiobook detail
 
@@ -75,9 +75,9 @@ Mix can split tests across four processes: run `mix test --partitions 4 --seed S
 
 ## Storage configuration
 
-- `SOUND_SHELF_STORAGE_ROOT`: absolute directory outside `priv/static`, required in production. Without it, development/tests can start but upload staging is unavailable.
+- `SOUND_SHELF_STORAGE_ROOT`: absolute directory outside `priv/static`, required in production. In devenv, development falls back to `SOUND_SHELF_DEV_STORAGE_ROOT` (`.devenv/state/media`), prepared privately by `project-setup`. Tests ignore that development fallback and keep their partitioned storage. An explicit `SOUND_SHELF_STORAGE_ROOT` overrides the default.
 - `SOUND_SHELF_MAX_UPLOAD_BYTES`: positive integer; defaults to 1,073,741,824 bytes (1 GiB).
-- `PLUG_TMPDIR`: the directory of the temporary upload files. Plug writes an uploaded file there before the application reads it, so the directory holds private media. It must be a canonical path without symbolic links, owned by the application user and private (`0700`); the private directory also keeps the files that Plug creates inside it private, because Plug creates them with the permissions of the machine. The application creates the directory when it is missing and refuses to start when it cannot be used safely. Production requires the variable; development and test use a private directory below the temporary directory of the system.
+- `PLUG_TMPDIR`: the directory of the temporary upload files. Devenv development falls back to `SOUND_SHELF_DEV_UPLOAD_ROOT` (`.devenv/state/uploads`); tests and production do not use that fallback. Plug writes an uploaded file there before the application reads it, so the directory holds private media. It must be a canonical path without symbolic links, owned by the application user and private (`0700`); the private directory also keeps the files that Plug creates inside it private, because Plug creates them with the permissions of the machine. The application creates the directory when it is missing and refuses to start when it cannot be used safely. Production requires the variable; development and test use a private directory below the temporary directory of the system.
 
   Prepare one with:
 

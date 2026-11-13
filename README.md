@@ -26,9 +26,14 @@ Then, inside `devenv shell`, bootstrap dependencies, Git hooks, the development 
 project-setup
 cd backend
 mix phx.server
+# The URL is printed at startup; devenv allocates PORT (normally 4000).
 ```
 
-Entering the shell alone does not install application dependencies, start services or migrate databases. `project-setup` is explicit and changes local state. Run `devenv test` to smoke-test the toolchain, required audio codecs/filter, and a real Postgres connection; it starts and stops services for the test.
+Entering the shell alone does not install application dependencies, start services or migrate databases. `project-setup` is explicit and changes local state. It prepares private media and upload directories under `.devenv/state/`; existing directories with unsafe permissions or symlink paths are refused, not repaired. Explicit `SOUND_SHELF_STORAGE_ROOT` and `PLUG_TMPDIR` settings take precedence. Devenv's defaults use development-only variables so tests keep their partition-specific storage and production still requires explicit settings.
+
+After setup, you can manage Phoenix with `devenv processes start phoenix` instead of running Mix manually. Phoenix is not auto-started by `devenv up`, so a fresh checkout can install dependencies first. Its HTTP port and LiveDebugger's separate port are allocated by devenv; manual `mix phx.server` inside the shell uses the same settings.
+
+Run `devenv test` to smoke-test the toolchain, private-storage safeguards, required audio codecs/filter, and a real Postgres connection; it starts and stops services for the test. With Postgres running, `devenv shell project-check` runs setup plus the full backend and extension checks. The [Linux CI workflow](.github/workflows/ci.yml) uses these same commands on every PR and push to `main`, with a pinned devenv CLI and no application dependency/build cache.
 
 ### Migrating an existing checkout
 
@@ -41,6 +46,16 @@ If cached BEAM artifacts were built with a different OTP or native toolchain, mo
 Use the [extension README](extension/README.md) for setup, Chrome installation, use, and checks, and the [backend README](backend/README.md) for local setup, checks, and media prerequisites.
 
 Each project owns its dependencies and build commands. Git, devenv, editor, Chrome DevTools MCP, and Lefthook configuration stay at the repository root.
+
+### Multiple worktrees
+
+Each worktree has its own Postgres cluster, Mix home, private media/uploads, and generated assets under its own directories. Database names can stay `sound_shelf_dev` and `sound_shelf_test` because the clusters are separate. Do not share `backend/_build`, `.devenv`, or media directories between worktrees.
+
+Start `devenv up` in each worktree before entering its shell, then run `project-setup`. Devenv allocates free Postgres, Phoenix and LiveDebugger ports. Use the printed Phoenix URL (or `echo "$PORT"` inside that worktree's shell); extension builds must target that URL too. If a shell was already open when ports changed, exit and re-enter it. Stop each worktree's services with `devenv processes down` before removing it. Your personal `devenv hook zsh` handles automatic activation; no `.envrc` is required.
+
+The [Postgres 18 template-cloning approach](https://paagman.dev/postgres-18-database-per-worktree/) is useful for large seeded databases on a shared cluster. We currently create empty databases, so we retain independent clusters rather than coupling worktree lifecycles to one shared server. `file_copy_method = clone` is not enabled globally: it requires filesystem support and is not useful for our current initialization path.
+
+See [worktree verification](docs/devenv-worktrees.md) for the simultaneous-server checks.
 
 ## Documentation
 
