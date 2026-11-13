@@ -33,7 +33,7 @@ Entering the shell alone does not install application dependencies, start servic
 
 After setup, you can manage Phoenix with `devenv processes start phoenix` instead of running Mix manually. Phoenix is not auto-started by `devenv up`, so a fresh checkout can install dependencies first. Its HTTP port and LiveDebugger's separate port are allocated by devenv; manual `mix phx.server` inside the shell uses the same settings.
 
-Run `devenv test` to smoke-test the toolchain, private-storage safeguards, required audio codecs/filter, and a real Postgres connection; it starts and stops services for the test. With Postgres running, `devenv shell project-check` runs setup plus the full backend and extension checks. The [Linux CI workflow](.github/workflows/ci.yml) uses these same commands on every PR and push to `main`, with a pinned devenv CLI and no application dependency/build cache.
+Run `devenv test` to smoke-test the toolchain, private-storage safeguards, required audio codecs/filter, and a real Postgres connection; it starts and stops services for the test. With Postgres running, `devenv shell project-check` runs setup plus the full backend and extension checks. The [Linux CI workflow](.github/workflows/ci.yml) uses these same commands on every PR and push to `main`, with a pinned devenv CLI and an OS-, architecture-, toolchain- and Mix-input-keyed dependency/build cache. Postgres data and media are never cached.
 
 ### Migrating an existing checkout
 
