@@ -1,0 +1,20 @@
+backend/README.md
+  s_3b04067da503de::t_6d6c8a9060b824 25,63,72
+  s_3b04067da503de::t_d8e825960a4eaa 23
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "79a1fca919178ecc17dfdc0cb47e03edefac0946",
+  "prompts": {},
+  "sessions": {
+    "s_3b04067da503de": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a1d43e-34ec-73e7-bb67-6718698c0a81",
+        "model": "MiniMax-M3.1-Flash"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
