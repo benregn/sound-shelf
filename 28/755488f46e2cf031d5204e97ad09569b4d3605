@@ -1,0 +1,26 @@
+.github/actions/setup-devenv/action.yml
+  s_3b04067da503de::t_4fbc4a3ea6f91c 1-12
+.github/workflows/ci.yml
+  s_3b04067da503de::t_e041dfd8ae4eab 42
+  s_3b04067da503de::t_a04c0a4b31d6ed 16-17,24-38,40-41,51-94,97,99-104
+README.md
+  s_3b04067da503de::t_e31ec32da63b80 36
+backend/README.md
+  s_3b04067da503de::t_21c8effb61c434 74
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "28755488f46e2cf031d5204e97ad09569b4d3605",
+  "prompts": {},
+  "sessions": {
+    "s_3b04067da503de": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a1d43e-34ec-73e7-bb67-6718698c0a81",
+        "model": "gpt-6.1-terra"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
