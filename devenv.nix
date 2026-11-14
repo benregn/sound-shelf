@@ -91,6 +91,20 @@
     mix ci
   '';
 
+  # Optional factory profile (from the software-factory input). Project-owned
+  # tasks delegate to the existing scripts; active only under
+  # `devenv --profile factory`.
+  profiles.factory.module.tasks = {
+    "factory:prepare" = {
+      description = "Install app dependencies and prepare disposable test data (idempotent, no secrets).";
+      exec = "project-setup";
+    };
+    "factory:check" = {
+      description = "Run the real project checks expected before a PR.";
+      exec = "project-check";
+    };
+  };
+
   enterTest = ''
     set -euo pipefail
     bash "${config.devenv.root}/scripts/tests/prepare-dev-storage-test.sh"

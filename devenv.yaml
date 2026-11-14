@@ -2,3 +2,14 @@
 inputs:
   nixpkgs:
     url: github:cachix/devenv-nixpkgs/rolling
+  # Software-factory source input, pinned by devenv.lock (rev + narHash).
+  # Private repo: fetched over SSH, so the fetching machine needs GitHub SSH
+  # access; no credentials enter Nix.
+  software-factory:
+    url: git+ssh://git@github.com/benregn/factory-config
+    flake: false
+imports:
+  # Opt-in `factory` profile (doctor/run/status + pinned zeroshot/pi/tools).
+  # Inactive until `devenv --profile factory ...`; plain `devenv shell` is
+  # unchanged.
+  - software-factory/profiles/factory
