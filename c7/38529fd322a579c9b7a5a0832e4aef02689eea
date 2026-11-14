@@ -1,0 +1,26 @@
+backend/docs/yoto.md
+  s_ab56aaf4ef7557::t_d5171e016064a7 94-98
+SPEC-audiobook-backend.md
+  s_ab56aaf4ef7557::t_8cec3936b4614d 153
+backend/config/config.exs
+  s_ab56aaf4ef7557::t_68f991e1523db1 147-151
+backend/test/sound_shelf/log_sinks_test.exs
+  s_ab56aaf4ef7557::t_c0f128c6c60d99 3-5,12-13,16-20,22,27-28,46-58
+  s_ab56aaf4ef7557::t_3d3e847901f57e 59
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c738529fd322a579c9b7a5a0832e4aef02689eea",
+  "prompts": {},
+  "sessions": {
+    "s_ab56aaf4ef7557": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "shine-wildcat",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
