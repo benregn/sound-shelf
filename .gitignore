@@ -25,6 +25,9 @@ web-ext.config.ts
 *.sln
 *.sw?
 
+# BEAM crash dumps (may contain live process state)
+erl_crash.dump
+
 # Devenv
 .devenv*
 devenv.local.nix

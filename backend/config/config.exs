@@ -144,10 +144,11 @@ config :phoenix, :filter_parameters, [
 ]
 
 # SQL query logs format bound parameters with inspect/1, and an accepted
-# playlist URL is one of those parameters. ecto_sql 3.14 offers no
-# parameter-only suppression, so query logging is off entirely: the sink
-# is closed rather than trusting every caller to keep URLs out of params.
-config :sound_shelf, SoundShelf.Repo, log: false
+# playlist URL is one of those parameters. ecto_sql offers no
+# parameter-only suppression. Dev/test keep native query logging: supplied
+# params — including signed URLs — render at debug level, so only
+# synthetic values may reach them there. Production disables the default
+# automatic query log in runtime.exs.
 
 # The backend's own upload allowlist knows that an M4A file is an MP4
 # container. The MIME library needs the same mapping, so the browser's file

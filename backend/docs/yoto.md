@@ -57,18 +57,56 @@ only `SoundShelf.Yoto.CredentialError` with a bounded reason, never input values
 Vault status redacts key-bearing state. Protect host configuration access and
 crash dumps separately.
 
-Use one encrypted typed token-pair payload in the future connection resource,
-with sensitive inputs/backing attributes/calculations and no default decryption.
-Cloak's fixed AAD does not bind independent access/refresh fields to their
-purpose; its key-selection tag is not purpose authentication. Random IV
-uniqueness is probabilistic, and encryption does not prevent replay of an older
-valid pair. There is no key rotation service or public credential-read API.
+`SoundShelf.Yoto.Connection` persists one connection. A private `slot = 1`
+attribute, unique index and `CHECK (slot = 1)` constraint enforce the singleton
+in the database; `save_connection` upserts on that identity, replacing the whole
+token tuple in one transaction without decrypting the previous tuple. The pair
+travels as the AshCloak-generated `tokens` argument — a sensitive constrained
+map with required `access_token`/`refresh_token` members — and lands in
+`encrypted_tokens`, a private sensitive binary; `require_reconnection` sets the
+flag idempotently and a successful save clears it. `connection_status` is an
+ordinary singleton read of stored metadata, not a health probe: it returns
+`nil` or the row with only its id and the persisted `reconnect_required` flag
+selected. It performs no configuration or vault readiness check and no decrypt
+or grant inspection — bad or missing configuration, corrupt ciphertext, a
+wrong key, missing grants and expiry do not change what it returns; a database
+failure stays an error rather than a status. Selection is data minimization,
+not an authorization boundary: trusted callers can select or load more through
+the ordinary actions. It never returns token material.
 
-This #166 foundation uses AshCloak/Cloak and a vault process by explicit operator
-approval. It adds no production token resource, migration, persistence, OAuth
-flow, provider call, worker or UI. The test-only embedded resource exercises
-actual AshCloak without a table; production connection actions/persistence stay
-in #167. Callback/request logging needs its own privacy tests.
+Decryption stays explicit and private behind AshCloak's generated `tokens`
+calculation: `decrypt_by_default []` means ordinary reads and save results
+never decrypt the pair. Trusted code loads it with `Ash.load(record,
+:tokens)` and revalidates the decoded value against the declared map
+contract (`Ash.Type.apply_constraints`) before use — AshCloak returns
+untagged legacy terms without applying the map cast. `on_decrypt` is an
+approval hook, not a validator or error handler, and there is no audit
+requirement, so it is omitted. One encrypted typed token-pair payload keeps
+named access/refresh members together so field swaps cannot mix
+ciphertexts. Cloak's fixed AAD does not bind the pair to a purpose; random
+IV uniqueness is probabilistic, and encryption does not prevent replay of
+an older valid pair. There is no key rotation service.
+
+Development and test keep Ecto's native query logging for
+`SoundShelf.Repo`: the default debug level renders SQL and supplied
+parameter values. On a successful `save_connection` the token pair is
+encrypted before the database write, so its stored parameter is ciphertext;
+that is not a general plaintext-exclusion guarantee — raw queries render
+any supplied value, including an accepted signed playlist or cover URL,
+and error/changeset/stacktrace logging can expose values too (see F5).
+Only synthetic URLs and credentials belong in dev/test fixtures and log
+captures.
+Production sets `log: false` in `config/runtime.exs`, which disables the
+default automatic query-log lines; explicit per-query log options can
+override it and application logging is unaffected. Nor does the switch
+redact `[:sound_shelf, :repo, :query]` telemetry, which still carries raw
+params and results to any attached handler; only timing metrics are emitted
+today and no payload exporter is enabled — any future exporter must be
+audited for this channel separately.
+
+This adds persistence only: no OAuth flow, provider call, token refresh,
+worker or UI. Those remain in #168–#170; #169 owns refresh-time rotation and
+row-lock/replacement guards.
 
 ### Required Security Gates For #167
 
@@ -77,12 +115,27 @@ in #167. Callback/request logging needs its own privacy tests.
   message; never log or expose the original Cloak exception.
 - F5: the vault's bounded exception contract does not cover all of AshCloak.
   Its stored-Base64 decoder uses `Base.decode64!`; its serialization/type-cast
-  error paths can interpolate decrypted values via `inspect(other)`. #167 must
-  safely map these expected upstream failures at the trusted resource/action
-  boundary before public status, HTTP error handling, logging or telemetry.
-  Do not forward raw exceptions, changesets or decrypted records. Add synthetic
-  canary tests for corrupt stored Base64 and typed-payload dump/cast failures;
-  keep safe decoding enabled and decryption explicit/private.
+  error paths raise `ArgumentError`. The pinned engine surfaces these — and the
+  vault's `CredentialError` — as `Ash.Error.Unknown` whose `errors` head is an
+  `Ash.Error.Unknown.UnknownError` carrying the exception's formatted banner
+  (the exception struct does not survive the wrap). The status read selects no
+  ciphertext and never enters this path; trusted code that loads `tokens`
+  meets these raises directly and must not inspect, log or return the original
+  error. Verified with synthetic
+  canaries on the real load path (ash 3.37.2, ash_cloak 0.5.0): decode-failure
+  messages contain `:error`, not the rejected value; untagged payloads return
+  raw and are refused by constraint revalidation. Known upstream limitation,
+  characterized by test: a rejected `:tokens` argument is echoed verbatim into
+  `Ash.Error.Changes.InvalidArgument.value`/`vars` despite `sensitive?` — the
+  error goes only to the trusted caller that supplied the pair, so no trust
+  boundary is crossed, but raw error values must never be logged from the
+  save path. A second upstream residual: authenticated stored bytes that are
+  not an Erlang term raise inside `:erlang.binary_to_term/2`, where the
+  decrypted bytes appear in the stack frame's arguments — `inspect(error)`
+  is clean but `Exception.format/3` and an opt-in Ash tracer's `set_error/2`
+  see them. Writing that payload requires the vault key (the map serializer
+  cannot produce it), so this bounds error/stacktrace export, not ordinary
+  tampering. Do not forward raw exceptions, changesets or decrypted records.
 - F6: retain one encrypted typed token-pair payload with named access/refresh
   members and atomic replacement. A shared vault/tag does not authenticate the
   attribute, resource or row identity: two separately cloaked token attributes

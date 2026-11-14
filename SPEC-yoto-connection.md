@@ -18,7 +18,7 @@ The capability map and build order live in [SPEC.md](SPEC.md). This file owns th
 
 **Today:** There is no Yoto connection or settings page.
 
-**Proposed:** `/settings/yoto` shows unavailable, disconnected, connected, or reconnect-required and offers the appropriate Connect Yoto action. Ship this page with the connection flow, not after the delivery backend. It contains no token, device, family, or playlist details.
+**Proposed:** `/settings/yoto` shows unavailable, disconnected, connected, or reconnect-required — derived from stored connection metadata and configuration availability, not live credential verification — and offers the appropriate Connect Yoto action. Ship this page with the connection flow, not after the delivery backend. It contains no token, device, family, or playlist details.
 
 1. Explicit Connect starts authorization code with PKCE S256 at `https://login.yotoplay.com/authorize`, audience `https://api.yotoplay.com`, and scopes `user:content:manage offline_access`.
 2. Bind a short-lived OAuth attempt to the initiating browser session with unpredictable state and a protected verifier. Reject missing, mismatched, expired, or replayed callbacks and denied consent. Do not copy the sample guides' omission of state.
@@ -44,7 +44,7 @@ Absent configuration disables only Yoto; imports/downloads remain usable. Invali
 
 This provider contract is internal trusted-server behavior, not a new HTTP API:
 
-- **Read status:** Return availability/connection state without credentials or raw provider errors. The settings page and consumers can use it before any delivery resource exists.
+- **Read status:** Return the stored connection state — `nil` or the row with only its id and persisted `reconnect_required` flag selected — without credentials or raw provider errors. It is stored metadata, not a readiness or credential-usability verdict: configuration availability is a separate question the settings page answers through the existing configuration contract, and actual credential use must still fail closed at its own boundary. The settings page and consumers can use it before any delivery resource exists.
 - **Admit work:** Resolve the current usable connection reference or return a bounded unavailable/reconnect-required error. A consumer must atomically pin that reference and enqueue work before releasing its short connection-row transaction.
 - **Use credentials:** The single `yoto` queue consumer may obtain an in-memory access token for the pinned connection, refreshing when needed. Tokens never enter job arguments, client payloads, or delivery attributes. The web layer exchanges authorization codes but does not refresh.
 - **Replace credentials:** Connect/reconnect refuses replacement while the `yoto` queue has active accepted work. Coordinate admission/replacement with short transactions on the existing connection row, not a new lock resource. The provider may inspect Oban's queue state; it must not call delivery actions or reference the delivery resource. This keeps the capability dependency one-way.
@@ -66,7 +66,7 @@ Every numbered case requires automated coverage:
 
 1. **C1 - Configuration:** Missing configuration leaves the rest of SoundShelf usable; invalid partial configuration refuses Yoto use. Modified ciphertext and a wrong key fail closed without a plaintext fallback.
 2. **C2 - OAuth:** Correct session-bound PKCE and grants establish one connection. Missing/mismatched/expired/replayed state or callbacks, denied consent, invalid responses, and missing grants do not establish a partial connection.
-3. **C3 - Persistence and privacy:** The token pair is replaced atomically and survives restart. Database values are encrypted; public reads, browser responses, jobs, logs, and telemetry contain no provider credentials.
+3. **C3 - Persistence and privacy:** The token pair is replaced atomically and survives restart. Database values are encrypted; public reads, browser responses, jobs, logs, and telemetry contain no provider credentials. Production disables the default automatic Ecto query log; dev/test keep native Ecto logging, where debug level can render SQL and supplied params — on a successful save the stored pair parameter is ciphertext, but raw queries and error/changeset/stacktrace objects can expose supplied values. Dev/test use synthetic values only.
 4. **C4 - Consumer boundary:** Unexpired credentials are reused; serial refresh saves the rotated pair before reuse. Invalid/ambiguous rotation requires reconnection. Concurrent admission/replacement cannot change credentials beneath accepted work, without depending on the delivery resource.
 5. **C5 - Settings:** The settings page renders the connection states and explicit Connect/reconnect action, including failure feedback, with keyboard-accessible desktop/mobile controls. It works independently of audiobook delivery.
 
