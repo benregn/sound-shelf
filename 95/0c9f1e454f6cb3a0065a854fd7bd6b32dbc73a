@@ -1,0 +1,77 @@
+backend/lib/sound_shelf/yoto/connection/actions/connection_status.ex
+  s_8aaea6369dab3c::t_359b08279d7779 102,104-108
+  s_8aaea6369dab3c::t_bfbbdad389bd8a 17-18
+  s_8aaea6369dab3c::t_82df359fe12deb 77,82,87
+  s_8aaea6369dab3c::t_f38bf93a2217d7 114-116,120
+  s_8aaea6369dab3c::t_f3ac99552e334b 30-39
+  s_8aaea6369dab3c::t_b4c2e777e2871a 8-16,45,71-76,88,111-113,117-119,121-122
+  s_8aaea6369dab3c::t_70b3c0e0ecc775 103
+  s_8aaea6369dab3c::t_2c891af375aa07 78-81,83-86,89-101,109-110
+  s_8aaea6369dab3c::t_d35e87ad02295f 19-29
+backend/test/sound_shelf/yoto/credential_boundary_test.exs
+  s_8aaea6369dab3c::t_eaddbc4896b22e 122-128,142-148,159-162,196-200
+  s_8aaea6369dab3c::t_02fe81b18aded6 8-14
+  s_8aaea6369dab3c::t_982b51ba970de4 62,73,99-107
+  s_8aaea6369dab3c::t_92d014d02e4aff 177
+  s_8aaea6369dab3c::t_e74b996fd72120 183,193
+  s_8aaea6369dab3c::t_cea1d3cb274c4a 79-83,85,87,90,92,94,96
+  s_8aaea6369dab3c::t_f7c2a4a24dacfd 47-48
+  s_8aaea6369dab3c::t_173642f83cdae5 118-119
+  s_8aaea6369dab3c::t_071707cc21f2f4 112,117,139,153,155
+  s_8aaea6369dab3c::t_7a86677d92a410 84,89,95
+  s_8aaea6369dab3c::t_80975d111fe30e 3-6,16,20,28-38,40-44,50-51,55,57-59,71,76,109,114-116,120-121,129,138,140-141,150,154,156-157,164,167-168,170-174,176,180-182,184-188,190-192,194-195,201-202
+  s_8aaea6369dab3c::t_7e8a225096a462 135-136
+  s_8aaea6369dab3c::t_3daa536f32c4f7 113
+  s_8aaea6369dab3c::t_4d3c829675afe5 132-134
+  s_8aaea6369dab3c::t_e6b060e9666191 7
+  s_8aaea6369dab3c::t_5ee0e6faed09f9 189
+  s_8aaea6369dab3c::t_5e3cb1af2a1fe3 111
+  s_8aaea6369dab3c::t_73f13449d19744 137
+  s_8aaea6369dab3c::t_d7cb3630931da6 149
+  s_8aaea6369dab3c::t_81b75112af6cd7 151
+backend/test/sound_shelf/yoto/connection_test.exs
+  s_8aaea6369dab3c::t_724ff45bc3c877 51,56
+  s_8aaea6369dab3c::t_905a62bafab1a7 24
+  s_8aaea6369dab3c::t_7b9c66ebae52db 123-124,143-144,163-164,243-244
+  s_8aaea6369dab3c::t_b763c8712949ff 172-205
+backend/config/test.exs
+  s_8aaea6369dab3c::t_2fbd3f2a4576e3 15-16
+backend/test/sound_shelf/yoto/connection_status_test.exs
+  s_8aaea6369dab3c::t_773a21d74585a8 24
+  s_8aaea6369dab3c::t_f3f1085ed63008 146-148
+backend/test/sound_shelf/yoto/sql_log_privacy_test.exs
+  s_8aaea6369dab3c::t_757562fbb77811 3-12,30-31,33,35-42,44,48-49,57-59,61-62,73-74
+  s_8aaea6369dab3c::t_b7ab31fad58183 53,60,64-67,69
+backend/docs/yoto.md
+  s_8aaea6369dab3c::t_921e4568812776 107,113-120
+  s_8aaea6369dab3c::t_c3774cc5c5ad38 69-74
+  s_8aaea6369dab3c::t_2dd6284c8b48e1 121-127
+  s_8aaea6369dab3c::t_61b08a48db4aec 64-68,76-94
+  s_8aaea6369dab3c::t_8eb2f88af2b28a 108-112
+  s_8aaea6369dab3c::t_7bfbbabbee50c3 75
+backend/lib/sound_shelf/yoto/connection.ex
+  s_8aaea6369dab3c::t_0d6f33a4c40083 125-137
+  s_8aaea6369dab3c::t_5ee0e6faed09f9 68-69
+  s_8aaea6369dab3c::t_fa01ffa48f5691 87
+  s_8aaea6369dab3c::t_d9628cae907829 10-26,30-40
+backend/config/dev.exs
+  s_8aaea6369dab3c::t_76374190097db6 12-13
+backend/config/runtime.exs
+  s_8aaea6369dab3c::t_2eb51cea2b8c10 136-137
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "950c9f1e454f6cb3a0065a854fd7bd6b32dbc73a",
+  "prompts": {},
+  "sessions": {
+    "s_8aaea6369dab3c": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "aquatic-chinchilla",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
