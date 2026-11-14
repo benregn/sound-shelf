@@ -1,0 +1,31 @@
+backend/test/sound_shelf/yoto/credentials_test.exs
+  s_e6b2f741729eda::t_60eddc743ddfaf 503-506,592-595
+  s_8aaea6369dab3c::t_fd157e4dd2623d 572-579,587-591
+  s_8aaea6369dab3c::t_f2a9d5d279d736 486-492,499-502
+  s_8aaea6369dab3c::t_d0f55e5fc9d945 495-496
+  s_8aaea6369dab3c::t_47fa2cd14b89df 580-583,585-586,600-601,603-604
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b4328cea1fd10ee89d4464f7e5f9764c22991dae",
+  "prompts": {},
+  "sessions": {
+    "s_8aaea6369dab3c": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "aquatic-chinchilla",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_e6b2f741729eda": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a1ad18-dd1b-7228-995c-dcabc8f03457",
+        "model": "gpt-6.1-terra"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
