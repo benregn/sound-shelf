@@ -1,0 +1,57 @@
+.gitignore
+  s_e6b2f741729eda::t_1c9a19df2077a4 28-30
+SPEC-audiobook-backend.md
+  s_e6b2f741729eda::t_df01f66f056acd 153
+SPEC-yoto-connection.md
+  s_e6b2f741729eda::t_2355cc9afe9b08 21,47,69
+backend/config/config.exs
+  s_e6b2f741729eda::t_99321d527aaae4 147-151
+backend/config/runtime.exs
+  s_e6b2f741729eda::t_e03a97866f048c 143-144
+backend/docs/yoto.md
+  s_e6b2f741729eda::t_6dcb391caada19 60-109,118-138
+backend/lib/sound_shelf/yoto.ex
+  s_e6b2f741729eda::t_a2ff348c33a08e 3-10
+backend/lib/sound_shelf/yoto/connection.ex
+  s_e6b2f741729eda::t_3a1bfba170b732 1-171
+backend/lib/sound_shelf/yoto/connection/changes/mark_reconnect_required.ex
+  s_e6b2f741729eda::t_c77b14a18ec127 1-16
+backend/lib/sound_shelf/yoto/connection/validations/required_grants.ex
+  s_e6b2f741729eda::t_7f1821e84d4c00 1-28
+backend/lib/sound_shelf/yoto/vault.ex
+  s_e6b2f741729eda::t_01a4f5d2b99d50 53-68
+backend/priv/repo/migrations/20261111093030_add_yoto_connection.exs
+  s_e6b2f741729eda::t_f4d60c906e78e5 1-47
+backend/priv/resource_snapshots/repo/yoto_connection/20261111093031.json
+  s_e6b2f741729eda::t_6a2d0b4414ee68 1-144
+backend/test/sound_shelf/log_sinks_test.exs
+  s_e6b2f741729eda::t_719c45c57c024a 3-5,12-13,16-20,22,27-28,46-59
+backend/test/sound_shelf/yoto/connection_status_test.exs
+  s_e6b2f741729eda::t_1131f17b71403b 1-130
+backend/test/sound_shelf/yoto/connection_test.exs
+  s_e6b2f741729eda::t_7ef8e0272fd838 1-280
+backend/test/sound_shelf/yoto/credential_boundary_test.exs
+  s_e6b2f741729eda::t_8bab2b33f3901e 1-205
+backend/test/sound_shelf/yoto/credentials_test.exs
+  s_e6b2f741729eda::t_c526e1886a893b 486-506,517,572-596,599-604
+backend/test/sound_shelf/yoto/sql_log_privacy_test.exs
+  s_e6b2f741729eda::t_6cd998ea99cc0f 1-100
+backend/test/support/yoto_vault_fixture.ex
+  s_e6b2f741729eda::t_11516ecd57bbea 1-59
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d07b225d8cc4a7c0b8eb16e2c41197bba1eed02b",
+  "prompts": {},
+  "sessions": {
+    "s_e6b2f741729eda": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a1ad18-dd1b-7228-995c-dcabc8f03457",
+        "model": "gpt-6.1-terra"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
