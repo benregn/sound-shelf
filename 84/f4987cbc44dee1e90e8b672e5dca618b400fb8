@@ -1,0 +1,112 @@
+backend/lib/sound_shelf/library/import_worker.ex
+  s_94f3556f9733ec::t_064152c35458ac 635-639,654-657
+  s_94f3556f9733ec::t_1de1acf7b32e28 675-677
+backend/lib/sound_shelf/hls/playlist.ex
+  s_94f3556f9733ec::t_fb7d70d4e481ff 26-30
+  s_94f3556f9733ec::t_889f66ce46dad7 1-25,31-60,63-85,99-174
+  s_94f3556f9733ec::t_278bf5680d9582 61-62
+  s_94f3556f9733ec::t_5673920be5cb6c 98
+  s_94f3556f9733ec::t_afbdaa8adaf5bb 86-97
+backend/test/sound_shelf/hls/client_test.exs
+  s_94f3556f9733ec::t_2e6a04667db403 383
+  s_94f3556f9733ec::t_8b63e9b51c9d78 371,376-378,381-382,390,398-400,403,413-417
+  s_94f3556f9733ec::t_09450b533602c3 190-195
+  s_94f3556f9733ec::t_bd0365d3cb5a62 174
+  s_94f3556f9733ec::t_417451e1d4ad65 237-240,243
+  s_94f3556f9733ec::t_26c8be32c98a72 11-12
+  s_94f3556f9733ec::t_fede15d2c8d9da 175-178,180,182,184-185,187,196-197,199-203,205-214,219-229,231-236,241-242,244-273
+  s_94f3556f9733ec::t_ae95b579c1acae 215,217-218
+  s_94f3556f9733ec::t_033168148d5f93 230
+  s_94f3556f9733ec::t_71ebe908236197 335
+  s_94f3556f9733ec::t_914f98ce4e0fb9 188-189,198,204
+  s_94f3556f9733ec::t_ae019da08ca2e7 330-334,336-370,372-375,379-380,384-389,391-397,401-402,404-412,418-419
+  s_94f3556f9733ec::t_d54fc04dff1034 179,181,183,186
+  s_94f3556f9733ec::t_02585daef202e9 216
+backend/test/sound_shelf/library/upload_acceptance_test.exs
+  s_94f3556f9733ec::t_624b2bd41d09ef 92-93,98
+  s_94f3556f9733ec::t_013204487d8cc1 90-91,99-103,109-112
+backend/lib/sound_shelf/hls.ex
+  s_94f3556f9733ec::t_7083ccbdabdf90 170
+  s_94f3556f9733ec::t_47983ca2c223a7 163-167,169,171-173
+backend/lib/sound_shelf/media.ex
+  s_94f3556f9733ec::t_30e092172a1c47 772-774
+backend/test/sound_shelf/media/master_published_master_test.exs
+  s_94f3556f9733ec::t_efc0c5de284af1 212-227,229-230
+  s_94f3556f9733ec::t_b2cc40c7982676 228
+  s_94f3556f9733ec::t_be8d256e4577a4 231
+backend/test/sound_shelf/library/import_worker_test.exs
+  s_94f3556f9733ec::t_f22fc643c0c8a3 875,890,893-899,906,910
+  s_94f3556f9733ec::t_06081656dd92fe 909
+  s_94f3556f9733ec::t_cc14f059666b1c 746,752-760,768,771-779,782,793,797,799,809,814-817,820-825,831-837
+  s_94f3556f9733ec::t_44ed94dde4f095 1062-1070
+  s_94f3556f9733ec::t_c86446983e2114 891-892,907-908,911-915
+backend/lib/sound_shelf/storage.ex
+  s_94f3556f9733ec::t_a47ab2d7703f5f 491-492
+  s_94f3556f9733ec::t_a6302e875ef803 500
+backend/lib/sound_shelf/hls/client.ex
+  s_94f3556f9733ec::t_48055e0d9897d0 40
+  s_94f3556f9733ec::t_759f2d3ee4a879 80-83,90-91,95,100,104-105
+  s_94f3556f9733ec::t_7202fb0c3ff0f4 193-196
+backend/test/sound_shelf/storage_test.exs
+  s_94f3556f9733ec::t_5904ded4186ced 364-372
+  s_94f3556f9733ec::t_7ff0a75e1c4f43 375-394
+  s_94f3556f9733ec::t_37ada2c80aa863 316-332,335-363,373-374,395-419
+  s_94f3556f9733ec::t_938ea2825ad803 333-334
+backend/config/config.exs
+  s_94f3556f9733ec::t_093ee5758a8ced 138-144
+  s_94f3556f9733ec::t_1a4364f34bd7c4 135-137,145-151
+backend/test/sound_shelf/hls/producer_test.exs
+  s_94f3556f9733ec::t_12ad447ee2ce4e 171,176-178,205,233,266
+  s_94f3556f9733ec::t_571877d83c06ab 193-196
+  s_94f3556f9733ec::t_24bcf9973124a9 201,229,262
+  s_94f3556f9733ec::t_b02ccf16e223ca 181,192,199-200,209,227-228,260-261
+  s_94f3556f9733ec::t_aedee3a2bbae5a 167
+  s_94f3556f9733ec::t_fb238456f43c63 162-166,168,170,172-175,179-180,182-191,197-198,202-204,207-208,210-226,230-232,235-236,240-259,263-265,268-269
+  s_94f3556f9733ec::t_dd8b5a08553c66 237-239
+  s_94f3556f9733ec::t_eac76c8702cd81 206,234,267
+  s_94f3556f9733ec::t_c26c5f10a8cd19 169
+backend/lib/sound_shelf/library/audiobook/changes/enqueue_import.ex
+  s_94f3556f9733ec::t_85ed93701496d4 52-58
+backend/test/sound_shelf/library/audiobook_test.exs
+  s_94f3556f9733ec::t_fada49f91d3e57 418
+  s_94f3556f9733ec::t_1a7a2bfef3530c 9
+  s_94f3556f9733ec::t_be8cc417254e43 414-417,419-439
+  s_94f3556f9733ec::t_3283fa79804fe8 440-464
+  s_94f3556f9733ec::t_5179d80680fa2a 413
+backend/test/sound_shelf/log_sinks_test.exs
+  s_94f3556f9733ec::t_1db37b829da804 1-40
+backend/lib/sound_shelf/library/import_job_events.ex
+  s_94f3556f9733ec::t_da0b0fe3c14fa2 201-208
+  s_94f3556f9733ec::t_eb6e6c494d37b2 107-111,113-114,118-123,127-140,144-148,150-155,157,160,162-167
+  s_94f3556f9733ec::t_23aedfd3813e46 156
+backend/test/sound_shelf/library/import_job_events_test.exs
+  s_94f3556f9733ec::t_326e6b2afaa856 317-320,324-325
+  s_94f3556f9733ec::t_1db38732f89c0d 388
+  s_94f3556f9733ec::t_5e9d9a431cf2d6 380-387,389-409,411-416,420,458,461-468,470-481,483-490,494-549
+  s_94f3556f9733ec::t_e4294c00050e7f 410
+  s_94f3556f9733ec::t_ee82e6c57ab3af 493
+  s_94f3556f9733ec::t_c184a51e51cc90 482,491-492
+  s_94f3556f9733ec::t_c0753d9dba94ff 417-419,421-457,459-460,469
+backend/test/sound_shelf/library/hls_acceptance_test.exs
+  s_94f3556f9733ec::t_84960c620b3df8 117-118,126-130,136-138
+  s_94f3556f9733ec::t_9293bb9a9ddeae 119-120,125
+backend/test/sound_shelf/library/upload_retry_test.exs
+  s_94f3556f9733ec::t_d67065505a586e 107,114
+  s_94f3556f9733ec::t_0e37793261d775 104-106,115-116,119-120
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "84f4987cbc44dee1e90e8b672e5dca618b400fb8",
+  "prompts": {},
+  "sessions": {
+    "s_94f3556f9733ec": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "galvanized-flag",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
