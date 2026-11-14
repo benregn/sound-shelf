@@ -1,25 +1,31 @@
 defmodule SoundShelf.LogSinksTest do
   @moduledoc """
-  Bounds the sinks that could carry a signed URL out of the process: the
-  SQL query log and the Phoenix request log. The markers are synthetic —
-  no real credential or provider is involved.
+  Characterizes the sinks that could carry a signed URL out of the
+  process: the SQL query log and the Phoenix request log. The markers are
+  synthetic — no real credential or provider is involved.
   """
 
   use SoundShelf.DataCase, async: false
 
   import ExUnit.CaptureLog
 
+  require Logger
+
   @marker "sig-marker-9f2c7a1b3d"
 
-  test "the SQL query log emits nothing for a parameterized query" do
+  test "the SQL query log renders supplied params in test" do
+    # Dev/test keep native Ecto logging: a param renders verbatim at debug
+    # level, so only synthetic markers may reach query params there — a
+    # signed playlist or cover URL would leak the same way. Production
+    # disables the default automatic query log in runtime.exs.
     log =
-      capture_log([level: :debug], fn ->
+      capture_debug_log(fn ->
         assert %{rows: [[@marker]]} =
                  Repo.query!("SELECT $1::text AS marker", [@marker])
       end)
 
-    refute log =~ @marker
-    refute log =~ "QUERY OK"
+    assert log =~ @marker
+    assert log =~ "QUERY OK"
   end
 
   test "Phoenix request logs filter the URL-bearing parameters" do
@@ -36,5 +42,19 @@ defmodule SoundShelf.LogSinksTest do
     end
 
     assert filtered["title"] == "a harmless title"
+  end
+
+  # `capture_log` never overrides `Logger.level/0`, and test.exs pins the
+  # primary level to :warning — debug events must be let through for the
+  # duration of the capture so the emitted lines are the real output.
+  defp capture_debug_log(fun) do
+    level = Logger.level()
+    Logger.configure(level: :debug)
+
+    try do
+      capture_log([level: :debug], fun)
+    after
+      Logger.configure(level: level)
+    end
   end
 end

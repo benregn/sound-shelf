@@ -483,6 +483,27 @@ defmodule SoundShelf.Yoto.CredentialsTest do
     Application.put_all_env(config, persistent: true)
     Logger.configure(level: :warning)
     Process.put(:credential_stage, 11)
+    # The configured Repo target must equal the parent's configured target
+    # before database/application startup; an inherited-env drift must fail
+    # here, not silently land elsewhere. The database name alone is not
+    # ownership proof: the configured host and port must equal the values
+    # the parent's Repo configured and passed in as PGHOST/PGPORT. Whether
+    # that target is disposable and suite-owned is established externally
+    # by the suite environment that created the database, not by this match.
+    repo_config = SoundShelf.Repo.config()
+    assert repo_config[:database] == System.fetch_env!("CREDENTIAL_TEST_DATABASE")
+    assert repo_config[:hostname] == System.fetch_env!("CREDENTIAL_TEST_HOST")
+    assert repo_config[:port] == String.to_integer(System.fetch_env!("CREDENTIAL_TEST_PORT"))
+    assert repo_config[:username] == "postgres"
+    assert repo_config[:password] == "postgres"
+    # Repo.config() consumes :url while resolving it, and Postgrex prefers
+    # :socket/:endpoints over hostname/port — check the raw application env
+    # so every non-TCP selector the resolved fields cannot show is refused.
+    repo_env = Application.get_env(:sound_shelf, SoundShelf.Repo, [])
+    refute Keyword.has_key?(repo_env, :url), "unsupported Repo endpoint selector"
+    refute Keyword.has_key?(repo_env, :socket), "unsupported Repo endpoint selector"
+    refute Keyword.has_key?(repo_env, :socket_dir), "unsupported Repo endpoint selector"
+    refute Keyword.has_key?(repo_env, :endpoints), "unsupported Repo endpoint selector"
     # Observe the existing Req/Finch transport without recording request metadata.
     {:ok, _} = Application.ensure_all_started(:telemetry)
     receiver = self()
@@ -493,7 +514,7 @@ defmodule SoundShelf.Yoto.CredentialsTest do
     Process.put(:credential_stage, 12)
     {:ok, _} = Application.ensure_all_started(:sound_shelf)
     Process.put(:credential_stage, 7)
-    assert Ash.Domain.Info.resources(SoundShelf.Yoto) == []
+    assert Ash.Domain.Info.resources(SoundShelf.Yoto) == [SoundShelf.Yoto.Connection]
     assert Application.fetch_env!(:sound_shelf, :ash_domains) ==
       [SoundShelf.Library, SoundShelf.Yoto]
     children = Supervisor.which_children(SoundShelf.Supervisor)
@@ -548,8 +569,39 @@ defmodule SoundShelf.Yoto.CredentialsTest do
   defp assert_child(script, tmp_dir, overrides \\ []) do
     root = Path.expand("../../..", __DIR__)
 
+    # Bind the child to the parent's configured Repo target, never to
+    # ambient inheritance: the partition, host and port come from the
+    # parent Repo's configured values, and the child re-asserts the same
+    # configured target before database startup. Whether that target is
+    # disposable and suite-owned is established by the suite environment
+    # that created the database, not by this match. If an earlier test
+    # deleted MIX_TEST_PARTITION, the child still lands on the suite's
+    # configured database.
+    repo_config = SoundShelf.Repo.config()
+    suite_database = repo_config[:database]
+    suite_hostname = repo_config[:hostname]
+    suite_port = repo_config[:port]
+    "sound_shelf_test" <> partition = suite_database
+    assert is_binary(suite_hostname)
+    assert is_integer(suite_port)
+
+    # Repo.config() consumes :url while resolving it, and Postgrex prefers
+    # :socket/:endpoints over hostname/port — check the raw application env
+    # so every non-TCP selector the resolved fields cannot show is refused.
+    repo_env = Application.get_env(:sound_shelf, SoundShelf.Repo, [])
+    refute Keyword.has_key?(repo_env, :url), "unsupported Repo endpoint selector"
+    refute Keyword.has_key?(repo_env, :socket), "unsupported Repo endpoint selector"
+    refute Keyword.has_key?(repo_env, :socket_dir), "unsupported Repo endpoint selector"
+    refute Keyword.has_key?(repo_env, :endpoints), "unsupported Repo endpoint selector"
+
     env =
       [
+        {"MIX_TEST_PARTITION", partition},
+        {"PGHOST", suite_hostname},
+        {"PGPORT", Integer.to_string(suite_port)},
+        {"CREDENTIAL_TEST_DATABASE", suite_database},
+        {"CREDENTIAL_TEST_HOST", suite_hostname},
+        {"CREDENTIAL_TEST_PORT", Integer.to_string(suite_port)},
         {"SOUND_SHELF_YOTO_CLIENT_ID", nil},
         {"SOUND_SHELF_YOTO_REDIRECT_URI", nil},
         {"SOUND_SHELF_YOTO_TOKEN_KEY", nil},

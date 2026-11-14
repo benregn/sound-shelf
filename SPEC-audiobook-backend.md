@@ -150,7 +150,7 @@ Assets include the stored collection, database, and private homelab services. Tr
 - Run FFmpeg/FFprobe with argument arrays, no interpolated shell commands. Restrict protocols for local-file probing/processing so malicious uploads cannot cause network or arbitrary filesystem reads.
 - Require finite configurable upload, image, playlist, redirect, network, and subprocess limits; document chosen defaults during implementation. Reject oversize inputs clearly and stop hung/failed subprocesses without leaving uncontrolled child processes.
 - Canonicalize and check paths under configured roots, including symlinks and ownership before deletion/publication. Never overwrite another audiobook or expose staging files.
-- Render metadata as escaped text. Bound stored/displayed diagnostics and redact sensitive URLs/query tokens, credentials, and private paths from logs and errors.
+- Render metadata as escaped text. Bound stored/displayed diagnostics and redact sensitive URLs/query tokens, credentials, and private paths from logs and errors. Dev/test keep native Ecto query logging: a bound SQL param — including an accepted signed playlist or cover URL — renders at debug level, while production disables the default automatic query log. Use synthetic URLs and credentials in dev/test.
 
 ### Personal-use supplied-cover policy
 

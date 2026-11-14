@@ -50,6 +50,22 @@ defmodule SoundShelf.Yoto.Vault do
     end)
   end
 
+  @doc """
+  Bounded readiness for callers that decide before touching credentials:
+  `:ready` when the configuration is valid and the running vault still holds
+  it, `:unavailable` otherwise (missing/invalid config, stale configuration
+  after a restart, or a vault that is not running).
+  """
+  @spec status() :: :ready | :unavailable
+  def status do
+    case configured() do
+      :ok -> :ready
+      {:error, _reason} -> :unavailable
+    end
+  catch
+    :exit, _reason -> :unavailable
+  end
+
   @impl Cloak.Vault
   def encrypt(bytes), do: crypt(:encrypt, bytes, fn -> super(bytes) end)
 
