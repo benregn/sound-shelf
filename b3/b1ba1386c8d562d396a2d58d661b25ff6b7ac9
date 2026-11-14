@@ -1,0 +1,43 @@
+backend/test/sound_shelf/yoto/connection_test.exs
+  s_ab56aaf4ef7557::t_0275753c9e5c07 213-225
+backend/lib/sound_shelf/yoto.ex
+  s_8aaea6369dab3c::t_2419716d5fd0d7 8
+backend/test/sound_shelf/yoto/credential_boundary_test.exs
+  s_ab56aaf4ef7557::t_3c2f302270ed8f 171-172
+  s_ab56aaf4ef7557::t_d54eff4d2147d0 184-185
+SPEC-yoto-connection.md
+  s_ab56aaf4ef7557::t_98b99916bc6e1e 21
+  s_ab56aaf4ef7557::t_dd841a4c05c74c 47
+backend/test/sound_shelf/yoto/connection_status_test.exs
+  s_ab56aaf4ef7557::t_fdb9cfd50e5bce 3-5,9,30-31,34-36,39-41,44,47,49,52,57-61,71,74-76,83-86,88-92,95,97-100,103,109-110,113-115,117-118
+backend/lib/sound_shelf/yoto/connection.ex
+  s_ab56aaf4ef7557::t_a939cb5cf439de 106,108-110,113-114
+  s_ab56aaf4ef7557::t_47c2a4f0c5a3d4 30-34
+backend/docs/yoto.md
+  s_ab56aaf4ef7557::t_7bad3a952134f8 111-114
+  s_ab56aaf4ef7557::t_4f0540097bc6a6 67-75
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b3b1ba1386c8d562d396a2d58d661b25ff6b7ac9",
+  "prompts": {},
+  "sessions": {
+    "s_8aaea6369dab3c": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "aquatic-chinchilla",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_ab56aaf4ef7557": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "shine-wildcat",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
