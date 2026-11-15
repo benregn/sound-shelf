@@ -33,6 +33,7 @@ defmodule SoundShelfWeb.Api.HlsSubmissionTest do
 
     assert Path.expand(configured) == @storage_root
 
+    @storage_root |> Path.dirname() |> File.mkdir_p!()
     File.rm_rf!(@storage_root)
 
     {:ok, storage_root: @storage_root}
