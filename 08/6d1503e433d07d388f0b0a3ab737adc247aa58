@@ -1,0 +1,20 @@
+.github/workflows/ci.yml
+  s_249ef3000bb96b::t_8993a35e58ab06 37-38,44-52,55-60,62-63,68,70-74,84-101,104-106
+  s_249ef3000bb96b::t_b726df2eb434ea 124-142,147,149-153,160-180
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "086d1503e433d07d388f0b0a3ab737adc247aa58",
+  "prompts": {},
+  "sessions": {
+    "s_249ef3000bb96b": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "brief-saver",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
