@@ -63,11 +63,11 @@
     "software-factory": {
       "flake": false,
       "locked": {
-        "lastModified": 1794732581,
-        "narHash": "sha256-j+iqhAHH8AhtTBz2+v29DD3gJXrQyPMfSWFHJYclgXs=",
+        "lastModified": 1794734297,
+        "narHash": "sha256-B2qCWGqo2qvX1yF2nEH4+VpRNjDs9fs2MR453+b26MI=",
         "ref": "refs/heads/main",
-        "rev": "1c69553ff5489aa6342035557fd1c42b2ece4512",
-        "revCount": 26,
+        "rev": "8f291e58acd39d03379806c6f14ecbb2fcfb52c4",
+        "revCount": 27,
         "type": "git",
         "url": "ssh://git@github.com/benregn/factory-config"
       },
