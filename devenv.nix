@@ -1,6 +1,28 @@
 { pkgs, lib, config, ... }:
 
+let
+  # The software-factory input is private; fetching it needs GitHub SSH access
+  # that CI does not have. devenv.yaml inputs are fetched whenever the import
+  # path is demanded, so the profile is imported only on machines that opted
+  # in: bootstrap writes ~/.config/factory/config there. Everywhere else the
+  # path thunk is never forced and nothing private is fetched.
+  factoryLocked =
+    let lock = builtins.fromJSON (builtins.readFile ./devenv.lock);
+    in lock.nodes.software-factory.locked or null;
+  factorySrc =
+    if factoryLocked != null
+       && builtins.pathExists "${builtins.getEnv "HOME"}/.config/factory/config"
+    then builtins.fetchTree {
+      type = "git";
+      inherit (factoryLocked) url rev narHash;
+    }
+    else null;
+  factorySrcOk =
+    factorySrc != null && (builtins.tryEval (builtins.deepSeq factorySrc.outPath true)).success;
+in
 {
+  imports = lib.optional factorySrcOk (factorySrc + "/profiles/factory/devenv.nix");
+
   # Tool versions are pinned by devenv.lock; keep Elixir and OTP paired.
   languages.elixir = {
     enable = true;

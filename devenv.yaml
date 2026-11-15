@@ -8,8 +8,7 @@ inputs:
   software-factory:
     url: git+ssh://git@github.com/benregn/factory-config
     flake: false
-imports:
-  # Opt-in `factory` profile (doctor/run/status + pinned zeroshot/pi/tools).
-  # Inactive until `devenv --profile factory ...`; plain `devenv shell` is
-  # unchanged.
-  - software-factory/profiles/factory
+# No `imports:` here: yaml imports resolve the input path eagerly, which would
+# make every consumer (including CI) fetch this private repo. devenv.nix imports
+# the profile conditionally — only where ~/.config/factory/config exists.
+
