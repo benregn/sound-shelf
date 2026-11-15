@@ -1,0 +1,19 @@
+devenv.lock
+  s_482a386b19653b::t_de70ce87864d60 66-67,69-70
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "4abadcb17cb771bc2508ca048191dd13a215299a",
+  "prompts": {},
+  "sessions": {
+    "s_482a386b19653b": {
+      "agent_id": {
+        "tool": "devin",
+        "id": "s_482a386b19653b",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
