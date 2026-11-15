@@ -6,7 +6,7 @@ defmodule SoundShelf.Media.MasterAacRejectionTest do
   alias SoundShelf.Media
   alias SoundShelf.MediaFixtures
 
-  @moduletag :tmp_dir
+  setup {SoundShelf.TmpCase, :setup_tmp_dir}
 
   test "rejects a corrupt AAC candidate that does not decode completely", %{tmp_dir: root} do
     storage_root = Path.join(root, "storage")

@@ -29,7 +29,7 @@ defmodule SoundShelf.Library.ImportQueueTest do
   alias SoundShelf.MediaFixtures
   alias SoundShelf.Storage
 
-  @moduletag :tmp_dir
+  setup {SoundShelf.TmpCase, :setup_tmp_dir}
   @moduletag timeout: 180_000
 
   @author "A. Writer"

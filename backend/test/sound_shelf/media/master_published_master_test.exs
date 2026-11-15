@@ -7,7 +7,7 @@ defmodule SoundShelf.Media.MasterPublishedMasterTest do
   alias SoundShelf.MediaFixtures
   alias SoundShelf.Storage
 
-  @moduletag :tmp_dir
+  setup {SoundShelf.TmpCase, :setup_tmp_dir}
 
   test "verifies a published MP3 and M4A master against the retained source without encoding", %{
     tmp_dir: root

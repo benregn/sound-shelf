@@ -12,7 +12,7 @@ defmodule SoundShelf.StorageTest do
   alias SoundShelf.Storage.Source
   alias SoundShelf.Storage.SourceAttempt
 
-  @moduletag :tmp_dir
+  setup {SoundShelf.TmpCase, :setup_tmp_dir}
 
   test "stages MP3 and M4A under generated identities and resolves after input removal", %{
     tmp_dir: root

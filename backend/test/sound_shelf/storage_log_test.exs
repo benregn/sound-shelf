@@ -16,7 +16,7 @@ defmodule SoundShelf.StorageLogTest do
   alias SoundShelf.MediaFixtures
   alias SoundShelf.Storage
 
-  @moduletag :tmp_dir
+  setup {SoundShelf.TmpCase, :setup_tmp_dir}
 
   test "validation failure wins over close and cleanup failures without deleting siblings", %{
     tmp_dir: root

@@ -71,6 +71,8 @@ ffprobe -version
 
 Mix can split tests across four processes: run `mix test --partitions 4 --seed SEED` once for each `MIX_TEST_PARTITION=1`…`4`, with a distinct `MIX_BUILD_PATH` for each; test databases and storage roots are partition-suffixed by default. Budget database connections and CPU across all four processes, and avoid overlapping runs that share their test resources.
 
+Temporary test directories use `System.tmp_dir()` by default. Set `SOUND_SHELF_TEST_TMP` to choose another writable base directory; individual directories are isolated and removed after their tests.
+
 ## Storage configuration
 
 - `SOUND_SHELF_STORAGE_ROOT`: absolute directory outside `priv/static`, required in production. In devenv, development falls back to `SOUND_SHELF_DEV_STORAGE_ROOT` (`.devenv/state/media`), prepared privately by `project-setup`. Tests ignore that development fallback and keep their partitioned storage. An explicit `SOUND_SHELF_STORAGE_ROOT` overrides the default.

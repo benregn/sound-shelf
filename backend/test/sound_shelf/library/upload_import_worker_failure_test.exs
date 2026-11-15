@@ -17,7 +17,7 @@ defmodule SoundShelf.Library.ImportWorkerFailureTest do
   alias SoundShelf.MediaFixtures
   alias SoundShelf.Storage
 
-  @moduletag :tmp_dir
+  setup {SoundShelf.TmpCase, :setup_tmp_dir}
 
   @title "The Long Book"
   @author "A. Writer"

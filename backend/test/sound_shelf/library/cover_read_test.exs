@@ -23,7 +23,7 @@ defmodule SoundShelf.Library.CoverReadTest do
   alias SoundShelf.Media
   alias SoundShelf.Storage
 
-  @moduletag :tmp_dir
+  setup {SoundShelf.TmpCase, :setup_tmp_dir}
 
   @title "The Long Book"
   @author "A. Writer"

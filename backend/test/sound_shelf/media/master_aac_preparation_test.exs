@@ -9,7 +9,7 @@ defmodule SoundShelf.Media.MasterAacPreparationTest do
   alias SoundShelf.MediaFixtures
   alias SoundShelf.Storage
 
-  @moduletag :tmp_dir
+  setup {SoundShelf.TmpCase, :setup_tmp_dir}
 
   test "keeps a generated high-crest AAC master within both encoded loudness gates", %{
     tmp_dir: root

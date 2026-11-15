@@ -5,7 +5,7 @@ defmodule SoundShelf.Audio.ProbeTest do
   alias SoundShelf.Audio.Runner
   alias SoundShelf.MediaFixtures
 
-  @moduletag :tmp_dir
+  setup {SoundShelf.TmpCase, :setup_tmp_dir}
 
   test "runner passes literal arguments without a shell or inherited stdin" do
     assert {:ok, %{stdout: "$(echo injected); *\n", stderr: ""}} =
