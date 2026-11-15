@@ -7,7 +7,7 @@ defmodule SoundShelf.Media.MasterCandidateRejectionTest do
   alias SoundShelf.MediaFixtures
   alias SoundShelf.Storage
 
-  @moduletag :tmp_dir
+  setup {SoundShelf.TmpCase, :setup_tmp_dir}
 
   test "reports unmeasurable audio instead of a fabricated normalization", %{tmp_dir: root} do
     storage_root = Path.join(root, "storage")

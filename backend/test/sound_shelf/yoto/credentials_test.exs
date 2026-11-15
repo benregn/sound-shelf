@@ -3,6 +3,8 @@ defmodule SoundShelf.Yoto.CredentialsTest do
 
   alias SoundShelf.Yoto.Credentials
 
+  setup {SoundShelf.TmpCase, :setup_tagged_tmp_dir}
+
   test "configuration is absent only when all values are unset" do
     for raw <- [[], [client_id: nil, redirect_uri: nil, token_key: nil]] do
       assert Credentials.configuration(raw) == {:error, :not_configured}
@@ -115,7 +117,7 @@ defmodule SoundShelf.Yoto.CredentialsTest do
     end
   end
 
-  @tag :tmp_dir
+  @tag :managed_tmp_dir
   test "Cloak bytes authenticate with fresh IVs and bounded silent failures", %{tmp_dir: tmp_dir} do
     assert_child(
       vault_bootstrap() <>
@@ -183,7 +185,7 @@ defmodule SoundShelf.Yoto.CredentialsTest do
     )
   end
 
-  @tag :tmp_dir
+  @tag :managed_tmp_dir
   test "normal and shutdown stop races return bounded unavailability", %{tmp_dir: tmp_dir} do
     assert_child(
       vault_bootstrap() <>
@@ -219,7 +221,7 @@ defmodule SoundShelf.Yoto.CredentialsTest do
     )
   end
 
-  @tag :tmp_dir
+  @tag :managed_tmp_dir
   test "a real bad-key crypto fault is bounded and silent in an isolated vault", %{
     tmp_dir: tmp_dir
   } do
@@ -253,7 +255,7 @@ defmodule SoundShelf.Yoto.CredentialsTest do
     )
   end
 
-  @tag :tmp_dir
+  @tag :managed_tmp_dir
   test "child-output assertion failures never retain raw output", %{tmp_dir: tmp_dir} do
     failure =
       assert_raise ExUnit.AssertionError, fn ->
@@ -264,7 +266,7 @@ defmodule SoundShelf.Yoto.CredentialsTest do
     refute inspect(failure) =~ "synthetic-child-output-canary"
   end
 
-  @tag :tmp_dir
+  @tag :managed_tmp_dir
   test "AshCloak encrypts a private pair and only explicitly loads decrypted values", %{
     tmp_dir: tmp_dir
   } do
@@ -302,7 +304,7 @@ defmodule SoundShelf.Yoto.CredentialsTest do
     )
   end
 
-  @tag :tmp_dir
+  @tag :managed_tmp_dir
   test "real runtime configuration is data-only and clears removed values in test and production",
        %{tmp_dir: tmp_dir} do
     script = """
@@ -371,7 +373,7 @@ defmodule SoundShelf.Yoto.CredentialsTest do
     assert_child(script, tmp_dir)
   end
 
-  @tag :tmp_dir
+  @tag :managed_tmp_dir
   test "independent VMs reload runtime keys and authenticate only with the same key",
        %{tmp_dir: tmp_dir} do
     bootstrap =
@@ -446,7 +448,7 @@ defmodule SoundShelf.Yoto.CredentialsTest do
            {"SOUND_SHELF_YOTO_TOKEN_KEY", Base.encode64(<<0::256>>)}
          ], :ok}
       ] do
-    @tag :tmp_dir
+    @tag :managed_tmp_dir
     test "the real application remains isolated with #{scenario} Yoto configuration", %{
       tmp_dir: tmp_dir
     } do
@@ -519,7 +521,7 @@ defmodule SoundShelf.Yoto.CredentialsTest do
       [SoundShelf.Library, SoundShelf.Yoto]
     children = Supervisor.which_children(SoundShelf.Supervisor)
     assert Enum.sort(Enum.map(children, &elem(&1, 0))) ==
-      Enum.sort([SoundShelfWeb.Telemetry, Repo, Oban, DNSCluster, Vault,
+      Enum.sort([SoundShelfWeb.Telemetry, Repo, Oban, DNSCluster, Vault, SoundShelf.TestTmp,
         Phoenix.PubSub.Supervisor, SoundShelfWeb.Endpoint])
     assert Application.fetch_env!(:sound_shelf, Oban)[:queues] == [imports: 1]
     assert Oban.config().testing == :manual

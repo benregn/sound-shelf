@@ -7,7 +7,7 @@ defmodule SoundShelf.Media.MasterTagsArtworkTest do
   alias SoundShelf.MediaFixtures
   alias SoundShelf.Storage
 
-  @moduletag :tmp_dir
+  setup {SoundShelf.TmpCase, :setup_tmp_dir}
 
   test "replaces existing artwork with a supplied cover in the single audio encode", %{
     tmp_dir: root

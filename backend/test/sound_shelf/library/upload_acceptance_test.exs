@@ -19,7 +19,7 @@ defmodule SoundShelf.Library.UploadAcceptanceTest do
   alias SoundShelf.MediaFixtures
   alias SoundShelf.Storage
 
-  @moduletag :tmp_dir
+  setup {SoundShelf.TmpCase, :setup_tmp_dir}
 
   setup %{tmp_dir: tmp_dir} do
     # The storage module creates its own private root.

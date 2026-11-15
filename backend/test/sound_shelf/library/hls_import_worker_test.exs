@@ -20,7 +20,7 @@ defmodule SoundShelf.Library.HLSImportWorkerTest do
   alias SoundShelf.MediaFixtures
   alias SoundShelf.Storage
 
-  @moduletag :tmp_dir
+  setup {SoundShelf.TmpCase, :setup_tmp_dir}
 
   @playlist_url "https://media.test/v1/playlist"
   @segment_base "https://cdn.test/"

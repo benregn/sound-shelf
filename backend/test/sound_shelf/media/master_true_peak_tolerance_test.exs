@@ -5,7 +5,7 @@ defmodule SoundShelf.Media.MasterTruePeakToleranceTest do
   alias SoundShelf.Media
   alias SoundShelf.MediaFixtures
 
-  @moduletag :tmp_dir
+  setup {SoundShelf.TmpCase, :setup_tmp_dir}
 
   test "prepared and published MP3 and AAC use the inclusive true-peak tolerance", %{
     tmp_dir: root

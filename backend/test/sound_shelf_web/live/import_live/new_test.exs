@@ -15,7 +15,7 @@ defmodule SoundShelfWeb.ImportLive.NewTest do
   alias SoundShelf.MediaFixtures
   alias SoundShelf.Repo
 
-  @moduletag :tmp_dir
+  setup {SoundShelf.TmpCase, :setup_tmp_dir}
   @byte_limit 1_073_741_824
 
   setup %{conn: conn, tmp_dir: tmp_dir} do

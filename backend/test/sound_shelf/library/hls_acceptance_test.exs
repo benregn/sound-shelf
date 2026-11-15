@@ -19,7 +19,7 @@ defmodule SoundShelf.Library.HLSAcceptanceTest do
   alias SoundShelf.Library.Audiobook.Actions.CleanupOutcome
   alias SoundShelf.Storage
 
-  @moduletag :tmp_dir
+  setup {SoundShelf.TmpCase, :setup_tmp_dir}
 
   @playlist_url "https://media.example.com/book/playlist.m3u8"
 

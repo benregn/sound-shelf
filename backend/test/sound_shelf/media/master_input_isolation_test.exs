@@ -8,7 +8,7 @@ defmodule SoundShelf.Media.MasterInputIsolationTest do
   alias SoundShelf.MediaFixtures
   alias SoundShelf.Storage
 
-  @moduletag :tmp_dir
+  setup {SoundShelf.TmpCase, :setup_tmp_dir}
 
   test "a MOV external-reference source cannot reach the sentinel during the measurement pass",
        %{tmp_dir: root} do

@@ -8,7 +8,7 @@ defmodule SoundShelf.Media.MasterPreparationTest do
   alias SoundShelf.MediaFixtures
   alias SoundShelf.Storage
 
-  @moduletag :tmp_dir
+  setup {SoundShelf.TmpCase, :setup_tmp_dir}
 
   test "prepares and verifies a normalized mono candidate with the entered title and author", %{
     tmp_dir: root

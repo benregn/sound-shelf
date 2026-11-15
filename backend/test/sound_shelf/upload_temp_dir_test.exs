@@ -10,7 +10,7 @@ defmodule SoundShelf.UploadTempDirTest do
 
   alias SoundShelf.UploadTempDir
 
-  @moduletag :tmp_dir
+  setup {SoundShelf.TmpCase, :setup_tmp_dir}
 
   describe "a provisioned directory" do
     test "is private, owned by this user and writable", %{tmp_dir: tmp_dir} do

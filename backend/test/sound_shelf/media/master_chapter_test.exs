@@ -7,7 +7,7 @@ defmodule SoundShelf.Media.MasterChapterTest do
   alias SoundShelf.MediaFixtures
   alias SoundShelf.Storage
 
-  @moduletag :tmp_dir
+  setup {SoundShelf.TmpCase, :setup_tmp_dir}
 
   test "preserves the supported source chapters in the candidate and keeps the entered values",
        %{tmp_dir: root} do

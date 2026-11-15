@@ -3,6 +3,8 @@ defmodule SoundShelf.Application do
   # for more information on OTP Applications
   use Application
 
+  @start_test_tmp Application.compile_env(:sound_shelf, :start_test_tmp, false)
+
   @impl Application
   def start(_type, _args) do
     # The temporary files of an upload are private media, so their
@@ -14,20 +16,29 @@ defmodule SoundShelf.Application do
     # recorded failure already has its persisted outcome.
     :ok = SoundShelf.Library.ImportJobEvents.attach()
 
-    children = [
-      SoundShelfWeb.Telemetry,
-      SoundShelf.Yoto.Vault,
-      SoundShelf.Repo,
-      # Oban needs the repo, so it starts after it. The queue, engine and rescue settings come
-      # from the application environment.
-      {Oban, Application.fetch_env!(:sound_shelf, Oban)},
-      {DNSCluster, query: Application.get_env(:sound_shelf, :dns_cluster_query) || :ignore},
-      {Phoenix.PubSub, name: SoundShelf.PubSub},
-      # Start a worker by calling: SoundShelf.Worker.start_link(arg)
-      # {SoundShelf.Worker, arg},
-      # Start to serve requests, typically the last entry
-      SoundShelfWeb.Endpoint
-    ]
+    test_children =
+      if @start_test_tmp do
+        [{SoundShelf.TestTmp, name: SoundShelf.TestTmp}]
+      else
+        []
+      end
+
+    children =
+      test_children ++
+        [
+          SoundShelfWeb.Telemetry,
+          SoundShelf.Yoto.Vault,
+          SoundShelf.Repo,
+          # Oban needs the repo, so it starts after it. The queue, engine and rescue settings come
+          # from the application environment.
+          {Oban, Application.fetch_env!(:sound_shelf, Oban)},
+          {DNSCluster, query: Application.get_env(:sound_shelf, :dns_cluster_query) || :ignore},
+          {Phoenix.PubSub, name: SoundShelf.PubSub},
+          # Start a worker by calling: SoundShelf.Worker.start_link(arg)
+          # {SoundShelf.Worker, arg},
+          # Start to serve requests, typically the last entry
+          SoundShelfWeb.Endpoint
+        ]
 
     # See https://elixir.hexdocs.pm/Supervisor.html
     # for other strategies and supported options
