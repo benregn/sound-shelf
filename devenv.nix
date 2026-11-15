@@ -116,6 +116,25 @@ in
   # Optional factory profile (from the software-factory input). Project-owned
   # tasks delegate to the existing scripts; active only under
   # `devenv --profile factory`.
+  #
+  # `factory run` relocates the profile state dir outside the workspace via
+  # symlink; prepare-dev-storage requires canonical paths, so the storage
+  # roots point at the resolved external dir rather than through the link.
+  # Mirrors FACTORY_EXTERNAL_STATE in the factory profile and `bin/factory`'s
+  # relocation target ($FACTORY_STATE_DIR/devenv-state/<checkout-name>) — a
+  # profile's env cannot be read back through config.env at this level.
+  profiles.factory.module.env =
+    let
+      stateRoot =
+        let override = builtins.getEnv "FACTORY_STATE_DIR";
+        in if override != "" then override
+           else "${builtins.getEnv "HOME"}/.local/state/factory";
+      external = "${stateRoot}/devenv-state/${builtins.baseNameOf (toString config.devenv.root)}";
+    in
+    {
+      SOUND_SHELF_DEV_STORAGE_ROOT = "${external}/media";
+      SOUND_SHELF_DEV_UPLOAD_ROOT = "${external}/uploads";
+    };
   profiles.factory.module.tasks = {
     "factory:prepare" = {
       description = "Install app dependencies and prepare disposable test data (idempotent, no secrets).";
