@@ -144,7 +144,7 @@ defmodule SoundShelfWeb.Api.AudiobookTest do
   test "the browser routes are unchanged", %{conn: conn} do
     audiobook = generate(audiobook())
 
-    assert get(conn, ~p"/").status == 200
+    assert conn |> get(~p"/") |> redirected_to() == ~p"/audiobooks"
     assert get(conn, ~p"/audiobooks").status == 200
     assert get(conn, ~p"/audiobooks/#{audiobook.id}").status == 200
   end
