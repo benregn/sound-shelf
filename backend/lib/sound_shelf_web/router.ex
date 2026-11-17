@@ -23,7 +23,7 @@ defmodule SoundShelfWeb.Router do
   scope "/", SoundShelfWeb do
     pipe_through :browser
 
-    get "/", PageController, :home
+    get "/", RootController, :index
     live "/audiobooks", AudiobookLive.Index
     get "/audiobooks/:id/download", AudiobookDownloadController, :download
     get "/audiobooks/:id/cover", AudiobookCoverController, :cover
