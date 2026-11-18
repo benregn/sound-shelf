@@ -29,6 +29,9 @@ defmodule SoundShelfWeb.Router do
     get "/audiobooks/:id/cover", AudiobookCoverController, :cover
     live "/audiobooks/:id", AudiobookLive.Show
     live "/imports/new", ImportLive.New
+    live "/settings/yoto", YotoLive.Settings
+    post "/settings/yoto/connect", YotoAuthController, :connect
+    get "/settings/yoto/callback", YotoAuthController, :callback
   end
 
   # The JSON:API boundary sits outside the browser pipeline entirely: no

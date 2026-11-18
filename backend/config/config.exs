@@ -140,7 +140,14 @@ config :phoenix, :filter_parameters, [
   "secret",
   "playlist_url",
   "source_url",
-  "cover_image_url"
+  "cover_image_url",
+  "code",
+  "code_verifier",
+  "state",
+  "error",
+  "error_description",
+  "access_token",
+  "refresh_token"
 ]
 
 # SQL query logs format bound parameters with inspect/1, and an accepted
