@@ -1,0 +1,20 @@
+backend/test/sound_shelf_web/api/audiobook_test.exs
+  s_fc927c9764d812::t_19327becb6b670 144-145
+  s_fc927c9764d812::t_3cc3b0958436fc 147
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "27e0d59e5db2ce7492f0c51f6f06cd2f80a30679",
+  "prompts": {},
+  "sessions": {
+    "s_fc927c9764d812": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a1f5e5-1fb8-7309-a79d-d3134d47cab3",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
