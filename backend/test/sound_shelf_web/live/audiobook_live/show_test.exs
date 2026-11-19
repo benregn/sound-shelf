@@ -333,33 +333,30 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
     test "a rejected activation never starts a second poll chain", %{conn: conn} do
       book = generate(audiobook(title: "Polled Book"))
       session = visit(conn, "/audiobooks/#{book.id}")
-      socket = live_socket(session)
+      timer = live_socket(session).assigns[:poll_timer]
+      assert timer
 
-      # a rejected activation reads the backend again
-      {:noreply, first} = Show.handle_event("retry", %{}, socket)
-      {:noreply, second} = Show.handle_event("retry", %{}, first)
-
-      # the pending timer is the same one, so exactly one chain of polls
-      # exists
-      assert second.assigns[:poll_timer] == first.assigns[:poll_timer]
+      # Exercise the running view, not copies of its socket. Each rejected
+      # activation must leave the original pending timer intact.
+      unwrap(session, &Phoenix.LiveViewTest.render_hook(&1, "retry", %{}))
+      assert live_socket(session).assigns[:poll_timer] == timer
+      unwrap(session, &Phoenix.LiveViewTest.render_hook(&1, "retry", %{}))
+      assert live_socket(session).assigns[:poll_timer] == timer
     end
 
     test "a finished import stops the polling", %{conn: conn} do
       book = generate(audiobook(title: "Settling Book"))
       session = visit(conn, "/audiobooks/#{book.id}")
-      socket = live_socket(session)
-
-      timer = socket.assigns[:poll_timer]
+      timer = live_socket(session).assigns[:poll_timer]
       assert timer
 
-      # the import finishes while the page is open
+      # The mounted view reconciles the finished record and stops polling.
       assert {:ok, _ready} =
                Library.mark_ready(book, %{}, private_arguments: %{master_path: master_path(book)})
 
-      # the poll finds the finished import
-      {:noreply, settled} = Show.handle_info({:poll, timer.token}, socket)
-
-      # the chain ends: no new timer is scheduled for a finished import
+      send(session.view.pid, {:poll, timer.token})
+      assert_has(session, "#download-link")
+      settled = live_socket(session)
       assert settled.assigns[:poll_timer] == nil
       assert settled.assigns.audiobook.state == :ready
     end

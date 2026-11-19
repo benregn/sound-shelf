@@ -1,21 +1,25 @@
 defmodule SoundShelfWeb.HealthControllerTest do
-  use SoundShelfWeb.ConnCase, async: true
+  use SoundShelfWeb.ConnCase, async: false
 
   alias SoundShelf.Repo
 
-  test "GET /health answers ok with the commit sha when the database answers", %{conn: conn} do
-    conn = get(conn, ~p"/health")
+  test "GET /health reports configured and absent commit SHAs in isolated applications" do
+    script = """
+    :ok = Ecto.Adapters.SQL.Sandbox.checkout(SoundShelf.Repo)
+    conn = Phoenix.ConnTest.dispatch(Phoenix.ConnTest.build_conn(), SoundShelfWeb.Endpoint, :get, "/health", nil)
+    IO.puts("HEALTH_RESPONSE=" <> conn.resp_body)
+    """
 
-    assert json_response(conn, :ok) == %{
-             "status" => "ok",
-             "commit" => Application.get_env(:sound_shelf, :commit_sha, "unknown")
-           }
-  end
+    for {configured, expected} <- [{"a11d17", "a11d17"}, {"", "unknown"}] do
+      {output, 0} =
+        System.cmd("mix", ["run", "-e", script],
+          env: [{"MIX_ENV", "test"}, {"COMMIT_SHA", configured}],
+          stderr_to_stdout: true
+        )
 
-  test "GET /health reports unknown when the build named no commit", %{conn: conn} do
-    conn = get(conn, ~p"/health")
-
-    assert json_response(conn, :ok)["commit"] == "unknown"
+      assert [_match, response] = Regex.run(~r/HEALTH_RESPONSE=([^\n]+)/, output)
+      assert Jason.decode!(response) == %{"status" => "ok", "commit" => expected}
+    end
   end
 
   test "GET /health answers unavailable when the database cannot answer", %{conn: conn} do

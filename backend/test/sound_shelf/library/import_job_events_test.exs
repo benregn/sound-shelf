@@ -105,7 +105,7 @@ defmodule SoundShelf.Library.ImportJobEventsTest do
     assert record.last_error == @missing_source
   end
 
-  test "a later successful attempt leaves the audiobook ready and records no failure" do
+  test "a ready duplicate succeeds without recording a failure" do
     audiobook = accept_upload()
 
     # the first attempt fails and Oban records the failure

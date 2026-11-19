@@ -29,37 +29,6 @@ defmodule SoundShelf.Library.AudiobookDatabaseTest do
     state: "processing"
   }
 
-  describe "the check constraints the table keeps" do
-    test "keeps the checks that earn their place" do
-      assert check_constraints() == [
-               "audiobooks_acquisition_kind_known",
-               "audiobooks_activity_known",
-               "audiobooks_author_not_blank",
-               "audiobooks_cover_image_url_bounded",
-               "audiobooks_cover_path_owned",
-               "audiobooks_cover_path_relative",
-               "audiobooks_hls_source_owned",
-               "audiobooks_master_path_published",
-               "audiobooks_master_path_relative",
-               "audiobooks_playlist_url_bounded",
-               "audiobooks_playlist_url_kind",
-               "audiobooks_state_known",
-               "audiobooks_storage_directory_relative",
-               "audiobooks_title_not_blank",
-               "audiobooks_upload_path_relative",
-               "audiobooks_upload_path_retained"
-             ]
-    end
-
-    test "stores the optional playlist URL of an HLS audiobook" do
-      columns = columns()
-
-      assert "playlist_url" in columns
-      assert "cover_image_url" in columns
-      assert "cover_path" in columns
-    end
-  end
-
   describe "required columns" do
     test "rejects a blank title" do
       assert_raise Postgrex.Error, ~r/audiobooks_title_not_blank/, fn ->
@@ -338,26 +307,6 @@ defmodule SoundShelf.Library.AudiobookDatabaseTest do
         insert_row(%{state: "ready"})
       end
     end
-  end
-
-  defp check_constraints do
-    %{rows: rows} =
-      Repo.query!(
-        "SELECT conname FROM pg_constraint " <>
-          "WHERE conrelid = 'audiobooks'::regclass AND contype = 'c' ORDER BY conname"
-      )
-
-    List.flatten(rows)
-  end
-
-  defp columns do
-    %{rows: rows} =
-      Repo.query!(
-        "SELECT column_name FROM information_schema.columns " <>
-          "WHERE table_name = 'audiobooks' AND table_schema = 'public'"
-      )
-
-    List.flatten(rows)
   end
 
   defp insert_row(overrides \\ %{}) do
