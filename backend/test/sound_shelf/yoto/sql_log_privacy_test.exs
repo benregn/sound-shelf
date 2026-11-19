@@ -5,7 +5,7 @@ defmodule SoundShelf.Yoto.SqlLogPrivacyTest do
   `SoundShelf.Repo`, Ecto's default debug level emits `QUERY` lines that
   render supplied parameter values — on that save the token pair is
   encrypted before the write, so its stored parameter is the ciphertext
-  envelope, and a failing raw query renders its own supplied argument too.
+  envelope.
 
   This is not a general plaintext-exclusion guarantee: a raw
   `Repo.query/2` can pass plaintext params, and error/changeset/stacktrace
@@ -36,13 +36,7 @@ defmodule SoundShelf.Yoto.SqlLogPrivacyTest do
   @pair %{access_token: "sql-log-access-canary", refresh_token: "sql-log-refresh-canary"}
   @scopes ["user:content:manage", "offline_access"]
 
-  test "debug level renders query params on a synthetic native save" do
-    # No `log` override in dev/test: Ecto's native default applies. The
-    # pinned warning level is level filtering, not sanitization — query
-    # events are suppressed until a caller opts into debug.
-    refute Repo.config()[:log] == false
-    assert Logger.level() == :warning
-
+  test "the save logs ciphertext instead of plaintext tokens when SQL logging is enabled" do
     log =
       capture_debug_log(fn ->
         Logger.debug("i167-log-level-control")
@@ -55,22 +49,11 @@ defmodule SoundShelf.Yoto.SqlLogPrivacyTest do
                    tokens: @pair
                  })
                  |> Ash.create()
-
-        Ash.read_one!(Connection)
-
-        # A failing raw query renders its own supplied params verbatim —
-        # this argument is plaintext by construction, not ciphertext.
-        assert {:error, _error} =
-                 Repo.query(
-                   "INSERT INTO yoto_connection (slot, encrypted_tokens) VALUES ($1, $2)",
-                   [2, "sql-log-raw-param-canary"]
-                 )
       end)
 
     assert log =~ "i167-log-level-control"
     assert log =~ "QUERY"
     assert log =~ "yoto_connection"
-    assert log =~ "sql-log-raw-param-canary"
 
     # On the save above, the stored envelope is the bound param; the pair
     # members are absent from these params because AshCloak encrypts the

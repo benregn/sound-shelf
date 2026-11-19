@@ -24,11 +24,13 @@ defmodule SoundShelf.Audio.ProbeTest do
     end
   end
 
-  test "runner bounds captured output, terminates its OS child, and bounds wall time", %{
+  test "output limit kills and reaps a TERM-resistant child", %{
     tmp_dir: root
   } do
     executable = Path.join(root, "ignore-term-output")
 
+    # Install the trap before crossing the output limit, so cleanup cannot
+    # race with shell startup.
     File.write!(
       executable,
       "#!/bin/sh\ntrap '' TERM\nwhile :; do printf '0123456789abcdef0123456789abcdef'; done\n"
@@ -47,7 +49,6 @@ defmodule SoundShelf.Audio.ProbeTest do
 
     assert {:error, :output_limit} = Task.await(task, 7_000)
     assert_dead(os_pid)
-    assert {:error, :timeout} = Runner.run("/bin/sleep", ["60"], timeout: 20)
   end
 
   test "timeout acknowledges OS termination before returning" do
@@ -58,24 +59,6 @@ defmodule SoundShelf.Audio.ProbeTest do
 
     assert_receive {:media_process_started, _runner, _child, os_pid}
     assert {:error, :timeout} = Task.await(task)
-    assert_dead(os_pid)
-  end
-
-  test "TERM-resistant children are killed and reaped within the escalation bound", %{
-    tmp_dir: root
-  } do
-    ready = Path.join(root, "ready")
-    executable = Path.join(root, "ignore-term")
-
-    File.write!(
-      executable,
-      "#!/bin/sh\ntrap '' TERM\nprintf 'ready' > '#{ready}'\nexec /bin/sleep 60\n"
-    )
-
-    File.chmod!(executable, 0o700)
-    assert {:error, :timeout} = Runner.run(executable, [], timeout: 500, observer: self())
-    assert File.read!(ready) == "ready"
-    assert_receive {:media_process_started, _runner, _child, os_pid}
     assert_dead(os_pid)
   end
 

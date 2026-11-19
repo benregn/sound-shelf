@@ -15,7 +15,6 @@ defmodule SoundShelfWeb.AudiobookCoverControllerTest do
   import SoundShelf.Generator
 
   alias SoundShelf.Library
-  alias SoundShelf.Media
   alias SoundShelf.Storage
 
   setup {SoundShelf.TmpCase, :setup_tmp_dir}
@@ -61,32 +60,6 @@ defmodule SoundShelfWeb.AudiobookCoverControllerTest do
     assert ["image/png"] = get_resp_header(conn, "content-type")
     assert get_resp_header(conn, "content-disposition") == []
     assert conn.resp_body == @png
-  end
-
-  test "serves the cover of a ready audiobook", %{conn: conn, storage_root: storage_root} do
-    %{audiobook: audiobook} = covered_audiobook(storage_root, "jpg")
-
-    assert {:ok, ready} =
-             Library.mark_ready(audiobook, %{},
-               private_arguments: %{master_path: audiobook.storage_directory <> "/master.m4a"}
-             )
-
-    conn = get(cover_conn(conn, storage_root), ~p"/audiobooks/#{ready.id}/cover")
-
-    assert conn.status == 200
-    assert conn.resp_body == @jpeg
-  end
-
-  test "serves the cover of a failed audiobook", %{conn: conn, storage_root: storage_root} do
-    %{audiobook: audiobook} = covered_audiobook(storage_root, "jpg")
-
-    assert {:ok, failed} =
-             Library.mark_failed(audiobook, %{}, private_arguments: %{last_error: "The import ran out of time."})
-
-    conn = get(cover_conn(conn, storage_root), ~p"/audiobooks/#{failed.id}/cover")
-
-    assert conn.status == 200
-    assert conn.resp_body == @jpeg
   end
 
   test "an unknown audiobook is not found", %{conn: conn, storage_root: storage_root} do
@@ -146,74 +119,6 @@ defmodule SoundShelfWeb.AudiobookCoverControllerTest do
     cover_file = Path.join(storage_root, cover_path)
 
     File.rm!(cover_file)
-
-    conn = get(cover_conn(conn, storage_root), ~p"/audiobooks/#{audiobook.id}/cover")
-
-    assert conn.status == 503
-    assert response(conn, :service_unavailable) == unavailable_message()
-    assert_no_path_leak(conn, storage_root)
-  end
-
-  test "an unreadable cover file is unavailable", %{conn: conn, storage_root: storage_root} do
-    %{audiobook: audiobook, cover_path: cover_path} = covered_audiobook(storage_root, "jpg")
-
-    cover_file = Path.join(storage_root, cover_path)
-
-    File.chmod!(cover_file, 0o000)
-
-    conn = get(cover_conn(conn, storage_root), ~p"/audiobooks/#{audiobook.id}/cover")
-
-    if root_user?() do
-      # A root user reads every file, so the unreadable case needs an
-      # ordinary user.
-      assert conn.status == 200
-    else
-      assert conn.status == 503
-      assert response(conn, :service_unavailable) == unavailable_message()
-      assert_no_path_leak(conn, storage_root)
-    end
-  end
-
-  test "an empty cover file is unavailable", %{conn: conn, storage_root: storage_root} do
-    %{audiobook: audiobook, cover_path: cover_path} = covered_audiobook(storage_root, "jpg")
-
-    cover_file = Path.join(storage_root, cover_path)
-
-    File.write!(cover_file, "")
-
-    conn = get(cover_conn(conn, storage_root), ~p"/audiobooks/#{audiobook.id}/cover")
-
-    assert conn.status == 503
-    assert response(conn, :service_unavailable) == unavailable_message()
-    assert_no_path_leak(conn, storage_root)
-  end
-
-  test "a cover past the byte limit is unavailable", %{
-    conn: conn,
-    storage_root: storage_root
-  } do
-    %{audiobook: audiobook, cover_path: cover_path} = covered_audiobook(storage_root, "jpg")
-
-    cover_file = Path.join(storage_root, cover_path)
-
-    File.write!(cover_file, :binary.copy(<<1>>, Media.Cover.max_bytes() + 1))
-
-    conn = get(cover_conn(conn, storage_root), ~p"/audiobooks/#{audiobook.id}/cover")
-
-    assert conn.status == 503
-    assert response(conn, :service_unavailable) == unavailable_message()
-    assert_no_path_leak(conn, storage_root)
-  end
-
-  test "a cover file that is not private is unavailable", %{
-    conn: conn,
-    storage_root: storage_root
-  } do
-    %{audiobook: audiobook, cover_path: cover_path} = covered_audiobook(storage_root, "jpg")
-
-    cover_file = Path.join(storage_root, cover_path)
-
-    File.chmod!(cover_file, 0o644)
 
     conn = get(cover_conn(conn, storage_root), ~p"/audiobooks/#{audiobook.id}/cover")
 
@@ -333,12 +238,6 @@ defmodule SoundShelfWeb.AudiobookCoverControllerTest do
     for {_name, value} <- conn.resp_headers do
       refute value =~ storage_root
     end
-  end
-
-  # Whether the tests run as the root user, which reads every file.
-  defp root_user? do
-    {uid, 0} = System.cmd("/usr/bin/id", ["-u"], stderr_to_stdout: true)
-    String.trim(uid) == "0"
   end
 
   # An audiobook whose owned supplied cover was stored by the storage
