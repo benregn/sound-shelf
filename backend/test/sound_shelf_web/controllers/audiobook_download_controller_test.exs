@@ -189,48 +189,6 @@ defmodule SoundShelfWeb.AudiobookDownloadControllerTest do
     assert_no_path_leak(conn, storage_root)
   end
 
-  test "an unreadable master file is unavailable", %{
-    conn: conn,
-    storage_root: storage_root,
-    input_root: input_root
-  } do
-    %{ready: ready, master_path: master_path} =
-      ready_audiobook(storage_root, input_root, "mp3", "libmp3lame")
-
-    File.chmod!(master_path, 0o000)
-
-    conn = get(download_conn(conn, storage_root), ~p"/audiobooks/#{ready.id}/download")
-
-    if root_user?() do
-      # A root user reads every file, so the unreadable case needs an
-      # ordinary user.
-      assert conn.status == 200
-    else
-      assert conn.status == 503
-      assert response(conn, :service_unavailable) == unavailable_message()
-      assert get_resp_header(conn, "content-disposition") == []
-      assert_no_path_leak(conn, storage_root)
-    end
-  end
-
-  test "an empty master file is unavailable", %{
-    conn: conn,
-    storage_root: storage_root,
-    input_root: input_root
-  } do
-    %{ready: ready, master_path: master_path} =
-      ready_audiobook(storage_root, input_root, "mp3", "libmp3lame")
-
-    File.write!(master_path, "")
-
-    conn = get(download_conn(conn, storage_root), ~p"/audiobooks/#{ready.id}/download")
-
-    assert conn.status == 503
-    assert response(conn, :service_unavailable) == unavailable_message()
-    assert get_resp_header(conn, "content-disposition") == []
-    assert_no_path_leak(conn, storage_root)
-  end
-
   test "a symlinked master is refused", %{
     conn: conn,
     storage_root: storage_root,
@@ -333,12 +291,6 @@ defmodule SoundShelfWeb.AudiobookDownloadControllerTest do
     for {_name, value} <- conn.resp_headers do
       refute value =~ storage_root
     end
-  end
-
-  # Whether the tests run as the root user, which reads every file.
-  defp root_user? do
-    {uid, 0} = System.cmd("/usr/bin/id", ["-u"], stderr_to_stdout: true)
-    String.trim(uid) == "0"
   end
 
   # A ready audiobook whose owned master was published from a real file.

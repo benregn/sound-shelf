@@ -72,6 +72,7 @@ defmodule SoundShelf.Library.ImportQueueTest do
     assert job_attempts(waiting.id) == 0
     assert Library.get_audiobook!(waiting.id).activity == nil
     assert Library.get_audiobook!(waiting.id).master_path == nil
+    refute_receive {:import_request, _, _}, 1_200
 
     # the held import has not prepared anything yet
     assert Library.get_audiobook!(id).activity == nil
@@ -181,16 +182,18 @@ defmodule SoundShelf.Library.ImportQueueTest do
     assert count == 2
   end
 
-  # One consumer on the import queue. The queue reads the database often
-  # enough to pick the waiting imports up, and it never runs a second import
-  # at the same time.
+  # Use the application's configured concurrency, with a short test refresh.
   defp start_queue do
+    config = Application.fetch_env!(:sound_shelf, Oban)
+    limit = config |> Keyword.fetch!(:queues) |> Keyword.fetch!(:imports)
+    assert limit == 1
+
     {:ok, queue} =
       Oban.start_link(
         name: :sound_shelf_import_queue_test,
         repo: SoundShelf.Repo,
         engine: Oban.Engines.Basic,
-        queues: [imports: [limit: 1, refresh_interval: 500]],
+        queues: [imports: [limit: limit, refresh_interval: 500]],
         plugins: false,
         dispatch_cooldown: 1,
         peer: {Oban.Peers.Isolated, [leader?: false]}

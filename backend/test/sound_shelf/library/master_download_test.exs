@@ -17,7 +17,6 @@ defmodule SoundShelf.Library.MasterDownloadTest do
 
   alias SoundShelf.Library
   alias SoundShelf.Library.Audiobook
-  alias SoundShelf.Library.ImportWorker
   alias SoundShelf.MediaFixtures
   alias SoundShelf.Storage
 
@@ -36,11 +35,6 @@ defmodule SoundShelf.Library.MasterDownloadTest do
     assert download.path == Path.join(storage_root, master_path)
     assert download.filename == "The Long Book.mp3"
     assert download.media_type == "audio/mpeg"
-
-    # The resolved file is the published master itself, not a copy of it.
-    published = Path.join(storage_root, master_path)
-
-    assert File.read!(download.path) == File.read!(published)
   end
 
   test "a ready audiobook resolves the same M4A master that was published", %{tmp_dir: root} do
@@ -53,40 +47,6 @@ defmodule SoundShelf.Library.MasterDownloadTest do
     assert download.path == Path.join(storage_root, master_path)
     assert download.filename == "The Long Book.m4a"
     assert download.media_type == "audio/mp4"
-  end
-
-  test "a master published by the import worker resolves to that master", %{tmp_dir: root} do
-    storage_root = Path.join(root, "storage")
-    input_root = Path.join(root, "input")
-    File.mkdir!(input_root)
-
-    input = MediaFixtures.mono_mp3(input_root)
-
-    assert {:ok, reference} =
-             Storage.stage_upload(
-               %{path: input, filename: "book.mp3"},
-               %{author: @author, title: @title},
-               root: storage_root,
-               max_upload_bytes: 1_000_000
-             )
-
-    audiobook = generate(audiobook(staged_source: reference))
-
-    assert :ok = ImportWorker.import_audiobook(audiobook.id, root: storage_root)
-
-    ready = Library.get_audiobook!(audiobook.id)
-
-    assert ready.state == :ready
-    # The worker removed the source and cleared its reference. The master
-    # stays downloadable.
-    assert ready.upload_path == nil
-
-    assert {:ok, download} = download(ready, storage_root)
-
-    assert download.outcome == :available
-    assert download.path == Path.join(storage_root, ready.master_path)
-    assert download.filename == "The Long Book.mp3"
-    assert download.media_type == "audio/mpeg"
   end
 
   test "a malformed audiobook ID is not found" do

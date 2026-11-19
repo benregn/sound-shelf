@@ -208,7 +208,7 @@ defmodule SoundShelfWeb.ImportLive.NewTest do
       assert_has(session, "input[name='import[playlist_url]']", value: "not a URL")
     end
 
-    test "HLS approval ignores an invalid playlist and does not consume a selected upload", %{
+    test "refusing an invalid HLS playlist does not consume a selected upload", %{
       conn: conn,
       tmp_dir: tmp_dir,
       storage_root: storage_root

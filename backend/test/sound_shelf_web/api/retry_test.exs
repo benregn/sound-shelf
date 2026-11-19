@@ -139,9 +139,8 @@ defmodule SoundShelfWeb.Api.RetryTest do
 
     # The package's update validation checks only the document's shape:
     # `data.id` is never compared to the path — the record the path names
-    # is the one retried — and its schema requires nothing inside `data`,
-    # so even `{"data":{}}` is a valid document. The document here carries
-    # those deviations at once.
+    # is the one retried. This checks that the path, not the body ID,
+    # selects the record.
     sparse = %{"data" => %{"id" => Ash.UUIDv7.generate()}}
 
     conn =

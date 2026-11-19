@@ -348,7 +348,9 @@ defmodule SoundShelf.Media.MasterTagsArtworkTest do
     assert File.regular?(resolved)
   end
 
-  test "preserves the supported attached picture in the candidate", %{tmp_dir: root} do
+  test "preserves attached JPEG artwork through preparation and published verification", %{
+    tmp_dir: root
+  } do
     storage_root = Path.join(root, "storage")
     title = "The Long Book"
 
@@ -389,6 +391,26 @@ defmodule SoundShelf.Media.MasterTagsArtworkTest do
       # The source is still there, byte for byte.
       assert {:ok, resolved} = Storage.resolve_source(reference, root: storage_root)
       assert File.read!(resolved) == source_bytes
+
+      verify_log = Path.join(root, "verify-artwork-#{extension}.log")
+      master_path = publish_master!(storage_root, reference, title, prepared)
+
+      assert {:ok, verified} =
+               Media.verify_published_master(reference, %{title: title, author: "A. Writer"},
+                 root: storage_root,
+                 executable: capture_executable(root, verify_log)
+               )
+
+      assert verified.master_reference == reference.storage_directory <> "/#{title}.#{extension}"
+      assert stages(verify_log) == [:artwork, :measurement, :verification, :artwork]
+      refute verify_log |> invocations() |> Enum.any?(&("-c:a" in &1))
+
+      master = Path.join(storage_root, master_path)
+
+      assert %{"codec_name" => "mjpeg", "disposition" => %{"attached_pic" => 1}} =
+               attached_picture(master, demuxer)
+
+      assert artwork_digest(master, demuxer) == source_digest
     end
   end
 
@@ -532,43 +554,6 @@ defmodule SoundShelf.Media.MasterTagsArtworkTest do
 
     book_path = Path.join(storage_root, reference.storage_directory)
     assert_only_source(book_path, reference)
-  end
-
-  test "verifies a published master whose supported attached picture survived", %{tmp_dir: root} do
-    storage_root = Path.join(root, "storage")
-    title = "The Long Book"
-    metadata = %{title: title, author: "A. Writer"}
-
-    for {extension, codec, demuxer} <- [{"mp3", "libmp3lame", "mp3"}, {"m4a", "aac", "mov"}] do
-      log = Path.join(root, "verify-artwork-#{extension}.log")
-      source = MediaFixtures.decorated(root, extension, codec, measurable: true, duration: 4)
-      reference = stage!(storage_root, source, "book.#{extension}", title)
-
-      assert {:ok, prepared} = Media.prepare_source(reference, metadata, root: storage_root)
-
-      master_path = publish_master!(storage_root, reference, title, prepared)
-      master = Path.join(storage_root, master_path)
-
-      assert {:ok, verified} =
-               Media.verify_published_master(reference, metadata,
-                 root: storage_root,
-                 executable: capture_executable(root, log)
-               )
-
-      assert verified.master_reference ==
-               reference.storage_directory <> "/The Long Book." <> extension
-
-      # The rerun measured the source, decoded the master and compared the
-      # picture. It never encoded and never allocated a candidate.
-      assert stages(log) == [:artwork, :measurement, :verification, :artwork]
-      refute log |> invocations() |> Enum.any?(&("-c:a" in &1))
-
-      # The master still carries the source's picture with the same payload.
-      picture = attached_picture(master, demuxer)
-      assert picture["codec_name"] == "mjpeg"
-      assert picture["disposition"]["attached_pic"] == 1
-      assert artwork_digest(master, demuxer) == artwork_digest(source, demuxer)
-    end
   end
 
   test "verifies a published master whose supported attached PNG picture survived", %{

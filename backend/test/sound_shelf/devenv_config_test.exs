@@ -5,7 +5,7 @@ defmodule SoundShelf.DevenvConfigTest do
 
   setup do
     variables =
-      ~w(SOUND_SHELF_STORAGE_ROOT SOUND_SHELF_DEV_STORAGE_ROOT SOUND_SHELF_DEV_UPLOAD_ROOT PLUG_TMPDIR)
+      ~w(SOUND_SHELF_STORAGE_ROOT SOUND_SHELF_DEV_STORAGE_ROOT SOUND_SHELF_DEV_UPLOAD_ROOT PLUG_TMPDIR DATABASE_URL SECRET_KEY_BASE PHX_HOST)
 
     original = Map.new(variables, &{&1, System.get_env(&1)})
 
@@ -47,6 +47,18 @@ defmodule SoundShelf.DevenvConfigTest do
     assert_raise RuntimeError, "SOUND_SHELF_STORAGE_ROOT is required in production", fn ->
       Config.Reader.read!(@runtime_config, env: :prod, target: :host)
     end
+  end
+
+  test "production disables automatic database query logging" do
+    System.put_env("SOUND_SHELF_STORAGE_ROOT", "/private/custom/media")
+    System.put_env("PLUG_TMPDIR", "/private/custom/uploads")
+    System.put_env("DATABASE_URL", "ecto://postgres:postgres@localhost/sound_shelf")
+    System.put_env("SECRET_KEY_BASE", String.duplicate("a", 64))
+    System.put_env("PHX_HOST", "example.test")
+
+    config = Config.Reader.read!(@runtime_config, env: :prod, target: :host)
+
+    assert get_in(config, [:sound_shelf, SoundShelf.Repo, :log]) == false
   end
 
   test "explicit storage and upload settings take precedence" do
