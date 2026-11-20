@@ -1,0 +1,19 @@
+.factory/factory.json
+  s_f1ecc9582169da::t_1f2b785bfe1bf5 1-25
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "3a8957a90a1cb860714a388aabd4c1ea0a125486",
+  "prompts": {},
+  "sessions": {
+    "s_f1ecc9582169da": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a1f7df-b134-7309-a79d-d314236c5679",
+        "model": "gpt-6-luna"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
