@@ -1,0 +1,24 @@
+backend/.agents/skills/phoenix-test/SOURCES.md
+  s_8e847fef77b097::t_ff0e4450907033 1,3,5-7
+backend/.agents/skills/phoenix-test/SKILL.md
+  s_8e847fef77b097::t_f53e82b7daf4fe 60
+  s_8e847fef77b097::t_b87d802d72b4ba 3,8,10,12-14,28,30,32,34,36-51,53-56,58,62
+backend/.agents/skills/phoenix-test/SPEC.md
+  s_8e847fef77b097::t_1ac03abd561761 1,3-5
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "65ba230e8da780d37ac6b8de1f17e2fd248f962d",
+  "prompts": {},
+  "sessions": {
+    "s_8e847fef77b097": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a1f7ec-2c30-73dc-98c4-00798d49326b",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
