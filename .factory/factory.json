@@ -1,0 +1,25 @@
+{
+  "skills": [
+    {
+      "path": "backend/.agents/skills/ash-framework",
+      "nodes": [
+        "worker",
+        "reviewers"
+      ]
+    },
+    {
+      "path": "backend/.agents/skills/phoenix-framework",
+      "nodes": [
+        "worker",
+        "reviewers"
+      ]
+    },
+    {
+      "path": "backend/.agents/skills/phoenix-test",
+      "nodes": [
+        "worker",
+        "reviewers"
+      ]
+    }
+  ]
+}
