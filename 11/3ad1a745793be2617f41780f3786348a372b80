@@ -1,0 +1,20 @@
+backend/.agents/skills/phoenix-test/SKILL.md
+  s_8e847fef77b097::t_f53e82b7daf4fe 60
+  s_8e847fef77b097::t_b87d802d72b4ba 3,8,10,12-14,28,30,32,34,36-51,53-56,58,62
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "113ad1a745793be2617f41780f3786348a372b80",
+  "prompts": {},
+  "sessions": {
+    "s_8e847fef77b097": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a1f7ec-2c30-73dc-98c4-00798d49326b",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
