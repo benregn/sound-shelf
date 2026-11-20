@@ -1,17 +1,17 @@
 ---
 name: phoenix-test
-description: Guides writing, debugging, and reviewing PhoenixTest feature tests for Phoenix controller pages and LiveView. Use for PhoenixTest setup, user journeys, form interactions, uploads or downloads, assertions, async LiveView tests, and questions about PhoenixTest helpers. Not for testing browser JavaScript or Phoenix.LiveViewTest alone.
+description: Guides writing, reviewing, and debugging PhoenixTest feature tests for Phoenix controller pages and LiveViews. Use for PhoenixTest setup, user journeys, form interactions, uploads and downloads, assertions, and async LiveView behavior. Not for browser JavaScript tests or Phoenix.LiveViewTest-only work.
 ---
 
 # PhoenixTest
 
-Write server-rendered feature tests from the user's perspective, including navigation between controller pages and LiveViews. PhoenixTest does **not** execute browser JavaScript; use a browser-capable tool for JS hooks or client-side behavior.
+Test server-rendered flows from the user's perspective. Follow links across controller pages and LiveViews in the same session, and assert visible results. PhoenixTest does not run browser JavaScript; use a browser-capable runner for hooks or client-side behavior.
 
-## Before writing a test
+## Setup
 
-1. Check `mix.exs`, `mix.lock`, test support (`ConnCase`/`FeatureCase`), and neighboring tests. If PhoenixTest is installed, inspect `deps/phoenix_test/lib/phoenix_test.ex` and its drivers/tests for signatures and behavior that matter to this task. Search narrowly (for example, `rg -n 'def (select|assert_download)' deps/phoenix_test/lib`). The installed dependency wins over this summary when versions differ. If it is absent, use the documented API below and verify after installation; do not claim you checked local source.
-2. Import `PhoenixTest` in the project's case module. Start with a `Plug.Conn` and `visit(conn, path)`. Configure the endpoint either on the conn with `PhoenixTest.put_endpoint(conn, MyAppWeb.Endpoint)` or in `config/test.exs` with `config :phoenix_test, :endpoint, MyAppWeb.Endpoint`. Preserve the project's existing database sandbox setup. For an absent dependency, add a test-only dependency using a compatible version; the supplied docs show `{:phoenix_test, "~> 0.12.1", only: :test, runtime: false}` (Phoenix 1.7+ / LiveView 1.0+ officially supported by that documentation).
-3. Run the focused feature test, then the repository's required checks. Keep `open_browser/1` as temporary debugging only.
+- Follow neighboring tests: use `SoundShelfWeb.ConnCase`, `import PhoenixTest` in the test module, and set the endpoint on the conn in setup with `PhoenixTest.put_endpoint(conn, SoundShelfWeb.Endpoint)`. Preserve the case's sandbox and any existing authentication setup. A `config :phoenix_test, :endpoint, ...` setting is also supported, but don't change shared setup just for one test.
+- Check `mix.lock` and consult `deps/phoenix_test/lib` for version-specific behavior. This summary was checked against [PhoenixTest 0.14.0](https://hexdocs.pm/phoenix_test/0.14.0/PhoenixTest.html); prefer the installed implementation when docs disagree.
+- Run the focused feature test, then the repository's required checks. Remove temporary `open_browser/1` calls.
 
 ```elixir
 test "creates a user", %{conn: conn} do
@@ -25,60 +25,38 @@ test "creates a user", %{conn: conn} do
 end
 ```
 
-Target controls by their associated labels or accessible names; add a CSS selector only to disambiguate. Labels take precedence over `aria-label`, which takes precedence over `aria-labelledby` (not necessarily browser accessible-name behavior). Use `exact: false` for a label containing extra markup. Button/link text matches substrings. Fix missing labels in the application instead of relying on brittle selectors where possible.
+## Interactions
 
-## Function summary
+Prefer visible link/button text and associated field labels. Clicks try substring text matches before falling back to labels or ARIA names. For field label lookup, PhoenixTest prefers `<label>`, then `aria-label`, then `aria-labelledby`. Use `exact: false` to match part of a label, not merely because the label contains markup. Fix missing labels; scope by CSS or use a selector-plus-label/text overload to disambiguate.
 
-All functions below accept/return a session unless indicated otherwise. The first argument is omitted in signatures here to make pipeline usage easier to scan. Optional selector overloads also require the label/text; check the installed source for exact arities.
+Except for `visit(conn, path)`, the helpers below take the session as their first argument and return it for chaining.
 
-| Helper (remaining arguments) | Use |
+| Helper in a pipeline | Use |
 | --- | --- |
-| `visit(conn, path)` | Create a session from a conn; detects controller vs LiveView page. |
-| `put_endpoint(conn, endpoint)` | Configure routing for this conn. |
-| `click_link(text)` / `click_link(selector, text)` | Follow a link, live navigate/patch, or dispatch `phx-click`; text is substring-matched. |
-| `click_button(text)` / `click_button(selector, text)` | Trigger a button, submit its form, or dispatch `phx-click`; text is substring-matched. |
-| `fill_in(label, with: value, ...)` / `fill_in(selector, label, with: value, ...)` | Fill a labeled text input or textarea; `with:` is required. |
-| `select(label, option: text, ...)` / `select(selector, label, option: text, ...)` | Select an option by text. Use `option:`; older `from:` syntax is deprecated. Both label and option default to exact matching (`exact:` / `exact_option:`). |
-| `choose(label, opts \\ [exact: true])` / `choose(selector, label, opts)` | Select a radio option. |
-| `check(label, opts \\ [exact: true])` / `check(selector, label, opts)` | Check a checkbox. |
-| `uncheck(label, opts \\ [exact: true])` / `uncheck(selector, label, opts)` | Uncheck a checkbox. |
-| `upload(label, path, opts \\ [exact: true])` / `upload(selector, label, path, opts)` | Upload a file; supports LiveView uploads. |
-| `submit()` | Submit the last filled form without clicking a button (Enter-like). |
-| `within(selector, fn session -> ... end)` | Scope actions to a form or child LiveView (child must use an ID selector). |
-| `reload_page()` | Revisit current page. |
-| `assert_download(file_name_or_callback)` | Verify a download by filename or inspect its content with a callback. |
-| `unwrap(fn native -> ... end)` | Escape to LiveViewTest view or Plug.Conn; return a `render_*` result or conn respectively. |
-| `open_browser()` | Inspect current HTML during debugging; remove before finishing. |
+| `visit(conn, path)` | Start a session from a conn; detects controller vs LiveView. |
+| `click_link(text)` / `click_button(text)` | Follow a link or click a button, dispatching a supported event or submitting a form as appropriate. Both accept `(selector, text)` to disambiguate. |
+| `fill_in(label, with: value)` | Fill a labeled input or textarea. `with:` is required. |
+| `select(label, option: text)` | Select by option text. Prefer `option:` over deprecated `from:`. Label and option default to exact matches (`exact:` and `exact_option:`). |
+| `choose(label)` / `check(label)` / `uncheck(label)` | Choose a radio option, check a box, or uncheck it. For a form checkbox, `uncheck` requires a same-name hidden input; the unchecked box itself sends no value. |
+| `upload(label, path)` | Use a labeled file input and an existing file. A LiveView upload can trigger `phx-change`; don't trigger it again manually. |
+| `submit()` | Submit the active form (like Enter). Use `click_button` for a specific submitter, or if no field interaction selected a form. |
+| `within(selector, fn session -> ... end)` | Scope actions and assertions to a CSS region. Use an ID selector for a nested LiveView. Return the session from the callback. |
+| `reload_page()` | Revisit the current page. |
+| `unwrap(fn native -> ... end)` | Use only if a higher-level helper can't express the action. Return a `render_*` result for a LiveView or a conn for a controller page. `render_hook` tests the server handler, not the browser hook. |
 
-Form controls in a LiveView form with `phx-change` trigger that event; documented controls outside a form can use `phx-click`. `click_link`/`click_button` can emulate Phoenix.HTML.js `data-*` submissions, **not** prove the browser has loaded that JavaScript. An unchecked checkbox contributes no submitted value by itself; test the hidden fallback input when one is needed.
+Field helpers also accept a selector before the label and support `exact:`. LiveView field interactions can fire `phx-change`; `fill_in` checks the input binding before the form binding. Some controls outside a form support `phx-click`. Click helpers can emulate Phoenix.HTML.js `data-method` submissions without proving that the browser loaded the script.
 
-## Assertion summary
+## Assertions
 
-These accept a session as their first argument. Assertions return the session for chaining.
-
-| Helper (remaining arguments) | Use |
+| Helper in a pipeline | Use |
 | --- | --- |
-| `assert_has(selector)` / `assert_has(selector, text_or_opts)` / `assert_has(selector, text, opts)` | Require a matching element; by default multiple matches are allowed. |
-| `refute_has(selector)` / `refute_has(selector, text_or_opts)` / `refute_has(selector, text, opts)` | Require the matching element/content to be absent. |
-| `assert_path(path)` / `assert_path(path, opts)` | Require current path; `query_params:` matches exactly, `*` matches one path segment. |
-| `refute_path(path)` / `refute_path(path, opts)` | Require current path/query not to match. |
+| `assert_has(selector)` / `assert_has(selector, text_or_opts)` / `assert_has(selector, text, opts)` | Require at least one match by default. Use `count:` for exact cardinality. |
+| `refute_has(selector)` / `refute_has(selector, text_or_opts)` / `refute_has(selector, text, opts)` | Require no matches by default. Omit `count:` for absence; a count refutes only that cardinality. |
+| `assert_path(path, opts)` / `refute_path(path, opts)` | Match or refute a literal path, a path with `*` for one segment, or a regex. Options are optional. If supplied, `query_params:` compares the entire decoded query map and `refute_path` rejects only the matching path-and-query combination. |
+| `assert_download(filename_or_callback)` | Assert a controller download, not a LiveView session. The filename comes from `Content-Disposition: attachment; filename="..."`; the callback gets `name`, `mime_type`, and `content`. For a LiveView download link, assert the link and test the controller response separately. |
 
-For `assert_has`/`refute_has`, use **one** of `text:`, `value:`, `selected:`, or `checked:`; `label:` can narrow field-state assertions. Use `count:` to assert cardinality, `at:` for a position, `exact: true` for exact element text (with `value:`/`selected:`, exactness applies to the label, not that value), and positional text for a substring match. `timeout:` on these and path assertions only waits for LiveView async activity/navigation; defaults to `0`. Do not replace a missing event with sleeps or an arbitrary large timeout.
+For element assertions, use at most one of `text:`, `value:`, `selected:`, or `checked:`. Use `label:` to narrow field-state assertions and `at:` for a one-based position. Text matches substrings by default; use `exact: true` for exact text. With `value:` or `selected:`, `exact:` controls label matching instead.
 
-## Common tasks and failure checks
+For async LiveView output or navigation, give the relevant element or path assertion a bounded `timeout:` (default `0`). It retries failed assertions and returns as soon as one passes. For disappearance, establish presence first or wait for a positive completion signal before refuting. Controller assertions don't retry. Avoid sleeps and arbitrary large timeouts; live patch path capture can be intermittent.
 
-| Situation | Action |
-| --- | --- |
-| Flow moves from a controller page to LiveView or back | Continue the same session through `click_link`; assert the destination's visible result. |
-| Multiple forms reuse `Name` or `Save` | Scope with `within("#form-id", fn session -> ... end)`; otherwise use selector-plus-label overloads. |
-| Child LiveView ignores the event | Target its ID with `within("#child-id", fn session -> ... end)`. |
-| Input is not found | Check associated `<label>` or ARIA name, and try `exact: false` for decorated labels; do not delete accessible labels. |
-| Select raises or warns about `from:` | Replace `select("Human", from: "Race")` with `select("Race", option: "Human")`. |
-| Need to assert a field's state | Use `assert_has("input", value: "...", label: "...")` or `checked: true/false`; for selects use `selected:`. |
-| Submit omits an unchecked checkbox | Confirm a hidden default input exists; unchecked HTML checkboxes send no value. |
-| Test needs LiveView async output or navigation | Put a justified `timeout:` on the specific assertion; live-patch path capture can be intermittent. |
-| Upload or download fails | Confirm a labeled file input and actual file path; for downloads inspect the installed driver/header handling before asserting filenames/content. The supplied docs' `Content-Type: attachment; filename=...` note appears to confuse Content-Type and Content-Disposition. |
-| Action depends on JavaScript or a hook | Use a browser-capable runner; PhoenixTest does not execute JS. |
-| No high-level helper supports an event | Use `unwrap/2` only as a last resort, returning the required native result; inspect the installed driver if uncertain. |
-
-The upstream docs include stale examples (`fill_in(..., name: ...)`, `select(..., from: ...)`, a download callback referring to an undefined `file`, and `within/2` prose). Follow the documented signatures and verify ambiguous details in the installed implementation rather than copying those examples.
+When maintaining this skill, see [SPEC.md](SPEC.md) for scope and [SOURCES.md](SOURCES.md) for API evidence.
