@@ -1,0 +1,14 @@
+devenv.lock
+  h_9889e896d9694b 66-67,69-70
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "05fbe65abcd788c29154b3b1efa36a722ce0b7cf",
+  "prompts": {},
+  "humans": {
+    "h_9889e896d9694b": {
+      "author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
