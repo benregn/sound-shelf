@@ -36,7 +36,7 @@
       #
       # Load and configure plugins here:
       #
-      plugins: [{ExSlop, []}],
+      plugins: [{ExSlop, []}, {Soundcheck, []}],
       #
       # If you create your own checks, you must specify the source files for
       # them here, so they can be loaded by Credo before running the analysis.
@@ -212,6 +212,7 @@
             {Credo.Check.Warning.WrongTestFilename, []}
           ] ++
             Enum.map(ExSlop.recommended_checks(), &{&1, []}) ++
+            Enum.map(Soundcheck.Checks.all(), &{&1, []}) ++
             Rbtz.CredoChecks.all_replacing([
               {Rbtz.CredoChecks.Design.PreferLogsterInLib, false},
               {Rbtz.CredoChecks.Design.CnInClassList, false}

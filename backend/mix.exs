@@ -71,6 +71,7 @@ defmodule SoundShelf.MixProject do
       {:ex_ast, "~> 0.16", only: [:dev, :test], runtime: false, override: true},
       {:ex_dna, "~> 1.0", only: [:dev, :test], runtime: false},
       {:credo, "~> 1.0", only: [:dev, :test], runtime: false},
+      {:soundcheck, "~> 0.3.0", only: [:dev, :test], runtime: false},
       {:rbtz_credo_checks, "~> 0.1", only: [:dev, :test], runtime: false},
       {:vibe_kit, "~> 0.1"},
       {:sourceror, "~> 1.8", only: [:dev, :test]},
