@@ -785,6 +785,7 @@ defmodule SoundShelfWeb.ImportLive.New do
         <.input
           field={@form[:title]}
           label="Title"
+          phx-debounce="300"
           required
           aria-describedby={field_describedby(@form[:title])}
           aria-invalid={field_invalid(@form[:title])}
@@ -792,15 +793,17 @@ defmodule SoundShelfWeb.ImportLive.New do
         <.input
           field={@form[:author]}
           label="Author"
+          phx-debounce="300"
           required
           aria-describedby={field_describedby(@form[:author])}
           aria-invalid={field_invalid(@form[:author])}
         />
-        <.input field={@form[:series]} label="Series (optional)" />
-        <.input field={@form[:source_url]} label="Source details URL (optional)" />
+        <.input field={@form[:series]} label="Series (optional)" phx-debounce="300" />
+        <.input field={@form[:source_url]} label="Source details URL (optional)" phx-debounce="300" />
         <.input
           field={@form[:cover_image_url]}
           label="Cover image URL (optional)"
+          phx-debounce="300"
           type="url"
           maxlength="2048"
           error_id="cover-url-error"
@@ -815,6 +818,7 @@ defmodule SoundShelfWeb.ImportLive.New do
           <.input
             field={@form[:playlist_url]}
             label="Playlist URL"
+            phx-debounce="300"
             type="url"
             required={@mode == "hls"}
             disabled={@mode != "hls"}
