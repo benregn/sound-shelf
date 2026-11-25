@@ -1,0 +1,33 @@
+backend/test/sound_shelf_web/controllers/yoto_auth_controller_test.exs
+  s_e4300cd7dc3ca3::t_f452fcb98c1f47 40,65,259,371,410,764,784,886,898,907
+backend/config/config.exs
+  s_e4300cd7dc3ca3::t_fa3f994e2eca3d 135
+backend/lib/sound_shelf/yoto/connect_flow.ex
+  s_e4300cd7dc3ca3::t_8862315431b515 59
+backend/lib/sound_shelf/yoto/token_client.ex
+  s_e4300cd7dc3ca3::t_b9cbc72ac8c03e 21,45,82,106
+backend/lib/sound_shelf_web/controllers/yoto_auth_controller.ex
+  s_e4300cd7dc3ca3::t_5bfe3a275a1046 16
+docs/decisions/0001-yoto-authorization-code-flow.md
+  s_e4300cd7dc3ca3::t_2904c96f8b4186 1-65
+backend/test/support/yoto_vault_fixture.ex
+  s_e4300cd7dc3ca3::t_e93470310cf2fc 18
+backend/test/sound_shelf_web/live/yoto_live/settings_test.exs
+  s_e4300cd7dc3ca3::t_4ff84a9b150c84 167
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "2d1f6a57eb6db020aa6a9058e702176583971507",
+  "prompts": {},
+  "sessions": {
+    "s_e4300cd7dc3ca3": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a214c3-46f5-7530-9a9f-838960129713",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
