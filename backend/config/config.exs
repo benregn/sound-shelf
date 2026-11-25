@@ -132,13 +132,7 @@ config :logger, :default_formatter,
 # Use Jason for JSON parsing in Phoenix
 config :phoenix, :json_library, Jason
 
-# Request parameters that carry signed URLs must never reach request
-# logs: playlist and cover URLs contain tokens that stay valid after the
-# request completes. The OAuth fields join them for the same reason: the
-# callback's code and state are single-use but secret until consumed, the
-# verifier is the PKCE proof, the token fields are credentials, and the
-# provider's error description is uncontrolled text. Phoenix's defaults
-# are kept alongside them.
+# Keep signed URLs, OAuth secrets and uncontrolled provider text out of request logs.
 config :phoenix, :filter_parameters, [
   "password",
   "secret",

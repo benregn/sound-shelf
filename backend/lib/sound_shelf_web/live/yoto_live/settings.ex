@@ -1,28 +1,4 @@
 defmodule SoundShelfWeb.YotoLive.Settings do
-  @moduledoc """
-  The Yoto connection status of this installation and its Connect action.
-
-  The page answers one question from stored metadata and configuration
-  availability — never a live credential check, never a decrypt, never a
-  provider call: an access token's expiry is not reconnection, and a row
-  whose ciphertext or key is bad still says whatever its persisted flag
-  says. Configuration is checked first because nothing can connect without
-  it; missing or invalid configuration means **Unavailable**. With valid
-  configuration, no row means **Disconnected**, a row flagged for
-  reconnection means **Reconnect required**, and an unflagged row means
-  **Connected**. A read error means **Unavailable** with generic feedback:
-  the operator is told the state cannot be read, not why.
-
-  The action is a normal HTTP form submission — not a LiveView event —
-  because the answer to Connect is a browser navigation away from the
-  application to the provider's consent page. **Connect Yoto** appears when
-  disconnected, **Reconnect Yoto** when the row is flagged, and no action
-  when unavailable or connected. The POST is CSRF-protected by the ordinary
-  browser pipeline; GET cannot initiate. The flash the callback redirect
-  carries is the page's only feedback about an outcome, in the same flash
-  treatment as every other page.
-  """
-
   use SoundShelfWeb, :live_view
 
   import Phoenix.Controller, only: [get_csrf_token: 0]
@@ -37,9 +13,6 @@ defmodule SoundShelfWeb.YotoLive.Settings do
     {:ok, assign(socket, page_title: @page_title, status: status())}
   end
 
-  # The same configuration check the connect flow applies: a deployment
-  # whose configured callback path disagrees with the routes cannot connect,
-  # so the page renders Unavailable rather than an action that always fails.
   defp status do
     case ConnectFlow.configuration(~p"/settings/yoto/callback") do
       {:ok, _configuration} -> connection_state()

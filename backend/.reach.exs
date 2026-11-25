@@ -1,18 +1,5 @@
 # Architecture policy for `mix reach.check --arch`.
 #
-# The layer graph is acyclic at this granularity:
-#
-#   app     -> web, domain, yoto, data, storage
-#   web     -> domain, yoto, storage, audio
-#   domain  -> hls, shared, data, media, storage, audio
-#   hls     -> shared, storage, audio
-#   data    -> (nothing)
-#   media   -> storage, audio
-#   storage -> audio
-#   audio   -> (nothing)
-#   shared  -> (nothing)
-#   yoto    -> (nothing)
-#
 # `audio` is the FFmpeg/FFprobe substrate: bounded process execution, probing
 # and the supported-format allowlist. `SoundShelf.Audio` is its only entry
 # point, `media` is the audiobook preparation policy on top of it, `storage`
