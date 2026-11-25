@@ -28,6 +28,7 @@ defmodule SoundShelf.Application do
         [
           SoundShelfWeb.Telemetry,
           SoundShelf.Yoto.Vault,
+          SoundShelf.Yoto.OAuthAttempts,
           SoundShelf.Repo,
           # Oban needs the repo, so it starts after it. The queue, engine and rescue settings come
           # from the application environment.

@@ -3,7 +3,7 @@
 # The layer graph is acyclic at this granularity:
 #
 #   app     -> web, domain, yoto, data, storage
-#   web     -> domain, storage, audio
+#   web     -> domain, yoto, storage, audio
 #   domain  -> hls, shared, data, media, storage, audio
 #   hls     -> shared, storage, audio
 #   data    -> (nothing)
@@ -35,7 +35,7 @@
     mode: :allowlist,
     allowed: [
       app: [:web, :domain, :yoto, :data, :storage],
-      web: [:domain, :storage, :audio],
+      web: [:domain, :yoto, :storage, :audio],
       domain: [:hls, :shared, :data, :media, :storage, :audio],
       yoto: [],
       hls: [:shared, :storage, :audio],
@@ -60,7 +60,7 @@
       "SoundShelf.Library.ImportJobEvents"
     ],
     internal_callers: [
-      {"SoundShelf.Yoto.*", ["SoundShelf.Yoto", "SoundShelf.Yoto.*", "SoundShelf.Application"]},
+      {"SoundShelf.Yoto.*", ["SoundShelf.Yoto", "SoundShelf.Yoto.*", "SoundShelf.Application", "SoundShelfWeb.*"]},
       {"SoundShelf.Audio.*", ["SoundShelf.Audio", "SoundShelf.Audio.*"]},
       {"SoundShelf.Library.Audiobook.*",
        [

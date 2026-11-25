@@ -55,3 +55,15 @@ config :phoenix_live_view,
 # Sort query params output of verified routes for robust url comparisons
 config :phoenix,
   sort_verified_routes_query_params: true
+
+# The same controlled-provider seam as dev.exs, used only when an operator
+# runs the manual browser checkpoint server in the test environment. The
+# test suite itself never sets these variables: its boundary is `Req.Test`.
+yoto_authorize_url = System.get_env("SOUND_SHELF_YOTO_DEV_AUTHORIZE_URL")
+yoto_token_url = System.get_env("SOUND_SHELF_YOTO_DEV_TOKEN_URL")
+
+if yoto_authorize_url || yoto_token_url do
+  config :sound_shelf, SoundShelf.Yoto.Provider,
+    authorize_url: yoto_authorize_url,
+    token_url: yoto_token_url
+end
