@@ -28,7 +28,7 @@ defmodule SoundShelfWeb.YotoLive.Settings do
   import Phoenix.Controller, only: [get_csrf_token: 0]
 
   alias SoundShelf.Yoto
-  alias SoundShelfWeb.YotoAuthController
+  alias SoundShelf.Yoto.ConnectFlow
 
   @page_title "Yoto settings"
 
@@ -41,7 +41,7 @@ defmodule SoundShelfWeb.YotoLive.Settings do
   # whose configured callback path disagrees with the routes cannot connect,
   # so the page renders Unavailable rather than an action that always fails.
   defp status do
-    case YotoAuthController.configuration() do
+    case ConnectFlow.configuration(~p"/settings/yoto/callback") do
       {:ok, _configuration} -> connection_state()
       {:error, _reason} -> :unavailable
     end
