@@ -1,0 +1,25 @@
+backend/lib/sound_shelf_web/live/yoto_live/settings.ex
+  s_351c354968721e::t_1850ce5a65e993 31
+  s_351c354968721e::t_3a7ff3200d0a33 44
+backend/lib/sound_shelf/yoto/connect_flow.ex
+  s_351c354968721e::t_37930cd06ceba3 1-193
+backend/lib/sound_shelf_web/controllers/yoto_auth_controller.ex
+  s_351c354968721e::t_ca0f6b67bc25f1 6-21,27,32,35,45-52,63-66,68,73-75
+  s_351c354968721e::t_ad1ba272b11529 36-38,44,62
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "07a5c07c20e3c50405407ddbd037851d7c4efc57",
+  "prompts": {},
+  "sessions": {
+    "s_351c354968721e": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a2142a-f14a-74e9-9f1d-49b3ee96c622",
+        "model": "swe-2-1-max"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
