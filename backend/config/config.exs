@@ -134,13 +134,25 @@ config :phoenix, :json_library, Jason
 
 # Request parameters that carry signed URLs must never reach request
 # logs: playlist and cover URLs contain tokens that stay valid after the
-# request completes. Phoenix's defaults are kept alongside them.
+# request completes. The OAuth fields join them for the same reason: the
+# callback's code and state are single-use but secret until consumed, the
+# verifier is the PKCE proof, the token fields are credentials, and the
+# provider's error description is uncontrolled text. Phoenix's defaults
+# are kept alongside them.
 config :phoenix, :filter_parameters, [
   "password",
   "secret",
   "playlist_url",
   "source_url",
-  "cover_image_url"
+  "cover_image_url",
+  "code",
+  "state",
+  "code_verifier",
+  "access_token",
+  "refresh_token",
+  "error_description",
+  "error_uri",
+  "id_token"
 ]
 
 # SQL query logs format bound parameters with inspect/1, and an accepted

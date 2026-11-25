@@ -83,3 +83,17 @@ config :phoenix_live_view,
 
 # Disable swoosh api client as it is only required for production adapters.
 config :swoosh, :api_client, false
+
+# The controlled-provider seam of the manual browser checkpoint. Both
+# endpoints stay fixed in production; only an operator who explicitly sets
+# these variables in development moves them, typically to the local
+# provider fixture that proves the browser journey. The automated test
+# suite never uses this seam: its exchange boundary is `Req.Test`.
+yoto_authorize_url = System.get_env("SOUND_SHELF_YOTO_DEV_AUTHORIZE_URL")
+yoto_token_url = System.get_env("SOUND_SHELF_YOTO_DEV_TOKEN_URL")
+
+if yoto_authorize_url || yoto_token_url do
+  config :sound_shelf, SoundShelf.Yoto.Provider,
+    authorize_url: yoto_authorize_url,
+    token_url: yoto_token_url
+end

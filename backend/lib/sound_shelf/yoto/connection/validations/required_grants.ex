@@ -7,7 +7,10 @@ defmodule SoundShelf.Yoto.Connection.Validations.RequiredGrants do
   """
   use Ash.Resource.Validation
 
-  @required ["offline_access", "user:content:manage"]
+  # The order is the requested-scope order of the authorization request —
+  # `user:content:manage offline_access` — so the same list builds the
+  # scope string and validates the confirmed grants.
+  @required ["user:content:manage", "offline_access"]
 
   @doc false
   def required, do: @required
