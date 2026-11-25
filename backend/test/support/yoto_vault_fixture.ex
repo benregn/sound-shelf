@@ -15,9 +15,7 @@ defmodule SoundShelf.Yoto.VaultFixture do
   alias SoundShelf.Yoto.Credentials
   alias SoundShelf.Yoto.Vault
 
-  # The synthetic callback names the real callback route of the browser
-  # flow: the connect action refuses a configuration whose path does not
-  # match the route, and the fixture stays usable for that whole journey.
+  # Connect rejects callback paths that do not match the router.
   @synthetic_config [
     client_id: "synthetic-client-id",
     redirect_uri: "http://localhost:4000/settings/yoto/callback",

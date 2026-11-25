@@ -30,9 +30,6 @@ defmodule SoundShelfWeb.Router do
     live "/audiobooks/:id", AudiobookLive.Show
     live "/imports/new", ImportLive.New
 
-    # The Yoto connection flow. Connect is POST-only so a bare GET can never
-    # start an OAuth navigation; the callback is the fixed registered path
-    # the operator's client configuration must name verbatim.
     live "/settings/yoto", YotoLive.Settings
     post "/settings/yoto/connect", YotoAuthController, :connect
     get "/settings/yoto/callback", YotoAuthController, :callback

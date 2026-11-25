@@ -1,15 +1,4 @@
 defmodule SoundShelfWeb.YotoLive.SettingsTest do
-  @moduledoc """
-  The settings page states and feedback, driven as a browser journey with
-  PhoenixTest.
-
-  The page is a stored-metadata read: the tests seed persistence through
-  the domain's own actions and read the rendered states back. The external
-  HTTP boundary of the OAuth flow is the controller suite's business; here
-  the feedback cases only prove that the fixed flash outcomes of a callback
-  redirect render in the page's ordinary flash treatment, and a revisit
-  reads persisted status without any delivery or provider call.
-  """
   use SoundShelfWeb.ConnCase, async: false
 
   import PhoenixTest
@@ -165,8 +154,6 @@ defmodule SoundShelfWeb.YotoLive.SettingsTest do
     |> Ash.create()
   end
 
-  # Flash reaches the page exactly as the callback redirect carries it:
-  # session data on the way in, never query parameters.
   defp with_flash(conn, kind, message) do
     conn
     |> Plug.Test.init_test_session(%{})
@@ -177,9 +164,7 @@ defmodule SoundShelfWeb.YotoLive.SettingsTest do
     <<170>> |> :binary.copy(32) |> Base.encode64()
   end
 
-  # Installs replacement credentials configuration for a test. The vault
-  # fixture's own on-exit restore runs afterwards, so the exact previous
-  # environment always returns.
+  # The vault fixture restores the original configuration on exit.
   defp install_credentials(config) do
     if config do
       # credo:disable-for-next-line Rbtz.CredoChecks.Warning.ApplicationPutEnvInTests

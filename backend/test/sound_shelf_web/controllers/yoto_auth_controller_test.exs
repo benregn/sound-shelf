@@ -1,15 +1,4 @@
 defmodule SoundShelfWeb.YotoAuthControllerTest do
-  @moduledoc """
-  The browser boundary of the OAuth flow, exercised through the real
-  endpoint with real session handling.
-
-  Every journey walks the browser path: the settings page renders the
-  CSRF-protected Connect form, the POST submits its token with the session
-  cookie, and the callback returns on that same signed cookie. The token
-  exchange boundary is `Req.Test` with synthetic values only; canary
-  markers prove that no secret reaches the browser, the flash, or the
-  request logs.
-  """
   use SoundShelfWeb.ConnCase, async: false
 
   import ExUnit.CaptureLog
@@ -48,8 +37,7 @@ defmodule SoundShelfWeb.YotoAuthControllerTest do
     end
 
     test "POST without a CSRF token is rejected by the real check", %{conn: conn} do
-      # `build_conn` marks test connections to skip CSRF protection;
-      # enabling the real check is the point of this test.
+      # build_conn/0 disables CSRF checks by default; exercise the real protection.
       conn = Plug.Conn.put_private(conn, :plug_skip_csrf_protection, false)
       assert_error_sent 403, fn -> post(conn, @connect_path) end
     end
@@ -72,13 +60,9 @@ defmodule SoundShelfWeb.YotoAuthControllerTest do
       assert valid_token_shape?(query["state"])
       assert valid_token_shape?(query["code_challenge"])
 
-      # The callback carries no data yet; only the opaque binding is in the
-      # signed session cookie the browser holds.
       assert conn.resp_cookies["_sound_shelf_key"]
 
-      # The redirect answer is the Location header and nothing else: an
-      # HTML fallback copy of the authorization URL would be a second,
-      # avoidable copy of the state in a rendered body.
+      # A redirect body must not duplicate the state-bearing URL.
       assert conn.resp_body == ""
       refute conn.resp_body =~ query["state"]
 
@@ -132,9 +116,6 @@ defmodule SoundShelfWeb.YotoAuthControllerTest do
       assert_security_headers(conn)
       assert_recycle_renders(conn, "Yoto connected.")
 
-      # The form of the single exchange is exact: the configured client and
-      # callback verbatim, the callback's code, and the server-side verifier
-      # whose S256 hash is the challenge the authorization redirect carried.
       assert_received {:exchange, method, form}
       assert method == "POST"
       assert form["grant_type"] == "authorization_code"
@@ -212,8 +193,6 @@ defmodule SoundShelfWeb.YotoAuthControllerTest do
       assert_clean_redirect(mismatched)
       refute_received {:exchange, _method, _form}
 
-      # The legitimate callback still completes: the forged one did not
-      # destroy the in-flight attempt.
       conn = callback(conn, %{"code" => @code_marker, "state" => query["state"]})
       assert_recycle_renders(conn, "Yoto connected.")
       assert_received {:exchange, _method, _form}
@@ -226,8 +205,6 @@ defmodule SoundShelfWeb.YotoAuthControllerTest do
 
       stub_token_exchange(valid_token_response())
 
-      # The second session's callback carrying the first session's state
-      # fails and leaves both attempts intact.
       crossed = callback(second_conn, %{"code" => @code_marker, "state" => first_query["state"]})
       assert_clean_redirect(crossed)
       refute_received {:exchange, _method, _form}
@@ -238,9 +215,6 @@ defmodule SoundShelfWeb.YotoAuthControllerTest do
       assert_received {:exchange, _method, _form}
       assert_clean_redirect(first_done)
 
-      # The first session consumed the one row; the second session's own
-      # state still matches its own attempt, and its callback is handled on
-      # its own merits — it exchanges and replaces the tuple.
       second_done =
         callback(second_conn, %{"code" => @code_marker, "state" => second_query["state"]})
 
@@ -280,12 +254,9 @@ defmodule SoundShelfWeb.YotoAuthControllerTest do
     test "a concurrent duplicate callback exchanges exactly once", %{conn: conn} do
       {conn, query} = browser_extract(conn)
 
-      # The racers run outside the test process, where the `Req.Test`
-      # ownership of the test process does not reach; a plain function plug
-      # answers the winner's exchange instead. The atomic take is the point
-      # of the test, not the stub mechanics.
       parent = self()
 
+      # A function plug avoids Req.Test ownership checks in the spawned racers.
       plug = fn plug_conn ->
         {:ok, body, plug_conn} = Plug.Conn.read_body(plug_conn)
         send(parent, {:exchange, plug_conn.method, URI.decode_query(body)})
@@ -397,9 +368,7 @@ defmodule SoundShelfWeb.YotoAuthControllerTest do
       refute_received {:exchange, _method, _form}
       assert Repo.aggregate(Connection, :count) == 0
 
-      # Consumed: even the correct code cannot revive the attempt. The replay
-      # carries the original pre-callback cookie, so the refusal is the
-      # server-side consumption, not the session's deleted binding.
+      # Reuse the original cookie to prove server-side consumption, not session cleanup.
       conn = callback(conn, %{"code" => @code_marker, "state" => query["state"]})
       refute_received {:exchange, _method, _form}
       assert_clean_redirect(conn)
@@ -422,8 +391,6 @@ defmodule SoundShelfWeb.YotoAuthControllerTest do
     end
 
     test "a non-scalar error key never exchanges, even alongside a code", %{conn: conn} do
-      # The malformed shapes are the query parser's list and map decoding:
-      # `error[]=access_denied` and `error[reason]=access_denied`.
       for malformed_error <- ["error[]=access_denied", "error[reason]=access_denied", "error[]="] do
         {conn, query} = browser_extract(carry_cookies(conn))
         stub_token_exchange(valid_token_response())
@@ -440,10 +407,7 @@ defmodule SoundShelfWeb.YotoAuthControllerTest do
         refute_received {:exchange, _method, _form}
         assert Repo.aggregate(Connection, :count) == 0
 
-        # Terminal: the attempt was consumed before the outcome branched. The
-        # replay carries the original pre-callback cookie — the first answer
-        # deleted the binding from the session, so only server-side
-        # consumption can explain the refusal.
+        # Reuse the original cookie to prove server-side consumption, not session cleanup.
         conn = callback(conn, %{"code" => @code_marker, "state" => query["state"]})
         refute_received {:exchange, _method, _form}
         assert_clean_redirect(conn)
@@ -681,15 +645,6 @@ defmodule SoundShelfWeb.YotoAuthControllerTest do
       end
     end
 
-    # A bounded save error is not reachable through this controller: the
-    # exchange validates every field the save validates, the vault gate
-    # refuses the one predictable encryption failure, and AshCloak encrypts
-    # with the raising variant inside the transaction — an infrastructure
-    # failure crashes the request rather than returning a tuple, per the
-    # project's error-handling rules. What this test proves is the vault
-    # gate's pre-save failure: bounded feedback, consumed attempt, and the
-    # stored tuple byte-for-byte intact. Transactional rollback of a real
-    # save failure is covered at the resource level in the Yoto domain tests.
     test "a vault-gate refusal before the save leaves the previous tuple and flag untouched",
          %{conn: conn} do
       {conn, first_id} = connect_successfully(conn)
@@ -698,9 +653,6 @@ defmodule SoundShelfWeb.YotoAuthControllerTest do
       assert marked.reconnect_required
       before = Ash.read_one!(Connection)
 
-      # The configuration changes mid-flight: the running vault still holds
-      # the startup key material, its gate refuses the mismatching
-      # configuration, and the save fails without touching the stored tuple.
       install_credentials(
         client_id: "synthetic-client-id-changed",
         redirect_uri: "http://localhost:4000/settings/yoto/callback",
@@ -711,10 +663,6 @@ defmodule SoundShelfWeb.YotoAuthControllerTest do
       stub_token_exchange(valid_token_response())
       conn = callback(conn, %{"code" => @code_marker, "state" => query["state"]})
 
-      # The exchange happens — the code is consumed either way — but the
-      # vault gate refuses the save before any credential is touched, the
-      # callback still redirects with the fixed failure feedback, and the
-      # stored tuple is byte-for-byte what it was.
       assert_received {:exchange, _method, _form}
       assert_clean_redirect(conn)
 
@@ -770,12 +718,6 @@ defmodule SoundShelfWeb.YotoAuthControllerTest do
     end
   end
 
-  # --- the browser journey helpers ---
-
-  # The connect half of the journey: the settings page supplies the CSRF
-  # token of the real form, the POST submits it with the session cookie,
-  # and the answer is the authorization redirect. Returns the conn with
-  # the fresh session cookie and the redirect location.
   defp browser_connect(conn) do
     conn = conn |> carry_cookies() |> get(@settings_path)
     token = csrf_token(conn.resp_body)
@@ -788,13 +730,11 @@ defmodule SoundShelfWeb.YotoAuthControllerTest do
     {conn, redirected_to(conn, :found)}
   end
 
-  # The connect half with the authorization query decoded for the test.
   defp browser_extract(conn) do
     {conn, location} = browser_connect(conn)
     {conn, URI.decode_query(URI.parse(location).query)}
   end
 
-  # A connect POST like the browser submits it, tokens and cookies real.
   defp post_with_csrf(conn) do
     conn = conn |> carry_cookies() |> get(@settings_path)
 
@@ -809,8 +749,6 @@ defmodule SoundShelfWeb.YotoAuthControllerTest do
     end
   end
 
-  # The form input is what the browser submits; where no form renders, the
-  # root layout's meta tag still carries the session's token.
   defp csrf_token(html) do
     document = LazyHTML.from_document(html)
 
@@ -823,6 +761,7 @@ defmodule SoundShelfWeb.YotoAuthControllerTest do
     if input do
       input
     else
+      # Unavailable/connected pages have no form; the layout still supplies a CSRF token.
       document
       |> LazyHTML.query(@csrf_meta_selector)
       |> LazyHTML.attribute("content")
@@ -840,17 +779,13 @@ defmodule SoundShelfWeb.YotoAuthControllerTest do
     @callback_path <> "?" <> URI.encode_query(params)
   end
 
-  # The conn test cookie jar: response cookies carry forward exactly like
-  # the browser jar does, nothing hand-crafted. `build_conn` skips CSRF
-  # protection by default — this suite re-enables the real check on every
-  # request, because the flow's own protection is part of what is proven.
   defp carry_cookies(conn) do
     build_conn()
+    # build_conn/0 disables CSRF checks by default; keep every request protected.
     |> Plug.Conn.put_private(:plug_skip_csrf_protection, false)
     |> Plug.Test.recycle_cookies(conn)
   end
 
-  # A full successful connection, returning the conn and the row id.
   defp connect_successfully(conn) do
     {conn, query} = browser_extract(conn)
     stub_token_exchange(valid_token_response())
@@ -868,8 +803,6 @@ defmodule SoundShelfWeb.YotoAuthControllerTest do
     Ash.get!(Connection, id)
   end
 
-  # The token endpoint stub: one controlled JSON answer, or a raw function
-  # for the failure shapes. Every stub reports the decoded exchange form.
   defp stub_token_exchange(body) when is_map(body) do
     stub_token_exchange(200, body)
   end
@@ -904,8 +837,6 @@ defmodule SoundShelfWeb.YotoAuthControllerTest do
       overrides
     )
   end
-
-  # --- assertions ---
 
   defp assert_clean_redirect(conn) do
     assert redirected_to(conn, :found) == @settings_path
@@ -942,8 +873,6 @@ defmodule SoundShelfWeb.YotoAuthControllerTest do
     <<170>> |> :binary.copy(32) |> Base.encode64()
   end
 
-  # Deterministic expiry control: attempts written after this configuration
-  # are already expired when they are taken, no sleeping involved.
   defp expire_attempts_immediately do
     # credo:disable-for-next-line Rbtz.CredoChecks.Warning.ApplicationPutEnvInTests
     Application.put_env(:sound_shelf, OAuthAttempts, ttl_seconds: 0)
@@ -954,9 +883,7 @@ defmodule SoundShelfWeb.YotoAuthControllerTest do
     end)
   end
 
-  # Installs replacement credentials configuration for a test. The vault
-  # fixture's own on-exit restore runs afterwards, so the exact previous
-  # environment always returns.
+  # The vault fixture restores the original configuration on exit.
   defp install_credentials(config) do
     if config do
       # credo:disable-for-next-line Rbtz.CredoChecks.Warning.ApplicationPutEnvInTests
@@ -968,8 +895,7 @@ defmodule SoundShelfWeb.YotoAuthControllerTest do
     :ok
   end
 
-  # The attempt store is one supervised process shared across the suite,
-  # so rejection is proven by absence of change rather than emptiness.
+  # Other sessions may have pending attempts; assert no change rather than an empty store.
   defp assert_rejected_connect(conn) do
     before = :sys.get_state(OAuthAttempts)
     conn = post_with_csrf(conn)
@@ -978,9 +904,7 @@ defmodule SoundShelfWeb.YotoAuthControllerTest do
     conn
   end
 
-  # `capture_log` never overrides `Logger.level/0`, and test.exs pins the
-  # primary level to :warning — debug events must be let through for the
-  # duration of the capture so the emitted lines are the real output.
+  # capture_log cannot capture debug events suppressed by the primary Logger level.
   defp capture_debug_log(fun) do
     level = Logger.level()
     Logger.configure(level: :debug)
