@@ -1,10 +1,18 @@
 defmodule SoundShelf.Application do
+  @moduledoc """
+  Starts SoundShelf's supervision tree and applies endpoint configuration changes.
+
+  Upload staging is provisioned and import-job telemetry is attached before
+  supervised services begin accepting work.
+  """
+
   # See https://elixir.hexdocs.pm/Application.html
   # for more information on OTP Applications
   use Application
 
   @start_test_tmp Application.compile_env(:sound_shelf, :start_test_tmp, false)
 
+  @doc "Provisions private upload staging and starts the application's supervised services."
   @impl Application
   def start(_type, _args) do
     # The temporary files of an upload are private media, so their
@@ -49,6 +57,7 @@ defmodule SoundShelf.Application do
 
   # Tell Phoenix to update the endpoint configuration
   # whenever the application is updated.
+  @doc "Applies changed and removed application settings to the Phoenix endpoint."
   @impl Application
   def config_change(changed, _new, removed) do
     SoundShelfWeb.Endpoint.config_change(changed, removed)

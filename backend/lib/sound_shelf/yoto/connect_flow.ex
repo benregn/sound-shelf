@@ -1,4 +1,11 @@
 defmodule SoundShelf.Yoto.ConnectFlow do
+  @moduledoc """
+  Coordinates Yoto authorization attempts, code exchange and credential storage.
+
+  Callers own browser sessions and redirects; this module returns an authorization
+  URL with a session binding, then a bounded outcome when the callback completes.
+  """
+
   alias SoundShelf.Yoto
   alias SoundShelf.Yoto.Connection.Validations.RequiredGrants
   alias SoundShelf.Yoto.Credentials
@@ -13,6 +20,12 @@ defmodule SoundShelf.Yoto.ConnectFlow do
 
   @type start :: %{binding: String.t(), url: String.t()}
 
+  @doc """
+  Returns validated credentials when the configured callback path matches `callback_path`.
+
+  Pass the callback path served by the router. Missing credentials or a path mismatch
+  return `{:error, :invalid_configuration}`; the configured URI is never rewritten.
+  """
   @spec configuration(String.t()) :: {:ok, map()} | {:error, :invalid_configuration}
   def configuration(callback_path) when is_binary(callback_path) do
     with {:ok, config} <- Credentials.configuration(),
@@ -24,6 +37,12 @@ defmodule SoundShelf.Yoto.ConnectFlow do
     end
   end
 
+  @doc """
+  Starts an attempt, replacing `previous_binding` only after configuration validates.
+
+  Returns the provider authorization URL and the opaque binding to store in the
+  browser session. The PKCE verifier stays in the server-side attempt store.
+  """
   @spec begin(String.t(), String.t() | nil) ::
           {:ok, start()} | {:error, :invalid_configuration}
   def begin(callback_path, previous_binding) do
@@ -52,6 +71,12 @@ defmodule SoundShelf.Yoto.ConnectFlow do
     end
   end
 
+  @doc """
+  Matches callback state to the session binding and consumes a live attempt once.
+
+  `{:matched, outcome}` tells the caller to clear its session binding, even on denial
+  or failure. `:no_match` leaves any valid in-flight attempt and session binding intact.
+  """
   @spec complete(String.t(), String.t() | nil, map()) :: {:matched, outcome()} | :no_match
   def complete(callback_path, binding, params) when is_map(params) do
     with binding when is_binary(binding) <- binding,

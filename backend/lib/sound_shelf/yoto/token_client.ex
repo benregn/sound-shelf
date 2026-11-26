@@ -1,4 +1,11 @@
 defmodule SoundShelf.Yoto.TokenClient do
+  @moduledoc """
+  Exchanges Yoto authorization codes with PKCE and validates the returned grants.
+
+  Exchanges are single-shot, without retries or redirects. Failures expose bounded
+  reasons rather than provider response bodies; credential persistence is the caller's job.
+  """
+
   alias SoundShelf.Yoto.Connection.Validations.RequiredGrants
   alias SoundShelf.Yoto.Provider
 
@@ -21,6 +28,12 @@ defmodule SoundShelf.Yoto.TokenClient do
   # Cap provider expiry at one year to reject implausible values and prevent calendar overflow.
   @max_expires_in 31_536_000
 
+  @doc """
+  Exchanges `code` using its PKCE `verifier` and validated credentials configuration.
+
+  Sends the configured callback URI verbatim. Returns tokens, a computed expiry and
+  provider-confirmed scopes, or `{:error, reason}` without exposing response details.
+  """
   @spec exchange(String.t(), String.t(), configuration()) :: {:ok, grant()} | {:error, failure()}
   def exchange(code, verifier, %{client_id: client_id, redirect_uri: redirect_uri})
       when is_binary(code) and is_binary(verifier) do

@@ -249,6 +249,12 @@ defmodule SoundShelf.Media do
   # The attempt context stays private. It carries the absolute candidate path
   # and the storage candidate attempt, and never leaves this module.
   defmodule Attempt do
+    @moduledoc """
+    Internal preparation context carrying an owned storage candidate and verification expectations.
+
+    This context stays within `SoundShelf.Media`; callers receive a verified candidate instead.
+    """
+
     @type t :: %__MODULE__{
             attempt: CandidateAttempt.t(),
             expected_tags: [{String.t(), String.t()}],

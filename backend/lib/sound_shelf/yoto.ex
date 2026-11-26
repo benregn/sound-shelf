@@ -1,4 +1,11 @@
 defmodule SoundShelf.Yoto do
+  @moduledoc """
+  Ash domain interface for the installation's Yoto connection.
+
+  Exposes guarded credential replacement, reconnection marking and metadata-only
+  status reads through the connection resource's actions.
+  """
+
   use Ash.Domain
 
   resources do
