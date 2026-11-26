@@ -1,4 +1,9 @@
 defmodule SoundShelfWeb.YotoAuthControllerTest do
+  @moduledoc """
+  Exercises the OAuth browser boundary with session cookies, real CSRF checks and
+  synthetic token responses, including replay protection and secret-leak assertions.
+  """
+
   use SoundShelfWeb.ConnCase, async: false
 
   import ExUnit.CaptureLog

@@ -1,4 +1,11 @@
 defmodule SoundShelfWeb.YotoLive.Settings do
+  @moduledoc """
+  Shows installation-wide Yoto connection status and the Connect/Reconnect form.
+
+  Status uses configuration and stored metadata only: rendering neither decrypts
+  credentials nor calls Yoto, and token expiry alone does not require reconnection.
+  """
+
   use SoundShelfWeb, :live_view
 
   import Phoenix.Controller, only: [get_csrf_token: 0]
@@ -8,6 +15,7 @@ defmodule SoundShelfWeb.YotoLive.Settings do
 
   @page_title "Yoto settings"
 
+  @doc "Loads connection availability and persisted status for this page visit."
   @impl Phoenix.LiveView
   def mount(_params, _session, socket) do
     {:ok, assign(socket, page_title: @page_title, status: status())}
@@ -29,6 +37,7 @@ defmodule SoundShelfWeb.YotoLive.Settings do
     end
   end
 
+  @doc "Renders status and a CSRF-protected HTTP form when connection or reconnection is available."
   @impl Phoenix.LiveView
   def render(assigns) do
     ~H"""

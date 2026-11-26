@@ -1,4 +1,11 @@
 defmodule SoundShelf.MediaFixtures do
+  @moduledoc """
+  Generates real audio and artwork fixtures for media preparation tests.
+
+  Fixtures exercise codec, metadata, loudness and validation behavior using
+  synthetic inputs rather than operator media.
+  """
+
   @doc "A real mono MP3 with a varying level, long enough to measure loudness."
   def mono_mp3(root, name \\ "mono.mp3") do
     generate_mp3(

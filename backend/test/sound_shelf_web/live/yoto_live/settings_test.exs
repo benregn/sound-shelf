@@ -1,4 +1,9 @@
 defmodule SoundShelfWeb.YotoLive.SettingsTest do
+  @moduledoc """
+  Verifies Yoto settings states, available actions and callback flash feedback from
+  seeded connection metadata through PhoenixTest, without contacting the provider.
+  """
+
   use SoundShelfWeb.ConnCase, async: false
 
   import PhoenixTest
