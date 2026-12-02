@@ -106,19 +106,11 @@ defmodule SoundShelf.Yoto.ConnectFlow do
     with {:ok, config} <- configuration(callback_path),
          {:ok, grant} <- TokenClient.exchange(code, verifier, config),
          :ready <- Vault.status(),
-         {:ok, _connection} <- save(grant) do
+         {:ok, _connection} <- Yoto.save_connection(grant) do
       :connected
     else
       _failed -> :failed
     end
-  end
-
-  defp save(grant) do
-    Yoto.save_connection(%{
-      tokens: %{access_token: grant.access_token, refresh_token: grant.refresh_token},
-      expires_at: grant.expires_at,
-      scopes: grant.scopes
-    })
   end
 
   defp random_token do

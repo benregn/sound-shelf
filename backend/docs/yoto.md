@@ -104,9 +104,11 @@ params and results to any attached handler; only timing metrics are emitted
 today and no payload exporter is enabled — any future exporter must be
 audited for this channel separately.
 
-This adds persistence only: no OAuth flow, provider call, token refresh,
-worker or UI. Those remain in #168–#170; #169 owns refresh-time rotation and
-row-lock/replacement guards.
+Token refresh lives in `SoundShelf.Yoto.AccessToken.fetch/0`, called only by the
+`yoto` queue consumer: it marks the row reconnect-required, sends the refresh token
+once, and saves the rotated pair (clearing the mark) before returning the new access
+token. Any failure leaves the mark. There is no row lock or replacement guard;
+reconnect simply replaces the pair (see `SPEC-yoto-connection.md`).
 
 ### Required Security Gates For #167
 

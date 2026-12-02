@@ -1,6 +1,7 @@
 defmodule SoundShelf.Yoto.TokenClient do
   @moduledoc """
-  Exchanges Yoto authorization codes with PKCE and validates the returned grants.
+  Exchanges Yoto authorization codes with PKCE and refresh tokens, and validates
+  the returned grants.
 
   Exchanges are single-shot, without retries or redirects. Failures expose bounded
   reasons rather than provider response bodies; credential persistence is the caller's job.
@@ -16,8 +17,7 @@ defmodule SoundShelf.Yoto.TokenClient do
         }
 
   @type grant :: %{
-          access_token: String.t(),
-          refresh_token: String.t(),
+          tokens: %{access_token: String.t(), refresh_token: String.t()},
           expires_at: DateTime.t(),
           scopes: [String.t()]
         }
@@ -37,16 +37,29 @@ defmodule SoundShelf.Yoto.TokenClient do
   @spec exchange(String.t(), String.t(), configuration()) :: {:ok, grant()} | {:error, failure()}
   def exchange(code, verifier, %{client_id: client_id, redirect_uri: redirect_uri})
       when is_binary(code) and is_binary(verifier) do
+    request_grant(
+      grant_type: "authorization_code",
+      client_id: client_id,
+      redirect_uri: redirect_uri,
+      code: code,
+      code_verifier: verifier
+    )
+  end
+
+  @doc """
+  Sends `refresh_token` once for a rotated pair. The old refresh token is consumed by
+  the provider even when this returns an error, so callers must never send it again.
+  """
+  @spec refresh(String.t(), configuration()) :: {:ok, grant()} | {:error, failure()}
+  def refresh(refresh_token, %{client_id: client_id}) when is_binary(refresh_token) do
+    request_grant(grant_type: "refresh_token", client_id: client_id, refresh_token: refresh_token)
+  end
+
+  defp request_grant(form) do
     options = [
       method: :post,
       url: Provider.token_url(),
-      form: [
-        grant_type: "authorization_code",
-        client_id: client_id,
-        redirect_uri: redirect_uri,
-        code: code,
-        code_verifier: verifier
-      ],
+      form: form,
       raw: true,
       decode_body: false,
       redirect: false,
@@ -82,8 +95,7 @@ defmodule SoundShelf.Yoto.TokenClient do
          {:ok, scopes} <- validate_grants(decoded["scope"]) do
       {:ok,
        %{
-         access_token: access_token,
-         refresh_token: refresh_token,
+         tokens: %{access_token: access_token, refresh_token: refresh_token},
          expires_at: expires_at,
          scopes: scopes
        }}
