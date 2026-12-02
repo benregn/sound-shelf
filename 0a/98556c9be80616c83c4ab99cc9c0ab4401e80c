@@ -1,0 +1,31 @@
+tasks/plan.md
+  s_1d52490ba3265b::t_5a611fea3cc2d2 53,60,62-64,68,72-74,76,80,89,91-97,109
+  s_33c8832faebfcc::t_a2d062dc713940 3,134
+tasks/todo.md
+  s_33c8832faebfcc::t_ad6f9918493454 5,12-15,20
+  s_33c8832faebfcc::t_2ecf3dcb4cdec0 11,16-18
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "0a98556c9be80616c83c4ab99cc9c0ab4401e80c",
+  "prompts": {},
+  "sessions": {
+    "s_1d52490ba3265b": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "f941a052-fa13-4928-807f-ca4be7bc29b6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_33c8832faebfcc": {
+      "agent_id": {
+        "tool": "windsurf",
+        "id": "easy-course",
+        "model": "unknown"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
