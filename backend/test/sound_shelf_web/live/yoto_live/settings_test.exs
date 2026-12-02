@@ -10,8 +10,10 @@ defmodule SoundShelfWeb.YotoLive.SettingsTest do
   import SoundShelf.Yoto.VaultFixture, only: [install_synthetic_vault: 1]
 
   alias SoundShelf.Yoto
+  alias SoundShelf.Yoto.AccessToken
   alias SoundShelf.Yoto.Connection
   alias SoundShelf.Yoto.Credentials
+  alias SoundShelf.Yoto.TokenClient
 
   setup :install_synthetic_vault
 
@@ -20,6 +22,7 @@ defmodule SoundShelfWeb.YotoLive.SettingsTest do
   @expires ~U[2030-01-01 00:00:00Z]
 
   setup %{conn: conn} do
+    Req.Test.verify_on_exit!()
     {:ok, conn: PhoenixTest.put_endpoint(conn, SoundShelfWeb.Endpoint)}
   end
 
@@ -57,6 +60,25 @@ defmodule SoundShelfWeb.YotoLive.SettingsTest do
       |> refute_has("form[action='/settings/yoto/connect']")
       |> refute_has("button", "Connect Yoto")
       |> refute_has("button", "Reconnect Yoto")
+    end
+
+    test "a refused refresh shows Reconnect required with the Reconnect action", %{conn: conn} do
+      {:ok, _row} = save(@pair, @scopes, ~U[2020-01-01 00:00:00Z])
+      Process.put({TokenClient, :req_test_options}, plug: {Req.Test, self()})
+
+      Req.Test.stub(self(), fn plug_conn ->
+        plug_conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.send_resp(:bad_request, Jason.encode!(%{"error" => "invalid_grant"}))
+      end)
+
+      assert {:error, :reconnect_required} = AccessToken.fetch()
+
+      conn
+      |> visit("/settings/yoto")
+      |> assert_has(".badge", "Reconnect required")
+      |> assert_has("button[type='submit']", "Reconnect Yoto")
+      |> refute_has("body", "synthetic-refresh-token")
     end
 
     test "an expired access token alone still shows Connected", %{conn: conn} do
