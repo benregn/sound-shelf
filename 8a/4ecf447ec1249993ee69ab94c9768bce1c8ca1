@@ -1,0 +1,19 @@
+SPEC-yoto-connection.md
+  s_1d52490ba3265b::t_72a747510e5eab 5
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "8a4ecf447ec1249993ee69ab94c9768bce1c8ca1",
+  "prompts": {},
+  "sessions": {
+    "s_1d52490ba3265b": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "f941a052-fa13-4928-807f-ca4be7bc29b6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
