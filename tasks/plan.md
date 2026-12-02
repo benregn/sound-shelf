@@ -23,8 +23,8 @@ These are root-level `SPEC-<module-id>.md` files, matching the repository's exis
 - Reuse `Library.master_download`, `Library.cover_read`, and `Audio.probe`; do not copy the ownership checks or alter the import pipeline.
 - Run linear delivery jobs on `yoto: 1`, with `max_attempts: 1`. Only this consumer refreshes provider tokens; the web flow exchanges authorization codes but does not refresh tokens. No token-refresh process or generalized token service.
 - Use small guarded Ash actions for persistent writes. Job insertion shares the acceptance/retry transaction. Remote requests, probes, and uploads happen outside transactions.
-- Scope reconnect/acceptance guards so reconnect cannot replace credentials beneath an accepted delivery. Do not add account switching.
-- Keep the provider independent of delivery: it owns short connection-row admission/replacement guards and checks active Oban work, without calling delivery actions or referencing the delivery resource.
+- Reconnect simply replaces the singleton token pair; there are no admission/replacement guards and deliveries hold no connection reference. Do not add account switching.
+- Keep the provider independent of delivery: it never calls delivery actions or references the delivery resource.
 
 ## Duplicate prevention: the whole design
 
@@ -64,7 +64,7 @@ Tasks 6-7 establish the acceptance/eligibility boundary, including transactional
 8. [#172: Run the bounded audio delivery path](https://github.com/benregn/sound-shelf/issues/172).
 9. [#173: Send a short book and show its playlist](https://github.com/benregn/sound-shelf/issues/173).
 
-- [ ] Checkpoint after Task 6 (#170): focused tests and `mix ci` pass; connect/reconnect and duplicate guards pass concurrent action tests before remote playlist creation exists. Duplicate prevention remains just a unique row and an atomic status transition.
+- [ ] Checkpoint after Task 6 (#170): focused tests and `mix ci` pass; duplicate guards pass concurrent action tests before remote playlist creation exists. Duplicate prevention remains just a unique row and an atomic status transition.
 
 - [ ] Checkpoint after Task 9 (#173): focused tests and `mix ci` pass; the running browser can send an eligible fixture through the controlled provider and show its saved association without progress UI. Reopening preserves the association and blocks another send; the master remains byte-identical and downloadable. No real-account upload is needed.
 
@@ -87,7 +87,7 @@ The issues have native GitHub dependencies in task order: each task after Task 1
 The case IDs refer to the provider/delivery specs, not one shared numbering sequence:
 
 - C1-C3, configuration/OAuth/persistence: Tasks 2-4.
-- C4, refresh and consumer admission: Task 5, with real delivery integration in Tasks 6 and 8.
+- C4, refresh: Task 5, with real delivery integration in Task 8.
 - C5, independent connection settings: Task 4, with reconnect feedback in Task 5.
 - D1, eligibility: Task 7 and worker revalidation in Task 8.
 - D2, durable acceptance: Tasks 6 and 8-9.
@@ -104,8 +104,8 @@ Each GitHub issue includes its acceptance criteria, focused tests, dependencies,
 - **API examples disagree:** Resolve payload shape from the cached operations/guides first, validate responses strictly, and record unresolved points. The documented guide's transcode route is usable despite being absent from OpenAPI; do not invent an alternate route.
 - **Playback limits differ from upload limits:** Enforce the spec's conservative 100,000,000-byte and strictly-under-3,600-second policy on both source and transcoded media. Verify real behavior; do not loosen policy to make a test pass.
 - **Private callback deployment:** Confirm the registered redirect URI is reachable from the user's browser without exposing SoundShelf publicly. Get permission before network checks or developer-portal changes.
-- **Single-use refresh tokens:** One delivery consumer uses them, writes the rotated pair atomically, and stops for reconnection on an ambiguous exchange. Reconnect cannot race accepted work. No HTTP call belongs inside a database transaction.
-- **Signed upload destination:** Verify the service's upload hosts before allowing PUT. Do not infer a broad S3 allowlist from one old example or forward bearer credentials.
+- **Single-use refresh tokens:** One delivery consumer uses them, writes the rotated pair atomically, and stops for reconnection on an ambiguous exchange. No HTTP call belongs inside a database transaction.
+- **Signed upload destination:** Require HTTPS on 443 without userinfo, never log the URL, and never forward bearer credentials. No hostname allowlist.
 - **Lost create response:** Accept manual intervention rather than automatic duplicate creation. The durable status transition is the entire mechanism.
 - **Real-account side effects:** Before Task 13, obtain explicit confirmation naming the fixture/book and the upload/create operations. Do not delete the created playlist as cleanup without separate approval.
 
