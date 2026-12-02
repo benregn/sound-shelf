@@ -2,7 +2,7 @@
 
 Module id: `yoto-connection`.
 
-Status: Approved product scope, separated from delivery at the user's request after spec review. Encrypted singleton persistence is implemented; the OAuth flow, settings page, and refresh are not yet on `main`.
+Status: Approved product scope, separated from delivery at the user's request after spec review. Encrypted persistence, the OAuth flow, and the settings page are implemented; refresh (#169) is not.
 
 ## Objective and assumptions
 
