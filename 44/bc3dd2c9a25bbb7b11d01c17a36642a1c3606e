@@ -1,0 +1,31 @@
+backend/.credo.exs
+  h_9889e896d9694b 140
+tasks/plan.md
+  s_1d52490ba3265b::t_e3b52b772d1c82 26-27,67,90,107-108
+SPEC-yoto-connection.md
+  s_1d52490ba3265b::t_b38c66983325f6 5,45,47-49,51,53,55-57,69-70,110
+SPEC-yoto-delivery.md
+  s_1d52490ba3265b::t_24557bfa64edcd 13,54-55,69,71,75,79,90
+  s_1d52490ba3265b::t_0b2dc799f8d39e 100,102,104-106,113,117,181,184
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "44bc3dd2c9a25bbb7b11d01c17a36642a1c3606e",
+  "prompts": {},
+  "humans": {
+    "h_9889e896d9694b": {
+      "author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  },
+  "sessions": {
+    "s_1d52490ba3265b": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "f941a052-fa13-4928-807f-ca4be7bc29b6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
