@@ -151,6 +151,51 @@ connection actions in #166.
 Library references: [AshCloak setup](https://hexdocs.pm/ash_cloak/0.5.0/getting-started-with-ash-cloak.html)
 and [Cloak vault](https://hexdocs.pm/cloak/1.1.4/Cloak.Vault.html).
 
+## Delivery acceptance boundary (#170)
+
+`SoundShelf.Yoto` exposes the internal delivery boundary; none of these actions
+performs a remote Yoto call:
+
+- `accept_delivery(audiobook_id)` — the audiobook ID is the only ordinary
+  input. The action resolves the owned ready master through
+  `Library.master_download`, checks the real file size and source duration
+  before opening the write transaction, checks the stored connection status in
+  that transaction, and commits one `pending` row together with one job.
+  Refusals use the fixed bounded reasons `not_found`, `not_ready`,
+  `master_unavailable`, `invalid_media`, `unknown_duration`, `too_long`,
+  `too_large`, `not_connected`, `reconnect_required`, `duplicate`,
+  `active_job`, and `job_not_started`.
+- `retry_delivery(delivery)` — atomically requires the persisted row to be
+  `failed`, reruns the same eligibility and connection checks, clears the safe
+  failure code, moves the same delivery ID back to `pending`, and inserts one
+  replacement job in the same transaction. `pending`, `creating`, `delivered`
+  and `unknown` rows cannot be retried; any active delivery job, however old,
+  blocks retry while terminal or absent job history does not.
+- `claim_delivery_creation(delivery)` — the small atomic `pending -> creating`
+  claim. It inserts no job and performs no external work. Only the caller that
+  wins this transition may create the remote playlist later.
+- `get_delivery(id)` — the ordinary read interface.
+
+The delivery row stores only its UUIDv7 ID, audiobook reference, status,
+safe failure code, nullable playlist ID/title and timestamps: no connection
+reference, credential, checksum, path, upload ID, job ledger or provider
+response. Its job is constructed with the string worker name
+`SoundShelf.Yoto.DeliveryWorker` until the worker exists, carries exactly
+`%{"delivery_id" => delivery.id}`, uses queue `yoto` with
+`max_attempts: 1`, and is unique for the same worker/delivery across
+`available`, `scheduled`, `executing`, `retryable` and `suspended` states with
+`period: :infinity`. Oban is configured as `[imports: 1, yoto: 1]`; under the
+Basic engine exactly one application instance may consume those queues.
+
+#170 deliberately does not include the performing worker or a Send control.
+Do not invoke acceptance on a running production consumer before #172: Oban
+cannot perform a job whose module does not exist. #172 owns the worker: it
+resolves the owned ready master again, obtains credentials through the
+connection contract, validates the transcoded result, and wins
+`claim_delivery_creation` immediately before remote playlist creation; it
+does not repeat the source-duration probe. #173 owns the user-facing Send
+control and its presentation of the bounded refusal reasons.
+
 ## Hosts
 
 - `https://login.yotoplay.com` — `/authorize` and `/oauth/token` (per-path

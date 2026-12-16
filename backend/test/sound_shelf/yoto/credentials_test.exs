@@ -324,7 +324,7 @@ defmodule SoundShelf.Yoto.CredentialsTest do
     Mix.start()
     compile_config = Config.Reader.read!(System.fetch_env!("CREDENTIAL_TEST_CONFIG"), env: :test)
     true = compile_config[:sound_shelf][:ash_domains] == [SoundShelf.Library, SoundShelf.Yoto]
-    true = compile_config[:sound_shelf][Oban][:queues] == [imports: 1]
+    true = compile_config[:sound_shelf][Oban][:queues] == [imports: 1, yoto: 1]
     unchanged = fn config ->
       Keyword.delete(config[:sound_shelf], Credentials) ==
         Keyword.delete(baseline[:sound_shelf], Credentials)
@@ -516,7 +516,7 @@ defmodule SoundShelf.Yoto.CredentialsTest do
     Process.put(:credential_stage, 12)
     {:ok, _} = Application.ensure_all_started(:sound_shelf)
     Process.put(:credential_stage, 7)
-    assert Ash.Domain.Info.resources(SoundShelf.Yoto) == [SoundShelf.Yoto.Connection]
+    assert Ash.Domain.Info.resources(SoundShelf.Yoto) == [SoundShelf.Yoto.Connection, SoundShelf.Yoto.Delivery]
     assert Application.fetch_env!(:sound_shelf, :ash_domains) ==
       [SoundShelf.Library, SoundShelf.Yoto]
     children = Supervisor.which_children(SoundShelf.Supervisor)
@@ -524,7 +524,7 @@ defmodule SoundShelf.Yoto.CredentialsTest do
       Enum.sort([SoundShelfWeb.Telemetry, Repo, Oban, DNSCluster, Vault,
         SoundShelf.Yoto.OAuthAttempts, SoundShelf.TestTmp,
         Phoenix.PubSub.Supervisor, SoundShelfWeb.Endpoint])
-    assert Application.fetch_env!(:sound_shelf, Oban)[:queues] == [imports: 1]
+    assert Application.fetch_env!(:sound_shelf, Oban)[:queues] == [imports: 1, yoto: 1]
     assert Oban.config().testing == :manual
     assert Oban.config().queues == []
     case Vault.encrypt("synthetic-token") do

@@ -1,0 +1,192 @@
+defmodule SoundShelf.Yoto.Delivery.Changes.ValidateMaster do
+  @moduledoc """
+  Validates delivery eligibility before the write transaction starts.
+
+  Filesystem size reads and FFprobe must not run inside the short database
+  transaction. The ordinary path therefore runs them in a `before_transaction`
+  hook. A fully atomic update cannot replay that hook, so the atomic path runs
+  the same validation while the atomic changeset is being built — still before
+  its transaction starts — preserving the persisted transition guard.
+
+  The connection status is checked separately in the short action transaction.
+  """
+
+  use Ash.Resource.Change
+
+  import Ash.Expr
+
+  alias Ash.Error.Changes.InvalidArgument
+  alias SoundShelf.Audio
+  alias SoundShelf.Library
+  alias SoundShelf.Yoto
+
+  @max_size_bytes 100_000_000
+  @max_duration_seconds 3_600
+
+  @impl Ash.Resource.Change
+  def change(changeset, _opts, _context) do
+    changeset
+    |> cast_accepted_audiobook_id()
+    |> Ash.Changeset.before_transaction(fn changeset ->
+      case validate_master(changeset) do
+        :ok -> changeset
+        {:error, error} -> Ash.Changeset.add_error(changeset, error)
+      end
+    end)
+    |> Ash.Changeset.before_action(fn changeset ->
+      case connection() do
+        :ok -> changeset
+        {:error, error} -> Ash.Changeset.add_error(changeset, error)
+      end
+    end)
+  end
+
+  @impl Ash.Resource.Change
+  def atomic(changeset, _opts, _context) do
+    with :ok <- validate_master(changeset) do
+      {:atomic, changeset, %{}, connection_validations()}
+    end
+  end
+
+  # A fully atomic retry cannot replay a before_action hook. These atomic
+  # validations make the same singleton-row status test part of the UPDATE
+  # statement itself, so it is still read inside the short write transaction
+  # without fetching or decrypting a credential.
+  defp connection_validations do
+    [
+      {:atomic, [], expr(fragment("NOT EXISTS (SELECT 1 FROM yoto_connection WHERE slot = 1)")),
+       connection_error(:not_connected)},
+      {:atomic, [], expr(fragment("EXISTS (SELECT 1 FROM yoto_connection WHERE slot = 1 AND reconnect_required)")),
+       connection_error(:reconnect_required)}
+    ]
+  end
+
+  defp connection_error(code) do
+    expr(
+      error(^InvalidArgument, %{
+        field: :audiobook_id,
+        message: ^message(code),
+        vars: %{code: ^code}
+      })
+    )
+  end
+
+  # Acceptance takes the ID as a string so malformed input receives the same
+  # bounded not-found refusal as an unknown ID rather than a type-cast error.
+  defp cast_accepted_audiobook_id(changeset) do
+    case Ash.Changeset.get_argument(changeset, :audiobook_id) do
+      nil ->
+        changeset
+
+      audiobook_id when is_binary(audiobook_id) ->
+        case Ecto.UUID.cast(audiobook_id) do
+          {:ok, uuid} -> Ash.Changeset.change_attribute(changeset, :audiobook_id, uuid)
+          :error -> Ash.Changeset.add_error(changeset, refusal(:not_found))
+        end
+    end
+  end
+
+  defp validate_master(changeset) do
+    case audiobook_id(changeset) do
+      nil ->
+        {:error, refusal(:not_found)}
+
+      audiobook_id ->
+        with {:available, path} <- master(audiobook_id, storage_root(changeset)),
+             {:ok, size} <- size(path, stat(changeset)),
+             :ok <- size_within_limit(size) do
+          probe(path, probe(changeset))
+        end
+    end
+  end
+
+  defp audiobook_id(changeset) do
+    Ash.Changeset.get_attribute(changeset, :audiobook_id) || changeset.data.audiobook_id
+  end
+
+  defp storage_root(changeset), do: Ash.Changeset.get_argument(changeset, :storage_root)
+
+  defp probe(changeset) do
+    case Ash.Changeset.get_argument(changeset, :probe) do
+      nil -> &Audio.probe/1
+      probe when is_function(probe, 1) -> probe
+    end
+  end
+
+  defp stat(changeset) do
+    case Ash.Changeset.get_argument(changeset, :stat) do
+      nil -> &File.stat/1
+      stat when is_function(stat, 1) -> stat
+    end
+  end
+
+  defp master(audiobook_id, storage_root) do
+    private_arguments =
+      if is_binary(storage_root), do: %{storage_root: storage_root}, else: %{}
+
+    case Library.master_download(audiobook_id, private_arguments: private_arguments) do
+      {:ok, %{outcome: :available, path: path}} when is_binary(path) -> {:available, path}
+      {:ok, %{outcome: :not_found}} -> {:error, refusal(:not_found)}
+      {:ok, %{outcome: :not_ready}} -> {:error, refusal(:not_ready)}
+      {:ok, %{outcome: :unavailable}} -> {:error, refusal(:master_unavailable)}
+    end
+  end
+
+  defp size(path, stat) do
+    case stat.(path) do
+      {:ok, %{size: size}} when is_integer(size) and size > 0 -> {:ok, size}
+      _unavailable -> {:error, refusal(:master_unavailable)}
+    end
+  end
+
+  defp size_within_limit(size) when size <= @max_size_bytes, do: :ok
+  defp size_within_limit(_size), do: {:error, refusal(:too_large)}
+
+  defp probe(path, probe) do
+    case probe.(path) do
+      {:ok, media} -> duration(media)
+      {:error, _reason} -> {:error, refusal(:invalid_media)}
+    end
+  end
+
+  defp duration(media) when is_map(media) do
+    case Map.get(media, :duration) do
+      duration when is_number(duration) and duration > 0 and duration < @max_duration_seconds ->
+        :ok
+
+      duration when is_number(duration) and duration >= @max_duration_seconds ->
+        {:error, refusal(:too_long)}
+
+      _unknown_or_invalid ->
+        {:error, refusal(:unknown_duration)}
+    end
+  end
+
+  defp duration(_media), do: {:error, refusal(:unknown_duration)}
+
+  defp connection do
+    case Yoto.connection_status() do
+      {:ok, nil} -> {:error, refusal(:not_connected)}
+      {:ok, %{reconnect_required: true}} -> {:error, refusal(:reconnect_required)}
+      {:ok, %{reconnect_required: false}} -> :ok
+    end
+  end
+
+  defp refusal(code) do
+    InvalidArgument.exception(
+      field: :audiobook_id,
+      message: message(code),
+      vars: [code: code]
+    )
+  end
+
+  defp message(:not_found), do: "Audiobook not found"
+  defp message(:not_ready), do: "Audiobook is not ready"
+  defp message(:master_unavailable), do: "The master file is missing or unreadable"
+  defp message(:invalid_media), do: "The master audio could not be validated"
+  defp message(:unknown_duration), do: "A valid audio duration could not be determined"
+  defp message(:too_long), do: "Audio must be shorter than 60 minutes"
+  defp message(:too_large), do: "Audio must be no larger than 100,000,000 bytes"
+  defp message(:not_connected), do: "Yoto is not connected"
+  defp message(:reconnect_required), do: "Yoto must be reconnected"
+end
