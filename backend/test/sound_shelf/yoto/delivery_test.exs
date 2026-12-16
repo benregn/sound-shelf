@@ -165,7 +165,7 @@ defmodule SoundShelf.Yoto.DeliveryTest do
     storage_root = Path.join(root, "storage")
     connect()
 
-    for audiobook_id <- ["not-a-uuid", Ash.UUIDv7.generate()] do
+    for audiobook_id <- [nil, "not-a-uuid", Ash.UUIDv7.generate()] do
       assert {:error, error} =
                Yoto.accept_delivery(audiobook_id,
                  private_arguments: %{storage_root: storage_root}
@@ -174,6 +174,12 @@ defmodule SoundShelf.Yoto.DeliveryTest do
       assert error_code(error) == :not_found
     end
 
+    assert {:error, error} =
+             Delivery
+             |> Ash.Changeset.for_create(:accept_delivery, %{}, private_arguments: %{storage_root: storage_root})
+             |> Ash.create()
+
+    assert error_code(error) == :not_found
     assert_no_delivery_write()
   end
 
@@ -374,6 +380,36 @@ defmodule SoundShelf.Yoto.DeliveryTest do
     assert delivery_count() == 1
     assert [job] = delivery_jobs(delivery.id)
     assert job.args == %{"delivery_id" => delivery.id}
+  end
+
+  test "repeated acceptance stays duplicate when the master is unavailable", %{tmp_dir: root} do
+    fixture = ready_audiobook(root)
+    connect()
+
+    assert {:ok, delivery} = accept(fixture.ready, fixture.storage_root)
+    fixture |> master_file() |> File.rm!()
+
+    assert {:error, error} = accept(fixture.ready, fixture.storage_root)
+    assert error_code(error) == :duplicate
+    assert delivery_count() == 1
+    assert delivery_job_total(delivery.id) == 1
+  end
+
+  test "repeated acceptance stays duplicate when disconnected, even for a failed row", %{
+    tmp_dir: root
+  } do
+    %{ready: ready, storage_root: storage_root} = ready_audiobook(root)
+    connect()
+
+    assert {:ok, delivery} = accept(ready, storage_root)
+    finish_delivery_job(delivery.id)
+    assert %{status: :failed} = mark_failed(delivery)
+    Repo.query!("DELETE FROM yoto_connection")
+
+    assert {:error, error} = accept(ready, storage_root)
+    assert error_code(error) == :duplicate
+    assert delivery_count() == 1
+    assert delivery_job_total(delivery.id) == 1
   end
 
   test "repeated acceptance is refused for every persisted delivery status", %{tmp_dir: root} do

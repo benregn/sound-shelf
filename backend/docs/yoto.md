@@ -157,11 +157,15 @@ and [Cloak vault](https://hexdocs.pm/cloak/1.1.4/Cloak.Vault.html).
 performs a remote Yoto call:
 
 - `accept_delivery(audiobook_id)` — the audiobook ID is the only ordinary
-  input. The action resolves the owned ready master through
-  `Library.master_download`, checks the real file size and source duration
-  before opening the write transaction, checks the stored connection status in
-  that transaction, and commits one `pending` row together with one job.
-  Refusals use the fixed bounded reasons `not_found`, `not_ready`,
+  input. A missing, malformed or unknown ID is the fixed `not_found` refusal,
+  and an existing delivery is the fixed `duplicate` refusal before current
+  master/connection eligibility is considered; the unique index still decides
+  concurrent first accepts. Otherwise the action resolves the owned ready
+  master through `Library.master_download`, checks the real file size and
+  source duration before opening the write transaction, checks the stored
+  connection status in that transaction, and commits one `pending` row
+  together with one job. Refusals use the fixed bounded reasons `not_found`,
+  `not_ready`,
   `master_unavailable`, `invalid_media`, `unknown_duration`, `too_long`,
   `too_large`, `not_connected`, `reconnect_required`, `duplicate`,
   `active_job`, and `job_not_started`.

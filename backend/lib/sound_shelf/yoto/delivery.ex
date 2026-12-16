@@ -72,7 +72,9 @@ defmodule SoundShelf.Yoto.Delivery do
       accept []
 
       argument :audiobook_id, :string do
-        allow_nil? false
+        # The action itself normalizes a missing ID to the fixed not-found
+        # refusal, so Ash's generic required-argument error must not win first.
+        allow_nil? true
 
         description """
         The ID of the audiobook to deliver. It is the only ordinary input:
