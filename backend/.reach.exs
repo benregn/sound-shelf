@@ -24,7 +24,9 @@
       app: [:web, :domain, :yoto, :data, :storage],
       web: [:domain, :yoto, :storage, :audio],
       domain: [:hls, :shared, :data, :media, :storage, :audio],
-      yoto: [],
+      # Delivery acceptance reuses the library's trusted master resolution and
+      # the bounded audio probe; it never reconstructs either policy in Yoto.
+      yoto: [:domain, :audio],
       hls: [:shared, :storage, :audio],
       data: [],
       media: [:storage, :audio],

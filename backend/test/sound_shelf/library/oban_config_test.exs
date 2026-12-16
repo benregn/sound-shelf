@@ -1,10 +1,10 @@
 defmodule SoundShelf.Library.ObanConfigTest do
   use SoundShelf.DataCase, async: true
 
-  test "configures one imports consumer and rescues jobs stuck for 24 hours" do
+  test "configures one imports and one Yoto consumer and rescues jobs stuck for 24 hours" do
     config = Application.fetch_env!(:sound_shelf, Oban)
 
-    assert config[:queues] == [imports: 1]
+    assert config[:queues] == [imports: 1, yoto: 1]
     assert config[:lifeline] == [rescue_after: {24, :hours}]
 
     normalized = Oban.Config.new(repo: config[:repo], lifeline: config[:lifeline])
