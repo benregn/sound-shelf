@@ -73,7 +73,7 @@ defmodule SoundShelf.Yoto.Delivery.Changes.EnqueueDelivery do
   end
 
   defp refuse_enqueue(record) do
-    Logger.warning("delivery_enqueue_failed event=delivery_enqueue_failed id=#{record.id}")
+    Logger.warning("event=delivery_enqueue_failed id=#{record.id}")
 
     {:error,
      Invalid.exception(
@@ -97,7 +97,7 @@ defmodule SoundShelf.Yoto.Delivery.Changes.EnqueueDelivery do
          errors: [
            InvalidArgument.exception(
              field: :audiobook_id,
-             message: "this audiobook already has a delivery; use retry for a failed delivery",
+             message: "this audiobook already has a delivery; use retry",
              vars: [code: :duplicate]
            )
          ]

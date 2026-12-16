@@ -51,7 +51,9 @@ defmodule SoundShelf.Yoto.Delivery.Changes.ValidateMaster do
   # A fully atomic retry cannot replay a before_action hook. These atomic
   # validations make the same singleton-row status test part of the UPDATE
   # statement itself, so it is still read inside the short write transaction
-  # without fetching or decrypting a credential.
+  # without fetching or decrypting a credential. They intentionally mirror
+  # SoundShelf.Yoto.Connection's singleton table (`yoto_connection`) and
+  # fixed slot (1); keep them greppable with that resource if either moves.
   defp connection_validations do
     [
       {:atomic, [], expr(fragment("NOT EXISTS (SELECT 1 FROM yoto_connection WHERE slot = 1)")),
@@ -92,13 +94,37 @@ defmodule SoundShelf.Yoto.Delivery.Changes.ValidateMaster do
         {:error, refusal(:not_found)}
 
       audiobook_id ->
-        with {:available, path} <- master(audiobook_id, storage_root(changeset)),
-             {:ok, size} <- size(path, stat(changeset)),
-             :ok <- size_within_limit(size) do
-          probe(path, probe(changeset))
-        end
+        validate_new_master(changeset, audiobook_id)
     end
   end
+
+  defp validate_new_master(changeset, audiobook_id) do
+    if duplicate_delivery?(changeset, audiobook_id) do
+      {:error, refusal(:duplicate)}
+    else
+      validate_eligible_master(changeset, audiobook_id)
+    end
+  end
+
+  defp validate_eligible_master(changeset, audiobook_id) do
+    with {:available, path} <- master(audiobook_id, storage_root(changeset)),
+         {:ok, size} <- size(path, stat(changeset)),
+         :ok <- size_within_limit(size) do
+      probe(path, probe(changeset))
+    end
+  end
+
+  # A delivery already owned by this audiobook always wins over the current
+  # master/connection state: the useful answer is to use retry, not to make
+  # the reason depend on whether the book is still eligible right now. The
+  # unique index and its constraint translation still decide concurrent races.
+  defp duplicate_delivery?(%{action: %{name: :accept_delivery}} = changeset, audiobook_id) do
+    changeset.resource
+    |> Ash.Query.filter(audiobook_id == ^audiobook_id)
+    |> Ash.exists?()
+  end
+
+  defp duplicate_delivery?(_changeset, _audiobook_id), do: false
 
   defp audiobook_id(changeset) do
     Ash.Changeset.get_attribute(changeset, :audiobook_id) || changeset.data.audiobook_id
@@ -189,4 +215,5 @@ defmodule SoundShelf.Yoto.Delivery.Changes.ValidateMaster do
   defp message(:too_large), do: "Audio must be no larger than 100,000,000 bytes"
   defp message(:not_connected), do: "Yoto is not connected"
   defp message(:reconnect_required), do: "Yoto must be reconnected"
+  defp message(:duplicate), do: "this audiobook already has a delivery; use retry"
 end

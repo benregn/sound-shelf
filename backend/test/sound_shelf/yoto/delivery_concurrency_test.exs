@@ -15,10 +15,12 @@ defmodule SoundShelf.Yoto.DeliveryConcurrencyTest do
 
   alias Ecto.Adapters.SQL.Sandbox
   alias SoundShelf.Library
+  alias SoundShelf.Library.Audiobook
   alias SoundShelf.MediaFixtures
   alias SoundShelf.Repo
   alias SoundShelf.Storage
   alias SoundShelf.Yoto
+  alias SoundShelf.Yoto.Delivery
 
   setup :install_synthetic_vault
   setup {SoundShelf.TmpCase, :setup_tmp_dir}
@@ -26,22 +28,38 @@ defmodule SoundShelf.Yoto.DeliveryConcurrencyTest do
   @pair %{access_token: "synthetic-access-token", refresh_token: "synthetic-refresh-token"}
   @scopes ["user:content:manage", "offline_access"]
   @worker "SoundShelf.Yoto.DeliveryWorker"
+  @import_worker "SoundShelf.Library.ImportWorker"
   @active_states ["available", "scheduled", "executing", "retryable", "suspended"]
+  # Serializes cooperating committed-fixture runs sharing this test database;
+  # the singleton connection row cannot be namespaced per test.
+  @singleton_lock_key 170_206_001
 
-  setup do
+  setup %{tmp_dir: tmp_dir} do
     :ok = Sandbox.checkout(Repo, sandbox: false)
+    {lock_pid, lock_ref} = acquire_singleton_lock()
+
+    original_connection = connection_snapshot()
+    ownership_file = Path.join(tmp_dir, "owned-audiobooks")
+    File.write!(ownership_file, "")
 
     on_exit(fn ->
-      :ok = Sandbox.checkout(Repo, sandbox: false)
-      cleanup_committed_rows()
-      Sandbox.checkin(Repo)
+      try do
+        :ok = Sandbox.checkout(Repo, sandbox: false)
+        cleanup_committed_rows(ownership_file, original_connection)
+        Sandbox.checkin(Repo)
+      after
+        release_singleton_lock(lock_pid, lock_ref)
+      end
     end)
 
-    :ok
+    {:ok, ownership_file: ownership_file}
   end
 
-  test "independent acceptance transactions produce exactly one row and one job", %{tmp_dir: root} do
-    fixture = ready_audiobook(root)
+  test "independent acceptance transactions produce exactly one row and one job", %{
+    tmp_dir: root,
+    ownership_file: ownership_file
+  } do
+    fixture = ready_audiobook(root, ownership_file)
     connect()
 
     results =
@@ -65,8 +83,11 @@ defmodule SoundShelf.Yoto.DeliveryConcurrencyTest do
     assert job.max_attempts == 1
   end
 
-  test "independent stale retries have exactly one winner", %{tmp_dir: root} do
-    fixture = ready_audiobook(root)
+  test "independent stale retries have exactly one winner", %{
+    tmp_dir: root,
+    ownership_file: ownership_file
+  } do
+    fixture = ready_audiobook(root, ownership_file)
     connect()
 
     assert {:ok, delivery} = accept(fixture.ready.id, fixture.storage_root)
@@ -92,8 +113,11 @@ defmodule SoundShelf.Yoto.DeliveryConcurrencyTest do
     assert delivery_job_total(delivery.id) == 2
   end
 
-  test "independent create claims have exactly one winner", %{tmp_dir: root} do
-    fixture = ready_audiobook(root)
+  test "independent create claims have exactly one winner", %{
+    tmp_dir: root,
+    ownership_file: ownership_file
+  } do
+    fixture = ready_audiobook(root, ownership_file)
     connect()
 
     assert {:ok, pending} = accept(fixture.ready.id, fixture.storage_root)
@@ -109,6 +133,42 @@ defmodule SoundShelf.Yoto.DeliveryConcurrencyTest do
     persisted = Yoto.get_delivery!(pending.id)
     assert persisted.status == :creating
     assert delivery_job_total(pending.id) == 1
+  end
+
+  defp acquire_singleton_lock do
+    parent = self()
+    ref = make_ref()
+
+    pid =
+      spawn(fn ->
+        :ok = Sandbox.checkout(Repo, sandbox: false)
+        Repo.query!("SELECT pg_advisory_lock($1)", [@singleton_lock_key])
+        send(parent, {ref, :locked})
+
+        receive do
+          {^ref, :release} -> :ok
+        end
+
+        Repo.query!("SELECT pg_advisory_unlock($1)", [@singleton_lock_key])
+        Sandbox.checkin(Repo)
+      end)
+
+    receive do
+      {^ref, :locked} -> {pid, ref}
+    after
+      30_000 -> flunk("timed out waiting for the committed delivery-test lock")
+    end
+  end
+
+  defp release_singleton_lock(pid, ref) do
+    monitor = Process.monitor(pid)
+    send(pid, {ref, :release})
+
+    receive do
+      {:DOWN, ^monitor, :process, ^pid, _reason} -> :ok
+    after
+      5_000 -> raise "the committed delivery-test lock was not released"
+    end
   end
 
   defp independent_results(count, fun) do
@@ -180,7 +240,7 @@ defmodule SoundShelf.Yoto.DeliveryConcurrencyTest do
 
   defp short_probe(_path), do: {:ok, %{duration: 1.0}}
 
-  defp ready_audiobook(root) do
+  defp ready_audiobook(root, ownership_file) do
     storage_root = Path.join(root, "storage")
     input_root = Path.join(root, "input")
     title = "The Concurrent Book #{System.unique_integer([:positive])}"
@@ -203,6 +263,7 @@ defmodule SoundShelf.Yoto.DeliveryConcurrencyTest do
              Storage.publish_master(attempt, title, root: storage_root)
 
     audiobook = generate(audiobook(staged_source: reference, title: title))
+    File.write!(ownership_file, audiobook.id <> "\n", [:append])
 
     assert {:ok, ready} =
              Library.mark_ready(audiobook, %{}, private_arguments: %{master_path: master_path})
@@ -266,15 +327,78 @@ defmodule SoundShelf.Yoto.DeliveryConcurrencyTest do
     Repo.all(query)
   end
 
-  defp cleanup_committed_rows do
-    Repo.query!("DELETE FROM yoto_deliveries")
+  defp cleanup_committed_rows(ownership_file, original_connection) do
+    ownership_file
+    |> File.read!()
+    |> String.split("\n", trim: true)
+    |> cleanup_owned_audiobooks()
 
-    Repo.query!(
-      "DELETE FROM oban_jobs WHERE worker IN ('SoundShelf.Yoto.DeliveryWorker', 'SoundShelf.Library.ImportWorker')"
-    )
+    restore_connection(original_connection)
+  end
 
-    Repo.query!("DELETE FROM audiobooks")
-    Repo.query!("DELETE FROM yoto_connection")
+  defp cleanup_owned_audiobooks([]), do: :ok
+
+  defp cleanup_owned_audiobooks(audiobook_ids) do
+    delivery_query =
+      from(row in Delivery,
+        where: row.audiobook_id in ^audiobook_ids,
+        select: row.id
+      )
+
+    delivery_ids = Repo.all(delivery_query)
+
+    for delivery_id <- delivery_ids do
+      delivery_job_query =
+        from(job in Oban.Job,
+          where: job.worker == ^@worker and job.args["delivery_id"] == ^delivery_id
+        )
+
+      Repo.delete_all(delivery_job_query)
+    end
+
+    for audiobook_id <- audiobook_ids do
+      import_job_query =
+        from(job in Oban.Job,
+          where: job.worker == ^@import_worker and job.args["audiobook_id"] == ^audiobook_id
+        )
+
+      Repo.delete_all(import_job_query)
+    end
+
+    delivery_query = from(row in Delivery, where: row.audiobook_id in ^audiobook_ids)
+    audiobook_query = from(row in Audiobook, where: row.id in ^audiobook_ids)
+
+    Repo.delete_all(delivery_query)
+    Repo.delete_all(audiobook_query)
+  end
+
+  defp connection_snapshot do
+    case Repo.query!("""
+         SELECT id, encrypted_tokens, expires_at, scopes, reconnect_required, inserted_at, updated_at
+         FROM yoto_connection
+         WHERE slot = 1
+         """) do
+      %{rows: []} -> nil
+      %{rows: [row]} -> row
+    end
+  end
+
+  defp restore_connection(original_connection) do
+    case connection_snapshot() do
+      nil -> :ok
+      [id | _rest] -> Repo.query!("DELETE FROM yoto_connection WHERE id = $1", [id])
+    end
+
+    if original_connection do
+      Repo.query!(
+        """
+        INSERT INTO yoto_connection
+          (id, encrypted_tokens, expires_at, scopes, reconnect_required, inserted_at, updated_at, slot)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, 1)
+        """,
+        original_connection
+      )
+    end
   end
 
   defp error_code(error) do
