@@ -708,6 +708,9 @@ defmodule SoundShelf.Yoto.ClientTest do
     end
 
     test "malformed success bodies and missing or unusable media URLs fail closed" do
+      overlong_url =
+        "https://card-content.aws.fooropa.com/pub/" <> String.duplicate("a", 8_192)
+
       unusable_url_bodies =
         for url <- [
               "/relative/pub/media-id",
@@ -715,6 +718,7 @@ defmodule SoundShelf.Yoto.ClientTest do
               "https://user@card-content.aws.fooropa.com/pub/media-id",
               "https:///pub/media-id",
               "https://card-content.aws.fooropa.com/pub/malformed media id",
+              overlong_url,
               42,
               nil
             ] do
@@ -757,6 +761,22 @@ defmodule SoundShelf.Yoto.ClientTest do
       assert {:error, :upstream_error} = Client.upload_cover(@token, @cover_bytes, "image/jpeg")
       assert_received {:cover_redirect_response, 1}
       refute_received {:cover_redirect_response, 2}
+    end
+
+    test "a media type outside the backend allowlist is refused without a request" do
+      requests = request_counter()
+
+      stub_api(fn conn ->
+        next_request(requests)
+        send_json(conn, 200, documented_cover_response())
+      end)
+
+      for media_type <- ["image/gif", "text/html", "image/jpeg\r\nx-injected: yes"] do
+        assert {:error, :invalid_response} =
+                 Client.upload_cover(@token, @cover_bytes, media_type)
+      end
+
+      refute_received {:request_counted, _count}
     end
   end
 
