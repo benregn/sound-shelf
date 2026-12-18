@@ -673,18 +673,12 @@ defmodule SoundShelf.Yoto.Client do
   # so it needs no destination policy beyond a usable absolute HTTPS URL: no
   # credentials, no downgrade, no control characters.
   defp usable_cover_media_url?(url) do
-    if String.valid?(url) and not Regex.match?(@control_or_space_pattern, url) do
-      case URI.new(url) do
+    String.valid?(url) and not Regex.match?(@control_or_space_pattern, url) and
+      match?(
         {:ok, %{scheme: "https", host: host, userinfo: nil}}
-        when is_binary(host) and host != "" ->
-          true
-
-        _invalid_url ->
-          false
-      end
-    else
-      false
-    end
+        when is_binary(host) and host != "",
+        URI.new(url)
+      )
   end
 
   defp card_response(body) do

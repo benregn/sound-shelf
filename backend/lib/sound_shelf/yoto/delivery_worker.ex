@@ -23,6 +23,8 @@ defmodule SoundShelf.Yoto.DeliveryWorker do
   alias SoundShelf.Yoto.AccessToken
   alias SoundShelf.Yoto.Client
 
+  require Logger
+
   @max_size_bytes 100_000_000
   @hash_chunk_bytes 1_048_576
   @title_length 140
@@ -72,7 +74,42 @@ defmodule SoundShelf.Yoto.DeliveryWorker do
          {:ok, media} <- await_transcode(token, upload.upload_id),
          {:ok, title} <- destination_title(master.title),
          {:ok, payload} <- playlist_payload(title, media) do
-      {:ok, %{token: token, title: title, payload: payload}}
+      enriched = cover_enriched_payload(delivery, token, payload)
+      {:ok, %{token: token, title: title, payload: enriched}}
+    end
+  end
+
+  # The saved cover is best-effort enrichment of the one playlist create.
+  # Only an available owned cover is uploaded; every other outcome or upload
+  # failure is one bounded warning and the audio-only payload goes out
+  # unchanged. The original cover URL is never read or fetched here, a skip
+  # never re-enters the audio flow, and nothing of it is stored or shown.
+  defp cover_enriched_payload(delivery, token, payload) do
+    case cover_upload_url(delivery, token) do
+      {:ok, media_url} ->
+        put_in(payload["metadata"]["cover"], %{"imageL" => media_url})
+
+      {:error, reason} ->
+        Logger.warning("event=yoto_delivery_cover_skipped id=#{delivery.id} reason=#{reason}")
+
+        payload
+    end
+  end
+
+  defp cover_upload_url(delivery, token) do
+    case Library.cover_read(delivery.audiobook_id) do
+      {:ok, %{outcome: :available, bytes: bytes, media_type: media_type}}
+      when is_binary(bytes) and is_binary(media_type) ->
+        Client.upload_cover(token, bytes, media_type)
+
+      {:ok, %{outcome: :no_cover}} ->
+        {:error, :no_cover}
+
+      {:ok, %{outcome: outcome}} when outcome in [:not_found, :unavailable] ->
+        {:error, :cover_unavailable}
+
+      {:error, _action_error} ->
+        {:error, :cover_unavailable}
     end
   end
 

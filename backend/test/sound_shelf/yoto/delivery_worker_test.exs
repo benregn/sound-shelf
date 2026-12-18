@@ -26,6 +26,7 @@ defmodule SoundShelf.Yoto.DeliveryWorkerTest do
   @signed_url "https://signed-upload.example.test/upload/#{@upload_id}?X-Amz-Signature=signed-query-canary&x-id=PutObject"
   @transcoded_hash "ZCLKqoOhYCsXwwANZyIoaKSPHO8np9ohLD36dtGfjQE"
   @card_id "31yYU"
+  @cover_media_url "https://card-content.aws.fooropa.com/1bErAD2CBDPwN88jdjBO7aVSR1OGL5DOq05fyz6PioCs~/pub/uiM3MMWgQkG_zdd_EYHd93Z2OQSH5Hn069wDGdWANMc"
   @active_states [:available, :scheduled, :executing, :retryable, :suspended]
 
   setup %{tmp_dir: root} do
@@ -126,6 +127,164 @@ defmodule SoundShelf.Yoto.DeliveryWorkerTest do
 
       assert create.json["content"]["chapters"] |> hd() |> Map.get("title") ==
                persisted.playlist_title
+    end
+  end
+
+  describe "cover enrichment" do
+    test "saved cover bytes are uploaded once and enrich the single create", %{root: root} do
+      {fixture, delivery} = accepted_delivery(root, :saved)
+      subscribe_delivery(fixture.ready)
+      import_jobs_before = import_job_count(fixture.ready.id)
+      stub_provider(covered_success_responses())
+
+      assert %{success: 1, failure: 0, discard: 0} = drain_yoto()
+
+      persisted = Yoto.get_delivery!(delivery.id)
+      assert persisted.status == :delivered
+      assert persisted.playlist_id == @card_id
+      assert persisted.playlist_title == fixture.ready.title
+      assert persisted.failure_code == nil
+
+      requests = receive_provider_requests(5)
+      assert Enum.map(requests, & &1.kind) == [:upload_url, :put, :poll, :cover, :create]
+
+      [upload, put, poll, cover, create] = requests
+      assert_upload_request(upload, fixture)
+      assert_put_request(put, fixture)
+      assert poll.query == %{"loudnorm" => "false"}
+
+      assert cover.method == "POST"
+      assert cover.host == "api.yotoplay.com"
+      assert cover.path == "/media/coverImage/user/me/upload"
+      assert cover.query == %{"autoconvert" => "true", "coverType" => "default"}
+      assert cover.authorization == "Bearer synthetic-access-token"
+      assert cover.content_type == "image/jpeg"
+      assert cover.body == fixture.cover_bytes
+
+      assert_create_payload(create, fixture.ready.title)
+      assert create.json["metadata"]["cover"] == %{"imageL" => @cover_media_url}
+
+      # The original cover URL is never fetched, embedded or parametrized.
+      assert fixture.ready.cover_image_url =~ "covers.example.test"
+      refute Jason.encode!(create.json) =~ fixture.ready.cover_image_url
+      refute_received {:provider_request, _request}
+      refute_received {:unexpected_provider_request, _kind, _response}
+      assert import_job_count(fixture.ready.id) == import_jobs_before
+
+      # The library's own cover result is untouched by the delivery.
+      audiobook = Library.get_audiobook!(fixture.ready.id)
+      assert audiobook.cover_path == fixture.cover_path
+      assert audiobook.cover_error == nil
+    end
+
+    test "a delivered covered job replays with zero further requests", %{root: root} do
+      {_fixture, delivery} = accepted_delivery(root, :saved)
+      stub_provider(covered_success_responses())
+
+      assert %{success: 1} = drain_yoto()
+      assert Yoto.get_delivery!(delivery.id).status == :delivered
+      receive_provider_requests(5)
+
+      assert_replay_is_inert(delivery)
+    end
+
+    test "a missing cover skips the upload and delivers audio-only with a bounded warning", %{
+      root: root
+    } do
+      {fixture, delivery} = accepted_delivery(root, :missing)
+      stub_provider(put_success_responses())
+
+      log =
+        capture_log(fn ->
+          assert %{success: 1, failure: 0, discard: 0} = drain_yoto()
+        end)
+
+      assert log =~ "event=yoto_delivery_cover_skipped"
+      assert log =~ "id=#{delivery.id}"
+      assert log =~ "reason=no_cover"
+
+      persisted = Yoto.get_delivery!(delivery.id)
+      assert persisted.status == :delivered
+      assert persisted.failure_code == nil
+
+      requests = receive_provider_requests(4)
+      assert Enum.map(requests, & &1.kind) == [:upload_url, :put, :poll, :create]
+      create = List.last(requests)
+      assert_create_payload(create, fixture.ready.title)
+      refute Map.has_key?(create.json["metadata"], "cover")
+      refute Jason.encode!(create.json) =~ fixture.ready.cover_image_url
+      refute_received {:provider_request, _request}
+
+      assert Library.get_audiobook!(fixture.ready.id).cover_path == nil
+    end
+
+    test "an unreadable cover skips the upload and delivers audio-only", %{root: root} do
+      {fixture, delivery} = accepted_delivery(root, :unreadable)
+      stub_provider(put_success_responses())
+
+      log =
+        capture_log(fn ->
+          assert %{success: 1, failure: 0, discard: 0} = drain_yoto()
+        end)
+
+      assert log =~ "event=yoto_delivery_cover_skipped"
+      assert log =~ "reason=cover_unavailable"
+
+      persisted = Yoto.get_delivery!(delivery.id)
+      assert persisted.status == :delivered
+      assert persisted.failure_code == nil
+
+      requests = receive_provider_requests(4)
+      assert Enum.map(requests, & &1.kind) == [:upload_url, :put, :poll, :create]
+      create = List.last(requests)
+      assert_create_payload(create, fixture.ready.title)
+      refute Map.has_key?(create.json["metadata"], "cover")
+      refute_received {:provider_request, _request}
+
+      # The recorded cover reference itself is unchanged: the delivery neither
+      # repairs nor re-records the library's cover result.
+      audiobook = Library.get_audiobook!(fixture.ready.id)
+      assert audiobook.cover_path == fixture.cover_path
+      assert audiobook.cover_error == nil
+    end
+
+    test "a refused cover upload still delivers audio-only in the same single create", %{
+      root: root
+    } do
+      {fixture, delivery} = accepted_delivery(root, :saved)
+
+      stub_provider([
+        upload_url_response(),
+        {:put, {:empty, 200}},
+        {:poll, {:json, 200, ready_transcode()}},
+        {:cover, {:json, 403, %{"error" => %{"code" => "forbidden"}}}},
+        create_response()
+      ])
+
+      log =
+        capture_log(fn ->
+          assert %{success: 1, failure: 0, discard: 0} = drain_yoto()
+        end)
+
+      assert log =~ "event=yoto_delivery_cover_skipped"
+      assert log =~ "reason=upstream_rejected"
+
+      persisted = Yoto.get_delivery!(delivery.id)
+      assert persisted.status == :delivered
+      assert persisted.playlist_id == @card_id
+      assert persisted.failure_code == nil
+
+      requests = receive_provider_requests(5)
+      assert Enum.map(requests, & &1.kind) == [:upload_url, :put, :poll, :cover, :create]
+      create = List.last(requests)
+      assert_create_payload(create, fixture.ready.title)
+      assert create.json["metadata"]["media"] == %{"duration" => 59.5, "fileSize" => 1_536_000}
+      refute Map.has_key?(create.json["metadata"], "cover")
+      refute_received {:provider_request, _request}
+
+      audiobook = Library.get_audiobook!(fixture.ready.id)
+      assert audiobook.cover_path == fixture.cover_path
+      assert audiobook.cover_error == nil
     end
   end
 
@@ -593,8 +752,8 @@ defmodule SoundShelf.Yoto.DeliveryWorkerTest do
     end
   end
 
-  defp accepted_delivery(root) do
-    fixture = ready_fixture(root)
+  defp accepted_delivery(root, cover \\ nil) do
+    fixture = ready_fixture(root, nil, cover)
     DeliveryFixture.connect()
 
     assert {:ok, delivery} = Yoto.accept_delivery(fixture.ready.id)
@@ -602,10 +761,12 @@ defmodule SoundShelf.Yoto.DeliveryWorkerTest do
     {fixture, delivery}
   end
 
-  defp ready_fixture(root, title \\ nil) do
+  defp ready_fixture(root, title \\ nil, cover \\ nil) do
     storage_root = DeliveryFixture.configured_storage_root()
     input_root = Path.join(root, "input-#{System.unique_integer([:positive])}")
-    fixture = DeliveryFixture.ready_audiobook_in_storage(storage_root, input_root, title)
+
+    fixture =
+      DeliveryFixture.ready_audiobook_in_storage(storage_root, input_root, title, cover: cover)
 
     ExUnit.Callbacks.on_exit(fn ->
       File.rm_rf(Path.join(storage_root, fixture.ready.storage_directory))
@@ -667,6 +828,27 @@ defmodule SoundShelf.Yoto.DeliveryWorkerTest do
 
   defp create_response do
     {:create, {:json, 200, %{"card" => %{"cardId" => @card_id}}}}
+  end
+
+  defp cover_response do
+    {:cover,
+     {:json, 200,
+      %{
+        "coverImage" => %{
+          "mediaId" => "uiM3MMWgQkG_zdd_EYHd93Z2OQSH5Hn069wDGdWANMc",
+          "mediaUrl" => @cover_media_url
+        }
+      }}}
+  end
+
+  defp covered_success_responses do
+    [
+      upload_url_response(),
+      {:put, {:empty, 200}},
+      {:poll, {:json, 200, ready_transcode()}},
+      cover_response(),
+      create_response()
+    ]
   end
 
   defp ready_transcode do
@@ -864,6 +1046,9 @@ defmodule SoundShelf.Yoto.DeliveryWorkerTest do
   end
 
   defp request_kind(%{method: "POST", request_path: "/content"}), do: :create
+
+  defp request_kind(%{method: "POST", request_path: "/media/coverImage/user/me/upload"}),
+    do: :cover
 
   defp request_kind(_conn), do: :unexpected
 
