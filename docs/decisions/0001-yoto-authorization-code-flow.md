@@ -50,7 +50,7 @@ Render settings from configuration availability and persisted metadata, never a 
 
 Controller tests drive the endpoint with real session cookies and CSRF checks, inject process-local HTTP plugs, and use canaries to check that secrets do not appear in browser output or logs. Settings tests use PhoenixTest and seed metadata through domain actions; the controller suite owns HTTP exchange coverage.
 
-Development and test configuration accept explicit `SOUND_SHELF_YOTO_DEV_AUTHORIZE_URL` and `SOUND_SHELF_YOTO_DEV_TOKEN_URL` environment variables for manual browser checks without a real Yoto account. Automated exchanges use injected plugs instead. `Provider` reads application overrides only when compiled in development or test; production compilation always uses the fixed Yoto authorize and token URLs even if endpoint overrides are configured.
+Development and test configuration accept explicit `SOUND_SHELF_YOTO_DEV_AUTHORIZE_URL` and `SOUND_SHELF_YOTO_DEV_TOKEN_URL` environment variables for manual browser checks without a real Yoto account. Automated exchanges use injected plugs instead. `Provider` reads application overrides only when compiled in development or test; production compilation always uses the fixed Yoto authorize and token URLs even if endpoint overrides are configured. The guarantee is build-time: the release must be compiled with `MIX_ENV=prod`, as the Dockerfile does before `mix compile` and `mix release`; a development-compiled artifact keeps development override behavior even when started with `MIX_ENV=prod`.
 
 ## Alternatives considered
 

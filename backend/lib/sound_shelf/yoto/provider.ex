@@ -9,10 +9,11 @@ defmodule SoundShelf.Yoto.Provider do
 
   @authorize_url "https://login.yotoplay.com/authorize"
   @token_url "https://login.yotoplay.com/oauth/token"
+  @overrides_enabled Mix.env() in [:dev, :test]
 
-  @doc "Returns the dev/test-configured authorization URL, falling back to Yoto's `/authorize` endpoint."
+  @doc "Returns the authorization URL; dev/test builds honor overrides, production uses Yoto's fixed endpoint."
   @spec authorize_url() :: String.t()
-  if Mix.env() in [:dev, :test] do
+  if @overrides_enabled do
     def authorize_url do
       override(:authorize_url) || @authorize_url
     end
@@ -20,9 +21,9 @@ defmodule SoundShelf.Yoto.Provider do
     def authorize_url, do: @authorize_url
   end
 
-  @doc "Returns the dev/test-configured token URL, falling back to Yoto's `/oauth/token` endpoint."
+  @doc "Returns the token URL; dev/test builds honor overrides, production uses Yoto's fixed endpoint."
   @spec token_url() :: String.t()
-  if Mix.env() in [:dev, :test] do
+  if @overrides_enabled do
     def token_url do
       override(:token_url) || @token_url
     end
@@ -30,7 +31,7 @@ defmodule SoundShelf.Yoto.Provider do
     def token_url, do: @token_url
   end
 
-  if Mix.env() in [:dev, :test] do
+  if @overrides_enabled do
     defp override(key) do
       :sound_shelf
       |> Application.get_env(__MODULE__, [])
