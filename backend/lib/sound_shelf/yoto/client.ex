@@ -29,6 +29,7 @@ defmodule SoundShelf.Yoto.Client do
   @card_id_pattern ~r/\A[A-Za-z0-9]{5}\z/
   @control_or_space_pattern ~r/[\x00-\x20\x7F]/
   @supported_formats ~w(mp3 aac alac flac pcm_s16le opus ogg x-m4a wav aiff mpeg)
+  @media_info_keys ~w(duration fileSize channels format)
 
   @type upload :: %{upload_id: String.t(), upload_url: String.t() | nil}
   @type media :: %{
@@ -103,13 +104,12 @@ defmodule SoundShelf.Yoto.Client do
         retry: false,
         raw: true,
         decode_body: false,
-        connect_options: [timeout: @put_timeout_ms],
         receive_timeout: @put_timeout_ms,
         request_timeout: @put_timeout_ms,
         finch: [pool_timeout: @put_timeout_ms]
       ]
 
-      request = options |> merge_test_plug() |> Req.new()
+      request = options |> merge_test_transport() |> Req.new()
 
       case isolated_put_request(request) do
         {:ok, %{status: status}} when status in 200..299 -> :ok
@@ -180,27 +180,31 @@ defmodule SoundShelf.Yoto.Client do
         retry: false,
         raw: true,
         decode_body: false,
-        connect_options: [timeout: timeout_ms],
         receive_timeout: timeout_ms,
         request_timeout: timeout_ms,
         finch: [pool_timeout: timeout_ms]
       ]
       |> Keyword.merge(request_options)
-      |> merge_test_plug()
+      |> merge_test_transport()
 
     options |> Req.new() |> Req.request()
   end
 
-  # Process-local test options are limited to the plug. Tests must not be able
-  # to replace the production host, TLS, redirect, authentication or retry policy.
-  defp merge_test_plug(options) do
-    case Process.get({__MODULE__, :req_test_options}, []) do
-      test_options when is_list(test_options) ->
-        Keyword.merge(options, Keyword.take(test_options, [:plug]))
+  # The transport seam exists only in test compilation. Production requests
+  # always use the fixed host, verified TLS, redirect, authentication and retry
+  # policy configured above.
+  if Mix.env() == :test do
+    defp merge_test_transport(options) do
+      case Process.get({__MODULE__, :req_test_options}, []) do
+        test_options when is_list(test_options) ->
+          Keyword.merge(options, Keyword.take(test_options, [:plug, :adapter, :finch_private]))
 
-      _invalid_test_options ->
-        options
+        _invalid_test_options ->
+          options
+      end
     end
+  else
+    defp merge_test_transport(options), do: options
   end
 
   defp upload_response(body) do
@@ -405,6 +409,25 @@ defmodule SoundShelf.Yoto.Client do
   defp transcode_info_state(nil), do: :pending
 
   defp transcode_info_state(info) when is_map(info) do
+    cond do
+      map_size(info) == 0 ->
+        :pending
+
+      not media_info_key?(info) ->
+        :invalid
+
+      true ->
+        transcode_media_progress(info)
+    end
+  end
+
+  defp transcode_info_state(_info), do: :invalid
+
+  defp media_info_key?(info) do
+    Enum.any?(@media_info_keys, &Map.has_key?(info, &1))
+  end
+
+  defp transcode_media_progress(info) do
     duration = transcode_field_state(Map.get(info, "duration"), &transcode_duration/1)
     file_size = transcode_field_state(Map.get(info, "fileSize"), &transcode_file_size/1)
     channels = transcode_field_state(Map.get(info, "channels"), &transcode_channels/1)
@@ -437,8 +460,6 @@ defmodule SoundShelf.Yoto.Client do
          }}
     end
   end
-
-  defp transcode_info_state(_info), do: :invalid
 
   defp transcode_field_state(nil, _validator), do: :pending
 
