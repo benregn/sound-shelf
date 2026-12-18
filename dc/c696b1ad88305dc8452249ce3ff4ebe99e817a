@@ -1,0 +1,19 @@
+BUILDER-OPTIONS.md
+  s_295868a155a3e7::t_51fea61b1ee1b6 1-230
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "dcc696b1ad88305dc8452249ce3ff4ebe99e817a",
+  "prompts": {},
+  "sessions": {
+    "s_295868a155a3e7": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "801fe3c5-3ab1-483d-9252-285ae5c7e43e",
+        "model": "gpt-6.1-terra"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
