@@ -59,8 +59,7 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
 
   alias SoundShelf.Library
   alias SoundShelf.Yoto
-  alias SoundShelf.Yoto.Credentials
-  alias SoundShelf.Yoto.Vault
+  alias SoundShelf.Yoto.RuntimeReadiness
   alias SoundShelfWeb.AudiobookComponents
   alias SoundShelfWeb.Endpoint
 
@@ -106,6 +105,8 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
           |> assign(:send_message, nil)
           |> assign(:send_availability, :unavailable)
           |> assign(:send_availability_key, nil)
+          |> assign(:retrying_delivery, false)
+          |> assign(:delivery_retry_message, nil)
           |> assign(:poll_timer, nil)
           |> assign(:recovery_reads, 0)
           |> read_status(audiobook.id)
@@ -149,6 +150,33 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
   end
 
   @impl Phoenix.LiveView
+  def handle_event("retry_yoto_delivery", _params, socket) do
+    cond do
+      # A delivery retry that is already pending is never started again.
+      socket.assigns.retrying_delivery ->
+        {:noreply, socket}
+
+      # Only a fresh ordinary retry candidate is retried. The record the
+      # page holds can be behind, so a stale activation only reads the
+      # backend again.
+      not delivery_retry_clickable?(socket.assigns) ->
+        {:noreply, read_delivery(socket, socket.assigns.audiobook.id)}
+
+      true ->
+        socket =
+          socket
+          |> assign(:retrying_delivery, true)
+          |> assign(:delivery_retry_message, nil)
+
+        # The retry runs after the page answered the click, so the button
+        # can show that a retry is pending.
+        send(self(), :retry_yoto_delivery)
+
+        {:noreply, socket}
+    end
+  end
+
+  @impl Phoenix.LiveView
   def handle_event("retry", _params, socket) do
     cond do
       # A retry that is already pending is never started a second time.
@@ -183,6 +211,11 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
   @impl Phoenix.LiveView
   def handle_info(:retry, socket) do
     {:noreply, perform_retry(socket)}
+  end
+
+  @impl Phoenix.LiveView
+  def handle_info(:retry_yoto_delivery, socket) do
+    {:noreply, perform_delivery_retry(socket)}
   end
 
   @impl Phoenix.LiveView
@@ -333,17 +366,96 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
     |> refresh_send_availability()
   end
 
+  # The delivery controls projection is read fresh every time: the active
+  # job decision is never cached against the delivery row's own update key,
+  # because a job can settle without writing the row. A failed read exposes
+  # no actionable control: no delivery row, no job activity and no retry
+  # availability is presented as current.
   defp load_delivery(socket, audiobook_id) do
-    case Yoto.delivery_for_audiobook(audiobook_id) do
-      {:ok, delivery} ->
+    case Yoto.delivery_controls(audiobook_id) do
+      {:ok, controls} ->
         socket
-        |> assign(:delivery, delivery)
+        |> assign(:delivery, controls.delivery)
         |> assign(:delivery_unavailable, false)
+        |> assign(:delivery_job_active, controls.job_active)
+        |> assign(:delivery_retry, controls.retry)
 
       {:error, _error} ->
         socket
         |> assign(:delivery, nil)
         |> assign(:delivery_unavailable, true)
+        |> assign(:delivery_job_active, nil)
+        |> assign(:delivery_retry, nil)
+    end
+  end
+
+  # The click starts only the domain retry. The retry action performs the
+  # authoritative state, media and connection checks; the page reads the
+  # backend again and invokes it only for the fresh ordinary retry
+  # candidate, never falling back to a new acceptance.
+  defp perform_delivery_retry(socket) do
+    audiobook_id = socket.assigns.audiobook.id
+    socket = read_delivery(socket, audiobook_id)
+
+    socket =
+      if delivery_retry_clickable?(socket.assigns) do
+        case Yoto.retry_delivery(socket.assigns.delivery) do
+          {:ok, retried} ->
+            # The acceptance committed: the durable pending state renders
+            # with a disabled Send and no clickable Retry, and the other
+            # tabs are announced after the commit.
+            :ok = Yoto.notify_delivery_changed(retried.audiobook_id)
+
+            socket
+            |> read_delivery(audiobook_id)
+            |> assign(:delivery_retry_message, nil)
+
+          {:error, error} ->
+            socket = read_delivery(socket, audiobook_id)
+            assign(socket, :delivery_retry_message, retry_refusal_message(error, socket.assigns))
+        end
+      else
+        # Another caller may have won in the meantime; the fresh read
+        # already corrected the page.
+        socket
+      end
+
+    assign(socket, :retrying_delivery, false)
+  end
+
+  defp delivery_retry_clickable?(assigns) do
+    not assigns.delivery_unavailable and assigns.delivery_retry == :available and
+      match?(%{status: :failed}, assigns.delivery)
+  end
+
+  # A refusal is explained with fixed text. The raw error never reaches the
+  # page. A competing acceptance needs no message of its own: the fresh
+  # read already shows the delivery the other caller owns.
+  defp retry_refusal_message(error, assigns) do
+    case acceptance_code(error) do
+      code when code in [:not_connected, :reconnect_required] ->
+        connection_send_message(code)
+
+      code
+      when code in [
+             :not_ready,
+             :master_unavailable,
+             :invalid_media,
+             :unknown_duration,
+             :too_large,
+             :too_long
+           ] ->
+        "This audiobook cannot be sent to Yoto."
+
+      code when code in [:duplicate, :active_job] ->
+        nil
+
+      _unknown ->
+        if assigns.delivery_retry == :available do
+          nil
+        else
+          "The retry was not accepted."
+        end
     end
   end
 
@@ -397,34 +509,7 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
     end
   end
 
-  defp connection_state do
-    with :ok <- credentials_state(),
-         :ok <- vault_state(),
-         {:ok, connection} <- Yoto.connection_status() do
-      cond do
-        connection == nil -> {:error, :not_connected}
-        connection.reconnect_required -> {:error, :reconnect_required}
-        true -> :ok
-      end
-    else
-      {:error, reason} when is_atom(reason) -> {:error, reason}
-      {:error, _read_error} -> {:error, :unavailable}
-    end
-  end
-
-  defp credentials_state do
-    case Credentials.configuration() do
-      {:ok, _configuration} -> :ok
-      {:error, _reason} -> {:error, :unavailable}
-    end
-  end
-
-  defp vault_state do
-    case Vault.status() do
-      :ready -> :ok
-      :unavailable -> {:error, :unavailable}
-    end
-  end
+  defp connection_state, do: RuntimeReadiness.connection()
 
   defp delivery_key(nil), do: :none
 
@@ -783,7 +868,7 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
             The Yoto delivery status could not be read.
           </p>
 
-          <div :if={delivery_status?(@delivery, [:pending, :creating])}>
+          <div :if={delivery_accepted?(@delivery, @delivery_job_active)}>
             <p class="break-words text-base-content/70">
               This audiobook is being sent to Yoto. You can leave this page.
             </p>
@@ -791,8 +876,11 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
 
           <div :if={delivery_status?(@delivery, [:failed])}>
             <p class="break-words font-medium">The audiobook could not be sent to Yoto.</p>
+            <p class="break-words text-base-content/70">
+              {delivery_failure_message(@delivery)}
+            </p>
             <.link
-              :if={delivery_failure?(@delivery, :reconnect_required)}
+              :if={yoto_failure_settings_link?(@delivery, @delivery_retry)}
               href={~p"/settings/yoto"}
               class="link"
             >
@@ -800,10 +888,10 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
             </.link>
           </div>
 
-          <div :if={delivery_status?(@delivery, [:unknown])}>
+          <div :if={delivery_uncertain?(@delivery, @delivery_job_active)}>
             <p class="break-words font-medium">The Yoto delivery outcome is uncertain.</p>
             <p class="break-words text-base-content/70">
-              Check the Yoto playlist before using this audiobook there.
+              Check the Yoto app.
             </p>
           </div>
 
@@ -825,7 +913,7 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
 
         <div class="flex flex-wrap items-center gap-2">
           <button
-            :if={show_send_button?(@delivery)}
+            :if={show_send_button?(@delivery, @delivery_job_active)}
             id="send-to-yoto"
             type="button"
             phx-click="send_to_yoto"
@@ -837,6 +925,17 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
             Send to Yoto
           </button>
 
+          <button
+            :if={show_delivery_retry_button?(@delivery, @delivery_retry)}
+            id="retry-yoto-delivery"
+            type="button"
+            phx-click="retry_yoto_delivery"
+            disabled={@retrying_delivery}
+            class="btn"
+          >
+            Retry the Yoto delivery
+          </button>
+
           <.link
             :if={is_nil(@delivery) and yoto_settings_link?(@send_availability)}
             href={~p"/settings/yoto"}
@@ -845,6 +944,15 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
             Open Yoto settings
           </.link>
         </div>
+
+        <p
+          :if={@delivery_retry_message}
+          id="yoto-retry-message"
+          role="alert"
+          class="text-sm text-error"
+        >
+          {@delivery_retry_message}
+        </p>
       </section>
 
       <div class="mt-4 flex flex-wrap items-center gap-2">
@@ -879,11 +987,73 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
   defp delivery_status?(nil, _statuses), do: false
   defp delivery_status?(%{status: status}, statuses), do: status in statuses
 
-  defp delivery_failure?(%{failure_code: code}, code), do: true
-  defp delivery_failure?(_delivery, _code), do: false
+  # The accepted presentation of a delivery whose request is outstanding:
+  # every pending row, and a creating row whose job the queue still owns.
+  # A creating row without an active job is uncertain instead.
+  defp delivery_accepted?(nil, _job_active), do: false
+  defp delivery_accepted?(%{status: :pending}, _job_active), do: true
+  defp delivery_accepted?(%{status: :creating}, true), do: true
+  defp delivery_accepted?(_delivery, _job_active), do: false
 
-  defp show_send_button?(nil), do: true
-  defp show_send_button?(%{status: status}), do: status in [:pending, :creating]
+  # The uncertain outcome: every unknown row, and a creating row whose job
+  # is observably gone. Neither Send nor Retry is offered for either.
+  defp delivery_uncertain?(nil, _job_active), do: false
+  defp delivery_uncertain?(%{status: :unknown}, _job_active), do: true
+  defp delivery_uncertain?(%{status: :creating}, false), do: true
+  defp delivery_uncertain?(_delivery, _job_active), do: false
+
+  # The bounded reason of a failed delivery, keyed by its safe failure
+  # code. An absent or unrecognized code falls back to the fixed generic
+  # reason; provider text, paths and diagnostics are never rendered.
+  defp delivery_failure_message(%{failure_code: :master_unavailable}),
+    do: "The master file is missing or unreadable."
+
+  defp delivery_failure_message(%{failure_code: :too_large}),
+    do: "Yoto accepts audio no larger than 100,000,000 bytes."
+
+  defp delivery_failure_message(%{failure_code: :reconnect_required}),
+    do: "Yoto must be reconnected before the audiobook can be sent."
+
+  defp delivery_failure_message(%{failure_code: :connection_unavailable}),
+    do: "The Yoto connection is unavailable."
+
+  defp delivery_failure_message(%{failure_code: :upload_failed}),
+    do: "The upload to Yoto failed."
+
+  defp delivery_failure_message(%{failure_code: :transcode_failed}),
+    do: "Yoto could not prepare the audio."
+
+  defp delivery_failure_message(%{failure_code: :transcode_timeout}),
+    do: "Yoto took too long to prepare the audio."
+
+  defp delivery_failure_message(%{failure_code: :invalid_playlist}),
+    do: "The playlist details could not be used."
+
+  defp delivery_failure_message(_delivery),
+    do: "The audiobook could not be sent to Yoto."
+
+  # The settings link of a connection failure: the recorded failure is a
+  # connection or reconnection one, or the current connection state is
+  # what blocks the retry.
+  defp yoto_failure_settings_link?(delivery, retry) do
+    connection_failure?(delivery) or retry in [:not_connected, :reconnect_required, :unavailable]
+  end
+
+  defp connection_failure?(%{failure_code: code}),
+    do: code in [:reconnect_required, :connection_unavailable]
+
+  defp connection_failure?(_delivery), do: false
+
+  # The retry control exists only when the domain read permits an ordinary
+  # retry of the failed delivery; it is disabled while one click is in
+  # flight, and the accepted retry removes it through the persisted state.
+  defp show_delivery_retry_button?(%{status: :failed}, :available), do: true
+  defp show_delivery_retry_button?(_delivery, _retry), do: false
+
+  defp show_send_button?(nil, _job_active), do: true
+  defp show_send_button?(%{status: :pending}, _job_active), do: true
+  defp show_send_button?(%{status: :creating}, true), do: true
+  defp show_send_button?(_delivery, _job_active), do: false
 
   defp send_button_disabled?(sending, availability, delivery, delivery_unavailable) do
     sending or delivery_unavailable or availability != :eligible or delivery != nil

@@ -32,6 +32,7 @@ defmodule SoundShelf.Yoto do
         not_found_error?: false
 
       define :delivery_eligibility, action: :delivery_eligibility, args: [:audiobook_id]
+      define :delivery_controls, action: :delivery_controls, args: [:audiobook_id]
     end
   end
 

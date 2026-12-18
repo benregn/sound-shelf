@@ -12,11 +12,15 @@ defmodule SoundShelf.Yoto.Delivery.Changes.EnqueueDelivery do
 
   alias Ash.Error.Changes.InvalidArgument
   alias Ash.Error.Invalid
+  alias SoundShelf.Yoto.Delivery.ActiveJob
 
   require Logger
 
-  @worker "SoundShelf.Yoto.DeliveryWorker"
-  @active_states [:available, :scheduled, :executing, :retryable, :suspended]
+  # The worker and the active states are the shared predicate of
+  # SoundShelf.Yoto.Delivery.ActiveJob: the uniqueness guard covers exactly
+  # the jobs the page read and the recovery guard consider active.
+  @worker ActiveJob.worker()
+  @active_states ActiveJob.active_states()
 
   @impl Ash.Resource.Change
   def change(changeset, _opts, _context) do

@@ -34,6 +34,12 @@ AshStateMachine enforces action transitions, not FFmpeg execution, filesystem tr
 
 Prefer [generated lifecycle diagrams](https://hexdocs.pm/ash_state_machine/Mix.Tasks.AshStateMachine.GenerateFlowCharts.html) from resource transitions.
 
+## External creation is not exactly-once
+
+Yoto playlist creation has no documented idempotency key. The delivery worker therefore claims `pending -> creating` atomically, performs one create POST, and treats transport loss, timeout, malformed replies and unproven HTTP errors as ambiguous rather than rejected. `creating` and `unknown` preserve that ambiguity; ordinary retry is reserved for failures known to have happened before create.
+
+There are exactly two manual resolutions: attach a positively confirmed existing playlist ID/title, or explicitly authorize one replacement job after a positively confirmed absence. Both are shell-only operator actions with the no-active-job and no-existing-association checks inside the atomic write. There is no repair UI, sweeper, automated reconciliation or exactly-once promise because the provider does not supply the evidence those mechanisms would need. The tested procedure is in the [Yoto operations runbook](../backend/docs/yoto.md#operations-runbook-174).
+
 ## A master is the finished file
 
 Keep one permanent master per audiobook, not a raw archive plus a listening copy. Downloads and future uploads use it directly. Destination-specific conversion is justified only by an actual integration and must leave the master unchanged.

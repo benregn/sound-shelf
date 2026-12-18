@@ -1247,9 +1247,14 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
 
       assert %{success: 1, failure: 0, discard: 0} = drain_yoto()
 
+      # The settled pre-create failure is the known-safe case: the page
+      # shows the bounded reason of the failure code and offers the
+      # domain's ordinary retry, while Send stays disabled.
       assert_has(session, "#yoto-delivery-status", text: "could not be sent", timeout: 2_000)
+      assert_has(session, "#yoto-delivery-status", text: "The upload to Yoto failed.")
       refute_has(session, "button#send-to-yoto:not([disabled])")
-      refute_has(session, "#yoto-delivery", text: "Retry")
+      assert_has(session, "button#retry-yoto-delivery", text: "Retry the Yoto delivery")
+      refute_has(session, "button#retry-yoto-delivery[disabled]")
 
       assert {:ok, failed} = Yoto.delivery_for_audiobook(fixture.ready.id)
       assert failed.status == :failed
@@ -1560,6 +1565,336 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
       |> assert_has("#yoto-delivery-status", text: "could not be read")
       |> refute_has("button#send-to-yoto:not([disabled])")
     end
+
+    test "retrying a settled failure accepts one replacement job and removes the control", %{
+      conn: conn,
+      fixture: fixture
+    } do
+      DeliveryFixture.connect()
+      stub_yoto_journey_provider(:rejected)
+      library_before = library_snapshot(fixture)
+
+      session =
+        conn
+        |> visit("/audiobooks/#{fixture.ready.id}")
+        |> click_button("Send to Yoto")
+
+      assert_has(session, "#yoto-delivery-status", text: "being sent to Yoto", timeout: 2_000)
+
+      assert {:ok, %SoundShelf.Yoto.Delivery{} = delivery} =
+               Yoto.delivery_for_audiobook(fixture.ready.id)
+
+      assert %{success: 1} = drain_yoto()
+
+      assert_has(session, "button#retry-yoto-delivery", timeout: 2_000)
+      assert yoto_journey_requests() == [:upload_url, :put]
+
+      # The click accepts the domain retry: the durable pending state shows
+      # the generic accepted text, the Retry control is gone and Send stays
+      # disabled. Exactly one replacement job carries the same delivery ID.
+      session = click_button(session, "Retry the Yoto delivery")
+
+      assert_has(session, "#yoto-delivery-status", text: "being sent to Yoto", timeout: 2_000)
+      refute_has(session, "button#retry-yoto-delivery")
+      refute_has(session, "button#send-to-yoto:not([disabled])")
+
+      assert {:ok, retried} = Yoto.delivery_for_audiobook(fixture.ready.id)
+      assert retried.id == delivery.id
+      assert retried.status == :pending
+      assert retried.failure_code == nil
+
+      assert [%Oban.Job{}, %Oban.Job{state: "available", args: args}] = yoto_jobs(delivery.id)
+      assert args == %{"delivery_id" => delivery.id}
+
+      # The replacement job is a real delivery: drained against a working
+      # provider it creates exactly one playlist and completes the row.
+      stub_yoto_journey_provider()
+
+      assert %{success: 1} = drain_yoto()
+
+      assert_has(session, "#yoto-delivery-status", text: @journey_card_id, timeout: 2_000)
+      assert {:ok, delivered} = Yoto.delivery_for_audiobook(fixture.ready.id)
+      assert delivered.status == :delivered
+      assert delivered.playlist_id == @journey_card_id
+
+      assert yoto_journey_requests() == [:upload_url, :put, :poll, :create]
+      assert_library_unchanged(fixture, library_before)
+    end
+
+    test "an active failed row offers no retry until the job settles", %{
+      conn: conn,
+      fixture: fixture
+    } do
+      DeliveryFixture.connect()
+      assert {:ok, delivery} = Yoto.accept_delivery(fixture.ready.id)
+      assert {:ok, failed} = Yoto.fail_pending_delivery(delivery, :upload_failed)
+      assert failed.status == :failed
+
+      # The job is still active, so the failure presentation has no Retry:
+      # an active job means the outcome is not yet known to be settled.
+      session =
+        conn
+        |> visit("/audiobooks/#{fixture.ready.id}")
+        |> assert_has("#yoto-delivery-status", text: "could not be sent")
+        |> refute_has("button#retry-yoto-delivery")
+
+      # Once the job is observably gone, the settlement invalidation rereads
+      # the fresh state and the domain read permits the retry.
+      finish_delivery_job(delivery.id)
+      send(session.view.pid, {:yoto_delivery_changed, fixture.ready.id})
+
+      assert_has(session, "button#retry-yoto-delivery", timeout: 2_000)
+    end
+
+    test "a crashed delivery job turns the open page uncertain without a reload", %{
+      conn: conn,
+      fixture: fixture
+    } do
+      DeliveryFixture.connect()
+      stub_yoto_journey_provider(:ok, :crash)
+      library_before = library_snapshot(fixture)
+
+      session =
+        conn
+        |> visit("/audiobooks/#{fixture.ready.id}")
+        |> click_button("Send to Yoto")
+
+      assert_has(session, "#yoto-delivery-status", text: "being sent to Yoto", timeout: 2_000)
+      assert {:ok, %SoundShelf.Yoto.Delivery{}} = Yoto.delivery_for_audiobook(fixture.ready.id)
+
+      # The crash at create entry settles the job as a discard without any
+      # worker notification. The settlement listener announces it, and the
+      # already-open page rereads into the uncertain presentation: no Send,
+      # no Retry, no progress, only the bounded guidance.
+      assert %{discard: 1} = drain_yoto()
+
+      assert_has(session, "#yoto-delivery-status", text: "outcome is uncertain", timeout: 2_000)
+      assert_has(session, "#yoto-delivery-status", text: "Check the Yoto app.")
+      refute_has(session, "button#send-to-yoto")
+      refute_has(session, "button#retry-yoto-delivery")
+      refute_has(session, "#yoto-delivery", text: "%")
+
+      assert {:ok, creating} = Yoto.delivery_for_audiobook(fixture.ready.id)
+      assert creating.status == :creating
+      assert creating.playlist_id == nil
+
+      # The create never reached the provider.
+      assert yoto_journey_requests() == [:upload_url, :put, :poll]
+      assert_library_unchanged(fixture, library_before)
+    end
+
+    test "a stopped creating delivery is uncertain on open and after a reload", %{
+      conn: conn,
+      fixture: fixture
+    } do
+      DeliveryFixture.connect()
+      assert {:ok, delivery} = Yoto.accept_delivery(fixture.ready.id)
+      assert {:ok, claimed} = Yoto.claim_delivery_creation(delivery)
+      assert claimed.status == :creating
+      finish_delivery_job(delivery.id)
+
+      session =
+        conn
+        |> visit("/audiobooks/#{fixture.ready.id}")
+        |> assert_has("#yoto-delivery-status", text: "outcome is uncertain")
+        |> assert_has("#yoto-delivery-status", text: "Check the Yoto app.")
+        |> refute_has("button#send-to-yoto")
+        |> refute_has("button#retry-yoto-delivery")
+        |> refute_has("#yoto-delivery", text: "%")
+
+      GenServer.stop(session.view.pid)
+
+      build_conn()
+      |> PhoenixTest.put_endpoint(SoundShelfWeb.Endpoint)
+      |> visit("/audiobooks/#{fixture.ready.id}")
+      |> assert_has("#yoto-delivery-status", text: "outcome is uncertain")
+      |> refute_has("button#send-to-yoto")
+      |> refute_has("button#retry-yoto-delivery")
+    end
+
+    test "an unknown delivery stays uncertain after a reload", %{conn: conn, fixture: fixture} do
+      DeliveryFixture.connect()
+      assert {:ok, delivery} = Yoto.accept_delivery(fixture.ready.id)
+      assert {:ok, claimed} = Yoto.claim_delivery_creation(delivery)
+      assert {:ok, unknown} = Yoto.mark_delivery_unknown(claimed)
+      assert unknown.status == :unknown
+      finish_delivery_job(delivery.id)
+
+      session =
+        conn
+        |> visit("/audiobooks/#{fixture.ready.id}")
+        |> assert_has("#yoto-delivery-status", text: "outcome is uncertain")
+        |> refute_has("button#send-to-yoto")
+        |> refute_has("button#retry-yoto-delivery")
+
+      GenServer.stop(session.view.pid)
+
+      build_conn()
+      |> PhoenixTest.put_endpoint(SoundShelfWeb.Endpoint)
+      |> visit("/audiobooks/#{fixture.ready.id}")
+      |> assert_has("#yoto-delivery-status", text: "outcome is uncertain")
+      |> assert_has("#yoto-delivery-status", text: "Check the Yoto app.")
+      |> refute_has("button#send-to-yoto")
+      |> refute_has("button#retry-yoto-delivery")
+    end
+
+    test "neither a send nor a retry event can bypass an uncertain delivery", %{
+      conn: conn,
+      fixture: fixture
+    } do
+      DeliveryFixture.connect()
+      assert {:ok, delivery} = Yoto.accept_delivery(fixture.ready.id)
+      assert {:ok, _claimed} = Yoto.claim_delivery_creation(delivery)
+      finish_delivery_job(delivery.id)
+
+      for status_step <- [:creating, :unknown] do
+        if status_step == :unknown do
+          assert {:ok, _unknown} =
+                   delivery.id
+                   |> Yoto.get_delivery!()
+                   |> Yoto.mark_delivery_unknown()
+        end
+
+        session = visit(conn, "/audiobooks/#{fixture.ready.id}")
+        socket = live_socket(session)
+
+        {:noreply, send_socket} = Show.handle_event("send_to_yoto", %{}, socket)
+        if send_socket.assigns[:sending], do: assert_receive(:send_to_yoto, 100)
+        {:noreply, retry_socket} = Show.handle_event("retry_yoto_delivery", %{}, socket)
+
+        if retry_socket.assigns[:retrying_delivery] do
+          assert_receive :retry_yoto_delivery
+          {:noreply, _socket} = Show.handle_info(:retry_yoto_delivery, retry_socket)
+        end
+
+        assert {:ok, unchanged} = Yoto.delivery_for_audiobook(fixture.ready.id)
+        assert unchanged.status == status_step
+        assert [%Oban.Job{}] = yoto_jobs(delivery.id)
+      end
+    end
+
+    test "a retry accepted in one tab removes the control in the other", %{
+      conn: conn,
+      fixture: fixture
+    } do
+      DeliveryFixture.connect()
+      assert {:ok, delivery} = Yoto.accept_delivery(fixture.ready.id)
+      finish_delivery_job(delivery.id)
+      assert {:ok, _failed} = Yoto.fail_pending_delivery(delivery, :upload_failed)
+
+      first =
+        conn
+        |> visit("/audiobooks/#{fixture.ready.id}")
+        |> assert_has("button#retry-yoto-delivery")
+
+      second =
+        build_conn()
+        |> PhoenixTest.put_endpoint(SoundShelfWeb.Endpoint)
+        |> visit("/audiobooks/#{fixture.ready.id}")
+        |> assert_has("button#retry-yoto-delivery")
+
+      first = click_button(first, "Retry the Yoto delivery")
+
+      assert_has(first, "#yoto-delivery-status", text: "being sent to Yoto", timeout: 2_000)
+      refute_has(first, "button#retry-yoto-delivery")
+
+      # The after-commit announcement rereads the second tab: it follows the
+      # acceptance instead of offering a stale retry.
+      assert_has(second, "#yoto-delivery-status", text: "being sent to Yoto", timeout: 2_000)
+      refute_has(second, "button#retry-yoto-delivery")
+
+      assert {:ok, retried} = Yoto.delivery_for_audiobook(fixture.ready.id)
+      assert retried.status == :pending
+
+      assert [%Oban.Job{}, %Oban.Job{state: "available"}] = yoto_jobs(delivery.id)
+    end
+
+    test "a stale or repeated retry event cannot duplicate the replacement job", %{
+      conn: conn,
+      fixture: fixture
+    } do
+      DeliveryFixture.connect()
+      assert {:ok, delivery} = Yoto.accept_delivery(fixture.ready.id)
+      finish_delivery_job(delivery.id)
+      assert {:ok, _failed} = Yoto.fail_pending_delivery(delivery, :upload_failed)
+
+      session =
+        conn
+        |> visit("/audiobooks/#{fixture.ready.id}")
+        |> assert_has("button#retry-yoto-delivery")
+
+      socket = live_socket(session)
+      session = click_button(session, "Retry the Yoto delivery")
+      assert_has(session, "#yoto-delivery-status", text: "being sent to Yoto", timeout: 2_000)
+
+      # The stale socket of before the click, and a repeated event on the
+      # answered click, both reread instead of retrying again.
+      {:noreply, stale} = Show.handle_event("retry_yoto_delivery", %{}, socket)
+
+      if stale.assigns[:retrying_delivery] do
+        assert_receive :retry_yoto_delivery
+        {:noreply, _socket} = Show.handle_info(:retry_yoto_delivery, stale)
+      end
+
+      fresh_socket = live_socket(session)
+      {:noreply, repeated} = Show.handle_event("retry_yoto_delivery", %{}, fresh_socket)
+      refute repeated.assigns[:retrying_delivery]
+
+      assert {:ok, retried} = Yoto.delivery_for_audiobook(fixture.ready.id)
+      assert retried.status == :pending
+      assert [%Oban.Job{}, %Oban.Job{state: "available"}] = yoto_jobs(delivery.id)
+    end
+
+    test "each failure code renders its fixed bounded reason", %{conn: _conn, fixture: fixture} do
+      DeliveryFixture.connect()
+      assert {:ok, delivery} = Yoto.accept_delivery(fixture.ready.id)
+      finish_delivery_job(delivery.id)
+
+      expectations = [
+        {:master_unavailable, "The master file is missing or unreadable.", false},
+        {:too_large, "no larger than 100,000,000 bytes", false},
+        {:reconnect_required, "Yoto must be reconnected", true},
+        {:connection_unavailable, "The Yoto connection is unavailable.", true},
+        {:upload_failed, "The upload to Yoto failed.", false},
+        {:transcode_failed, "Yoto could not prepare the audio.", false},
+        {:transcode_timeout, "Yoto took too long to prepare the audio.", false},
+        {:invalid_playlist, "The playlist details could not be used.", false}
+      ]
+
+      for {code, message, settings_link?} <- expectations do
+        set_delivery_failure(delivery.id, code)
+
+        session =
+          build_conn()
+          |> PhoenixTest.put_endpoint(SoundShelfWeb.Endpoint)
+          |> visit("/audiobooks/#{fixture.ready.id}")
+          |> assert_has("#yoto-delivery-status", text: "could not be sent")
+          |> assert_has("#yoto-delivery-status", text: message)
+
+        if settings_link? do
+          assert_has(session, "#yoto-delivery a[href='/settings/yoto']", text: "Open Yoto settings")
+        else
+          refute_has(session, "#yoto-delivery a[href='/settings/yoto']")
+        end
+      end
+    end
+
+    test "an absent failure code falls back to the fixed generic reason without diagnostics", %{
+      conn: conn,
+      fixture: fixture
+    } do
+      DeliveryFixture.connect()
+      assert {:ok, delivery} = Yoto.accept_delivery(fixture.ready.id)
+      finish_delivery_job(delivery.id)
+      set_delivery_failure(delivery.id, nil)
+
+      conn
+      |> visit("/audiobooks/#{fixture.ready.id}")
+      |> assert_has("#yoto-delivery-status", text: "could not be sent to Yoto")
+      |> refute_has("#yoto-delivery a[href='/settings/yoto']")
+      |> refute_has("#yoto-delivery", text: "Ash.")
+      |> refute_has("#yoto-delivery", text: " Req.")
+    end
   end
 
   describe "shared chrome" do
@@ -1748,7 +2083,7 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
     Repo.all(query)
   end
 
-  defp stub_yoto_journey_provider(put_result \\ :ok) do
+  defp stub_yoto_journey_provider(put_result \\ :ok, create_result \\ :ok) do
     test = self()
 
     Process.put({Client, :req_test_options}, plug: {Req.Test, self()})
@@ -1758,8 +2093,14 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
       conn = Plug.Conn.fetch_query_params(conn)
       {:ok, body, conn} = Plug.Conn.read_body(conn)
       kind = journey_request_kind(conn)
-      send(test, {:yoto_journey_request, kind, body})
-      journey_response(conn, kind, put_result)
+
+      # A crash at create entry happens before the provider could record
+      # the create: no request observation is sent for it.
+      unless kind == :create and create_result == :crash do
+        send(test, {:yoto_journey_request, kind, body})
+      end
+
+      journey_response(conn, kind, put_result, create_result)
     end)
   end
 
@@ -1773,18 +2114,19 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
     end
   end
 
-  defp journey_response(conn, :upload_url, _put_result) do
+  defp journey_response(conn, :upload_url, _put_result, _create_result) do
     send_journey_json(conn, %{
       "upload" => %{"uploadId" => @journey_upload_id, "uploadUrl" => @journey_signed_url}
     })
   end
 
-  defp journey_response(conn, :put, :ok), do: Plug.Conn.send_resp(conn, :ok, "")
+  defp journey_response(conn, :put, :ok, _create_result),
+    do: Plug.Conn.send_resp(conn, :ok, "")
 
-  defp journey_response(conn, :put, :rejected),
+  defp journey_response(conn, :put, :rejected, _create_result),
     do: Plug.Conn.send_resp(conn, :forbidden, "rejected")
 
-  defp journey_response(conn, :poll, _put_result) do
+  defp journey_response(conn, :poll, _put_result, _create_result) do
     send_journey_json(conn, %{
       "transcode" => %{
         "transcodedSha256" => @journey_transcoded_hash,
@@ -1798,10 +2140,13 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
     })
   end
 
-  defp journey_response(conn, :create, _put_result),
+  defp journey_response(conn, :create, _put_result, :ok),
     do: send_journey_json(conn, %{"card" => %{"cardId" => @journey_card_id}})
 
-  defp journey_response(conn, _unexpected, _put_result),
+  defp journey_response(_conn, :create, _put_result, :crash),
+    do: raise("simulated create entry crash")
+
+  defp journey_response(conn, _unexpected, _put_result, _create_result),
     do: Plug.Conn.send_resp(conn, :internal_server_error, "unexpected")
 
   defp send_journey_json(conn, body) do
@@ -1819,6 +2164,31 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
   end
 
   defp drain_yoto, do: Oban.drain_queue(queue: :yoto)
+
+  # The delivery job is observably over: the queue no longer owns it, in
+  # whatever terminal state its history records.
+  defp finish_delivery_job(delivery_id) do
+    query =
+      from(job in Oban.Job,
+        where:
+          job.worker == "SoundShelf.Yoto.DeliveryWorker" and
+            job.args["delivery_id"] == ^delivery_id
+      )
+
+    Repo.update_all(query, set: [state: "discarded", attempted_at: DateTime.utc_now()])
+  end
+
+  # A failed row with the given code, written directly so the presentation
+  # of every safe code can be checked without reenacting each failure.
+  defp set_delivery_failure(delivery_id, failure_code) do
+    {:ok, %{num_rows: 1}} =
+      Repo.query(
+        "UPDATE yoto_deliveries SET status = 'failed', failure_code = $2 WHERE id = $1",
+        [Ecto.UUID.dump!(delivery_id), failure_code && Atom.to_string(failure_code)]
+      )
+
+    :ok
+  end
 
   defp yoto_jobs(delivery_id) do
     query =

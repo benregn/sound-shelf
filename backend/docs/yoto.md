@@ -189,7 +189,9 @@ response. Its job is constructed with the string worker name
 `max_attempts: 1`, and is unique for the same worker/delivery across
 `available`, `scheduled`, `executing`, `retryable` and `suspended` states with
 `period: :infinity`. Oban is configured as `[imports: 1, yoto: 1]`; under the
-Basic engine exactly one application instance may consume those queues.
+Basic engine exactly one application instance may consume those queues. The
+shared active-job predicate used by the page, ordinary retry and recovery
+actions names the same worker, queue, delivery argument and states.
 
 #172 includes the performing worker and the audiobook-page Send control. The
 job remains ID-only. The worker rereads the delivery, resolves the owned ready
@@ -208,10 +210,13 @@ bounded title in the same write. A lost, malformed or otherwise unproven
 create response, or a failed local association write after a valid response,
 moves `creating` to `unknown` when that guarded write commits. A crash or
 unavailable database leaves `creating` intact. `creating` and `unknown` are
-not retryable in v0.1, no response is treated as a safe create rejection, and
-the create POST is never retried: even a 4xx body is not proof that no card
-was written. Terminal rows are announced only after their commit with an
-ID-only PubSub message.
+never ordinary-retryable, no response is treated as a safe create rejection,
+and the create POST is never retried: even a 4xx body is not proof that no
+card was written. Only the two operator-confirmed recovery actions in the
+runbook below may resolve those states. Terminal rows are announced only
+after their commit with an ID-only PubSub message; a separate Oban settlement
+listener emits the same ID-only invalidation when a delivery job completes or
+is discarded, including a crash that sends no worker result notification.
 
 The controlled implementation contract is not live-provider evidence. The
 lowercase-hex source SHA256 encoding, the explicit-null pending poll shape,
@@ -227,7 +232,216 @@ First real-provider verification must confirm those shapes, byte-unit
 interpretation, actual
 accepted media/payload minimums, signed-upload behavior, and playback before
 the integration is treated as provider-verified. Cover upload is the separate
-#175 slice. No operator recovery command or UX is documented as shipped here.
+#175 slice. The exceptional recovery path added in #174 is shell-only and is
+documented in the runbook below; it is not a repair UX, sweeper or automated
+reconciliation mechanism.
+
+## Operations runbook (#174)
+
+This is the setup and exceptional-recovery procedure for the private single-user
+deployment. It assumes the release shell is already trusted: these commands are
+not routes, LiveView controls, public API operations or ordinary domain calls.
+Never pass a delivery/card ID or recovery instruction from a browser.
+
+### Setup and connection
+
+1. In `https://dashboard.yoto.dev/`, register a **public** client with PKCE.
+   Do not switch to a confidential client or invent a client secret. Register
+   the exact browser-reachable callback URI of the deployment,
+   `https://<host>/settings/yoto/callback` for a deployment or
+   `http://localhost:4000/settings/yoto/callback` for a local loopback server.
+   HTTPS is required except for supported localhost/loopback HTTP. The URI must
+   match exactly, including scheme, host, port and path.
+2. The required scopes are `user:content:manage` and `offline_access`.
+3. Configure exactly these three variables and restart the application after
+   changing any of them:
+
+   ```sh
+   export SOUND_SHELF_YOTO_CLIENT_ID='<public client id>'
+   export SOUND_SHELF_YOTO_REDIRECT_URI='https://<host>/settings/yoto/callback'
+   export SOUND_SHELF_YOTO_TOKEN_KEY='<44-character padded Base64 key>'
+   ```
+
+   Generate the key once as 32 random bytes in canonical padded Base64, for
+   example `openssl rand -base64 32`. Keep it secret, keep a secure backup
+   separate from database backups, and never place it in shell history,
+   command arguments, logs, source control or crash reports. Use the
+   deployment's private environment mechanism rather than a literal shell
+   export in production.
+4. All three variables absent disables only Yoto; imports, downloads and the
+   rest of the application still run. Partial, blank or invalid configuration
+   also fails closed for Yoto only. A lost or replaced key makes stored token
+   ciphertext unreadable: reconnect at `/settings/yoto`; do not reset the
+   library, deliveries or database. Client-registration changes likewise
+   require reconnection.
+5. Use `/settings/yoto` to Connect or Reconnect. Reconnect uses the same
+   settings flow; no library or delivery reset is part of it. The web layer
+   reads connection metadata only and never decrypts or refreshes token
+   material.
+
+### Ordinary operation and limits
+
+- Send and ordinary Retry originate only on the audiobook page. Ordinary Retry
+  is offered only for a persisted `failed` row with no active delivery job, a
+  usable connection and an eligible owned master. Acceptance disables it
+  through the durable `pending` state; uncertain states offer neither Send nor
+  Retry.
+- Downloads and import behavior are unchanged by Yoto delivery. Delivery never
+  edits, converts, normalizes or replaces the master; a failed or uncertain
+  delivery does not make the download unavailable.
+- The source master and the returned transcoded track must each be at most
+  **100,000,000 bytes**. The source duration must be finite and **strictly
+  under 3,600 seconds**. Unknown size/duration is ineligible.
+- Runtime ceilings are: ordinary API request 30 seconds, signed upload PUT 10
+  minutes, transcode polling 30 minutes, and the whole worker 45 minutes.
+- Run exactly one `yoto` consumer on one queue-consuming node. Oban is
+  configured `[imports: 1, yoto: 1]`; the delivery design assumes that serial
+  consumer. Do not manually reinsert, replay, edit or cancel delivery jobs as
+  a recovery mechanism.
+
+### When recovery is needed
+
+Use this procedure only for a delivery stuck in `creating` or `unknown`. A
+`failed` row is already the safe ordinary-retry case. A stranded `pending`
+row is not evidence for reset or replay. If the facts cannot be established,
+leave the book blocked: the master download remains available and no provider
+write is risked.
+
+First identify the local IDs. In the trusted release shell:
+
+```elixir
+audiobook_id = "<local audiobook UUID>"
+{:ok, delivery} = SoundShelf.Yoto.delivery_for_audiobook(audiobook_id)
+delivery_id = delivery.id
+SoundShelf.Yoto.get_delivery!(delivery_id)
+```
+
+Inspect the recorded history of the original worker:
+
+```elixir
+SoundShelf.Repo.query!(
+  """
+  SELECT id, state, attempt, max_attempts, inserted_at, scheduled_at,
+         attempted_at, completed_at, discarded_at, cancelled_at
+  FROM oban_jobs
+  WHERE queue = 'yoto'
+    AND worker = 'SoundShelf.Yoto.DeliveryWorker'
+    AND args->>'delivery_id' = $1
+  ORDER BY id
+  """,
+  [delivery_id]
+)
+```
+
+Check whether the queue still records an active job:
+
+```elixir
+SoundShelf.Repo.query!(
+  """
+  SELECT count(*)
+  FROM oban_jobs
+  WHERE queue = 'yoto'
+    AND worker = 'SoundShelf.Yoto.DeliveryWorker'
+    AND args->>'delivery_id' = $1
+    AND state IN ('available', 'scheduled', 'executing', 'retryable', 'suspended')
+  """,
+  [delivery_id]
+)
+```
+
+These reads are evidence, not proof of process state. Before changing the row,
+the operator must wait for or positively verify that the original worker
+process has stopped on the single queue-consuming node. A stale `executing`
+row, missing job history, job age or a requested cancellation alone does not
+prove that. If execution may still be in flight or the facts are indeterminate,
+stop here. Do not edit the job row.
+
+Next inspect the **correct connected Yoto account** in the Yoto app. The app
+state is the provider observation; do not infer it from a response loss, title
+similarity, a partial search or the local database. There are only two
+acceptable positive outcomes.
+
+#### Resolution A: the playlist positively exists
+
+If the exact playlist is present, copy its confirmed five-character
+alphanumeric `cardId` and its observed nonblank title (1-140 characters). Do
+not match only by title and do not guess an ID. Reload the local row
+immediately before the write, then run exactly:
+
+```elixir
+delivery = SoundShelf.Yoto.get_delivery!(delivery_id)
+
+delivery
+|> Ash.Changeset.for_update(:attach_confirmed_playlist, %{
+  playlist_id: "AB12C",
+  playlist_title: "<exact confirmed title>"
+})
+|> Ash.update()
+```
+
+Expected success is `{:ok, delivery}` with the same row ID, status `delivered`,
+the exact playlist ID/title and no failure code. This action performs no
+provider call and inserts no job. Expected refusals leave the row unchanged:
+`active_job` when queue ownership is still active, `playlist_attached` when an
+association already exists, a state-machine refusal when the row is no longer
+`creating`/`unknown`, or a validation refusal for a malformed ID/title. A stale
+operator record must lose to the committed state.
+
+#### Resolution B: no playlist positively exists
+
+Use this only when absence is explicit and conclusive in the correct account.
+If the search is inconclusive, take no action. Reload the row and run exactly:
+
+```elixir
+delivery = SoundShelf.Yoto.get_delivery!(delivery_id)
+
+delivery
+|> Ash.Changeset.for_update(:retry_after_confirmed_absence, %{
+  confirm_no_playlist: true
+})
+|> Ash.update()
+```
+
+Expected success is `{:ok, delivery}` with the same row ID, status `pending`,
+no failure code and exactly one replacement job carrying
+`%{"delivery_id" => delivery_id}` on queue `yoto` with `max_attempts: 1`.
+Inspect the committed job with the history query above. The action reruns the
+same owned-master and stored-connection eligibility checks as ordinary retry.
+If validation, eligibility, the active-job guard or job insertion fails, the
+row remains `creating` or `unknown`; no partial repair is committed. A missing
+or false confirmation is refused.
+
+After either successful action, reread the projection and reload the book page:
+
+```elixir
+SoundShelf.Yoto.delivery_controls!(audiobook_id)
+SoundShelf.Yoto.get_delivery!(delivery_id)
+```
+
+The actions publish the same ID-only change notification after commit, so an
+open page rereads persisted state. Never use generic SQL updates, manual job
+replay, provider-create calls or provider "repair" calls as a substitute.
+
+### Tested evidence for this runbook
+
+The operator actions above are the ones exercised by the controlled tests; no
+live-provider claim is made here. From `backend/` with the test database and
+FFmpeg prerequisites available:
+
+```sh
+mix test test/sound_shelf/yoto/delivery_recovery_test.exs
+mix test test/sound_shelf/yoto/delivery_concurrency_test.exs
+mix test test/sound_shelf/yoto/delivery_worker_test.exs
+mix test test/sound_shelf_web/live/audiobook_live/show_test.exs
+```
+
+The recovery tests rehearse both outcomes against the controlled provider:
+one recorded create whose reply is lost is attached without another create,
+while a crash before create recording plus explicit confirmed absence produces
+exactly one replacement job and one total create when that replacement drains.
+The concurrency test races attach against absence retry on independent
+transactions. The worker tests preserve the lost-reply, crash-after-claim and
+failed-local-association regressions, including replay remaining inert.
 
 ## Hosts
 

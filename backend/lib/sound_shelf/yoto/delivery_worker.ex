@@ -17,6 +17,7 @@ defmodule SoundShelf.Yoto.DeliveryWorker do
 
   use Oban.Worker, queue: :yoto, max_attempts: 1
 
+  alias SoundShelf.AshError
   alias SoundShelf.Library
   alias SoundShelf.Yoto
   alias SoundShelf.Yoto.AccessToken
@@ -51,7 +52,7 @@ defmodule SoundShelf.Yoto.DeliveryWorker do
         :ok
 
       {:error, error} ->
-        if not_found?(error), do: :ok, else: {:error, :delivery_read_failed}
+        if AshError.not_found?(error), do: :ok, else: {:error, :delivery_read_failed}
     end
   end
 
@@ -304,10 +305,4 @@ defmodule SoundShelf.Yoto.DeliveryWorker do
   end
 
   defp valid_uuid?(value), do: match?({:ok, _uuid}, Ecto.UUID.cast(value))
-
-  defp not_found?(%Ash.Error.Invalid{errors: errors}) do
-    Enum.any?(errors, &match?(%Ash.Error.Query.NotFound{}, &1))
-  end
-
-  defp not_found?(_error), do: false
 end

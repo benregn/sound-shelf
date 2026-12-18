@@ -34,6 +34,10 @@ The library subscribes to ID-only create/update notifications and periodically r
 
 `GET /audiobooks/:id/download` serves the audiobook's own ready master. The route takes the audiobook ID and nothing else: no path, filename, root or other query parameter is ever read from the request, and the storage stays outside the static file serving. A missing or malformed ID is a 404, an audiobook that is not ready is a 409, and a ready audiobook whose master cannot be served is a 503 with actionable text. The served media type comes from the backend's own upload allowlist.
 
+## Yoto delivery
+
+Ready audiobooks can be sent to Yoto from the detail page when the optional Yoto integration is configured. The integration uses a public PKCE client, three `SOUND_SHELF_YOTO_*` environment variables, one serial `yoto` queue consumer, bounded ordinary retry for known-safe failures, and shell-only operator recovery for uncertain playlist creation. Downloads and the master file are unchanged by delivery. See the [Yoto provider contract and operations runbook](docs/yoto.md#operations-runbook-174) for setup, limits, key handling, safe retry and the tested recovery procedure.
+
 ## Importing an audiobook
 
 `/imports/new` approves one import. The source selector chooses between one local file and one HLS playlist; the other source is inactive, and its field is not part of the submission. The form asks for a title and an author, and for the optional series, source details URL and cover image URL. An HLS import needs its own playlist URL, which is a different URL from the source details: the playlist is fetched by the backend after the approval, and the source details are stored as text and are never fetched. The accepted file types and the upload limit come from the backend's own upload allowlist and its configured limit, and one file is accepted per upload.
