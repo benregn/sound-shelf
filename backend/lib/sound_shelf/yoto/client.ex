@@ -153,6 +153,43 @@ defmodule SoundShelf.Yoto.Client do
   end
 
   @doc """
+  Uploads owned cover bytes for conversion and returns the cover's media URL.
+
+  The bytes go to the fixed API origin as the raw request body with the
+  saved media type — never as multipart, JSON or the vendor's URL-fetch
+  option. The returned media URL is validated as a usable absolute HTTPS
+  URL and passed through verbatim for the one playlist create; it is never
+  probed or fetched, and neither it nor the raw response leaves the client
+  in an error.
+  """
+  @spec upload_cover(String.t(), binary(), String.t()) ::
+          {:ok, String.t()} | {:error, failure()}
+  def upload_cover(token, bytes, media_type)
+      when is_binary(token) and is_binary(bytes) and is_binary(media_type) do
+    options = [
+      method: :post,
+      url: "/media/coverImage/user/me/upload",
+      params: [autoconvert: "true", coverType: "default"],
+      headers: [{"content-type", media_type}],
+      body: bytes
+    ]
+
+    case api_request(token, @api_timeout_ms, options) do
+      {:ok, %{status: 200, body: body}} when is_binary(body) ->
+        cover_response(body)
+
+      {:ok, %{status: status}} when status in 400..499 ->
+        {:error, :upstream_rejected}
+
+      {:ok, _response} ->
+        {:error, :upstream_error}
+
+      {:error, _exception} ->
+        {:error, :request_failed}
+    end
+  end
+
+  @doc """
   Creates one playlist. Every unusable or unproven response is ambiguous:
   this client never retries a create because the request may have reached Yoto.
   """
@@ -179,14 +216,19 @@ defmodule SoundShelf.Yoto.Client do
     end
   end
 
+  # Extra headers join the authenticated API headers: a wholesale keyword
+  # merge would replace them and drop the bearer token.
   defp api_request(token, timeout_ms, request_options) do
+    {extra_headers, request_options} = Keyword.pop(request_options, :headers, [])
+
     options =
       [
         base_url: @api_base_url,
-        headers: [
-          {"authorization", "Bearer " <> token},
-          {"accept", "application/json"}
-        ],
+        headers:
+          [
+            {"authorization", "Bearer " <> token},
+            {"accept", "application/json"}
+          ] ++ extra_headers,
         redirect: false,
         retry: false,
         raw: true,
@@ -632,6 +674,47 @@ defmodule SoundShelf.Yoto.Client do
 
   defp integer(value) when is_binary(value), do: String.to_integer(value)
   defp integer(value) when is_integer(value), do: value
+
+  # The documented 200 envelope. An explicit provider error envelope, a
+  # missing cover image or an unusable media URL is one sanitized failure.
+  defp cover_response(body) do
+    with {:ok, decoded} when is_map(decoded) <- Jason.decode(body),
+         true <- is_nil(Map.get(decoded, "error")),
+         %{"coverImage" => cover_image} when is_map(cover_image) <- decoded,
+         {:ok, media_url} <- cover_media_url(cover_image) do
+      {:ok, media_url}
+    else
+      _invalid_response -> {:error, :invalid_response}
+    end
+  end
+
+  defp cover_media_url(cover_image) do
+    case Map.fetch(cover_image, "mediaUrl") do
+      {:ok, url} when is_binary(url) ->
+        if usable_cover_media_url?(url), do: {:ok, url}, else: :error
+
+      _missing_or_invalid ->
+        :error
+    end
+  end
+
+  # The media URL is embedded in the one create payload rather than fetched,
+  # so it needs no destination policy beyond a usable absolute HTTPS URL: no
+  # credentials, no downgrade, no control characters.
+  defp usable_cover_media_url?(url) do
+    if String.valid?(url) and not Regex.match?(@control_or_space_pattern, url) do
+      case URI.new(url) do
+        {:ok, %{scheme: "https", host: host, userinfo: nil}}
+        when is_binary(host) and host != "" ->
+          true
+
+        _invalid_url ->
+          false
+      end
+    else
+      false
+    end
+  end
 
   defp card_response(body) do
     with {:ok, %{"card" => card}} when is_map(card) <- Jason.decode(body),
