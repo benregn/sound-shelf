@@ -161,6 +161,13 @@ defmodule SoundShelf.Yoto.DeliveryTest do
     assert delivery_job_total(delivery.id) == 1
   end
 
+  test "delivery eligibility is read-only and reports a non-ready book" do
+    audiobook = generate(audiobook())
+
+    assert {:ok, :not_ready} = Yoto.delivery_eligibility(audiobook.id)
+    assert_no_delivery_write()
+  end
+
   test "missing and malformed audiobook IDs are not found", %{tmp_dir: root} do
     storage_root = Path.join(root, "storage")
     connect()

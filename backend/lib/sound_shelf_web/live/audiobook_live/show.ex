@@ -58,6 +58,9 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
   use SoundShelfWeb, :live_view
 
   alias SoundShelf.Library
+  alias SoundShelf.Yoto
+  alias SoundShelf.Yoto.Credentials
+  alias SoundShelf.Yoto.Vault
   alias SoundShelfWeb.AudiobookComponents
   alias SoundShelfWeb.Endpoint
 
@@ -86,15 +89,27 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
 
     case Library.get_audiobook(id) do
       {:ok, audiobook} ->
+        # Subscribe before the first delivery read. A commit that happens
+        # before the subscription is still seen by that read, and a later
+        # commit reaches the page through the ID-only announcement.
+        if connected?(socket) do
+          audiobook.id |> Yoto.delivery_topic() |> Endpoint.subscribe()
+        end
+
         socket =
           socket
           |> assign(:page_title, audiobook.title)
           |> assign(:audiobook, audiobook)
           |> assign(:retrying, false)
           |> assign(:retry_message, nil)
+          |> assign(:sending, false)
+          |> assign(:send_message, nil)
+          |> assign(:send_availability, :unavailable)
+          |> assign(:send_availability_key, nil)
           |> assign(:poll_timer, nil)
           |> assign(:recovery_reads, 0)
           |> read_status(audiobook.id)
+          |> read_delivery(audiobook.id)
 
         {:ok, schedule_poll(socket)}
 
@@ -110,6 +125,26 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
         else
           raise(error)
         end
+    end
+  end
+
+  @impl Phoenix.LiveView
+  def handle_event("send_to_yoto", _params, socket) do
+    cond do
+      socket.assigns.sending ->
+        {:noreply, socket}
+
+      not send_clickable?(socket.assigns) ->
+        {:noreply, refresh_send_availability(socket)}
+
+      true ->
+        socket =
+          socket
+          |> assign(:sending, true)
+          |> assign(:send_message, nil)
+
+        send(self(), :send_to_yoto)
+        {:noreply, socket}
     end
   end
 
@@ -141,6 +176,11 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
   end
 
   @impl Phoenix.LiveView
+  def handle_info(:send_to_yoto, socket) do
+    {:noreply, perform_send(socket)}
+  end
+
+  @impl Phoenix.LiveView
   def handle_info(:retry, socket) do
     {:noreply, perform_retry(socket)}
   end
@@ -157,6 +197,15 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
       {:noreply, reconcile(socket)}
     else
       # A change of another audiobook is not this page's business.
+      {:noreply, socket}
+    end
+  end
+
+  @impl Phoenix.LiveView
+  def handle_info({:yoto_delivery_changed, audiobook_id}, socket) do
+    if audiobook_id == socket.assigns.audiobook.id do
+      {:noreply, read_delivery(socket, audiobook_id)}
+    else
       {:noreply, socket}
     end
   end
@@ -213,6 +262,232 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
       assign(socket, :recovery_reads, 0)
     end
   end
+
+  # The click starts only the domain acceptance. The acceptance action
+  # performs the authoritative master and duplicate checks; the page does
+  # not probe the file a second time before calling it.
+  defp perform_send(socket) do
+    audiobook_id = socket.assigns.audiobook.id
+    socket = load_delivery(socket, audiobook_id)
+
+    socket =
+      cond do
+        socket.assigns.delivery_unavailable ->
+          assign(socket, :send_message, "The Yoto delivery status could not be read.")
+
+        socket.assigns.delivery != nil ->
+          assign(socket, :send_message, nil)
+
+        true ->
+          case connection_state() do
+            :ok ->
+              accept_send(socket, audiobook_id)
+
+            {:error, reason} ->
+              socket
+              |> assign(:send_availability, reason)
+              |> assign(:send_message, connection_send_message(reason))
+          end
+      end
+
+    assign(socket, :sending, false)
+  end
+
+  defp accept_send(socket, audiobook_id) do
+    case Yoto.accept_delivery(audiobook_id) do
+      {:ok, delivery} ->
+        :ok = Yoto.notify_delivery_changed(audiobook_id)
+
+        socket
+        |> assign(:delivery, delivery)
+        |> assign(:delivery_unavailable, false)
+        |> assign(:send_availability, :existing_delivery)
+        |> assign(:send_message, nil)
+
+      {:error, error} ->
+        code = acceptance_code(error)
+        socket = read_delivery(socket, audiobook_id)
+
+        message =
+          if socket.assigns.delivery_unavailable do
+            "The Yoto delivery status could not be read."
+          else
+            send_refusal_message(code)
+          end
+
+        socket
+        |> assign(
+          :send_availability,
+          refusal_availability(code, socket.assigns.send_availability)
+        )
+        |> assign(:send_message, message)
+    end
+  end
+
+  # Reads the durable delivery state and recomputes the advisory Send state
+  # from that truth. A failed read clears the last delivery instead of
+  # presenting it as current.
+  defp read_delivery(socket, audiobook_id) do
+    socket
+    |> load_delivery(audiobook_id)
+    |> refresh_send_availability()
+  end
+
+  defp load_delivery(socket, audiobook_id) do
+    case Yoto.delivery_for_audiobook(audiobook_id) do
+      {:ok, delivery} ->
+        socket
+        |> assign(:delivery, delivery)
+        |> assign(:delivery_unavailable, false)
+
+      {:error, _error} ->
+        socket
+        |> assign(:delivery, nil)
+        |> assign(:delivery_unavailable, true)
+    end
+  end
+
+  # Connection and vault checks are metadata-only. No credential is fetched
+  # or decrypted here, and no provider call is made from the web layer.
+  defp refresh_send_availability(socket) do
+    connection = connection_state()
+
+    key = {
+      socket.assigns.audiobook.id,
+      socket.assigns.audiobook.state,
+      delivery_key(socket.assigns.delivery),
+      socket.assigns.delivery_unavailable,
+      connection
+    }
+
+    if key == socket.assigns[:send_availability_key] do
+      socket
+    else
+      socket
+      |> assign(:send_availability, compute_send_availability(socket, connection))
+      |> assign(:send_availability_key, key)
+    end
+  end
+
+  defp compute_send_availability(socket, connection) do
+    cond do
+      socket.assigns.delivery_unavailable ->
+        :delivery_unavailable
+
+      socket.assigns.delivery != nil ->
+        :existing_delivery
+
+      socket.assigns.audiobook.state != :ready ->
+        :not_ready
+
+      connection != :ok ->
+        elem(connection, 1)
+
+      true ->
+        eligibility_state(socket.assigns.audiobook.id)
+    end
+  end
+
+  defp eligibility_state(audiobook_id) do
+    case Yoto.delivery_eligibility(audiobook_id) do
+      {:ok, reason} when is_atom(reason) -> reason
+      {:error, _error} -> :eligibility_unavailable
+    end
+  end
+
+  defp connection_state do
+    with :ok <- credentials_state(),
+         :ok <- vault_state(),
+         {:ok, connection} <- Yoto.connection_status() do
+      cond do
+        connection == nil -> {:error, :not_connected}
+        connection.reconnect_required -> {:error, :reconnect_required}
+        true -> :ok
+      end
+    else
+      {:error, reason} when is_atom(reason) -> {:error, reason}
+      {:error, _read_error} -> {:error, :unavailable}
+    end
+  end
+
+  defp credentials_state do
+    case Credentials.configuration() do
+      {:ok, _configuration} -> :ok
+      {:error, _reason} -> {:error, :unavailable}
+    end
+  end
+
+  defp vault_state do
+    case Vault.status() do
+      :ready -> :ok
+      :unavailable -> {:error, :unavailable}
+    end
+  end
+
+  defp delivery_key(nil), do: :none
+
+  defp delivery_key(delivery) do
+    {:delivery, delivery.status, delivery.playlist_id, delivery.failure_code, delivery.updated_at}
+  end
+
+  defp send_clickable?(assigns) do
+    assigns.send_availability == :eligible and is_nil(assigns.delivery) and
+      not assigns.delivery_unavailable
+  end
+
+  defp acceptance_code(%{errors: errors} = error) when is_list(errors) do
+    case direct_acceptance_code(error) do
+      nil -> Enum.find_value(errors, &acceptance_code/1)
+      code -> code
+    end
+  end
+
+  defp acceptance_code(error), do: direct_acceptance_code(error)
+
+  defp direct_acceptance_code(%{vars: vars}) when is_list(vars), do: Keyword.get(vars, :code)
+  defp direct_acceptance_code(%{vars: vars}) when is_map(vars), do: Map.get(vars, :code)
+  defp direct_acceptance_code(_error), do: nil
+
+  defp refusal_availability(code, current) when code in [:duplicate, :active_job], do: current
+
+  defp refusal_availability(code, _current) when code in [:not_connected, :reconnect_required],
+    do: code
+
+  defp refusal_availability(code, _current)
+       when code in [
+              :master_unavailable,
+              :invalid_media,
+              :unknown_duration,
+              :too_large,
+              :too_long
+            ],
+       do: code
+
+  defp refusal_availability(_code, current), do: current
+
+  defp connection_send_message(:not_connected), do: "Connect Yoto before sending."
+  defp connection_send_message(:reconnect_required), do: "Reconnect Yoto before sending."
+  defp connection_send_message(_reason), do: "Yoto sending is unavailable."
+
+  defp send_refusal_message(code) when code in [:duplicate, :active_job],
+    do: "This audiobook already has a Yoto delivery."
+
+  defp send_refusal_message(:not_connected), do: "Connect Yoto before sending."
+
+  defp send_refusal_message(:reconnect_required), do: "Reconnect Yoto before sending."
+
+  defp send_refusal_message(code)
+       when code in [
+              :not_ready,
+              :master_unavailable,
+              :invalid_media,
+              :unknown_duration,
+              :too_large,
+              :too_long
+            ],
+       do: "This audiobook cannot be sent to Yoto."
+
+  defp send_refusal_message(_code), do: "The audiobook could not be sent. Please try again."
 
   # The retry is the domain's own action: the page holds no lifecycle of
   # its own. A refusal is reported with fixed text, and the page reads the
@@ -282,6 +557,7 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
         socket
         |> assign(:audiobook, audiobook)
         |> read_status(audiobook.id)
+        |> refresh_send_availability()
 
       {:error, _error} ->
         unavailable(socket)
@@ -488,6 +764,90 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
         No diagnostic was recorded for this failure.
       </p>
 
+      <section
+        :if={yoto_section?(@audiobook, @delivery, @delivery_unavailable)}
+        id="yoto-delivery"
+        class="mt-4 min-w-0 space-y-2"
+      >
+        <h2 class="text-lg font-medium">Yoto</h2>
+
+        <div id="yoto-delivery-status" role="status" aria-live="polite" class="min-w-0 text-sm">
+          <p
+            :if={@send_message != nil and @delivery == nil and not @delivery_unavailable}
+            id="yoto-send-message"
+            class="break-words text-base-content/70"
+          >
+            {@send_message}
+          </p>
+
+          <p :if={@delivery_unavailable} class="break-words text-base-content/70">
+            The Yoto delivery status could not be read.
+          </p>
+
+          <div :if={delivery_status?(@delivery, [:pending, :creating])}>
+            <p class="break-words text-base-content/70">
+              This audiobook is being sent to Yoto. You can leave this page.
+            </p>
+          </div>
+
+          <div :if={delivery_status?(@delivery, [:failed])}>
+            <p class="break-words font-medium">The audiobook could not be sent to Yoto.</p>
+            <.link
+              :if={delivery_failure?(@delivery, :reconnect_required)}
+              href={~p"/settings/yoto"}
+              class="link"
+            >
+              Open Yoto settings
+            </.link>
+          </div>
+
+          <div :if={delivery_status?(@delivery, [:unknown])}>
+            <p class="break-words font-medium">The Yoto delivery outcome is uncertain.</p>
+            <p class="break-words text-base-content/70">
+              Check the Yoto playlist before using this audiobook there.
+            </p>
+          </div>
+
+          <div :if={delivery_status?(@delivery, [:delivered])} class="min-w-0">
+            <p class="font-medium">Sent to Yoto</p>
+            <p class="break-words text-base-content/70">{@delivery.playlist_title}</p>
+            <p class="text-base-content/70">
+              Playlist ID <span class="break-all font-mono">{@delivery.playlist_id}</span>
+            </p>
+          </div>
+
+          <p
+            :if={is_nil(@delivery) and not is_nil(availability_reason(@send_availability))}
+            class="break-words text-base-content/70"
+          >
+            {availability_reason(@send_availability)}
+          </p>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <button
+            :if={show_send_button?(@delivery)}
+            id="send-to-yoto"
+            type="button"
+            phx-click="send_to_yoto"
+            disabled={
+              send_button_disabled?(@sending, @send_availability, @delivery, @delivery_unavailable)
+            }
+            class="btn"
+          >
+            Send to Yoto
+          </button>
+
+          <.link
+            :if={is_nil(@delivery) and yoto_settings_link?(@send_availability)}
+            href={~p"/settings/yoto"}
+            class="link"
+          >
+            Open Yoto settings
+          </.link>
+        </div>
+      </section>
+
       <div class="mt-4 flex flex-wrap items-center gap-2">
         <a
           :if={@audiobook.state == :ready}
@@ -516,6 +876,50 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
     </Layouts.app>
     """
   end
+
+  defp yoto_section?(audiobook, delivery, delivery_unavailable) do
+    audiobook.state == :ready or delivery != nil or delivery_unavailable
+  end
+
+  defp delivery_status?(nil, _statuses), do: false
+  defp delivery_status?(%{status: status}, statuses), do: status in statuses
+
+  defp delivery_failure?(%{failure_code: code}, code), do: true
+  defp delivery_failure?(_delivery, _code), do: false
+
+  defp show_send_button?(nil), do: true
+  defp show_send_button?(%{status: status}), do: status in [:pending, :creating]
+
+  defp send_button_disabled?(sending, availability, delivery, delivery_unavailable) do
+    sending or delivery_unavailable or availability != :eligible or delivery != nil
+  end
+
+  defp availability_reason(:delivery_unavailable),
+    do: "The Yoto delivery status could not be read."
+
+  defp availability_reason(:not_ready),
+    do: "Send to Yoto is available when the audiobook is ready."
+
+  defp availability_reason(:not_connected), do: "Connect Yoto before sending."
+
+  defp availability_reason(:reconnect_required), do: "Reconnect Yoto before sending."
+
+  defp availability_reason(:too_large), do: "Yoto accepts audio no larger than 100,000,000 bytes."
+
+  defp availability_reason(:too_long), do: "Yoto accepts audio shorter than 60 minutes."
+
+  defp availability_reason(:unavailable), do: "Yoto sending is unavailable."
+
+  defp availability_reason(:eligibility_unavailable), do: "Yoto sending is unavailable."
+
+  defp availability_reason(reason)
+       when reason in [:master_unavailable, :invalid_media, :unknown_duration, :not_found],
+       do: "This audiobook cannot be sent to Yoto."
+
+  defp availability_reason(_reason), do: nil
+
+  defp yoto_settings_link?(reason),
+    do: reason in [:not_connected, :reconnect_required, :unavailable]
 
   defp present?(value), do: not blank?(value)
 
