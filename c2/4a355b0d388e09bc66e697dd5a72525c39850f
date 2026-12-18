@@ -1,0 +1,28 @@
+backend/test/sound_shelf/yoto/client_test.exs
+  s_b90f2da21903d4::t_9a636d59d17f25 636-638
+  s_b90f2da21903d4::t_794bed70957aa1 631
+  s_b90f2da21903d4::t_88d245c4d9ecb5 20-21,554-630,632-635,639-640,642-660
+  s_b90f2da21903d4::t_d717042a20a00e 641
+  s_b90f2da21903d4::t_b3d142048116e5 661,681-689
+  s_b90f2da21903d4::t_11f04d2695ed5d 662
+backend/lib/sound_shelf/yoto/client.ex
+  s_b90f2da21903d4::t_45a81b38e367c6 142-177,205-206,208-209,213-217,649-688
+  s_b90f2da21903d4::t_e796fcd99e0d41 141
+  s_b90f2da21903d4::t_2da4d7bdc805a5 689
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "c24a355b0d388e09bc66e697dd5a72525c39850f",
+  "prompts": {},
+  "sessions": {
+    "s_b90f2da21903d4": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a28a9f-b4e1-7673-bc18-ebf0fa242c82",
+        "model": "swe-2-1"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
