@@ -9,6 +9,8 @@ defmodule SoundShelf.Yoto do
 
   use Ash.Domain
 
+  alias SoundShelf.Yoto.Isolated
+
   resources do
     resource SoundShelf.Yoto.Connection do
       define :save_connection, action: :save_connection
@@ -46,19 +48,44 @@ defmodule SoundShelf.Yoto do
   Publishes an ID-only delivery-change notification for one audiobook.
 
   A missing PubSub registry is the bounded `:pubsub_unavailable` error, not
-  an exception: a caller at an application boundary can decline the
-  announcement and stay alive for the next one.
+  an exception. The broadcast itself runs in a supervised unlinked task, so
+  even a registry restart or inconsistent registry state after the check
+  becomes a bounded error tuple instead of raising through a telemetry
+  handler, worker or post-commit caller.
   """
   @spec notify_delivery_changed(String.t()) :: :ok | {:error, term()}
   def notify_delivery_changed(audiobook_id) when is_binary(audiobook_id) do
-    if Process.whereis(SoundShelf.PubSub) do
-      Phoenix.PubSub.broadcast(
-        SoundShelf.PubSub,
-        delivery_topic(audiobook_id),
-        {:yoto_delivery_changed, audiobook_id}
-      )
+    pubsub = pubsub_name()
+
+    if Process.whereis(pubsub) do
+      broadcast_delivery_change(pubsub, audiobook_id)
     else
       {:error, :pubsub_unavailable}
+    end
+  end
+
+  defp broadcast_delivery_change(pubsub, audiobook_id) do
+    with {:ok, result} <-
+           Isolated.call(fn ->
+             Phoenix.PubSub.broadcast(
+               pubsub,
+               delivery_topic(audiobook_id),
+               {:yoto_delivery_changed, audiobook_id}
+             )
+           end) do
+      result
+    end
+  end
+
+  # Test seam only: the registry name is injected through the process
+  # dictionary, the same pattern as the Req test seams. It lets a test use a
+  # real registry whose PubSub metadata is absent; production always uses
+  # SoundShelf.PubSub.
+  defp pubsub_name do
+    case Process.get({__MODULE__, :pubsub_name}) do
+      nil -> SoundShelf.PubSub
+      name when is_atom(name) -> name
+      _invalid -> SoundShelf.PubSub
     end
   end
 end

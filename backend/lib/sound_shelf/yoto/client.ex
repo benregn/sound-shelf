@@ -13,6 +13,8 @@ defmodule SoundShelf.Yoto.Client do
   provider in #177, not observed provider behavior.
   """
 
+  alias SoundShelf.Yoto.Isolated
+
   @api_base_url "https://api.yotoplay.com"
   @api_timeout_ms 30_000
   @put_timeout_ms 10 * 60 * 1_000
@@ -157,14 +159,9 @@ defmodule SoundShelf.Yoto.Client do
   # an unlinked task so that ordinary read failure becomes the client's error
   # tuple instead of crashing the one delivery worker after acceptance.
   defp isolated_put_request(request) do
-    task =
-      Task.Supervisor.async_nolink(SoundShelf.Yoto.TaskSupervisor, fn ->
-        Req.request(request)
-      end)
-
-    case Task.yield(task, :infinity) do
+    case Isolated.call(fn -> Req.request(request) end) do
       {:ok, result} -> result
-      {:exit, _reason} -> {:error, :request_failed}
+      {:error, _reason} -> {:error, :request_failed}
     end
   end
 

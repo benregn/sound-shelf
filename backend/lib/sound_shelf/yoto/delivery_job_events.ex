@@ -19,7 +19,9 @@ defmodule SoundShelf.Yoto.DeliveryJobEvents do
   state and malformed job shape is ignored. The listener never repairs,
   replays or mutates anything: reading the delivery and resolving the
   settled job IDs are its only database accesses, and a delivery that is
-  gone settles nothing.
+  gone settles nothing. Those fallible reads run in supervised unlinked
+  tasks: an infrastructure exception becomes a bounded refusal and can never
+  raise through telemetry and detach the handler.
 
   If the event is lost — a VM crash can lose anything in flight — the
   persisted state stays authoritative and a reopened or reloaded page
@@ -29,6 +31,7 @@ defmodule SoundShelf.Yoto.DeliveryJobEvents do
   alias SoundShelf.AshError
   alias SoundShelf.ObanJobActivity
   alias SoundShelf.Yoto
+  alias SoundShelf.Yoto.Isolated
 
   require Logger
 
@@ -134,18 +137,43 @@ defmodule SoundShelf.Yoto.DeliveryJobEvents do
 
   # Lifeline metadata names jobs, not deliveries. One query resolves the
   # delivery IDs of the settled delivery-worker jobs; malformed or foreign
-  # IDs are ignored exactly like malformed job events.
+  # IDs are ignored exactly like malformed job events. The lookup runs in
+  # isolation because a database exception must never raise through the
+  # telemetry callback. A failed lookup is not treated as an empty lookup:
+  # it announces nothing, logs the bounded refusal, and leaves the persisted
+  # state exactly as it is.
   defp announce_jobs([]), do: :ok
 
   defp announce_jobs(job_ids) do
-    delivery_ids = ObanJobActivity.args_values(job_ids, @queue, @worker, "delivery_id")
+    case lookup_delivery_ids(job_ids) do
+      {:ok, delivery_ids} ->
+        Enum.each(delivery_ids, &announce_delivery_id/1)
 
-    Enum.each(delivery_ids, fn delivery_id ->
-      case canonical_delivery_id(delivery_id) do
-        {:announce, canonical} -> announce(canonical)
-        :ignore -> :ok
-      end
-    end)
+      {:error, _reason} ->
+        lookup_refused(job_ids)
+    end
+  end
+
+  defp lookup_delivery_ids(job_ids) do
+    lookup = lookup_fun()
+    Isolated.call(fn -> lookup.(job_ids) end)
+  end
+
+  defp announce_delivery_id(delivery_id) do
+    case canonical_delivery_id(delivery_id) do
+      {:announce, canonical} -> announce(canonical)
+      :ignore -> :ok
+    end
+  end
+
+  # Test seam only: the locked lookup is injected through the process
+  # dictionary, the same pattern as the Req test seams. Production always
+  # uses ObanJobActivity.args_values/4.
+  defp lookup_fun do
+    case Process.get({__MODULE__, :lookup_delivery_ids}) do
+      fun when is_function(fun, 1) -> fun
+      _none -> &ObanJobActivity.args_values(&1, @queue, @worker, "delivery_id")
+    end
   end
 
   # The announcement needs the audiobook of the delivery, so the delivery
@@ -155,7 +183,7 @@ defmodule SoundShelf.Yoto.DeliveryJobEvents do
   # failure is bounded in the same way: it must never raise through the
   # telemetry handler and detach every later settlement.
   defp announce(delivery_id) do
-    case Yoto.get_delivery(delivery_id) do
+    case read_delivery(delivery_id) do
       {:ok, delivery} ->
         case notify(delivery.audiobook_id) do
           :ok -> :ok
@@ -164,6 +192,15 @@ defmodule SoundShelf.Yoto.DeliveryJobEvents do
 
       {:error, error} ->
         if AshError.not_found?(error), do: :ok, else: refused(delivery_id)
+    end
+  end
+
+  # Ash returns ordinary read errors, but database infrastructure failures
+  # can raise. The read is isolated for the same reason as the Lifeline
+  # lookup: the telemetry handler must survive them both.
+  defp read_delivery(delivery_id) do
+    with {:ok, result} <- Isolated.call(fn -> Yoto.get_delivery(delivery_id) end) do
+      result
     end
   end
 
@@ -176,6 +213,11 @@ defmodule SoundShelf.Yoto.DeliveryJobEvents do
 
   defp announcement_refused(delivery_id) do
     Logger.warning("event=delivery_settlement_announcement_refused id=#{delivery_id}")
+    :ok
+  end
+
+  defp lookup_refused(job_ids) do
+    Logger.warning("event=delivery_settlement_lookup_failed count=#{length(job_ids)}")
     :ok
   end
 

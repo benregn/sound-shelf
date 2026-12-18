@@ -85,6 +85,72 @@ defmodule SoundShelf.Yoto.DeliveryJobEventsTest do
     assert audiobook_id == fixture.ready.id
   end
 
+  test "a raising publication does not prevent the next settlement announcement", %{tmp_dir: root} do
+    {fixture, delivery} = accepted_delivery(root)
+    subscribe_delivery(fixture.ready)
+
+    # A real registry without PubSub metadata makes the real
+    # Phoenix.PubSub.broadcast/3 raise when it reads the metadata. This is
+    # the same failure shape as a registry in an inconsistent restart state,
+    # without stopping the application's own PubSub for other tests.
+    start_supervised!({Registry, keys: :duplicate, name: SoundShelf.PubSubWithoutMeta})
+    Process.put({Yoto, :pubsub_name}, SoundShelf.PubSubWithoutMeta)
+
+    metadata = %{state: :discard, job: job(delivery.id)}
+
+    log =
+      capture_log(fn ->
+        assert {:error, _reason} = Yoto.notify_delivery_changed(delivery.id)
+        :telemetry.execute([:oban, :job, :exception], %{}, metadata)
+      end)
+
+    assert log =~ "event=delivery_settlement_announcement_refused"
+    refute_received {:yoto_delivery_changed, _audiobook_id}
+    Process.delete({Yoto, :pubsub_name})
+
+    # The raising broadcast was isolated from the telemetry handler: the
+    # handler remains attached, and the same settlement is announced after
+    # publication recovers.
+    :telemetry.execute([:oban, :job, :exception], %{}, metadata)
+
+    assert_received {:yoto_delivery_changed, audiobook_id}
+    assert audiobook_id == fixture.ready.id
+  end
+
+  test "a failed Lifeline lookup does not prevent the next ordinary settlement", %{tmp_dir: root} do
+    {fixture, delivery} = accepted_delivery(root)
+    subscribe_delivery(fixture.ready)
+    job_record = delivery_job(delivery.id)
+
+    Process.put({DeliveryJobEvents, :lookup_delivery_ids}, fn _job_ids ->
+      raise "database unavailable"
+    end)
+
+    lifeline_metadata = %{
+      plugin: Oban.Lifeline,
+      discarded_jobs: [%{id: job_record.id, queue: @queue, state: "discarded"}],
+      rescued_jobs: []
+    }
+
+    log =
+      capture_log(fn ->
+        :telemetry.execute([:oban, :plugin, :stop], %{}, lifeline_metadata)
+      end)
+
+    assert log =~ "event=delivery_settlement_lookup_failed"
+    refute_received {:yoto_delivery_changed, _audiobook_id}
+    Process.delete({DeliveryJobEvents, :lookup_delivery_ids})
+
+    # The failed lookup was neither an empty lookup nor a telemetry-handler
+    # exit. An ordinary later settlement still arrives through the attached
+    # handler after the database problem is gone.
+    ordinary_metadata = %{state: :discard, job: job(delivery.id)}
+    :telemetry.execute([:oban, :job, :exception], %{}, ordinary_metadata)
+
+    assert_received {:yoto_delivery_changed, audiobook_id}
+    assert audiobook_id == fixture.ready.id
+  end
+
   test "a Lifeline discard on the delivery queue announces the settled delivery", %{tmp_dir: root} do
     {fixture, delivery} = accepted_delivery(root)
     subscribe_delivery(fixture.ready)
