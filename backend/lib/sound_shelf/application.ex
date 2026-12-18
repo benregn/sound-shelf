@@ -21,8 +21,11 @@ defmodule SoundShelf.Application do
     :ok = SoundShelf.UploadTempDir.provision!()
 
     # The import job adapter is attached before the queue starts, so the first
-    # recorded failure already has its persisted outcome.
+    # recorded failure already has its persisted outcome. The delivery job
+    # listener is attached with it, so the first settled delivery job already
+    # has its announcement.
     :ok = SoundShelf.Library.ImportJobEvents.attach()
+    :ok = SoundShelf.Yoto.DeliveryJobEvents.attach()
 
     test_children =
       if @start_test_tmp do

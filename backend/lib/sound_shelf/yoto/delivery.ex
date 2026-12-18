@@ -70,6 +70,8 @@ defmodule SoundShelf.Yoto.Delivery do
       transition(:fail_pending_delivery, from: [:pending], to: [:failed])
       transition(:complete_delivery, from: [:creating], to: [:delivered])
       transition(:mark_delivery_unknown, from: [:creating], to: [:unknown])
+      transition(:attach_confirmed_playlist, from: [:creating, :unknown], to: [:delivered])
+      transition(:retry_after_confirmed_absence, from: [:creating, :unknown], to: [:pending])
     end
   end
 
@@ -224,6 +226,83 @@ defmodule SoundShelf.Yoto.Delivery do
       end
     end
 
+    update :attach_confirmed_playlist do
+      description """
+      Operator recovery: attaches the confirmed playlist association of an
+      uncertain delivery whose create reached Yoto. Never enqueues a job,
+      never calls the provider, and refuses active jobs and existing
+      associations inside the write transaction.
+      """
+
+      transaction? true
+      accept []
+
+      argument :playlist_id, :string do
+        allow_nil? false
+        constraints trim?: false, match: ~r/\A[A-Za-z0-9]{5}\z/
+      end
+
+      argument :playlist_title, :string do
+        allow_nil? false
+        constraints trim?: false, min_length: 1, max_length: 140, match: ~r/\S/
+      end
+
+      validate {SoundShelf.Yoto.Delivery.Validations.RecoveryGuard, []}
+
+      change set_attribute(:playlist_id, arg(:playlist_id))
+      change set_attribute(:playlist_title, arg(:playlist_title))
+      change set_attribute(:failure_code, nil)
+      change transition_state(:delivered)
+    end
+
+    update :retry_after_confirmed_absence do
+      description """
+      Operator recovery: retries an uncertain delivery after the operator
+      confirmed that no playlist was created. Runs the same validation and
+      transactional enqueue as an ordinary retry, and refuses active jobs
+      and existing associations inside the write transaction.
+      """
+
+      transaction? true
+      accept []
+
+      argument :confirm_no_playlist, :boolean do
+        allow_nil? false
+
+        description """
+        The operator's explicit confirmation that the Yoto app shows no
+        playlist for this delivery. Missing or false is refused: an
+        uncertain outcome is never retried on a guess.
+        """
+      end
+
+      validate argument_equals(:confirm_no_playlist, true)
+      validate {SoundShelf.Yoto.Delivery.Validations.RecoveryGuard, []}
+
+      change {SoundShelf.Yoto.Delivery.Changes.ValidateMaster, []}
+      change set_attribute(:failure_code, nil)
+      change transition_state(:pending)
+      change {SoundShelf.Yoto.Delivery.Changes.EnqueueDelivery, []}
+    end
+
+    action :delivery_controls, SoundShelf.Yoto.Delivery.Actions.DeliveryControls do
+      description "Reads the delivery controls projection of one audiobook's page."
+
+      argument :audiobook_id, :string do
+        allow_nil? false
+
+        description """
+        The ID of the audiobook whose delivery controls are read. The
+        projection is transient: it is read from the delivery row and from
+        the job the queue currently owns.
+        """
+      end
+
+      run fn input, _context ->
+        SoundShelf.Yoto.Delivery.Actions.DeliveryControls.read(input.arguments.audiobook_id)
+      end
+    end
+
     action :delivery_eligibility, :atom do
       description "Checks the delivery eligibility of one audiobook without writing anything."
 
@@ -248,11 +327,13 @@ defmodule SoundShelf.Yoto.Delivery do
     end
   end
 
-  # Acceptance, retry and worker-owned terminal writes are announced after
-  # their commits. The payload carries only the audiobook ID; readers reread
-  # durable state before rendering it.
+  # Acceptance, retry, operator recovery and worker-owned terminal writes
+  # are announced after their commits. The payload carries only the
+  # audiobook ID; readers reread durable state before rendering it. The
+  # broadcast boundary is non-raising, so notification failure cannot turn a
+  # committed write into a caller failure.
   pub_sub do
-    module Phoenix.PubSub
+    module SoundShelf.Yoto.DeliveryBroadcast
     name SoundShelf.PubSub
     prefix "yoto"
 
@@ -268,6 +349,8 @@ defmodule SoundShelf.Yoto.Delivery do
     publish :fail_pending_delivery, ["delivery", :audiobook_id]
     publish :complete_delivery, ["delivery", :audiobook_id]
     publish :mark_delivery_unknown, ["delivery", :audiobook_id]
+    publish :attach_confirmed_playlist, ["delivery", :audiobook_id]
+    publish :retry_after_confirmed_absence, ["delivery", :audiobook_id]
   end
 
   attributes do

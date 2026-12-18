@@ -21,6 +21,7 @@ defmodule SoundShelf.Yoto.DeliveryConcurrencyTest do
   alias SoundShelf.Storage
   alias SoundShelf.Yoto
   alias SoundShelf.Yoto.Delivery
+  alias SoundShelf.Yoto.DeliveryFixture
 
   setup :install_synthetic_vault
   setup {SoundShelf.TmpCase, :setup_tmp_dir}
@@ -135,6 +136,61 @@ defmodule SoundShelf.Yoto.DeliveryConcurrencyTest do
     assert delivery_job_total(pending.id) == 1
   end
 
+  test "independent attach and absence retry on one uncertain record have exactly one winner", %{
+    tmp_dir: root,
+    ownership_file: ownership_file
+  } do
+    fixture = configured_ready_audiobook(root, ownership_file)
+    connect()
+
+    assert {:ok, delivery} = Yoto.accept_delivery(fixture.ready.id)
+    assert {:ok, claimed} = Yoto.claim_delivery_creation(delivery)
+    assert {:ok, uncertain} = Yoto.mark_delivery_unknown(claimed)
+    assert uncertain.status == :unknown
+    finish_delivery_job(delivery.id)
+
+    results =
+      independent_results(2, fn index ->
+        case index do
+          1 ->
+            uncertain
+            |> Ash.Changeset.for_update(:attach_confirmed_playlist, %{
+              playlist_id: "AB12C",
+              playlist_title: "Concurrent Confirmed"
+            })
+            |> Ash.update()
+
+          2 ->
+            uncertain
+            |> Ash.Changeset.for_update(:retry_after_confirmed_absence, %{
+              confirm_no_playlist: true
+            })
+            |> Ash.update()
+        end
+      end)
+
+    assert Enum.count(results, &match?({:ok, _delivery}, &1)) == 1
+    assert Enum.count(results, &match?({:error, _error}, &1)) == 1
+
+    persisted = Yoto.get_delivery!(delivery.id)
+
+    case persisted.status do
+      :delivered ->
+        assert persisted.playlist_id == "AB12C"
+        assert persisted.playlist_title == "Concurrent Confirmed"
+        assert active_delivery_job_total(delivery.id) == 0
+        assert delivery_job_total(delivery.id) == 1
+
+      :pending ->
+        assert persisted.playlist_id == nil
+        assert active_delivery_job_total(delivery.id) == 1
+        assert delivery_job_total(delivery.id) == 2
+
+      other ->
+        flunk("recovery race left an unexpected status: #{other}")
+    end
+  end
+
   defp acquire_singleton_lock do
     parent = self()
     ref = make_ref()
@@ -186,7 +242,8 @@ defmodule SoundShelf.Yoto.DeliveryConcurrencyTest do
             try do
               receive do
                 {^ref, :start} ->
-                  send(parent, {ref, {:result, fun.()}})
+                  result = if is_function(fun, 1), do: fun.(index), else: fun.()
+                  send(parent, {ref, {:result, result}})
               end
             after
               Sandbox.checkin(Repo)
@@ -269,6 +326,20 @@ defmodule SoundShelf.Yoto.DeliveryConcurrencyTest do
              Library.mark_ready(audiobook, %{}, private_arguments: %{master_path: master_path})
 
     %{ready: ready, storage_root: storage_root, master_path: master_path, reference: reference}
+  end
+
+  defp configured_ready_audiobook(root, ownership_file) do
+    storage_root = DeliveryFixture.configured_storage_root()
+    input_root = Path.join(root, "configured-input")
+    fixture = DeliveryFixture.ready_audiobook_in_storage(storage_root, input_root)
+    File.write!(ownership_file, fixture.ready.id <> "\n", [:append])
+
+    on_exit(fn ->
+      storage_directory = Path.join(storage_root, fixture.ready.storage_directory)
+      File.rm_rf(storage_directory)
+    end)
+
+    fixture
   end
 
   defp finish_delivery_job(delivery_id) do

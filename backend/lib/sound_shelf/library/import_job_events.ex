@@ -40,6 +40,7 @@ defmodule SoundShelf.Library.ImportJobEvents do
   is refused and reported.
   """
 
+  alias SoundShelf.AshError
   alias SoundShelf.Library
 
   require Logger
@@ -215,16 +216,9 @@ defmodule SoundShelf.Library.ImportJobEvents do
         end
 
       {:error, error} ->
-        if missing?(error), do: :ok, else: refused("outcome", audiobook_id)
+        if AshError.not_found?(error), do: :ok, else: refused("outcome", audiobook_id)
     end
   end
-
-  # The audiobook is gone, so there is nothing to update. Every other
-  # failure of the read is a failure of the store.
-  defp missing?(%Ash.Error.Invalid{errors: errors}) when is_list(errors),
-    do: Enum.any?(errors, &match?(%Ash.Error.Query.NotFound{}, &1))
-
-  defp missing?(_error), do: false
 
   # Only a fixed, allowlisted message is stored. A recorded timeout has its
   # own message, an unknown reason becomes the internal error message.

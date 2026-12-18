@@ -16,6 +16,7 @@ defmodule SoundShelf.Yoto.DeliveryOrchestrator do
   plain module so this orchestration can be tested without Oban job mechanics.
   """
 
+  alias SoundShelf.AshError
   alias SoundShelf.Library
   alias SoundShelf.Yoto
   alias SoundShelf.Yoto.AccessToken
@@ -36,7 +37,7 @@ defmodule SoundShelf.Yoto.DeliveryOrchestrator do
         :ok
 
       {:error, error} ->
-        if not_found?(error), do: :ok, else: {:error, :delivery_read_failed}
+        if AshError.not_found?(error), do: :ok, else: {:error, :delivery_read_failed}
     end
   end
 
@@ -282,10 +283,4 @@ defmodule SoundShelf.Yoto.DeliveryOrchestrator do
       {:error, _failure_not_committed} -> :ok
     end
   end
-
-  defp not_found?(%Ash.Error.Invalid{errors: errors}) do
-    Enum.any?(errors, &match?(%Ash.Error.Query.NotFound{}, &1))
-  end
-
-  defp not_found?(_error), do: false
 end

@@ -33,6 +33,7 @@ defmodule SoundShelf.Yoto do
 
       define :delivery_eligibility, action: :delivery_eligibility, args: [:audiobook_id]
       define :delivery_topic, action: :delivery_topic, args: [:audiobook_id]
+      define :delivery_controls, action: :delivery_controls, args: [:audiobook_id]
     end
   end
 end

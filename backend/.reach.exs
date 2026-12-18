@@ -3,8 +3,8 @@
 # `audio` is the FFmpeg/FFprobe substrate: bounded process execution, probing
 # and the supported-format allowlist. `SoundShelf.Audio` is its only entry
 # point, `media` is the audiobook preparation policy on top of it, `storage`
-# owns the local files, and `shared` holds the pure rules the domain and HLS
-# both use.
+# owns the local files, `jobs` owns the low-level Oban table shape, and
+# `shared` holds the pure rules the domain, Yoto and HLS use.
 [
   layers: [
     app: ["SoundShelf", "SoundShelf.Application", "SoundShelf.Mailer", "SoundShelf.Release"],
@@ -13,10 +13,11 @@
     yoto: ["SoundShelf.Yoto", "SoundShelf.Yoto.*"],
     hls: ["SoundShelf.HLS", "SoundShelf.HLS.*"],
     data: ["SoundShelf.Repo"],
+    jobs: ["SoundShelf.ObanJobActivity"],
     media: ["SoundShelf.Media", "SoundShelf.Media.*"],
     storage: ["SoundShelf.Storage", "SoundShelf.Storage.*", "SoundShelf.UploadTempDir"],
     audio: ["SoundShelf.Audio", "SoundShelf.Audio.*"],
-    shared: ["SoundShelf.HTTPSURL"]
+    shared: ["SoundShelf.HTTPSURL", "SoundShelf.AshError"]
   ],
   deps: [
     mode: :allowlist,
@@ -26,9 +27,10 @@
       domain: [:hls, :shared, :data, :media, :storage, :audio],
       # Delivery acceptance reuses the library's trusted master resolution and
       # the bounded audio probe; it never reconstructs either policy in Yoto.
-      yoto: [:domain, :audio],
+      yoto: [:domain, :audio, :jobs, :shared],
       hls: [:shared, :storage, :audio],
       data: [],
+      jobs: [:data],
       media: [:storage, :audio],
       storage: [:audio],
       audio: [],
