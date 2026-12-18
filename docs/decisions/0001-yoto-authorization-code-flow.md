@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted. The production endpoint-override boundary remains follow-up work in [#203](https://github.com/benregn/sound-shelf/issues/203).
+Accepted.
 
 ## Date
 
@@ -50,7 +50,7 @@ Render settings from configuration availability and persisted metadata, never a 
 
 Controller tests drive the endpoint with real session cookies and CSRF checks, inject process-local HTTP plugs, and use canaries to check that secrets do not appear in browser output or logs. Settings tests use PhoenixTest and seed metadata through domain actions; the controller suite owns HTTP exchange coverage.
 
-Development and test configuration accept explicit `SOUND_SHELF_YOTO_DEV_AUTHORIZE_URL` and `SOUND_SHELF_YOTO_DEV_TOKEN_URL` environment variables for manual browser checks without a real Yoto account. Automated exchanges use injected plugs instead. Production config does not wire these variables, but `Provider` currently reads application overrides in every environment: the previous claim that production overrides were impossible was incorrect. [#203](https://github.com/benregn/sound-shelf/issues/203) tracks enforcing the intended boundary.
+Development and test configuration accept explicit `SOUND_SHELF_YOTO_DEV_AUTHORIZE_URL` and `SOUND_SHELF_YOTO_DEV_TOKEN_URL` environment variables for manual browser checks without a real Yoto account. Automated exchanges use injected plugs instead. `Provider` reads application overrides only when compiled in development or test; production compilation always uses the fixed Yoto authorize and token URLs even if endpoint overrides are configured.
 
 ## Alternatives considered
 
@@ -62,4 +62,4 @@ Development and test configuration accept explicit `SOUND_SHELF_YOTO_DEV_AUTHORI
 
 ## Consequences
 
-Pending attempts cannot survive a restart, and an uncertain exchange requires a new Connect. Provider errors are deliberately less detailed to the operator. The vault check reduces predictable failures but does not turn infrastructure exceptions into recoverable errors. Manual provider overrides remain available; their intended production restriction still needs enforcement.
+Pending attempts cannot survive a restart, and an uncertain exchange requires a new Connect. Provider errors are deliberately less detailed to the operator. The vault check reduces predictable failures but does not turn infrastructure exceptions into recoverable errors. Manual provider overrides remain available in development and test; production ignores them.
