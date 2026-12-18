@@ -191,14 +191,36 @@ response. Its job is constructed with the string worker name
 `period: :infinity`. Oban is configured as `[imports: 1, yoto: 1]`; under the
 Basic engine exactly one application instance may consume those queues.
 
-#170 deliberately does not include the performing worker or a Send control.
-Do not invoke acceptance on a running production consumer before #172: Oban
-cannot perform a job whose module does not exist. #172 owns the worker: it
-resolves the owned ready master again, obtains credentials through the
-connection contract, validates the transcoded result, and wins
-`claim_delivery_creation` immediately before remote playlist creation; it
-does not repeat the source-duration probe. #173 owns the user-facing Send
-control and its presentation of the bounded refusal reasons.
+#172 includes the performing worker and the audiobook-page Send control. The
+job remains ID-only. The worker rereads the delivery, resolves the owned ready
+master again through `Library.master_download`, hashes and streams that file
+without probing, converting or writing it, obtains a token through
+`AccessToken.fetch/0`, uploads or reuses the checksum upload ID, validates the
+transcoded media, and only then uses `claim_delivery_creation` immediately
+before the single playlist-create POST. It uses `delivery_for_audiobook` and
+the read-only `delivery_eligibility` check for page state; the web layer reads
+stored connection metadata only and never refreshes or decrypts a credential.
+
+Persisted outcomes are deliberate and narrow. Pre-create failures move
+`pending` to `failed` with one safe fixed code. A valid create response moves
+`creating` to `delivered` with the validated playlist ID and exact submitted
+bounded title in the same write. A lost, malformed or otherwise unproven
+create response, or a failed local association write after a valid response,
+moves `creating` to `unknown` when that guarded write commits. A crash or
+unavailable database leaves `creating` intact. `creating` and `unknown` are
+not retryable in v0.1, no response is treated as a safe create rejection, and
+the create POST is never retried: even a 4xx body is not proof that no card
+was written. Terminal rows are announced only after their commit with an
+ID-only PubSub message.
+
+The controlled implementation contract is not live-provider evidence. The
+lowercase-hex source SHA256 encoding, the empty-but-valid pending poll shape,
+and the explicit numeric `1/2` to `"mono"/`"stereo"` channel mapping are
+controlled assumptions for #177. First real-provider verification must confirm
+those shapes, byte-unit interpretation, actual accepted media/payload minimums,
+signed-upload behavior, and playback before the integration is treated as
+provider-verified. No operator recovery command or UX is documented as shipped
+here.
 
 ## Hosts
 
@@ -466,14 +488,10 @@ documented required scope `user:content:manage`
   eu-west-2). The name contains "test" — [unverified] whether production
   returns this host, a sibling bucket, or a CDN hostname.
 - [policy] Signed-URL destination policy: HTTPS only, port 443, no userinfo,
-  no redirects, hostname must match an approved allowlist, and never forward
-  the bearer token. Observing a hostname in the first `uploadUrl` response
-  does not approve it — require explicit operator approval before sending
-  bytes to a newly observed host, and never infer a wildcard S3/CDN
-  allowlist from the example bucket. A different host stops delivery for
-  approval. Use ordinary TLS verification; the cache and spec establish no
-  DNS/address pinning. Redact signed query strings from errors, logs, and
-  telemetry.
+  no redirects, and never forward the bearer token. The URL arrives from the
+  authenticated API over verified TLS, so v0.1 uses no hostname allowlist.
+  Use ordinary TLS verification; the cache and spec establish no DNS/address
+  pinning. Redact signed query strings from errors, logs, and telemetry.
 
 ## Callback registration prerequisites
 
@@ -513,7 +531,7 @@ delivery approval are distinct gates — none substitutes for another:
 - Any developer-portal change: client registration/type change, callback
   registration, or verification submission.
 - First-real-delivery verification gates (spec): registered client/callback
-  config on the private deployment, signed-upload hostname policy, MYO
+  config on the private deployment, signed-upload destination behavior, MYO
   byte-limit interpretation, actual transcode response/channel
   representation/accepted source formats/minimal playlist payload (incl.
   cover `imageL` retention).
@@ -530,9 +548,8 @@ operations:
 
 - Registered public-client ID, client type, and exact registered redirect
   URI; app verification status and permitted/locked scope set.
-- Production signed-upload hostname(s) and URL TTL (example shows
-  `X-Amz-Expires=900` ≈ 15 min) — operator approval required for any newly
-  observed host before bytes are sent.
+- Production signed-upload destination shape and URL TTL (example shows
+  `X-Amz-Expires=900` ≈ 15 min).
 - Live transcode response fields (`transcodedSha256`,
   `transcodedInfo.{duration,fileSize,channels,format,metadata.title}`),
   `channels` representation, `loudnorm` effect, and accepted source formats.
