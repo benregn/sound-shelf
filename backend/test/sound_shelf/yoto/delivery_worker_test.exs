@@ -26,14 +26,11 @@ defmodule SoundShelf.Yoto.DeliveryWorkerTest do
   @active_states [:available, :scheduled, :executing, :retryable, :suspended]
 
   setup %{tmp_dir: root} do
-    storage_root = Path.join(root, "storage")
-    Process.put({DeliveryWorker, :storage_root}, storage_root)
-
     Req.Test.verify_on_exit!()
     Process.put({Client, :req_test_options}, plug: {Req.Test, self()})
     Process.put({TokenClient, :req_test_options}, plug: {Req.Test, self()})
 
-    {:ok, root: root, storage_root: storage_root}
+    {:ok, root: root}
   end
 
   describe "successful delivery" do
@@ -104,11 +101,11 @@ defmodule SoundShelf.Yoto.DeliveryWorkerTest do
         "T́he very long audiobook title with words and combining marks " <>
           String.duplicate("áb🙂 ", 35) <> String.duplicate("x", 80)
 
-      fixture = DeliveryFixture.ready_audiobook(root, long_title)
+      fixture = ready_fixture(root, long_title)
       DeliveryFixture.connect()
 
       assert {:ok, delivery} =
-               Yoto.accept_delivery(fixture.ready.id, %{}, private_arguments: %{storage_root: fixture.storage_root})
+               Yoto.accept_delivery(fixture.ready.id)
 
       stub_provider(put_success_responses())
 
@@ -205,6 +202,37 @@ defmodule SoundShelf.Yoto.DeliveryWorkerTest do
       refute_received {:provider_request, _request}
     end
 
+    test "an unusable credential vault fails as connection-unavailable before media calls", %{
+      root: root
+    } do
+      {fixture, delivery} = accepted_delivery(root)
+      subscribe_delivery(fixture.ready)
+      stop_vault()
+      stub_provider(put_success_responses())
+
+      assert %{success: 1} = drain_yoto()
+
+      persisted = Yoto.get_delivery!(delivery.id)
+      assert persisted.status == :failed
+      assert persisted.failure_code == :connection_unavailable
+      assert_received {:yoto_delivery_changed, audiobook_id}
+      assert audiobook_id == fixture.ready.id
+      refute_received {:provider_request, _request}
+    end
+
+    test "an upload-url rejection fails before the PUT, polling or creating", %{root: root} do
+      {_fixture, delivery} = accepted_delivery(root)
+      stub_provider([{:upload_url, {:json, 500, %{"error" => "unavailable"}}}])
+
+      assert %{success: 1} = drain_yoto()
+
+      persisted = Yoto.get_delivery!(delivery.id)
+      assert persisted.status == :failed
+      assert persisted.failure_code == :upload_failed
+      assert provider_request_kinds(1) == [:upload_url]
+      refute_received {:provider_request, _request}
+    end
+
     test "a marked connection fails as reconnect-required before media calls", %{root: root} do
       {fixture, delivery} = accepted_delivery(root)
       connection = Yoto.current_connection!()
@@ -225,11 +253,11 @@ defmodule SoundShelf.Yoto.DeliveryWorkerTest do
     test "an expired refresh is sent once and a refusal fails as reconnect-required", %{
       root: root
     } do
-      fixture = DeliveryFixture.ready_audiobook(root)
+      fixture = ready_fixture(root)
       DeliveryFixture.connect_expired()
 
       assert {:ok, delivery} =
-               Yoto.accept_delivery(fixture.ready.id, %{}, private_arguments: %{storage_root: fixture.storage_root})
+               Yoto.accept_delivery(fixture.ready.id)
 
       stub_provider([{:token, {:json, 400, %{"error" => "invalid_grant"}}}])
 
@@ -427,6 +455,23 @@ defmodule SoundShelf.Yoto.DeliveryWorkerTest do
       assert job.max_attempts == 1
     end
 
+    test "missing and malformed job arguments perform no remote work" do
+      missing_id = Ash.UUIDv7.generate()
+
+      assert :ok = DeliveryWorker.perform(%Oban.Job{args: %{"delivery_id" => missing_id}})
+
+      assert {:error, :invalid_arguments} =
+               DeliveryWorker.perform(%Oban.Job{args: %{"delivery_id" => "not-a-uuid"}})
+
+      assert {:error, :invalid_arguments} =
+               DeliveryWorker.perform(%Oban.Job{
+                 args: %{"delivery_id" => missing_id, "extra" => true}
+               })
+
+      assert {:error, :invalid_arguments} = DeliveryWorker.perform(%Oban.Job{args: %{}})
+      refute_received {:provider_request, _request}
+    end
+
     test "non-pending replay and a competing prior claim perform no remote work", %{root: root} do
       {_fixture, delivery} = accepted_delivery(root)
       assert {:ok, _claimed} = Yoto.claim_delivery_creation(delivery)
@@ -439,17 +484,39 @@ defmodule SoundShelf.Yoto.DeliveryWorkerTest do
   end
 
   defp accepted_delivery(root) do
-    fixture = DeliveryFixture.ready_audiobook(root)
+    fixture = ready_fixture(root)
     DeliveryFixture.connect()
 
-    assert {:ok, delivery} =
-             Yoto.accept_delivery(fixture.ready.id, %{}, private_arguments: %{storage_root: fixture.storage_root})
+    assert {:ok, delivery} = Yoto.accept_delivery(fixture.ready.id)
 
     {fixture, delivery}
   end
 
+  defp ready_fixture(root, title \\ nil) do
+    storage_root = DeliveryFixture.configured_storage_root()
+    input_root = Path.join(root, "input-#{System.unique_integer([:positive])}")
+    fixture = DeliveryFixture.ready_audiobook_in_storage(storage_root, input_root, title)
+
+    ExUnit.Callbacks.on_exit(fn ->
+      File.rm_rf(Path.join(storage_root, fixture.ready.storage_directory))
+    end)
+
+    fixture
+  end
+
   defp subscribe_delivery(ready) do
     Phoenix.PubSub.subscribe(SoundShelf.PubSub, Yoto.delivery_topic(ready.id))
+  end
+
+  defp stop_vault do
+    :ok = Supervisor.terminate_child(SoundShelf.Supervisor, SoundShelf.Yoto.Vault)
+
+    ExUnit.Callbacks.on_exit(fn ->
+      case Supervisor.restart_child(SoundShelf.Supervisor, SoundShelf.Yoto.Vault) do
+        {:ok, _pid} -> :ok
+        {:error, :running} -> :ok
+      end
+    end)
   end
 
   defp drain_yoto, do: Oban.drain_queue(queue: :yoto)
@@ -543,7 +610,7 @@ defmodule SoundShelf.Yoto.DeliveryWorkerTest do
   end
 
   defp master_download(fixture) do
-    Library.master_download(fixture.ready.id, %{}, private_arguments: %{storage_root: fixture.storage_root})
+    Library.master_download(fixture.ready.id)
   end
 
   defp assert_upload_request(request, fixture) do

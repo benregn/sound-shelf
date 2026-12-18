@@ -3,7 +3,8 @@ defmodule SoundShelf.Yoto.DeliveryFixture do
   Shared fixtures for Yoto delivery tests.
 
   The ready audiobook is built through the real owned storage and ready-state
-  actions with a short synthetic MP3 fixture; no import job is created.
+  actions with a short synthetic MP3 fixture. Its initial import job is only
+  fixture history; delivery tests compare counts instead of executing it.
   """
 
   import ExUnit.Assertions
@@ -19,8 +20,14 @@ defmodule SoundShelf.Yoto.DeliveryFixture do
   @scopes ["user:content:manage", "offline_access"]
 
   def ready_audiobook(root, title \\ nil) do
-    storage_root = Path.join(root, "storage")
-    input_root = Path.join(root, "input")
+    ready_audiobook_in_storage(
+      Path.join(root, "storage"),
+      Path.join(root, "input"),
+      title
+    )
+  end
+
+  def ready_audiobook_in_storage(storage_root, input_root, title \\ nil) do
     title = title || "The Long Book #{System.unique_integer([:positive])}"
     File.mkdir_p!(input_root)
 
@@ -46,6 +53,12 @@ defmodule SoundShelf.Yoto.DeliveryFixture do
              Library.mark_ready(audiobook, %{}, private_arguments: %{master_path: master_path})
 
     %{ready: ready, storage_root: storage_root, master_path: master_path, reference: reference}
+  end
+
+  def configured_storage_root do
+    :sound_shelf
+    |> Application.get_env(SoundShelf.Storage)
+    |> Keyword.fetch!(:root)
   end
 
   def connect do

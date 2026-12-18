@@ -78,26 +78,13 @@ defmodule SoundShelf.Yoto.DeliveryWorker do
 
   defp master(audiobook_id) do
     with {:ok, %{outcome: :available, path: path, filename: filename, media_type: media_type}} <-
-           master_download(audiobook_id),
+           Library.master_download(audiobook_id),
          {:ok, title} <- audiobook_title(audiobook_id),
          {:ok, size} <- master_size(path) do
       {:ok, %{path: path, filename: filename, media_type: media_type, title: title, size: size}}
     else
       {:ok, _unavailable_download} -> {:error, :master_unavailable}
       {:error, code} -> {:error, code}
-    end
-  end
-
-  # Tests drain the worker in-process and use this process-local seam to point
-  # the same read-only action at an isolated storage root. Production jobs get
-  # no process value and therefore use the configured storage root.
-  defp master_download(audiobook_id) do
-    case Process.get({__MODULE__, :storage_root}) do
-      root when is_binary(root) ->
-        Library.master_download(audiobook_id, %{}, private_arguments: %{storage_root: root})
-
-      _configured_root ->
-        Library.master_download(audiobook_id)
     end
   end
 
@@ -238,7 +225,7 @@ defmodule SoundShelf.Yoto.DeliveryWorker do
   defp title_prefix([], _limit, _used, acc), do: {Enum.reverse(acc), nil}
 
   defp join_title_prefix(prefix) do
-    Enum.map_join(prefix, "", &elem(&1, 0))
+    Enum.map_join(prefix, &elem(&1, 0))
   end
 
   defp word_boundary_title(prefix, next_grapheme, hard_title) do
@@ -354,12 +341,7 @@ defmodule SoundShelf.Yoto.DeliveryWorker do
     :ok
   end
 
-  defp valid_uuid?(value) do
-    case Ecto.UUID.cast(value) do
-      {:ok, _uuid} -> true
-      :error -> false
-    end
-  end
+  defp valid_uuid?(value), do: match?({:ok, _uuid}, Ecto.UUID.cast(value))
 
   defp not_found?(%Ash.Error.Invalid{errors: errors}) do
     Enum.any?(errors, &match?(%Ash.Error.Query.NotFound{}, &1))
