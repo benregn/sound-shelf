@@ -75,16 +75,14 @@ defmodule SoundShelf.Yoto.DeliveryOrchestrator do
         put_in(payload["metadata"]["cover"], %{"imageL" => media_url})
 
       {:error, reason} ->
-        Logger.warning(
-          "event=yoto_delivery_cover_skipped id=#{delivery.id} reason=#{reason}"
-        )
+        Logger.warning("event=yoto_delivery_cover_skipped id=#{delivery.id} reason=#{reason}")
 
         payload
     end
   end
 
   defp cover_upload_url(delivery, token) do
-    case Library.cover_read(delivery.audiobook_id) do
+    case read_cover(delivery.audiobook_id) do
       {:ok, %{outcome: :available, bytes: bytes, media_type: media_type}}
       when is_binary(bytes) and is_binary(media_type) ->
         Client.upload_cover(token, bytes, media_type)
@@ -95,8 +93,24 @@ defmodule SoundShelf.Yoto.DeliveryOrchestrator do
       {:ok, %{outcome: outcome}} when outcome in [:not_found, :unavailable] ->
         {:error, :cover_unavailable}
 
+      # A cover read shape outside the documented outcomes — such as an
+      # available outcome missing its bytes or media type — degrades to the
+      # same audio-only delivery rather than raising the delivery away.
+      {:ok, %{outcome: _unexpected}} ->
+        {:error, :cover_unavailable}
+
       {:error, _action_error} ->
         {:error, :cover_unavailable}
+    end
+  end
+
+  # Tests supply a cover-read stub through the process dictionary: a drained
+  # job runs in the test process, like the client's request and clock seams.
+  # Production always reads the trusted library state.
+  defp read_cover(audiobook_id) do
+    case Process.get({__MODULE__, :cover_read}) do
+      nil -> Library.cover_read(audiobook_id)
+      cover_read when is_function(cover_read, 1) -> cover_read.(audiobook_id)
     end
   end
 
