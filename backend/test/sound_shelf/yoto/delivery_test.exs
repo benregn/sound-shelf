@@ -15,6 +15,7 @@ defmodule SoundShelf.Yoto.DeliveryTest do
   alias SoundShelf.Storage
   alias SoundShelf.Yoto
   alias SoundShelf.Yoto.Delivery
+  alias SoundShelf.Yoto.DeliveryFixture
 
   setup :install_synthetic_vault
   setup {SoundShelf.TmpCase, :setup_tmp_dir}
@@ -825,6 +826,186 @@ defmodule SoundShelf.Yoto.DeliveryTest do
     assert {:ok, retried} = retry(failed, storage_root)
     assert retried.id == delivery.id
     assert library_snapshot(ready.id, storage_root) == before
+  end
+
+  test "delivery controls are empty without a row and carry no queue read for stable states", %{
+    tmp_dir: root
+  } do
+    fixture = configured_ready(root)
+    ready = fixture.ready
+
+    absent = Yoto.delivery_controls!(ready.id)
+    assert absent.delivery == nil
+    assert absent.job_active == nil
+    assert absent.retry == nil
+
+    connect()
+    assert {:ok, delivery} = Yoto.accept_delivery(ready.id)
+
+    pending = Yoto.delivery_controls!(ready.id)
+    assert pending.delivery.id == delivery.id
+    assert pending.job_active == nil
+    assert pending.retry == nil
+
+    assert {:ok, claimed} = Yoto.claim_delivery_creation(delivery)
+    assert {:ok, unknown} = Yoto.mark_delivery_unknown(claimed)
+    assert unknown.status == :unknown
+
+    unknown_controls = Yoto.delivery_controls!(ready.id)
+    assert unknown_controls.delivery.status == :unknown
+    assert unknown_controls.job_active == nil
+    assert unknown_controls.retry == nil
+  end
+
+  test "delivery controls report creating job activity without probing retry media", %{
+    tmp_dir: root
+  } do
+    fixture = configured_ready(root)
+    ready = fixture.ready
+    connect()
+
+    assert {:ok, delivery} = Yoto.accept_delivery(ready.id)
+    assert {:ok, claimed} = Yoto.claim_delivery_creation(delivery)
+    assert claimed.status == :creating
+
+    active = Yoto.delivery_controls!(ready.id)
+    assert active.delivery.status == :creating
+    assert active.job_active == true
+    assert active.retry == nil
+
+    finish_delivery_job(delivery.id)
+
+    stopped = Yoto.delivery_controls!(ready.id)
+    assert stopped.delivery.status == :creating
+    assert stopped.job_active == false
+    assert stopped.retry == nil
+  end
+
+  test "delivery controls retry availability follows every active and terminal job state", %{
+    tmp_dir: root
+  } do
+    fixture = configured_ready(root)
+    ready = fixture.ready
+    connect()
+
+    assert {:ok, delivery} = Yoto.accept_delivery(ready.id)
+    failed = mark_failed(delivery)
+    assert failed.status == :failed
+
+    for state <- @active_states do
+      set_delivery_job_state(delivery.id, state)
+      controls = Yoto.delivery_controls!(ready.id)
+      assert controls.job_active == true
+      assert controls.retry == :active_job
+    end
+
+    for state <- @terminal_states do
+      set_delivery_job_state(delivery.id, state)
+      controls = Yoto.delivery_controls!(ready.id)
+      assert controls.job_active == false
+      assert controls.retry == :available
+    end
+
+    delete_delivery_jobs(delivery.id)
+    controls = Yoto.delivery_controls!(ready.id)
+    assert controls.job_active == false
+    assert controls.retry == :available
+  end
+
+  test "delivery controls ignore unrelated workers, queues and delivery IDs", %{tmp_dir: root} do
+    fixture = configured_ready(root)
+    ready = fixture.ready
+    connect()
+
+    assert {:ok, delivery} = Yoto.accept_delivery(ready.id)
+    failed = mark_failed(delivery)
+    assert failed.status == :failed
+    finish_delivery_job(delivery.id)
+
+    unrelated = [
+      Oban.Job.new(%{"delivery_id" => Ash.UUIDv7.generate()}, worker: @worker, queue: "yoto"),
+      Oban.Job.new(%{"delivery_id" => delivery.id}, worker: @import_worker, queue: "yoto"),
+      Oban.Job.new(%{"delivery_id" => delivery.id}, worker: @worker, queue: "other")
+    ]
+
+    for job <- unrelated do
+      assert {:ok, _job} = Oban.insert(job)
+    end
+
+    controls = Yoto.delivery_controls!(ready.id)
+    assert controls.job_active == false
+    assert controls.retry == :available
+  end
+
+  test "delivery controls report connection and master refusals for retry", %{tmp_dir: root} do
+    fixture = configured_ready(root)
+    ready = fixture.ready
+
+    connect()
+    assert {:ok, delivery} = Yoto.accept_delivery(ready.id)
+    finish_delivery_job(delivery.id)
+    failed = mark_failed(delivery)
+    assert failed.status == :failed
+
+    assert Yoto.delivery_controls!(ready.id).retry == :available
+
+    assert {:ok, connection} = Yoto.current_connection()
+    assert {:ok, _connection} = Yoto.require_reconnection(connection)
+    assert Yoto.delivery_controls!(ready.id).retry == :reconnect_required
+
+    # A missing or oversize owned master is a media refusal, not a hidden
+    # retry opportunity. The small master bytes are restored after each case.
+    master_file = Path.join(fixture.storage_root, fixture.master_path)
+    master_bytes = File.read!(master_file)
+
+    assert {:ok, _connection} =
+             Yoto.save_connection(%{
+               tokens: @pair,
+               expires_at: ~U[2030-01-01 00:00:00Z],
+               scopes: @scopes
+             })
+
+    File.rm!(master_file)
+    assert Yoto.delivery_controls!(ready.id).retry == :master_unavailable
+
+    File.write!(master_file, master_bytes)
+    File.chmod!(master_file, 0o600)
+    assert Yoto.delivery_controls!(ready.id).retry == :available
+
+    write_sparse(master_file, @max_size_bytes + 1)
+    assert Yoto.delivery_controls!(ready.id).retry == :too_large
+
+    File.write!(master_file, master_bytes)
+    File.chmod!(master_file, 0o600)
+  end
+
+  test "delivery controls report a missing connection before media eligibility", %{tmp_dir: root} do
+    fixture = configured_ready(root)
+    ready = fixture.ready
+    connect()
+
+    assert {:ok, delivery} = Yoto.accept_delivery(ready.id)
+    finish_delivery_job(delivery.id)
+    failed = mark_failed(delivery)
+    assert failed.status == :failed
+
+    Repo.query!("DELETE FROM yoto_connection")
+
+    controls = Yoto.delivery_controls!(ready.id)
+    assert controls.job_active == false
+    assert controls.retry == :not_connected
+  end
+
+  defp configured_ready(root) do
+    storage_root = DeliveryFixture.configured_storage_root()
+    input_root = Path.join(root, "configured-input-#{System.unique_integer([:positive])}")
+    fixture = DeliveryFixture.ready_audiobook_in_storage(storage_root, input_root)
+
+    ExUnit.Callbacks.on_exit(fn ->
+      File.rm_rf(Path.join(storage_root, fixture.ready.storage_directory))
+    end)
+
+    fixture
   end
 
   defp connect do

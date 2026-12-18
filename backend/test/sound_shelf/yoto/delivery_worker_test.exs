@@ -513,7 +513,8 @@ defmodule SoundShelf.Yoto.DeliveryWorkerTest do
     end
 
     test "a crash after the claim leaves creating without a fake outgoing create", %{root: root} do
-      {_fixture, delivery} = accepted_delivery(root)
+      {fixture, delivery} = accepted_delivery(root)
+      subscribe_delivery(fixture.ready)
 
       crash =
         {:before_dispatch,
@@ -535,7 +536,11 @@ defmodule SoundShelf.Yoto.DeliveryWorkerTest do
       assert persisted.status == :creating
       assert persisted.playlist_id == nil
       assert_received {:status_at_create_entry, :creating}
-      refute_received {:yoto_delivery_changed, _audiobook_id}
+
+      # The worker itself crashed before it could announce a result, but the
+      # job-settlement listener still publishes the same ID-only invalidation.
+      assert_received {:yoto_delivery_changed, audiobook_id}
+      assert audiobook_id == fixture.ready.id
       assert provider_request_kinds(3) == [:upload_url, :put, :poll]
       refute_received {:provider_request, _request}
       assert_replay_is_inert(delivery)
