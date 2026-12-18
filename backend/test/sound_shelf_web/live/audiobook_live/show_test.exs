@@ -20,9 +20,14 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
   import Ecto.Query
   import PhoenixTest
   import SoundShelf.Generator
+  import SoundShelf.Yoto.VaultFixture, only: [install_synthetic_vault: 1]
 
   alias SoundShelf.Library
   alias SoundShelf.Repo
+  alias SoundShelf.Yoto
+  alias SoundShelf.Yoto.Client
+  alias SoundShelf.Yoto.DeliveryFixture
+  alias SoundShelf.Yoto.TokenClient
   alias SoundShelfWeb.AudiobookLive.Show
 
   # The warning the media module records for a practical unsupported
@@ -34,6 +39,12 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
 
   # The states the queue still owns.
   @active_states ["available", "scheduled", "executing", "retryable", "suspended"]
+
+  @journey_upload_id "ui-upload-123"
+  @journey_signed_url "https://signed-upload.example.test/upload/#{@journey_upload_id}?X-Amz-Signature=ui-canary&x-id=PutObject"
+  @journey_transcoded_hash "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+  @journey_card_id "AB12C"
+  @library_snapshot_fields [:title, :author, :state, :master_path, :storage_directory]
 
   # PhoenixTest routes through the endpoint itself; ConnCase only hands it to
   # Phoenix.ConnTest dispatches.
@@ -1146,6 +1157,397 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
     end
   end
 
+  describe "Yoto delivery" do
+    setup :install_synthetic_vault
+
+    setup do
+      Req.Test.verify_on_exit!()
+      :ok
+    end
+
+    setup {SoundShelf.TmpCase, :setup_tmp_dir}
+
+    setup %{tmp_dir: tmp_dir} do
+      storage_root = DeliveryFixture.configured_storage_root()
+      input_root = Path.join(tmp_dir, "input")
+      fixture = DeliveryFixture.ready_audiobook_in_storage(storage_root, input_root)
+
+      ExUnit.Callbacks.on_exit(fn ->
+        File.rm_rf(Path.join(storage_root, fixture.ready.storage_directory))
+      end)
+
+      {:ok, fixture: fixture}
+    end
+
+    test "Send drains the real job and renders the stored playlist association", %{
+      conn: conn,
+      fixture: fixture
+    } do
+      DeliveryFixture.connect()
+      stub_yoto_journey_provider()
+
+      library_before = library_snapshot(fixture)
+
+      session =
+        conn
+        |> visit("/audiobooks/#{fixture.ready.id}")
+        |> assert_has("button#send-to-yoto", text: "Send to Yoto")
+        |> refute_has("button#send-to-yoto[disabled]")
+
+      session = click_button(session, "Send to Yoto")
+
+      assert_has(session, "button#send-to-yoto[disabled]")
+      assert_has(session, "#yoto-delivery-status", text: "being sent to Yoto")
+      refute_has(session, "#yoto-delivery", text: "%")
+
+      assert {:ok, delivery} = Yoto.delivery_for_audiobook(fixture.ready.id)
+      assert delivery.status == :pending
+      assert [%Oban.Job{queue: "yoto", max_attempts: 1, args: args}] = yoto_jobs(delivery.id)
+      assert args == %{"delivery_id" => delivery.id}
+
+      assert %{success: 1, failure: 0, discard: 0} = drain_yoto()
+
+      assert_has(session, "#yoto-delivery-status", text: @journey_card_id, timeout: 2_000)
+      assert_has(session, "#yoto-delivery-status", text: fixture.ready.title)
+      refute_has(session, "button#send-to-yoto:not([disabled])")
+
+      assert {:ok, delivered} = Yoto.delivery_for_audiobook(fixture.ready.id)
+      assert delivered.status == :delivered
+      assert delivered.playlist_id == @journey_card_id
+      assert delivered.playlist_title == fixture.ready.title
+
+      assert yoto_journey_requests() == [:upload_url, :put, :poll, :create]
+      assert [%Oban.Job{}] = yoto_jobs(delivery.id)
+      assert_library_unchanged(fixture, library_before)
+
+      reopened =
+        build_conn()
+        |> PhoenixTest.put_endpoint(SoundShelfWeb.Endpoint)
+        |> visit("/audiobooks/#{fixture.ready.id}")
+
+      assert_has(reopened, "#yoto-delivery-status", text: @journey_card_id)
+      refute_has(reopened, "button#send-to-yoto:not([disabled])")
+    end
+
+    test "a real failed drain reports failure and preserves the library", %{
+      conn: conn,
+      fixture: fixture
+    } do
+      DeliveryFixture.connect()
+      stub_yoto_journey_provider(:rejected)
+      library_before = library_snapshot(fixture)
+
+      session =
+        conn
+        |> visit("/audiobooks/#{fixture.ready.id}")
+        |> click_button("Send to Yoto")
+
+      assert_has(session, "#yoto-delivery-status", text: "being sent to Yoto", timeout: 2_000)
+      assert {:ok, _pending} = Yoto.delivery_for_audiobook(fixture.ready.id)
+
+      assert %{success: 1, failure: 0, discard: 0} = drain_yoto()
+
+      assert_has(session, "#yoto-delivery-status", text: "could not be sent", timeout: 2_000)
+      refute_has(session, "button#send-to-yoto:not([disabled])")
+      refute_has(session, "#yoto-delivery", text: "Retry")
+
+      assert {:ok, failed} = Yoto.delivery_for_audiobook(fixture.ready.id)
+      assert failed.status == :failed
+      assert failed.failure_code == :upload_failed
+      assert failed.playlist_id == nil
+      assert yoto_journey_requests() == [:upload_url, :put]
+      assert_library_unchanged(fixture, library_before)
+    end
+
+    test "a second open session follows acceptance and a stale click cannot duplicate the job", %{
+      conn: conn,
+      fixture: fixture
+    } do
+      DeliveryFixture.connect()
+      stub_yoto_journey_provider()
+
+      first = visit(conn, "/audiobooks/#{fixture.ready.id}")
+
+      second =
+        build_conn()
+        |> PhoenixTest.put_endpoint(SoundShelfWeb.Endpoint)
+        |> visit("/audiobooks/#{fixture.ready.id}")
+
+      stale_socket = live_socket(second)
+      first = click_button(first, "Send to Yoto")
+
+      assert_has(first, "#yoto-delivery-status", text: "being sent to Yoto", timeout: 2_000)
+      assert {:ok, delivery} = Yoto.delivery_for_audiobook(fixture.ready.id)
+      assert_has(second, "#yoto-delivery-status", text: "being sent to Yoto", timeout: 2_000)
+
+      {:noreply, pending_socket} = Show.handle_event("send_to_yoto", %{}, stale_socket)
+      assert_receive :send_to_yoto
+      {:noreply, _refused_socket} = Show.handle_info(:send_to_yoto, pending_socket)
+
+      assert [%Oban.Job{}] = yoto_jobs(delivery.id)
+      assert {:error, _refusal} = Yoto.accept_delivery(fixture.ready.id)
+
+      assert %{success: 1} = drain_yoto()
+      assert_has(first, "#yoto-delivery-status", text: @journey_card_id, timeout: 2_000)
+      assert_has(second, "#yoto-delivery-status", text: @journey_card_id, timeout: 2_000)
+      assert yoto_journey_requests() == [:upload_url, :put, :poll, :create]
+      assert [%Oban.Job{}] = yoto_jobs(delivery.id)
+    end
+
+    test "delivery is reread from the database when the page is reopened before and after the job",
+         %{
+           conn: conn,
+           fixture: fixture
+         } do
+      DeliveryFixture.connect()
+      stub_yoto_journey_provider()
+
+      session =
+        conn
+        |> visit("/audiobooks/#{fixture.ready.id}")
+        |> click_button("Send to Yoto")
+
+      assert_has(session, "#yoto-delivery-status", text: "being sent to Yoto", timeout: 2_000)
+
+      # Closing the browser does not cancel the committed queue job.
+      view_pid = session.view.pid
+      GenServer.stop(view_pid)
+      refute Process.alive?(view_pid)
+
+      reopened_pending =
+        build_conn()
+        |> PhoenixTest.put_endpoint(SoundShelfWeb.Endpoint)
+        |> visit("/audiobooks/#{fixture.ready.id}")
+
+      assert_has(reopened_pending, "#yoto-delivery-status", text: "being sent to Yoto")
+      assert_has(reopened_pending, "button#send-to-yoto[disabled]")
+
+      # Close that view too, so the terminal notification is missed before a
+      # fresh mount rebuilds from the database.
+      pending_view_pid = reopened_pending.view.pid
+      GenServer.stop(pending_view_pid)
+      refute Process.alive?(pending_view_pid)
+
+      assert %{success: 1} = drain_yoto()
+
+      reopened_done =
+        build_conn()
+        |> PhoenixTest.put_endpoint(SoundShelfWeb.Endpoint)
+        |> visit("/audiobooks/#{fixture.ready.id}")
+
+      assert_has(reopened_done, "#yoto-delivery-status", text: @journey_card_id)
+      refute_has(reopened_done, "button#send-to-yoto:not([disabled])")
+    end
+
+    test "a disconnected connection explains why Send is unavailable", %{
+      conn: conn,
+      fixture: fixture
+    } do
+      conn
+      |> visit("/audiobooks/#{fixture.ready.id}")
+      |> assert_has("button#send-to-yoto[disabled]")
+      |> assert_has("#yoto-delivery", text: "Connect Yoto before sending")
+      |> assert_has("#yoto-delivery a[href='/settings/yoto']", text: "Open Yoto settings")
+    end
+
+    test "a reconnect-required connection links only to Yoto settings", %{
+      conn: conn,
+      fixture: fixture
+    } do
+      connection = DeliveryFixture.connect()
+      assert {:ok, _connection} = Yoto.require_reconnection(connection)
+
+      conn
+      |> visit("/audiobooks/#{fixture.ready.id}")
+      |> assert_has("button#send-to-yoto[disabled]")
+      |> assert_has("#yoto-delivery", text: "Reconnect Yoto before sending")
+      |> assert_has("#yoto-delivery a[href='/settings/yoto']", text: "Open Yoto settings")
+    end
+
+    test "a processing audiobook has no active Send control", %{conn: conn} do
+      DeliveryFixture.connect()
+      book = generate(audiobook(title: "Processing Yoto Book"))
+
+      conn
+      |> visit("/audiobooks/#{book.id}")
+      |> refute_has("button#send-to-yoto:not([disabled])")
+    end
+
+    test "an oversized master is ineligible with a bounded reason", %{
+      conn: conn,
+      fixture: fixture
+    } do
+      DeliveryFixture.connect()
+      make_sparse_oversize(Path.join(fixture.storage_root, fixture.master_path))
+
+      conn
+      |> visit("/audiobooks/#{fixture.ready.id}")
+      |> assert_has("button#send-to-yoto[disabled]")
+      |> assert_has("#yoto-delivery", text: "no larger than 100,000,000 bytes")
+    end
+
+    test "acceptance rechecks a master removed after the page was opened", %{
+      conn: conn,
+      fixture: fixture
+    } do
+      DeliveryFixture.connect()
+      session = visit(conn, "/audiobooks/#{fixture.ready.id}")
+      socket = live_socket(session)
+      master_file = Path.join(fixture.storage_root, fixture.master_path)
+      File.rm!(master_file)
+
+      {:noreply, pending_socket} = Show.handle_event("send_to_yoto", %{}, socket)
+      assert_receive :send_to_yoto
+      {:noreply, refused_socket} = Show.handle_info(:send_to_yoto, pending_socket)
+
+      assert_has(page_of(conn, refused_socket), "#yoto-delivery-status", text: "cannot be sent")
+      assert {:ok, nil} = Yoto.delivery_for_audiobook(fixture.ready.id)
+      assert yoto_jobs_for_book(fixture.ready.id) == []
+    end
+
+    test "a refusal disappears behind the persisted delivery accepted in another tab", %{
+      conn: conn,
+      fixture: fixture
+    } do
+      DeliveryFixture.connect()
+      first = visit(conn, "/audiobooks/#{fixture.ready.id}")
+
+      second =
+        build_conn()
+        |> PhoenixTest.put_endpoint(SoundShelfWeb.Endpoint)
+        |> visit("/audiobooks/#{fixture.ready.id}")
+
+      master_file = Path.join(fixture.storage_root, fixture.master_path)
+      master_bytes = File.read!(master_file)
+      File.rm!(master_file)
+
+      first = click_button(first, "Send to Yoto")
+      assert_has(first, "#yoto-send-message", text: "cannot be sent", timeout: 2_000)
+      assert {:ok, nil} = Yoto.delivery_for_audiobook(fixture.ready.id)
+
+      File.write!(master_file, master_bytes)
+      File.chmod!(master_file, 0o600)
+      second = click_button(second, "Send to Yoto")
+      assert_has(second, "#yoto-delivery-status", text: "being sent to Yoto", timeout: 2_000)
+      assert {:ok, delivery} = Yoto.delivery_for_audiobook(fixture.ready.id)
+      assert delivery.status == :pending
+
+      assert_has(first, "#yoto-delivery-status", text: "being sent to Yoto", timeout: 2_000)
+      refute_has(first, "#yoto-delivery-status", text: "cannot be sent")
+    end
+
+    test "failed unknown and delivered states have fixed presentation and no active Send", %{
+      conn: conn,
+      fixture: fixture
+    } do
+      DeliveryFixture.connect()
+      assert {:ok, delivery} = Yoto.accept_delivery(fixture.ready.id)
+      assert {:ok, failed} = Yoto.fail_pending_delivery(delivery, :master_unavailable)
+      assert failed.status == :failed
+
+      conn
+      |> visit("/audiobooks/#{fixture.ready.id}")
+      |> assert_has("#yoto-delivery-status", text: "could not be sent")
+      |> refute_has("button#send-to-yoto:not([disabled])")
+      |> refute_has("#yoto-delivery", text: "Retry")
+    end
+
+    test "a creating delivery keeps the same bounded pending presentation", %{
+      conn: conn,
+      fixture: fixture
+    } do
+      DeliveryFixture.connect()
+      assert {:ok, delivery} = Yoto.accept_delivery(fixture.ready.id)
+      assert {:ok, claimed} = Yoto.claim_delivery_creation(delivery)
+      assert claimed.status == :creating
+
+      conn
+      |> visit("/audiobooks/#{fixture.ready.id}")
+      |> assert_has("#yoto-delivery-status", text: "being sent to Yoto")
+      |> assert_has("button#send-to-yoto[disabled]")
+      |> refute_has("#yoto-delivery", text: "%")
+    end
+
+    test "an unknown delivery warns without retry and a delivered delivery shows escaped association",
+         %{
+           conn: conn,
+           fixture: fixture,
+           tmp_dir: tmp_dir
+         } do
+      DeliveryFixture.connect()
+      assert {:ok, delivery} = Yoto.accept_delivery(fixture.ready.id)
+      assert {:ok, claimed} = Yoto.claim_delivery_creation(delivery)
+      assert {:ok, unknown} = Yoto.mark_delivery_unknown(claimed)
+      assert unknown.status == :unknown
+
+      conn
+      |> visit("/audiobooks/#{fixture.ready.id}")
+      |> assert_has("#yoto-delivery-status", text: "outcome is uncertain")
+      |> refute_has("button#send-to-yoto:not([disabled])")
+      |> refute_has("#yoto-delivery", text: "Retry")
+
+      delivered_fixture =
+        DeliveryFixture.ready_audiobook_in_storage(
+          DeliveryFixture.configured_storage_root(),
+          Path.join(tmp_dir, "delivered-input"),
+          "Delivered Book"
+        )
+
+      ExUnit.Callbacks.on_exit(fn ->
+        File.rm_rf(
+          Path.join(
+            DeliveryFixture.configured_storage_root(),
+            delivered_fixture.ready.storage_directory
+          )
+        )
+      end)
+
+      assert {:ok, delivered_delivery} = Yoto.accept_delivery(delivered_fixture.ready.id)
+      assert {:ok, claimed_delivered} = Yoto.claim_delivery_creation(delivered_delivery)
+
+      assert {:ok, delivered} =
+               Yoto.complete_delivery(claimed_delivered, "XY12Z", "<b>Playlist</b>")
+
+      assert delivered.status == :delivered
+
+      delivered_session =
+        build_conn()
+        |> PhoenixTest.put_endpoint(SoundShelfWeb.Endpoint)
+        |> visit("/audiobooks/#{delivered_fixture.ready.id}")
+
+      assert_has(delivered_session, "#yoto-delivery-status", text: "Sent to Yoto")
+      assert_has(delivered_session, "#yoto-delivery-status", text: "<b>Playlist</b>")
+      assert_has(delivered_session, "#yoto-delivery-status", text: "XY12Z")
+      refute_has(delivered_session, "#yoto-delivery b")
+      refute_has(delivered_session, "button#send-to-yoto:not([disabled])")
+    end
+
+    test "a delivery message for another audiobook does not change this page", %{
+      conn: conn,
+      fixture: fixture
+    } do
+      DeliveryFixture.connect()
+      session = visit(conn, "/audiobooks/#{fixture.ready.id}")
+      send(session.view.pid, {:yoto_delivery_changed, Ecto.UUID.generate()})
+
+      assert_has(session, "button#send-to-yoto", text: "Send to Yoto")
+      refute_has(session, "button#send-to-yoto[disabled]")
+    end
+
+    test "a delivery read failure fails closed instead of looking sendable", %{
+      conn: conn,
+      fixture: fixture
+    } do
+      DeliveryFixture.connect()
+      Repo.query!("ALTER TABLE yoto_deliveries RENAME COLUMN status TO status_unreadable")
+
+      conn
+      |> visit("/audiobooks/#{fixture.ready.id}")
+      |> assert_has("#yoto-delivery-status", text: "could not be read")
+      |> refute_has("button#send-to-yoto:not([disabled])")
+    end
+  end
+
   describe "shared chrome" do
     test "provides landmarks, a skip link, a page title and named theme buttons", %{conn: conn} do
       book = generate(audiobook(title: "Chrome Book"))
@@ -1330,5 +1732,139 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
       )
 
     Repo.all(query)
+  end
+
+  defp stub_yoto_journey_provider(put_result \\ :ok) do
+    test = self()
+
+    Process.put({Client, :req_test_options}, plug: {Req.Test, self()})
+    Process.put({TokenClient, :req_test_options}, plug: {Req.Test, self()})
+
+    Req.Test.stub(self(), fn conn ->
+      conn = Plug.Conn.fetch_query_params(conn)
+      {:ok, body, conn} = Plug.Conn.read_body(conn)
+      kind = journey_request_kind(conn)
+      send(test, {:yoto_journey_request, kind, body})
+      journey_response(conn, kind, put_result)
+    end)
+  end
+
+  defp journey_request_kind(conn) do
+    case {conn.method, conn.request_path} do
+      {"GET", "/media/transcode/audio/uploadUrl"} -> :upload_url
+      {"PUT", _path} -> :put
+      {"GET", "/media/upload/" <> _path} -> :poll
+      {"POST", "/content"} -> :create
+      _unexpected -> :unexpected
+    end
+  end
+
+  defp journey_response(conn, :upload_url, _put_result) do
+    send_journey_json(conn, %{
+      "upload" => %{"uploadId" => @journey_upload_id, "uploadUrl" => @journey_signed_url}
+    })
+  end
+
+  defp journey_response(conn, :put, :ok), do: Plug.Conn.send_resp(conn, :ok, "")
+
+  defp journey_response(conn, :put, :rejected),
+    do: Plug.Conn.send_resp(conn, :forbidden, "rejected")
+
+  defp journey_response(conn, :poll, _put_result) do
+    send_journey_json(conn, %{
+      "transcode" => %{
+        "transcodedSha256" => @journey_transcoded_hash,
+        "transcodedInfo" => %{
+          "duration" => 12.5,
+          "fileSize" => 200_000,
+          "channels" => 2,
+          "format" => "aac"
+        }
+      }
+    })
+  end
+
+  defp journey_response(conn, :create, _put_result),
+    do: send_journey_json(conn, %{"card" => %{"cardId" => @journey_card_id}})
+
+  defp journey_response(conn, _unexpected, _put_result),
+    do: Plug.Conn.send_resp(conn, :internal_server_error, "unexpected")
+
+  defp send_journey_json(conn, body) do
+    conn
+    |> Plug.Conn.put_resp_content_type("application/json")
+    |> Plug.Conn.send_resp(:ok, Jason.encode!(body))
+  end
+
+  defp yoto_journey_requests do
+    receive do
+      {:yoto_journey_request, kind, _body} -> [kind | yoto_journey_requests()]
+    after
+      0 -> []
+    end
+  end
+
+  defp drain_yoto, do: Oban.drain_queue(queue: :yoto)
+
+  defp yoto_jobs(delivery_id) do
+    query =
+      from(job in Oban.Job,
+        where:
+          job.worker == "SoundShelf.Yoto.DeliveryWorker" and
+            job.args["delivery_id"] == ^delivery_id
+      )
+
+    Repo.all(query)
+  end
+
+  defp yoto_jobs_for_book(audiobook_id) do
+    case Yoto.delivery_for_audiobook(audiobook_id) do
+      {:ok, nil} -> []
+      {:ok, delivery} -> yoto_jobs(delivery.id)
+    end
+  end
+
+  defp import_job_count(audiobook_id) do
+    query =
+      from(job in Oban.Job,
+        where:
+          job.worker == "SoundShelf.Library.ImportWorker" and
+            job.args["audiobook_id"] == ^audiobook_id
+      )
+
+    Repo.aggregate(query, :count)
+  end
+
+  defp library_snapshot(fixture) do
+    book = Library.get_audiobook!(fixture.ready.id)
+    master_file = Path.join(fixture.storage_root, fixture.master_path)
+
+    %{
+      book: Map.take(book, @library_snapshot_fields),
+      master_bytes: File.read!(master_file),
+      import_jobs: import_job_count(fixture.ready.id)
+    }
+  end
+
+  defp assert_library_unchanged(fixture, snapshot) do
+    book_after = Library.get_audiobook!(fixture.ready.id)
+    assert Map.take(book_after, @library_snapshot_fields) == snapshot.book
+
+    master_file = Path.join(fixture.storage_root, fixture.master_path)
+    assert File.read!(master_file) == snapshot.master_bytes
+    assert import_job_count(fixture.ready.id) == snapshot.import_jobs
+
+    download =
+      build_conn()
+      |> get("/audiobooks/#{fixture.ready.id}/download")
+
+    assert response(download, :ok) == snapshot.master_bytes
+    assert ["audio/mpeg" <> _rest] = get_resp_header(download, "content-type")
+  end
+
+  defp make_sparse_oversize(path) do
+    File.open!(path, [:write, :raw], fn file ->
+      :ok = :file.pwrite(file, 100_000_000, <<0>>)
+    end)
   end
 end
