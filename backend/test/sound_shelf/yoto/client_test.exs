@@ -17,6 +17,8 @@ defmodule SoundShelf.Yoto.ClientTest do
   @upload_id "-JTCEUt18dYMVDUx_8Ncy"
   @transcoded_hash "ZCLKqoOhYCsXwwANZyIoaKSPHO8np9ohLD36dtGfjQE"
   @signed_url "https://signed-upload.example.test/upload/#{@upload_id}?X-Amz-Signature=signed-query-canary&x-id=PutObject"
+  @cover_bytes <<255, 216, 255, 224, 0, 16, "JFIF", 0, 1, 1, 255, 217>>
+  @cover_media_url "https://card-content.aws.fooropa.com/1bErAD2CBDPwN88jdjBO7aVSR1OGL5DOq05fyz6PioCs~/pub/uiM3MMWgQkG_zdd_EYHd93Z2OQSH5Hn069wDGdWANMc"
 
   setup do
     Req.Test.verify_on_exit!()
@@ -649,6 +651,115 @@ defmodule SoundShelf.Yoto.ClientTest do
     end
   end
 
+  describe "upload_cover/3" do
+    test "posts the cover bytes with the saved media type and the exact conversion query" do
+      stub_api(fn conn ->
+        {body, conn} = read_all(conn)
+        observation = observe_request(conn)
+
+        send(
+          self(),
+          {:cover_request,
+           Map.merge(observation, %{
+             content_type: header(conn, "content-type"),
+             body: body
+           })}
+        )
+
+        send_json(conn, 200, documented_cover_response())
+      end)
+
+      assert {:ok, @cover_media_url} = Client.upload_cover(@token, @cover_bytes, "image/jpeg")
+
+      assert_received {:cover_request, request}
+      assert request.method == "POST"
+      assert request.host == @api_host
+      assert request.path == "/media/coverImage/user/me/upload"
+      assert request.query == %{"autoconvert" => "true", "coverType" => "default"}
+      assert request.authorization == "Bearer #{@token}"
+      assert request.accept == "application/json"
+      assert request.content_type == "image/jpeg"
+      assert request.body == @cover_bytes
+    end
+
+    test "passes the saved PNG media type through unchanged" do
+      stub_api(fn conn ->
+        {_body, conn} = read_all(conn)
+        send(self(), {:cover_content_type, header(conn, "content-type")})
+        send_json(conn, 200, documented_cover_response())
+      end)
+
+      assert {:ok, @cover_media_url} = Client.upload_cover(@token, @cover_bytes, "image/png")
+      assert_received {:cover_content_type, "image/png"}
+    end
+
+    test "client errors, server errors and transport errors use bounded reasons" do
+      cases = [
+        {&send_json(&1, 403, %{"error" => %{"code" => "forbidden"}}), :upstream_rejected},
+        {&send_json(&1, 400, %{"error" => %{"code" => "bad-request"}}), :upstream_rejected},
+        {&send_json(&1, 500, %{}), :upstream_error},
+        {&Req.Test.transport_error(&1, :timeout), :request_failed}
+      ]
+
+      for {respond, reason} <- cases do
+        stub_api(respond)
+        assert {:error, ^reason} = Client.upload_cover(@token, @cover_bytes, "image/jpeg")
+      end
+    end
+
+    test "malformed success bodies and missing or unusable media URLs fail closed" do
+      unusable_url_bodies =
+        for url <- [
+              "/relative/pub/media-id",
+              "http://card-content.aws.fooropa.com/pub/media-id",
+              "https://user@card-content.aws.fooropa.com/pub/media-id",
+              "https:///pub/media-id",
+              "https://card-content.aws.fooropa.com/pub/malformed media id",
+              42,
+              nil
+            ] do
+          %{"coverImage" => %{"mediaId" => "media-id", "mediaUrl" => url}}
+        end
+
+      bodies =
+        [
+          %{},
+          %{"coverImage" => nil},
+          %{"coverImage" => %{}},
+          %{"coverImage" => 42},
+          %{"coverImage" => %{"mediaId" => "media-id"}},
+          Map.put(documented_cover_response(), "error", %{"code" => "failed"})
+        ] ++ unusable_url_bodies
+
+      for body <- bodies do
+        stub_api(&send_json(&1, 200, body))
+
+        assert {:error, :invalid_response} =
+                 Client.upload_cover(@token, @cover_bytes, "image/jpeg")
+      end
+
+      stub_api(&Plug.Conn.send_resp(&1, :ok, "not json"))
+      assert {:error, :invalid_response} = Client.upload_cover(@token, @cover_bytes, "image/jpeg")
+    end
+
+    test "redirects are not followed and do not issue a second request" do
+      requests = request_counter()
+
+      stub_api(fn conn ->
+        count = next_request(requests)
+
+        conn
+        |> Plug.Conn.put_resp_header("location", "https://elsewhere.example.test/upload")
+        |> send_json(302, %{})
+        |> tap(fn _conn -> send(self(), {:cover_redirect_response, count}) end)
+      end)
+
+      assert {:error, :upstream_error} = Client.upload_cover(@token, @cover_bytes, "image/jpeg")
+      assert_received {:cover_redirect_response, 1}
+      refute_received {:cover_redirect_response, 2}
+    end
+  end
+
   describe "privacy" do
     test "signed query and bearer canaries never appear in errors or logs" do
       path = temporary_master("master bytes")
@@ -665,6 +776,15 @@ defmodule SoundShelf.Yoto.ClientTest do
       refute log =~ @token
       refute inspect({:error, :request_failed}) =~ "signed-query-canary"
     end
+  end
+
+  defp documented_cover_response do
+    %{
+      "coverImage" => %{
+        "mediaId" => "uiM3MMWgQkG_zdd_EYHd93Z2OQSH5Hn069wDGdWANMc",
+        "mediaUrl" => @cover_media_url
+      }
+    }
   end
 
   defp playlist_payload do
