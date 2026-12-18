@@ -42,13 +42,23 @@ defmodule SoundShelf.Yoto do
     "yoto:delivery:" <> audiobook_id
   end
 
-  @doc "Publishes an ID-only delivery-change notification for one audiobook."
+  @doc """
+  Publishes an ID-only delivery-change notification for one audiobook.
+
+  A missing PubSub registry is the bounded `:pubsub_unavailable` error, not
+  an exception: a caller at an application boundary can decline the
+  announcement and stay alive for the next one.
+  """
   @spec notify_delivery_changed(String.t()) :: :ok | {:error, term()}
   def notify_delivery_changed(audiobook_id) when is_binary(audiobook_id) do
-    Phoenix.PubSub.broadcast(
-      SoundShelf.PubSub,
-      delivery_topic(audiobook_id),
-      {:yoto_delivery_changed, audiobook_id}
-    )
+    if Process.whereis(SoundShelf.PubSub) do
+      Phoenix.PubSub.broadcast(
+        SoundShelf.PubSub,
+        delivery_topic(audiobook_id),
+        {:yoto_delivery_changed, audiobook_id}
+      )
+    else
+      {:error, :pubsub_unavailable}
+    end
   end
 end

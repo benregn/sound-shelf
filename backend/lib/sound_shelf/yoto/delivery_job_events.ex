@@ -12,10 +12,14 @@ defmodule SoundShelf.Yoto.DeliveryJobEvents do
   Only the delivery worker of the `yoto` queue is handled: a completed,
   cancelled or discarded job publishes the same ID-only invalidation the
   worker itself uses, keyed by the audiobook of the delivery the job
-  carried. A retryable failure is not a settlement, and every other
-  worker, queue, state and malformed job shape is ignored. The listener
-  never repairs, replays or mutates anything: the read of the delivery is
-  the only database access, and a delivery that is gone settles nothing.
+  carried. A retryable failure is not a settlement. Oban's Lifeline does
+  not emit a job event when it discards an orphaned executing job, so the
+  plugin's own stop event is read as the same settlement signal; rescued
+  jobs remain active and are not settlements. Every other worker, queue,
+  state and malformed job shape is ignored. The listener never repairs,
+  replays or mutates anything: reading the delivery and resolving the
+  settled job IDs are its only database accesses, and a delivery that is
+  gone settles nothing.
 
   If the event is lost — a VM crash can lose anything in flight — the
   persisted state stays authoritative and a reopened or reloaded page
@@ -23,12 +27,13 @@ defmodule SoundShelf.Yoto.DeliveryJobEvents do
   """
 
   alias SoundShelf.AshError
+  alias SoundShelf.ObanJobActivity
   alias SoundShelf.Yoto
 
   require Logger
 
   @handler_id "sound-shelf-yoto-delivery-job-events"
-  @events [[:oban, :job, :stop], [:oban, :job, :exception]]
+  @events [[:oban, :job, :stop], [:oban, :job, :exception], [:oban, :plugin, :stop]]
   @worker "SoundShelf.Yoto.DeliveryWorker"
   @queue "yoto"
 
@@ -59,6 +64,7 @@ defmodule SoundShelf.Yoto.DeliveryJobEvents do
   def handle_event(event, _measure, metadata, _config) when event in @events do
     case project(event, metadata) do
       {:announce, delivery_id} -> announce(delivery_id)
+      {:settled_jobs, job_ids} -> announce_jobs(job_ids)
       :ignore -> :ok
     end
 
@@ -81,7 +87,27 @@ defmodule SoundShelf.Yoto.DeliveryJobEvents do
     end
   end
 
+  defp project([:oban, :plugin, :stop], metadata) do
+    case metadata do
+      %{plugin: Oban.Lifeline} -> {:settled_jobs, lifeline_discards(metadata)}
+      _other_plugin -> :ignore
+    end
+  end
+
   defp project(_event, _metadata), do: :ignore
+
+  # The plugin event carries only the job ID, queue and state of each
+  # rescued or discarded job. A discarded job on the delivery queue is a
+  # settlement; a rescued job is active again and never settles anything.
+  defp lifeline_discards(metadata) do
+    metadata
+    |> Map.get(:discarded_jobs, [])
+    |> List.wrap()
+    |> Enum.flat_map(fn
+      %{id: id, queue: @queue} when is_integer(id) -> [id]
+      _other -> []
+    end)
+  end
 
   # The delivery of the recorded job. Only the delivery worker of the
   # delivery queue is handled, and only a generated UUIDv7 identity is
@@ -89,6 +115,12 @@ defmodule SoundShelf.Yoto.DeliveryJobEvents do
   # the canonical form.
   defp identity(%{args: %{"delivery_id" => id}, worker: @worker, queue: @queue})
        when is_binary(id) do
+    canonical_delivery_id(id)
+  end
+
+  defp identity(_job), do: :ignore
+
+  defp canonical_delivery_id(id) when is_binary(id) do
     with {:ok, raw} <- Ecto.UUID.dump(id),
          {:ok, canonical} <- Ecto.UUID.load(raw),
          true <- String.at(canonical, 14) == "7" do
@@ -98,17 +130,37 @@ defmodule SoundShelf.Yoto.DeliveryJobEvents do
     end
   end
 
-  defp identity(_job), do: :ignore
+  defp canonical_delivery_id(_id), do: :ignore
+
+  # Lifeline metadata names jobs, not deliveries. One query resolves the
+  # delivery IDs of the settled delivery-worker jobs; malformed or foreign
+  # IDs are ignored exactly like malformed job events.
+  defp announce_jobs([]), do: :ok
+
+  defp announce_jobs(job_ids) do
+    delivery_ids = ObanJobActivity.args_values(job_ids, @queue, @worker, "delivery_id")
+
+    Enum.each(delivery_ids, fn delivery_id ->
+      case canonical_delivery_id(delivery_id) do
+        {:announce, canonical} -> announce(canonical)
+        :ignore -> :ok
+      end
+    end)
+  end
 
   # The announcement needs the audiobook of the delivery, so the delivery
   # row is read once. A delivery that is gone has nothing to announce; any
   # other read failure is a bounded warning, because the persisted state
-  # stays authoritative and the next read rebuilds from it.
+  # stays authoritative and the next read rebuilds from it. A publication
+  # failure is bounded in the same way: it must never raise through the
+  # telemetry handler and detach every later settlement.
   defp announce(delivery_id) do
     case Yoto.get_delivery(delivery_id) do
       {:ok, delivery} ->
-        :ok = Yoto.notify_delivery_changed(delivery.audiobook_id)
-        :ok
+        case notify(delivery.audiobook_id) do
+          :ok -> :ok
+          {:error, _reason} -> announcement_refused(delivery_id)
+        end
 
       {:error, error} ->
         if AshError.not_found?(error), do: :ok, else: refused(delivery_id)
@@ -120,5 +172,20 @@ defmodule SoundShelf.Yoto.DeliveryJobEvents do
   defp refused(delivery_id) do
     Logger.warning("event=delivery_settlement_read_refused id=#{delivery_id}")
     :ok
+  end
+
+  defp announcement_refused(delivery_id) do
+    Logger.warning("event=delivery_settlement_announcement_refused id=#{delivery_id}")
+    :ok
+  end
+
+  # Test seam only: the locked publication is injected through the process
+  # dictionary, the same pattern as the Req test seams. Production always
+  # uses Yoto.notify_delivery_changed/1.
+  defp notify(audiobook_id) do
+    case Process.get({__MODULE__, :notify_delivery_changed}) do
+      fun when is_function(fun, 1) -> fun.(audiobook_id)
+      _none -> Yoto.notify_delivery_changed(audiobook_id)
+    end
   end
 end

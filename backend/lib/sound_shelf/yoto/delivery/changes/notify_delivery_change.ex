@@ -26,12 +26,22 @@ defmodule SoundShelf.Yoto.Delivery.Changes.NotifyDeliveryChange do
     Ash.Changeset.after_transaction(changeset, fn _changeset, result ->
       case result do
         {:ok, record} ->
-          :ok = Yoto.notify_delivery_changed(record.audiobook_id)
+          publish(record)
           {:ok, record}
 
         {:error, _error} ->
           result
       end
     end)
+  end
+
+  # The write already committed. The announcement is only a hint, so a
+  # transient publication failure never fails the completed action; the
+  # next read rebuilds from the persisted state.
+  defp publish(record) do
+    case Yoto.notify_delivery_changed(record.audiobook_id) do
+      :ok -> :ok
+      {:error, _reason} -> :ok
+    end
   end
 end

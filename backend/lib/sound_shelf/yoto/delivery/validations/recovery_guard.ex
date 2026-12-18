@@ -32,12 +32,11 @@ defmodule SoundShelf.Yoto.Delivery.Validations.RecoveryGuard do
   def init(opts), do: {:ok, opts}
 
   # The fragment templates are plain literals because Ash refuses anything
-  # else as injection protection. Their worker, queue and states are the
-  # compile-time constants of the shared predicate in
-  # SoundShelf.Yoto.Delivery.ActiveJob; `exists_sql/0` there builds the same
-  # text from the canonical list, and the recovery tests assert that the
-  # two never drift apart. The only query parameter is the delivery ID of
-  # the row being updated, as text.
+  # else as injection protection. They cannot call the shared predicate in
+  # SoundShelf.Yoto.Delivery.ActiveJob, so the worker, queue and states are
+  # duplicated here by necessity and kept in step by hand; the recovery
+  # tests cover every active state behaviorally for both actions. The only
+  # query parameter is the delivery ID of the row being updated, as text.
   @impl Ash.Resource.Validation
   def atomic(changeset, _opts, _context) do
     delivery_id = changeset.data.id

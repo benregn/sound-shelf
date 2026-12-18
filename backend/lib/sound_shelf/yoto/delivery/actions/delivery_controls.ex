@@ -36,7 +36,9 @@ defmodule SoundShelf.Yoto.Delivery.Actions.DeliveryControls do
   alias SoundShelf.Yoto.RuntimeReadiness
 
   typed_struct do
-    field :delivery, :map, description: "The current delivery row, or nil when the audiobook has none."
+    field :delivery, :struct,
+      constraints: [instance_of: SoundShelf.Yoto.Delivery],
+      description: "The current delivery row, or nil when the audiobook has none."
 
     field :job_active, :boolean,
       description: """
@@ -64,8 +66,6 @@ defmodule SoundShelf.Yoto.Delivery.Actions.DeliveryControls do
       {:ok, projection(audiobook_id, delivery)}
     end
   end
-
-  def read(_audiobook_id), do: {:ok, %__MODULE__{delivery: nil, job_active: nil, retry: nil}}
 
   defp projection(_audiobook_id, nil) do
     %__MODULE__{delivery: nil, job_active: nil, retry: nil}

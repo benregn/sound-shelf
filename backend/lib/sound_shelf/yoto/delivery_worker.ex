@@ -300,8 +300,13 @@ defmodule SoundShelf.Yoto.DeliveryWorker do
   end
 
   defp notify(delivery) do
-    :ok = Yoto.notify_delivery_changed(delivery.audiobook_id)
-    :ok
+    # The write already committed. The announcement is only a hint, so a
+    # transient publication failure never turns the completed delivery
+    # transition into a worker failure.
+    case Yoto.notify_delivery_changed(delivery.audiobook_id) do
+      :ok -> :ok
+      {:error, _reason} -> :ok
+    end
   end
 
   defp valid_uuid?(value), do: match?({:ok, _uuid}, Ecto.UUID.cast(value))

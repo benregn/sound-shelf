@@ -51,7 +51,7 @@ defmodule SoundShelf.Yoto.Delivery.Changes.EnqueueDelivery do
         ]
       )
 
-    case Oban.insert(job) do
+    case insert(job) do
       {:ok, inserted} ->
         if inserted.conflict? do
           {:error, conflict_error()}
@@ -61,6 +61,16 @@ defmodule SoundShelf.Yoto.Delivery.Changes.EnqueueDelivery do
 
       {:error, _changeset} ->
         refuse_enqueue(record)
+    end
+  end
+
+  # Test seam only: the locked insertion is injected through the process
+  # dictionary, the same pattern as the Req test seams. Production always
+  # uses Oban.insert/1.
+  defp insert(job) do
+    case Process.get({__MODULE__, :insert}) do
+      fun when is_function(fun, 1) -> fun.(job)
+      _none -> Oban.insert(job)
     end
   end
 
