@@ -2,7 +2,7 @@
 
 Module id: `yoto-delivery`.
 
-Status: Approved product scope, separated from connection at the user's request after spec review. The explicit KISS constraint on durable duplicate prevention remains. Implementation has not started.
+Status: Approved product scope, separated from connection at the user's request after spec review. The explicit KISS constraint on durable duplicate prevention remains. v0.1 delivery including the #175 cover slice is implemented with green automated coverage traced in [docs/yoto-v0.1-verification.md](docs/yoto-v0.1-verification.md); the operator-approved real-provider verification remains pending there and no live contract claim in this spec is verified yet.
 
 ## Objective and scope
 
