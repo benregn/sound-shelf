@@ -42,11 +42,13 @@ defmodule SoundShelf.Application do
           SoundShelf.Yoto.OAuthAttempts,
           {Task.Supervisor, name: SoundShelf.Yoto.TaskSupervisor},
           SoundShelf.Repo,
+          # PubSub starts before the queue: a job may settle as soon as Oban
+          # starts, and its settlement announcement needs the registry.
+          {Phoenix.PubSub, name: SoundShelf.PubSub},
           # Oban needs the repo, so it starts after it. The queue, engine and rescue settings come
           # from the application environment.
           {Oban, Application.fetch_env!(:sound_shelf, Oban)},
           {DNSCluster, query: Application.get_env(:sound_shelf, :dns_cluster_query) || :ignore},
-          {Phoenix.PubSub, name: SoundShelf.PubSub},
           # Start a worker by calling: SoundShelf.Worker.start_link(arg)
           # {SoundShelf.Worker, arg},
           # Start to serve requests, typically the last entry
