@@ -121,12 +121,13 @@ defmodule SoundShelf.Yoto.ClientTest do
   describe "put_master/4" do
     test "streams the master bytes with its media type, length and no bearer token" do
       path = temporary_master("0123456789abcdef" |> String.duplicate(1024))
+      test = self()
 
       stub_api(fn conn ->
         {body, conn} = read_all(conn)
 
         send(
-          self(),
+          test,
           {:put_request,
            %{
              method: conn.method,
@@ -163,6 +164,7 @@ defmodule SoundShelf.Yoto.ClientTest do
       assert :ok = Client.put_master(@signed_url, path, "audio/mpeg", File.stat!(path).size)
 
       requests = request_counter()
+      test = self()
 
       stub_api(fn conn ->
         count = next_request(requests)
@@ -170,7 +172,7 @@ defmodule SoundShelf.Yoto.ClientTest do
         conn
         |> Plug.Conn.put_resp_header("location", "https://elsewhere.example.test/upload")
         |> Plug.Conn.send_resp(:temporary_redirect, "")
-        |> tap(fn _conn -> send(self(), {:put_redirect, count}) end)
+        |> tap(fn _conn -> send(test, {:put_redirect, count}) end)
       end)
 
       assert {:error, :upstream_error} =
@@ -301,13 +303,14 @@ defmodule SoundShelf.Yoto.ClientTest do
       refute_received {:transcode_request, _request}
     end
 
-    test "malformed envelopes, explicit rejection and partial ready results fail closed" do
+    test "missing or malformed transcode fields fail closed instead of polling forever" do
       bodies = [
         %{},
         %{"transcode" => nil},
-        %{"transcode" => %{"transcodedInfo" => %{"duration" => 1}}},
-        %{"transcode" => %{"transcodedSha256" => @transcoded_hash}},
-        %{"transcode" => %{"transcodedSha256" => @transcoded_hash, "transcodedInfo" => %{}}},
+        %{"transcode" => %{}},
+        %{"transcode" => %{"unrelated" => true}},
+        %{"transcode" => %{"transcodedSha256" => 42, "transcodedInfo" => nil}},
+        %{"transcode" => %{"transcodedSha256" => @transcoded_hash, "transcodedInfo" => 42}},
         %{"error" => %{"code" => "failed"}},
         %{"transcode" => %{"error" => "failed"}}
       ]
@@ -318,6 +321,33 @@ defmodule SoundShelf.Yoto.ClientTest do
         assert {:error, reason} = Client.await_transcode(@token, @upload_id)
         assert reason in [:invalid_response, :transcode_rejected]
       end
+    end
+
+    test "incomplete but well-formed transcode results keep polling until complete" do
+      incomplete = [
+        %{"transcodedSha256" => @transcoded_hash},
+        %{"transcodedSha256" => @transcoded_hash, "transcodedInfo" => %{}},
+        %{"transcodedInfo" => %{"duration" => 59.5}},
+        %{
+          "transcodedSha256" => @transcoded_hash,
+          "transcodedInfo" => %{"duration" => 59.5, "fileSize" => nil}
+        }
+      ]
+
+      for transcode <- incomplete do
+        poll_stub([%{"transcode" => transcode}, ready_response()])
+        assert {:ok, _media} = Client.await_transcode(@token, @upload_id)
+      end
+    end
+
+    test "present but invalid partial media information fails immediately" do
+      transcode = %{
+        "transcodedSha256" => @transcoded_hash,
+        "transcodedInfo" => %{"duration" => 3_600}
+      }
+
+      poll_stub([%{"transcode" => transcode}, ready_response()])
+      assert {:error, :invalid_response} = Client.await_transcode(@token, @upload_id)
     end
 
     test "returned media limits and representations are exact" do
@@ -350,6 +380,11 @@ defmodule SoundShelf.Yoto.ClientTest do
         assert {:ok, media} = Client.await_transcode(@token, @upload_id)
         assert media.channels == expected
       end
+
+      empty_format = put_in(base, ["transcode", "transcodedInfo", "format"], "")
+      poll_stub([empty_format])
+      assert {:ok, media} = Client.await_transcode(@token, @upload_id)
+      assert media.format == ""
 
       for hash <- [
             "a" |> String.duplicate(64) |> String.downcase(),

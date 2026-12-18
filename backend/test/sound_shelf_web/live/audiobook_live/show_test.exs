@@ -1364,12 +1364,26 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
       |> assert_has("#yoto-delivery a[href='/settings/yoto']", text: "Open Yoto settings")
     end
 
-    test "a processing audiobook has no active Send control", %{conn: conn} do
+    test "a processing audiobook explains why Send is unavailable", %{conn: conn} do
       DeliveryFixture.connect()
       book = generate(audiobook(title: "Processing Yoto Book"))
 
       conn
       |> visit("/audiobooks/#{book.id}")
+      |> assert_has("#yoto-delivery", text: "available when the audiobook is ready")
+      |> assert_has("button#send-to-yoto[disabled]")
+      |> refute_has("button#send-to-yoto:not([disabled])")
+    end
+
+    test "a failed audiobook explains why Send is unavailable", %{conn: conn} do
+      DeliveryFixture.connect()
+      book = generate(audiobook(title: "Failed Yoto Book"))
+      assert {:ok, _failed} = Library.mark_failed(book, %{})
+
+      conn
+      |> visit("/audiobooks/#{book.id}")
+      |> assert_has("#yoto-delivery", text: "available when the audiobook is ready")
+      |> assert_has("button#send-to-yoto[disabled]")
       |> refute_has("button#send-to-yoto:not([disabled])")
     end
 

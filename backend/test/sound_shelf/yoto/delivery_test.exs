@@ -89,7 +89,7 @@ defmodule SoundShelf.Yoto.DeliveryTest do
                ready.id,
                %{
                  status: :failed,
-                 failure_code: :create_rejected,
+                 failure_code: :upload_failed,
                  playlist_id: "caller-controlled",
                  playlist_title: "caller controlled"
                },
@@ -133,6 +133,13 @@ defmodule SoundShelf.Yoto.DeliveryTest do
       :invalid_failure_code,
       sql,
       insert_delivery_params(other.id, failure_code: "provider diagnostic"),
+      "yoto_deliveries_failure_code_safe"
+    )
+
+    assert_sql_constraint(
+      :unwritable_create_rejection,
+      sql,
+      insert_delivery_params(other.id, failure_code: "create_rejected"),
       "yoto_deliveries_failure_code_safe"
     )
 
@@ -429,7 +436,7 @@ defmodule SoundShelf.Yoto.DeliveryTest do
       pending: [],
       creating: [],
       delivered: [playlist_id: "playlist-1", playlist_title: "The Long Book"],
-      failed: [failure_code: :create_rejected],
+      failed: [failure_code: :upload_failed],
       unknown: []
     ]
 
@@ -531,7 +538,7 @@ defmodule SoundShelf.Yoto.DeliveryTest do
 
     persisted = Yoto.get_delivery!(delivery.id)
     assert persisted.status == :failed
-    assert persisted.failure_code == :create_rejected
+    assert persisted.failure_code == :upload_failed
     assert delivery_job_total(delivery.id) == 1
   end
 
@@ -550,7 +557,7 @@ defmodule SoundShelf.Yoto.DeliveryTest do
 
       persisted = Yoto.get_delivery!(delivery.id)
       assert persisted.status == :failed
-      assert persisted.failure_code == :create_rejected
+      assert persisted.failure_code == :upload_failed
       assert [%Oban.Job{state: ^state}] = all_delivery_jobs(delivery.id)
     end
 
@@ -594,7 +601,7 @@ defmodule SoundShelf.Yoto.DeliveryTest do
 
     persisted = Yoto.get_delivery!(delivery.id)
     assert persisted.status == :failed
-    assert persisted.failure_code == :create_rejected
+    assert persisted.failure_code == :upload_failed
     assert delivery_job_total(delivery.id) == 1
   end
 
@@ -613,7 +620,7 @@ defmodule SoundShelf.Yoto.DeliveryTest do
     assert error_code(error) == :not_connected
     persisted = Yoto.get_delivery!(delivery.id)
     assert persisted.status == :failed
-    assert persisted.failure_code == :create_rejected
+    assert persisted.failure_code == :upload_failed
     assert delivery_job_total(delivery.id) == 1
   end
 
@@ -632,7 +639,7 @@ defmodule SoundShelf.Yoto.DeliveryTest do
     assert error_code(error) == :reconnect_required
     persisted = Yoto.get_delivery!(delivery.id)
     assert persisted.status == :failed
-    assert persisted.failure_code == :create_rejected
+    assert persisted.failure_code == :upload_failed
     assert delivery_job_total(delivery.id) == 1
   end
 
@@ -656,7 +663,7 @@ defmodule SoundShelf.Yoto.DeliveryTest do
 
     persisted = Yoto.get_delivery!(delivery.id)
     assert persisted.status == :failed
-    assert persisted.failure_code == :create_rejected
+    assert persisted.failure_code == :upload_failed
 
     assert [%Oban.Job{state: "discarded"}] = all_delivery_jobs(delivery.id)
     assert delivery_jobs(delivery.id) == []
@@ -909,7 +916,7 @@ defmodule SoundShelf.Yoto.DeliveryTest do
   end
 
   defp mark_failed(delivery) do
-    seed_delivery_state(delivery, :failed, failure_code: :create_rejected)
+    seed_delivery_state(delivery, :failed, failure_code: :upload_failed)
   end
 
   defp seed_delivery_state(delivery, status, fields \\ []) do

@@ -214,13 +214,18 @@ was written. Terminal rows are announced only after their commit with an
 ID-only PubSub message.
 
 The controlled implementation contract is not live-provider evidence. The
-lowercase-hex source SHA256 encoding, the empty-but-valid pending poll shape,
-and the explicit numeric `1/2` to `"mono"/`"stereo"` channel mapping are
-controlled assumptions for #177. First real-provider verification must confirm
-those shapes, byte-unit interpretation, actual accepted media/payload minimums,
-signed-upload behavior, and playback before the integration is treated as
-provider-verified. No operator recovery command or UX is documented as shipped
-here.
+lowercase-hex source SHA256 encoding, the explicit-null pending poll shape,
+and the explicit numeric `1/2` to `"mono"`/`"stereo"` channel mapping are
+controlled assumptions for #177. A poll result with at least one expected
+transcode key but missing hash or media fields is treated as incomplete and
+keeps polling until the finite deadline; an object with neither expected key,
+an unrelated object, or a present value that is malformed or over-limit is
+rejected immediately so the serial queue is not occupied by a malformed
+response. First real-provider
+verification must confirm those shapes, byte-unit interpretation, actual
+accepted media/payload minimums, signed-upload behavior, and playback before
+the integration is treated as provider-verified. Cover upload is the separate
+#175 slice. No operator recovery command or UX is documented as shipped here.
 
 ## Hosts
 

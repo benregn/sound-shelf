@@ -283,7 +283,7 @@ defmodule SoundShelf.Yoto.DeliveryConcurrencyTest do
   defp mark_failed(delivery) do
     {:ok, %{num_rows: 1}} =
       Repo.query(
-        "UPDATE yoto_deliveries SET status = 'failed', failure_code = 'create_rejected' WHERE id = $1",
+        "UPDATE yoto_deliveries SET status = 'failed', failure_code = 'upload_failed' WHERE id = $1",
         [Ecto.UUID.dump!(delivery.id)]
       )
 

@@ -384,6 +384,8 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
         elem(connection, 1)
 
       true ->
+        # This advisory probe runs at most once for each distinct page input;
+        # acceptance remains the authoritative validation when Send is clicked.
         eligibility_state(socket.assigns.audiobook.id)
     end
   end
@@ -455,6 +457,7 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
 
   defp refusal_availability(code, _current)
        when code in [
+              :not_ready,
               :master_unavailable,
               :invalid_media,
               :unknown_duration,
@@ -764,11 +767,7 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
         No diagnostic was recorded for this failure.
       </p>
 
-      <section
-        :if={yoto_section?(@audiobook, @delivery, @delivery_unavailable)}
-        id="yoto-delivery"
-        class="mt-4 min-w-0 space-y-2"
-      >
+      <section id="yoto-delivery" class="mt-4 min-w-0 space-y-2">
         <h2 class="text-lg font-medium">Yoto</h2>
 
         <div id="yoto-delivery-status" role="status" aria-live="polite" class="min-w-0 text-sm">
@@ -875,10 +874,6 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
       </p>
     </Layouts.app>
     """
-  end
-
-  defp yoto_section?(audiobook, delivery, delivery_unavailable) do
-    audiobook.state == :ready or delivery != nil or delivery_unavailable
   end
 
   defp delivery_status?(nil, _statuses), do: false
