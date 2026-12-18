@@ -1,0 +1,26 @@
+docs/yoto-v0.1-verification.md
+  s_dd8d831ce15ff6::t_5bacdee171cc28 10-11
+  s_dd8d831ce15ff6::t_f7cc7feb4b6e7d 82
+  s_dd8d831ce15ff6::t_7845042e179f6f 1-9,12-27,29-33,35-81,83-282
+  s_dd8d831ce15ff6::t_54bdc099b85383 28,34
+SPEC-yoto-connection.md
+  s_dd8d831ce15ff6::t_f310b50fe79799 5
+SPEC-yoto-delivery.md
+  s_dd8d831ce15ff6::t_334ce4f5a0e781 5
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "258173364c4fb6d2eaa74c86969456e1ad0a419b",
+  "prompts": {},
+  "sessions": {
+    "s_dd8d831ce15ff6": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a28b00-3f71-74b7-bc22-8cbcc97db185",
+        "model": "swe-2-1"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
