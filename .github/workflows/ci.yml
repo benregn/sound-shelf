@@ -60,6 +60,7 @@ jobs:
           mix assets.setup
           mix assets.build
           MIX_ENV=test mix compile --warnings-as-errors
+          MIX_ENV=prod mix compile --warnings-as-errors
           mix format --check-formatted
           node --test test/js/*_test.mjs
           MIX_ENV=test mix credo --strict
