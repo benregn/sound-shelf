@@ -1,0 +1,603 @@
+defmodule SoundShelf.Yoto.ClientTest do
+  @moduledoc """
+  Controlled-provider coverage of the Yoto delivery HTTP boundary.
+  """
+
+  use SoundShelf.DataCase, async: false
+
+  import ExUnit.CaptureLog
+
+  alias SoundShelf.Yoto.Client
+
+  @api_host "api.yotoplay.com"
+  @token "synthetic-access-canary"
+  @sha_256 String.duplicate("0123456789abcdef", 4)
+  @upload_id "-JTCEUt18dYMVDUx_8Ncy"
+  @transcoded_hash "ZCLKqoOhYCsXwwANZyIoaKSPHO8np9ohLD36dtGfjQE"
+  @signed_url "https://signed-upload.example.test/upload/#{@upload_id}?X-Amz-Signature=signed-query-canary&x-id=PutObject"
+
+  setup do
+    Req.Test.verify_on_exit!()
+    Process.put({Client, :req_test_options}, plug: {Req.Test, self()})
+    :ok
+  end
+
+  describe "request_upload/3" do
+    test "requests an upload URL with the checksum and encoded safe filename" do
+      stub_api(fn conn ->
+        send(self(), {:request, observe_request(conn)})
+
+        send_json(conn, 200, %{
+          "upload" => %{"uploadId" => @upload_id, "uploadUrl" => @signed_url}
+        })
+      end)
+
+      assert {:ok, %{upload_id: @upload_id, upload_url: @signed_url}} =
+               Client.request_upload(@token, @sha_256, "A safe book.mp3")
+
+      assert_received {:request, observation}
+      assert observation.method == "GET"
+      assert observation.host == @api_host
+      assert observation.path == "/media/transcode/audio/uploadUrl"
+      assert observation.query["sha256"] == @sha_256
+      assert observation.query["filename"] == "A safe book.mp3"
+      assert observation.authorization == "Bearer #{@token}"
+      assert observation.accept == "application/json"
+    end
+
+    test "an explicit null upload URL reuses the upload ID without requiring a PUT" do
+      stub_api(&send_json(&1, 200, %{"upload" => %{"uploadId" => @upload_id, "uploadUrl" => nil}}))
+
+      assert {:ok, %{upload_id: @upload_id, upload_url: nil}} =
+               Client.request_upload(@token, @sha_256, "book.mp3")
+    end
+
+    test "missing and malformed upload envelopes fail closed" do
+      bodies = [
+        %{},
+        %{"upload" => %{}},
+        %{"upload" => %{"uploadId" => @upload_id}},
+        %{"upload" => %{"uploadId" => "", "uploadUrl" => @signed_url}},
+        %{"upload" => %{"uploadId" => "../#{@upload_id}", "uploadUrl" => @signed_url}},
+        %{"upload" => %{"uploadId" => @upload_id, "uploadUrl" => 42}},
+        %{"upload" => %{"uploadId" => @upload_id, "uploadUrl" => @signed_url}, "error" => %{}}
+      ]
+
+      for body <- bodies do
+        stub_api(&send_json(&1, 200, body))
+
+        assert {:error, reason} = Client.request_upload(@token, @sha_256, "book.mp3")
+        assert reason in [:invalid_response, :unsafe_upload_url]
+      end
+    end
+
+    test "unsafe signed destinations are rejected before use" do
+      unsafe_urls = [
+        String.replace(@signed_url, "https://", "http://"),
+        String.replace(@signed_url, "https://", "https://user@"),
+        String.replace(@signed_url, ".example.test/", ".example.test:444/"),
+        String.replace(@signed_url, "https://signed-upload.example.test", "https://"),
+        @signed_url <> "#fragment"
+      ]
+
+      for url <- unsafe_urls do
+        stub_api(&send_json(&1, 200, %{"upload" => %{"uploadId" => @upload_id, "uploadUrl" => url}}))
+
+        assert {:error, :unsafe_upload_url} = Client.request_upload(@token, @sha_256, "book.mp3")
+      end
+    end
+
+    test "redirects are not followed and do not issue a second request" do
+      requests = request_counter()
+
+      stub_api(fn conn ->
+        count = next_request(requests)
+
+        conn
+        |> Plug.Conn.put_resp_header("location", "https://elsewhere.example.test/redir")
+        |> send_json(302, %{})
+        |> tap(fn _conn -> send(self(), {:redirect_response, count}) end)
+      end)
+
+      assert {:error, :upstream_error} = Client.request_upload(@token, @sha_256, "book.mp3")
+      assert_received {:redirect_response, 1}
+      refute_received {:redirect_response, 2}
+    end
+
+    test "client errors, server errors and transport errors use bounded reasons" do
+      cases = [
+        {&send_json(&1, 403, %{"error" => %{"code" => "denied"}}), :upstream_rejected},
+        {&send_json(&1, 500, %{}), :upstream_error},
+        {&Req.Test.transport_error(&1, :timeout), :request_failed}
+      ]
+
+      for {respond, reason} <- cases do
+        stub_api(respond)
+        assert {:error, ^reason} = Client.request_upload(@token, @sha_256, "book.mp3")
+      end
+    end
+  end
+
+  describe "put_master/4" do
+    test "streams the master bytes with its media type, length and no bearer token" do
+      path = temporary_master("0123456789abcdef" |> String.duplicate(1024))
+
+      stub_api(fn conn ->
+        {body, conn} = read_all(conn)
+
+        send(
+          self(),
+          {:put_request,
+           %{
+             method: conn.method,
+             host: conn.host,
+             path: conn.request_path,
+             query_string: conn.query_string,
+             content_type: header(conn, "content-type"),
+             content_length: header(conn, "content-length"),
+             authorization: header(conn, "authorization"),
+             body: body
+           }}
+        )
+
+        Plug.Conn.send_resp(conn, :ok, "")
+      end)
+
+      assert :ok = Client.put_master(@signed_url, path, "audio/mpeg", File.stat!(path).size)
+
+      assert_received {:put_request, request}
+      assert request.method == "PUT"
+      assert request.host == "signed-upload.example.test"
+      assert request.path == "/upload/#{@upload_id}"
+      assert request.query_string == "X-Amz-Signature=signed-query-canary&x-id=PutObject"
+      assert request.content_type == "audio/mpeg"
+      assert request.content_length == Integer.to_string(File.stat!(path).size)
+      assert request.authorization == nil
+      assert request.body == File.read!(path)
+    end
+
+    test "accepts every 2xx response and rejects redirects without following them" do
+      path = temporary_master("master bytes")
+
+      stub_api(&Plug.Conn.send_resp(&1, :no_content, ""))
+      assert :ok = Client.put_master(@signed_url, path, "audio/mpeg", File.stat!(path).size)
+
+      requests = request_counter()
+
+      stub_api(fn conn ->
+        count = next_request(requests)
+
+        conn
+        |> Plug.Conn.put_resp_header("location", "https://elsewhere.example.test/upload")
+        |> Plug.Conn.send_resp(:temporary_redirect, "")
+        |> tap(fn _conn -> send(self(), {:put_redirect, count}) end)
+      end)
+
+      assert {:error, :upstream_error} =
+               Client.put_master(@signed_url, path, "audio/mpeg", File.stat!(path).size)
+
+      assert_received {:put_redirect, 1}
+      refute_received {:put_redirect, 2}
+    end
+
+    test "rejects unsafe destinations before opening the master" do
+      missing = Path.join(System.tmp_dir!(), "sound-shelf-no-such-master")
+
+      for url <- [
+            String.replace(@signed_url, "https://", "http://"),
+            String.replace(@signed_url, "https://", "https://user@"),
+            String.replace(@signed_url, ".example.test/", ".example.test:444/")
+          ] do
+        assert {:error, :unsafe_upload_url} = Client.put_master(url, missing, "audio/mpeg", 1)
+      end
+    end
+
+    test "upload rejections and transport failures are bounded" do
+      path = temporary_master("master bytes")
+
+      cases = [
+        {&Plug.Conn.send_resp(&1, :forbidden, ""), :upload_rejected},
+        {&Plug.Conn.send_resp(&1, :internal_server_error, ""), :upstream_error},
+        {&Req.Test.transport_error(&1, :closed), :request_failed}
+      ]
+
+      for {respond, reason} <- cases do
+        stub_api(respond)
+
+        assert {:error, ^reason} =
+                 Client.put_master(@signed_url, path, "audio/mpeg", File.stat!(path).size)
+      end
+    end
+  end
+
+  describe "await_transcode/2" do
+    test "polls with loudnorm disabled until a complete ready result" do
+      install_fake_clock()
+      responses = [pending_response(), pending_response(), ready_response()]
+      poll_stub(responses)
+
+      assert {:ok, media} = Client.await_transcode(@token, @upload_id)
+
+      assert media == %{
+               duration: 59.5,
+               fileSize: 1_536_000,
+               channels: "stereo",
+               format: "aac",
+               transcoded_sha256: @transcoded_hash
+             }
+
+      for _request_number <- 1..3 do
+        assert_received {:transcode_request, request}
+        assert request.method == "GET"
+        assert request.host == @api_host
+        assert request.path == "/media/upload/#{@upload_id}/transcoded"
+        assert request.query == %{"loudnorm" => "false"}
+        assert request.authorization == "Bearer #{@token}"
+      end
+
+      assert_received {:slept, 1_000}
+      assert_received {:slept, 2_000}
+      refute_received {:slept, 4_000}
+    end
+
+    test "waits at least a Retry-After integer and applies the backoff cap" do
+      install_fake_clock()
+
+      responses = [
+        {429, %{}, [{"retry-after", "5"}]},
+        pending_response(),
+        pending_response(),
+        pending_response(),
+        ready_response()
+      ]
+
+      poll_stub(responses)
+
+      assert {:ok, _media} = Client.await_transcode(@token, @upload_id)
+      assert_received {:slept, 5_000}
+      assert_received {:slept, 2_000}
+      assert_received {:slept, 4_000}
+      assert_received {:slept, 8_000}
+      refute_received {:slept, 16_000}
+    end
+
+    test "parses a Retry-After HTTP date and ignores invalid headers" do
+      install_fake_clock()
+
+      responses = [
+        {429, %{}, [{"retry-after", "Thu, 01 Jan 1970 00:00:07 GMT"}]},
+        {429, %{}, [{"retry-after", "not-a-date"}]},
+        ready_response()
+      ]
+
+      poll_stub(responses)
+
+      assert {:ok, _media} = Client.await_transcode(@token, @upload_id)
+      assert_received {:slept, 7_000}
+      assert_received {:slept, 2_000}
+    end
+
+    test "times out without another call when the server wait cannot fit the deadline" do
+      install_fake_clock()
+      poll_stub([{429, %{}, [{"retry-after", "1800"}]}, ready_response()])
+
+      assert {:error, :transcode_timeout} = Client.await_transcode(@token, @upload_id)
+      assert_received {:transcode_request, _request}
+      refute_received {:slept, _milliseconds}
+      refute_received {:transcode_request, _request}
+    end
+
+    test "does not accept a result returned after the overall deadline" do
+      install_fake_clock()
+
+      stub_api(fn conn ->
+        send(self(), {:transcode_request, observe_request(conn)})
+        advance_fake_clock(1_800_001)
+        send_json(conn, 200, ready_response())
+      end)
+
+      assert {:error, :transcode_timeout} = Client.await_transcode(@token, @upload_id)
+      assert_received {:transcode_request, _request}
+      refute_received {:transcode_request, _request}
+    end
+
+    test "malformed envelopes, explicit rejection and partial ready results fail closed" do
+      bodies = [
+        %{},
+        %{"transcode" => nil},
+        %{"transcode" => %{"transcodedInfo" => %{"duration" => 1}}},
+        %{"transcode" => %{"transcodedSha256" => @transcoded_hash}},
+        %{"transcode" => %{"transcodedSha256" => @transcoded_hash, "transcodedInfo" => %{}}},
+        %{"error" => %{"code" => "failed"}},
+        %{"transcode" => %{"error" => "failed"}}
+      ]
+
+      for body <- bodies do
+        poll_stub([body])
+
+        assert {:error, reason} = Client.await_transcode(@token, @upload_id)
+        assert reason in [:invalid_response, :transcode_rejected]
+      end
+    end
+
+    test "returned media limits and representations are exact" do
+      base = ready_response()
+
+      invalid_infos = [
+        %{"duration" => 0, "fileSize" => 1, "channels" => 2, "format" => "aac"},
+        %{"duration" => 3600, "fileSize" => 1, "channels" => 2, "format" => "aac"},
+        %{"duration" => 1, "fileSize" => 0, "channels" => 2, "format" => "aac"},
+        %{"duration" => 1, "fileSize" => 100_000_001, "channels" => 2, "format" => "aac"},
+        %{"duration" => 1, "fileSize" => 1.5, "channels" => 2, "format" => "aac"},
+        %{"duration" => 1, "fileSize" => 1, "channels" => 3, "format" => "aac"},
+        %{"duration" => 1, "fileSize" => 1, "channels" => 2, "format" => "exe"}
+      ]
+
+      for info <- invalid_infos do
+        body = put_in(base, ["transcode", "transcodedInfo"], info)
+        poll_stub([body])
+        assert {:error, :invalid_response} = Client.await_transcode(@token, @upload_id)
+      end
+
+      for {channels, expected} <- [
+            {1, "mono"},
+            {2, "stereo"},
+            {"mono", "mono"},
+            {"stereo", "stereo"}
+          ] do
+        body = put_in(base, ["transcode", "transcodedInfo", "channels"], channels)
+        poll_stub([body])
+        assert {:ok, media} = Client.await_transcode(@token, @upload_id)
+        assert media.channels == expected
+      end
+
+      for hash <- [
+            "a" |> String.duplicate(64) |> String.downcase(),
+            "a" |> String.duplicate(64) |> String.upcase()
+          ] do
+        body = put_in(base, ["transcode", "transcodedSha256"], hash)
+        poll_stub([body])
+        assert {:ok, media} = Client.await_transcode(@token, @upload_id)
+        assert media.transcoded_sha256 == hash
+      end
+    end
+
+    test "4xx responses are rejected while 5xx responses remain inside the bounded poll" do
+      install_fake_clock()
+      poll_stub([{503, %{}, []}, ready_response()])
+
+      assert {:ok, _media} = Client.await_transcode(@token, @upload_id)
+      assert_received {:slept, 1_000}
+
+      poll_stub([{400, %{}, []}])
+      assert {:error, :transcode_rejected} = Client.await_transcode(@token, @upload_id)
+    end
+  end
+
+  describe "create_playlist/2" do
+    test "posts one create without a cardId and accepts only a valid returned card id" do
+      payload = playlist_payload()
+
+      stub_api(fn conn ->
+        {body, conn} = read_all(conn)
+        decoded = Jason.decode!(body)
+
+        send(
+          self(),
+          {:create_request,
+           %{
+             method: conn.method,
+             host: conn.host,
+             path: conn.request_path,
+             authorization: header(conn, "authorization"),
+             content_type: header(conn, "content-type"),
+             json: decoded
+           }}
+        )
+
+        send_json(conn, 200, %{"card" => %{"cardId" => "31yYU"}})
+      end)
+
+      assert {:ok, "31yYU"} = Client.create_playlist(@token, payload)
+
+      assert_received {:create_request, request}
+      assert request.method == "POST"
+      assert request.host == @api_host
+      assert request.path == "/content"
+      assert request.authorization == "Bearer #{@token}"
+      assert request.content_type =~ "application/json"
+      assert request.json == payload
+      refute Map.has_key?(request.json, "cardId")
+    end
+
+    test "invalid returned card IDs and malformed success bodies are ambiguous" do
+      bodies = [
+        %{},
+        %{"card" => %{}},
+        %{"card" => %{"cardId" => "TOOLONG"}},
+        %{"card" => %{"cardId" => "ab-cd"}},
+        %{"card" => %{"cardId" => 12_345}}
+      ]
+
+      for body <- bodies do
+        stub_api(&send_json(&1, 200, body))
+        assert {:error, :ambiguous} = Client.create_playlist(@token, playlist_payload())
+      end
+    end
+
+    test "5xx, rejection, redirect and timeout are ambiguous and never retried" do
+      cases = [
+        &send_json(&1, 500, %{}),
+        &send_json(&1, 400, %{"error" => %{"code" => "bad-request"}}),
+        fn conn ->
+          conn
+          |> Plug.Conn.put_resp_header("location", "https://elsewhere.example.test/content")
+          |> Plug.Conn.send_resp(:found, "")
+        end,
+        &Req.Test.transport_error(&1, :timeout)
+      ]
+
+      for respond <- cases do
+        requests = request_counter()
+
+        stub_api(fn conn ->
+          next_request(requests)
+          respond.(conn)
+        end)
+
+        assert {:error, :ambiguous} = Client.create_playlist(@token, playlist_payload())
+        assert_received {:request_counted, 1}
+        refute_received {:request_counted, 2}
+      end
+    end
+  end
+
+  describe "privacy" do
+    test "signed query and bearer canaries never appear in errors or logs" do
+      path = temporary_master("master bytes")
+
+      stub_api(&Req.Test.transport_error(&1, :closed))
+
+      log =
+        capture_log(fn ->
+          assert {:error, :request_failed} =
+                   Client.put_master(@signed_url, path, "audio/mpeg", File.stat!(path).size)
+        end)
+
+      refute log =~ "signed-query-canary"
+      refute log =~ @token
+      refute inspect({:error, :request_failed}) =~ "signed-query-canary"
+    end
+  end
+
+  defp playlist_payload do
+    %{
+      "title" => "A book",
+      "content" => %{"chapters" => []},
+      "metadata" => %{"media" => %{"duration" => 1, "fileSize" => 1}}
+    }
+  end
+
+  defp pending_response do
+    %{"transcode" => %{"transcodedSha256" => nil, "transcodedInfo" => nil}}
+  end
+
+  defp ready_response do
+    %{
+      "transcode" => %{
+        "transcodedSha256" => @transcoded_hash,
+        "transcodedInfo" => %{
+          "duration" => 59.5,
+          "fileSize" => 1_536_000,
+          "channels" => 2,
+          "format" => "aac"
+        }
+      }
+    }
+  end
+
+  defp poll_stub(responses) do
+    test = self()
+    {:ok, agent} = Agent.start_link(fn -> responses end)
+
+    Req.Test.stub(self(), fn conn ->
+      response = Agent.get_and_update(agent, fn [next | rest] -> {next, rest} end)
+      send(test, {:transcode_request, observe_request(conn)})
+
+      respond_poll(conn, response)
+    end)
+  end
+
+  defp respond_poll(conn, {status, body, headers}) do
+    conn =
+      Enum.reduce(headers, conn, fn {name, value}, acc ->
+        Plug.Conn.put_resp_header(acc, name, value)
+      end)
+
+    send_json(conn, status, body)
+  end
+
+  defp respond_poll(conn, body), do: send_json(conn, 200, body)
+
+  defp stub_api(plug) do
+    Req.Test.stub(self(), plug)
+  end
+
+  defp observe_request(conn) do
+    conn = Plug.Conn.fetch_query_params(conn)
+
+    %{
+      method: conn.method,
+      host: conn.host,
+      path: conn.request_path,
+      query: conn.query_params,
+      authorization: header(conn, "authorization"),
+      accept: header(conn, "accept")
+    }
+  end
+
+  defp header(conn, name) do
+    case Plug.Conn.get_req_header(conn, name) do
+      [] -> nil
+      values -> Enum.join(values, ", ")
+    end
+  end
+
+  defp read_all(conn, body \\ "") do
+    case Plug.Conn.read_body(conn, length: 7) do
+      {:ok, chunk, conn} -> {body <> chunk, conn}
+      {:more, chunk, conn} -> read_all(conn, body <> chunk)
+    end
+  end
+
+  defp send_json(conn, status, body) do
+    conn
+    |> Plug.Conn.put_resp_content_type("application/json")
+    |> Plug.Conn.send_resp(status, Jason.encode!(body))
+  end
+
+  defp temporary_master(bytes) do
+    path =
+      Path.join(System.tmp_dir!(), "sound-shelf-client-#{System.unique_integer([:positive])}.mp3")
+
+    File.write!(path, bytes)
+
+    ExUnit.Callbacks.on_exit(fn -> File.rm(path) end)
+
+    path
+  end
+
+  defp request_counter do
+    test = self()
+    {:ok, agent} = Agent.start_link(fn -> 0 end)
+    {agent, test}
+  end
+
+  defp next_request({agent, test}) do
+    count = Agent.get_and_update(agent, fn count -> {count + 1, count + 1} end)
+    send(test, {:request_counted, count})
+    count
+  end
+
+  defp install_fake_clock do
+    Process.put({Client, :clock_time}, 0)
+
+    Process.put({Client, :monotonic_ms}, fn ->
+      Process.get({Client, :clock_time})
+    end)
+
+    Process.put({Client, :system_time_ms}, fn ->
+      Process.get({Client, :clock_time})
+    end)
+
+    Process.put({Client, :sleep}, fn milliseconds ->
+      send(self(), {:slept, milliseconds})
+      advance_fake_clock(milliseconds)
+      :ok
+    end)
+  end
+
+  defp advance_fake_clock(milliseconds) do
+    Process.put({Client, :clock_time}, Process.get({Client, :clock_time}) + milliseconds)
+  end
+end

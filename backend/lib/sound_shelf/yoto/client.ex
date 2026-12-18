@@ -1,0 +1,548 @@
+defmodule SoundShelf.Yoto.Client do
+  @moduledoc """
+  The narrow technical HTTP boundary for Yoto audiobook delivery.
+
+  The client uses the fixed Yoto API origin with ordinary verified TLS, no
+  redirects and no automatic request retry. Signed upload URLs are separate
+  provider capabilities: they are validated before use, never receive the
+  Yoto bearer token and are never logged or returned in errors. Transcode
+  polling is the one explicit retry loop; playlist creation is single-shot.
+
+  The pending shape and the numeric `1/2` to `"mono"/"stereo"` channel
+  mapping are controlled-contract assumptions to verify with the live
+  provider in #177, not observed provider behavior.
+  """
+
+  @api_base_url "https://api.yotoplay.com"
+  @api_timeout_ms 30_000
+  @put_timeout_ms 10 * 60 * 1_000
+  @poll_deadline_ms 30 * 60 * 1_000
+  @initial_backoff_ms 1_000
+  @max_backoff_ms 15_000
+  @max_duration_seconds 3_600
+  @max_file_size 100_000_000
+  @stream_chunk_bytes 65_536
+  @max_signed_url_bytes 8_192
+
+  @upload_id_pattern ~r/\A[A-Za-z0-9_-]{1,128}\z/
+  @transcoded_hash_pattern ~r/\A(?:[A-Za-z0-9_-]{43}|[A-Fa-f0-9]{64})\z/
+  @card_id_pattern ~r/\A[A-Za-z0-9]{5}\z/
+  @control_or_space_pattern ~r/[\x00-\x20\x7F]/
+  @supported_formats ~w(mp3 aac alac flac pcm_s16le opus ogg x-m4a wav aiff mpeg)
+
+  @type upload :: %{upload_id: String.t(), upload_url: String.t() | nil}
+  @type media :: %{
+          transcoded_sha256: String.t(),
+          duration: number(),
+          fileSize: pos_integer(),
+          channels: String.t(),
+          format: String.t()
+        }
+  @type failure ::
+          :invalid_response
+          | :unsafe_upload_url
+          | :upstream_rejected
+          | :upstream_error
+          | :upload_rejected
+          | :request_failed
+          | :transcode_rejected
+          | :transcode_timeout
+          | :ambiguous
+
+  @doc """
+  Requests an upload URL for a lowercase hexadecimal source SHA256.
+
+  A `nil` upload URL is the provider's documented checksum-reuse response.
+  """
+  @spec request_upload(String.t(), String.t(), String.t()) ::
+          {:ok, upload()} | {:error, failure()}
+  def request_upload(token, sha_256, filename)
+      when is_binary(token) and is_binary(sha_256) and is_binary(filename) do
+    options = [
+      method: :get,
+      url: "/media/transcode/audio/uploadUrl",
+      params: [sha256: sha_256, filename: filename]
+    ]
+
+    case api_request(token, @api_timeout_ms, options) do
+      {:ok, %{status: 200, body: body}} when is_binary(body) ->
+        upload_response(body)
+
+      {:ok, %{status: status}} when status in 400..499 ->
+        {:error, :upstream_rejected}
+
+      {:ok, _response} ->
+        {:error, :upstream_error}
+
+      {:error, _exception} ->
+        {:error, :request_failed}
+    end
+  end
+
+  @doc """
+  Streams the master to a validated signed upload URL.
+
+  No authorization header is constructed for this request, even when the
+  signed destination happens to share the API host.
+  """
+  @spec put_master(String.t(), String.t(), String.t(), pos_integer()) ::
+          :ok | {:error, failure()}
+  def put_master(url, path, media_type, size)
+      when is_binary(url) and is_binary(path) and is_binary(media_type) and is_integer(size) do
+    with :ok <- validate_signed_url(url),
+         :ok <- validate_master_size(size) do
+      options = [
+        method: :put,
+        url: url,
+        body: File.stream!(path, @stream_chunk_bytes),
+        headers: [
+          {"content-type", media_type},
+          {"content-length", Integer.to_string(size)}
+        ],
+        redirect: false,
+        retry: false,
+        raw: true,
+        decode_body: false,
+        connect_options: [timeout: @put_timeout_ms],
+        receive_timeout: @put_timeout_ms,
+        request_timeout: @put_timeout_ms,
+        finch: [pool_timeout: @put_timeout_ms]
+      ]
+
+      case options |> merge_test_plug() |> Req.new() |> Req.request() do
+        {:ok, %{status: status}} when status in 200..299 -> :ok
+        {:ok, %{status: status}} when status in 400..499 -> {:error, :upload_rejected}
+        {:ok, _response} -> {:error, :upstream_error}
+        {:error, _exception} -> {:error, :request_failed}
+      end
+    end
+  end
+
+  def put_master(_url, _path, _media_type, _size), do: {:error, :invalid_response}
+
+  @doc """
+  Polls one upload until its validated transcode media is ready or the finite
+  deadline is exhausted.
+  """
+  @spec await_transcode(String.t(), String.t()) :: {:ok, media()} | {:error, failure()}
+  def await_transcode(token, upload_id) when is_binary(token) and is_binary(upload_id) do
+    if valid_upload_id?(upload_id) do
+      deadline = monotonic_ms() + @poll_deadline_ms
+      poll_transcode(token, upload_id, deadline, @initial_backoff_ms)
+    else
+      {:error, :invalid_response}
+    end
+  end
+
+  @doc """
+  Creates one playlist. Every unusable or unproven response is ambiguous:
+  this client never retries a create because the request may have reached Yoto.
+  """
+  @spec create_playlist(String.t(), map()) :: {:ok, String.t()} | {:error, :ambiguous}
+  def create_playlist(token, payload) when is_binary(token) and is_map(payload) do
+    options = [method: :post, url: "/content", json: payload]
+
+    case api_request(token, @api_timeout_ms, options) do
+      {:ok, %{status: 200, body: body}} when is_binary(body) ->
+        card_response(body)
+
+      _unproven_response_or_error ->
+        {:error, :ambiguous}
+    end
+  end
+
+  defp api_request(token, timeout_ms, request_options) do
+    options =
+      [
+        base_url: @api_base_url,
+        headers: [
+          {"authorization", "Bearer " <> token},
+          {"accept", "application/json"}
+        ],
+        redirect: false,
+        retry: false,
+        raw: true,
+        decode_body: false,
+        connect_options: [timeout: timeout_ms],
+        receive_timeout: timeout_ms,
+        request_timeout: timeout_ms,
+        finch: [pool_timeout: timeout_ms]
+      ]
+      |> Keyword.merge(request_options)
+      |> merge_test_plug()
+
+    options |> Req.new() |> Req.request()
+  end
+
+  # Process-local test options are limited to the plug. Tests must not be able
+  # to replace the production host, TLS, redirect, authentication or retry policy.
+  defp merge_test_plug(options) do
+    case Process.get({__MODULE__, :req_test_options}, []) do
+      test_options when is_list(test_options) ->
+        Keyword.merge(options, Keyword.take(test_options, [:plug]))
+
+      _invalid_test_options ->
+        options
+    end
+  end
+
+  defp upload_response(body) do
+    with {:ok, decoded} when is_map(decoded) <- Jason.decode(body),
+         true <- is_nil(Map.get(decoded, "error")),
+         %{"upload" => upload} when is_map(upload) <- decoded,
+         {:ok, upload_id} <- upload_id(upload),
+         {:ok, upload_url} <- upload_url(upload) do
+      {:ok, %{upload_id: upload_id, upload_url: upload_url}}
+    else
+      {:error, :unsafe_upload_url} -> {:error, :unsafe_upload_url}
+      _invalid_response -> {:error, :invalid_response}
+    end
+  end
+
+  defp upload_id(upload) do
+    case Map.fetch(upload, "uploadId") do
+      {:ok, upload_id} when is_binary(upload_id) ->
+        if valid_upload_id?(upload_id), do: {:ok, upload_id}, else: :error
+
+      _missing_or_invalid ->
+        :error
+    end
+  end
+
+  defp upload_url(upload) do
+    case Map.fetch(upload, "uploadUrl") do
+      {:ok, nil} ->
+        {:ok, nil}
+
+      {:ok, url} when is_binary(url) ->
+        with :ok <- validate_signed_url(url) do
+          {:ok, url}
+        end
+
+      _missing_or_invalid ->
+        :error
+    end
+  end
+
+  defp valid_upload_id?(upload_id) do
+    String.valid?(upload_id) and Regex.match?(@upload_id_pattern, upload_id)
+  end
+
+  defp validate_signed_url(url) do
+    if byte_size(url) <= @max_signed_url_bytes and String.valid?(url) and
+         not Regex.match?(@control_or_space_pattern, url) do
+      case URI.new(url) do
+        {:ok, %{scheme: "https", host: host, port: 443, userinfo: nil, fragment: nil}}
+        when is_binary(host) and host != "" ->
+          :ok
+
+        _invalid_url ->
+          {:error, :unsafe_upload_url}
+      end
+    else
+      {:error, :unsafe_upload_url}
+    end
+  end
+
+  defp validate_master_size(size) when size > 0 and size <= @max_file_size, do: :ok
+  defp validate_master_size(_size), do: {:error, :invalid_response}
+
+  defp poll_transcode(token, upload_id, deadline, backoff) do
+    remaining = deadline - monotonic_ms()
+
+    if remaining <= 0 do
+      {:error, :transcode_timeout}
+    else
+      case transcode_once(token, upload_id, min(remaining, @api_timeout_ms)) do
+        {:ready, media} ->
+          accept_ready(media, deadline)
+
+        :pending ->
+          wait_and_poll(token, upload_id, deadline, backoff, 0)
+
+        {:retry, retry_after} ->
+          wait_and_poll(token, upload_id, deadline, backoff, retry_after)
+
+        {:error, reason} ->
+          {:error, reason}
+      end
+    end
+  end
+
+  defp accept_ready(media, deadline) do
+    if monotonic_ms() < deadline do
+      {:ok, media}
+    else
+      {:error, :transcode_timeout}
+    end
+  end
+
+  defp wait_and_poll(token, upload_id, deadline, backoff, retry_after) do
+    remaining = deadline - monotonic_ms()
+    delay = max(backoff, retry_after)
+
+    if remaining <= 0 or delay >= remaining do
+      {:error, :transcode_timeout}
+    else
+      sleep(delay)
+      poll_transcode(token, upload_id, deadline, min(backoff * 2, @max_backoff_ms))
+    end
+  end
+
+  defp transcode_once(token, upload_id, timeout_ms) do
+    options = [
+      method: :get,
+      url: "/media/upload/" <> upload_id <> "/transcoded",
+      params: [loudnorm: "false"]
+    ]
+
+    case api_request(token, timeout_ms, options) do
+      {:ok, %{status: 200, body: body}} when is_binary(body) ->
+        transcode_response(body)
+
+      {:ok, %{status: 429, headers: headers}} ->
+        {:retry, retry_after(headers) || 0}
+
+      {:ok, %{status: status, headers: headers}} when status in 500..599 ->
+        {:retry, retry_after(headers) || 0}
+
+      {:ok, %{status: status}} when status in 400..499 ->
+        {:error, :transcode_rejected}
+
+      {:ok, _response} ->
+        {:error, :transcode_rejected}
+
+      {:error, _exception} ->
+        {:retry, 0}
+    end
+  end
+
+  defp transcode_response(body) do
+    with {:ok, decoded} when is_map(decoded) <- Jason.decode(body),
+         :ok <- no_explicit_error(decoded),
+         %{"transcode" => transcode} when is_map(transcode) <- decoded do
+      transcode_state(transcode)
+    else
+      {:error, reason} -> {:error, reason}
+      _malformed -> {:error, :invalid_response}
+    end
+  end
+
+  defp no_explicit_error(decoded) do
+    if Map.get(decoded, "error") == nil do
+      :ok
+    else
+      {:error, :transcode_rejected}
+    end
+  end
+
+  defp transcode_state(transcode) do
+    cond do
+      Map.get(transcode, "error") != nil ->
+        {:error, :transcode_rejected}
+
+      pending_transcode?(transcode) ->
+        :pending
+
+      true ->
+        ready_transcode(transcode)
+    end
+  end
+
+  defp pending_transcode?(transcode) do
+    Map.get(transcode, "transcodedSha256") in [nil, ""] and
+      is_nil(Map.get(transcode, "transcodedInfo"))
+  end
+
+  defp ready_transcode(transcode) do
+    with {:ok, hash} <- transcoded_hash(Map.get(transcode, "transcodedSha256")),
+         %{} = info <- Map.get(transcode, "transcodedInfo"),
+         {:ok, duration} <- transcode_duration(Map.get(info, "duration")),
+         {:ok, file_size} <- transcode_file_size(Map.get(info, "fileSize")),
+         {:ok, channels} <- transcode_channels(Map.get(info, "channels")),
+         {:ok, format} <- transcode_format(Map.get(info, "format")) do
+      {:ready,
+       %{
+         transcoded_sha256: hash,
+         duration: duration,
+         fileSize: file_size,
+         channels: channels,
+         format: format
+       }}
+    else
+      _invalid_ready_result -> {:error, :invalid_response}
+    end
+  end
+
+  defp transcoded_hash(hash) when is_binary(hash) do
+    if Regex.match?(@transcoded_hash_pattern, hash), do: {:ok, hash}, else: :error
+  end
+
+  defp transcoded_hash(_hash), do: :error
+
+  defp transcode_duration(duration)
+       when is_number(duration) and duration > 0 and duration < @max_duration_seconds do
+    {:ok, duration}
+  end
+
+  defp transcode_duration(_duration), do: :error
+
+  defp transcode_file_size(file_size)
+       when is_integer(file_size) and file_size > 0 and file_size <= @max_file_size do
+    {:ok, file_size}
+  end
+
+  defp transcode_file_size(_file_size), do: :error
+
+  # The guide's numeric examples are mapped explicitly; the zod/reference
+  # schema's string enum is accepted as-is. Verify live behavior in #177.
+  defp transcode_channels(1), do: {:ok, "mono"}
+  defp transcode_channels(2), do: {:ok, "stereo"}
+  defp transcode_channels("mono"), do: {:ok, "mono"}
+  defp transcode_channels("stereo"), do: {:ok, "stereo"}
+  defp transcode_channels(_channels), do: :error
+
+  defp transcode_format(format) when is_binary(format) do
+    if format in @supported_formats, do: {:ok, format}, else: :error
+  end
+
+  defp transcode_format(_format), do: :error
+
+  defp retry_after(headers) do
+    headers
+    |> Enum.find_value(fn
+      {name, value} when is_binary(name) ->
+        if String.downcase(name) == "retry-after", do: retry_after_value(value)
+
+      _invalid_header ->
+        nil
+    end)
+  end
+
+  defp retry_after_value(values) when is_list(values) do
+    Enum.find_value(values, &retry_after_value/1)
+  end
+
+  defp retry_after_value(value) when is_binary(value) do
+    value = String.trim(value)
+
+    if Regex.match?(~r/\A\d+\z/, value) do
+      String.to_integer(value) * 1_000
+    else
+      case http_date_ms(value) do
+        {:ok, at} -> max(at - system_time_ms(), 0)
+        :error -> nil
+      end
+    end
+  end
+
+  defp retry_after_value(_value), do: nil
+
+  # HTTP dates are GMT. IMF-fixdate is the modern form; RFC 850 and asctime
+  # are accepted because HTTP-date parsers must accept all three.
+  defp http_date_ms(value) do
+    with {:ok, date, time} <- parse_http_date(value) do
+      timestamp =
+        date
+        |> DateTime.new!(time, "Etc/UTC")
+        |> DateTime.to_unix(:millisecond)
+
+      {:ok, timestamp}
+    end
+  end
+
+  defp parse_http_date(value) do
+    imf =
+      ~r/^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), (\d{2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{4}) (\d{2}):(\d{2}):(\d{2}) GMT$/
+
+    rfc_850 =
+      ~r/^(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), (\d{2})-(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)-(\d{2}) (\d{2}):(\d{2}):(\d{2}) GMT$/
+
+    asctime =
+      ~r/^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) +(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) +(\d{1,2}) (\d{2}):(\d{2}):(\d{2}) (\d{4})$/
+
+    cond do
+      match = Regex.run(imf, value) ->
+        [_full_match, day, month, year, hour, minute, second] = match
+        build_http_date(year, month, day, hour, minute, second)
+
+      match = Regex.run(rfc_850, value) ->
+        [_full_match, day, month, short_year, hour, minute, second] = match
+        year_number = String.to_integer(short_year)
+        year = if year_number < 50, do: 2_000 + year_number, else: 1_900 + year_number
+        build_http_date(year, month, day, hour, minute, second)
+
+      match = Regex.run(asctime, value) ->
+        [_full_match, month, day, hour, minute, second, year] = match
+        build_http_date(year, month, day, hour, minute, second)
+
+      true ->
+        :error
+    end
+  end
+
+  defp build_http_date(year, month_name, day, hour, minute, second) do
+    months = %{
+      "Jan" => 1,
+      "Feb" => 2,
+      "Mar" => 3,
+      "Apr" => 4,
+      "May" => 5,
+      "Jun" => 6,
+      "Jul" => 7,
+      "Aug" => 8,
+      "Sep" => 9,
+      "Oct" => 10,
+      "Nov" => 11,
+      "Dec" => 12
+    }
+
+    year_number = integer(year)
+    day_number = integer(day)
+    hour_number = integer(hour)
+    minute_number = integer(minute)
+    second_number = integer(second)
+
+    with month when is_integer(month) <- Map.get(months, month_name),
+         {:ok, date} <- Date.new(year_number, month, day_number),
+         {:ok, time} <- Time.new(hour_number, minute_number, second_number) do
+      {:ok, date, time}
+    else
+      _invalid_date -> :error
+    end
+  end
+
+  defp integer(value) when is_binary(value), do: String.to_integer(value)
+  defp integer(value) when is_integer(value), do: value
+
+  defp card_response(body) do
+    with {:ok, %{"card" => card}} when is_map(card) <- Jason.decode(body),
+         card_id when is_binary(card_id) <- Map.get(card, "cardId"),
+         true <- Regex.match?(@card_id_pattern, card_id) do
+      {:ok, card_id}
+    else
+      _malformed_or_unproven -> {:error, :ambiguous}
+    end
+  end
+
+  defp monotonic_ms do
+    case Process.get({__MODULE__, :monotonic_ms}) do
+      clock when is_function(clock, 0) -> clock.()
+      _system -> System.monotonic_time(:millisecond)
+    end
+  end
+
+  defp system_time_ms do
+    case Process.get({__MODULE__, :system_time_ms}) do
+      clock when is_function(clock, 0) -> clock.()
+      _system -> System.system_time(:millisecond)
+    end
+  end
+
+  defp sleep(milliseconds) do
+    case Process.get({__MODULE__, :sleep}) do
+      sleep when is_function(sleep, 1) -> sleep.(milliseconds)
+      _system -> Process.sleep(milliseconds)
+    end
+  end
+end
