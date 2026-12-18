@@ -1,0 +1,51 @@
+backend/lib/sound_shelf/yoto/client.ex
+  s_f095daf9648018::t_4e07a908ce19fa 200
+  s_f095daf9648018::t_616cfd75aa4eee 112,188,193-199,201-204,206-207
+  s_f095daf9648018::t_fb29ee2df914ba 32,412-423,426-430
+  s_f095daf9648018::t_cdc8bb7db530ad 424-425
+backend/test/support/yoto_transport_server.ex
+  s_f095daf9648018::t_b845068dc9ccbd 12-14,64
+  s_f095daf9648018::t_376da482ea6ea1 59,110,128,130,141,151,167,172-173,175
+  s_f095daf9648018::t_7273b00742480a 60-63,65,67,69-72,96-98
+  s_f095daf9648018::t_4e0a212d6f7162 83,85
+  s_f095daf9648018::t_8fff6a6310e6eb 1-10,15-19,21-40,52-55,57,66,68,73,76-82,84,86-95,99-109,111-127,129,131-140,142-150,152-166,168-171,174,176-178
+  s_f095daf9648018::t_08d61d725b655e 11,20,56,58,74-75
+  s_f095daf9648018::t_52c2ae3c2d1178 41-51
+backend/test/sound_shelf/yoto/delivery_worker_test.exs
+  s_f095daf9648018::t_5e4c2eef7311d4 17,19,238-243,245-246,248-250,255-269
+  s_f095daf9648018::t_8b94c8d84649af 244,247,251-254
+  s_f095daf9648018::t_0b6a710c910613 401
+  s_f095daf9648018::t_9fcc12cade7d95 270-271
+backend/test/sound_shelf/yoto/client_test.exs
+  s_f095daf9648018::t_4d893766813336 73,187-190,192-193,195-197,203-215
+  s_f095daf9648018::t_648ce7dcbc033a 53,56,60-63,191,194,198-201
+  s_f095daf9648018::t_5263f41fe97b38 370-375
+  s_f095daf9648018::t_be1571b5be61d1 11-12,50-52,54-55,57-59,64-72
+  s_f095daf9648018::t_b845068dc9ccbd 202
+  s_f095daf9648018::t_108bcd630c9416 74
+backend/test/support/yoto_finch_rewrite_adapter.ex
+  s_f095daf9648018::t_427691260d4c26 27-28
+  s_f095daf9648018::t_6a914026a9f9b7 9,13,21
+  s_f095daf9648018::t_fe35098bb514da 7-8,10,17,26,45
+  s_f095daf9648018::t_c9fa9723d978cc 36-42
+  s_f095daf9648018::t_c764f2c959b671 1-6,15-16,22-25,30-33,35,43-44,46
+  s_f095daf9648018::t_10f4c93e5f401e 11-12,14,18-20,29,34
+backend/docs/yoto.md
+  s_f095daf9648018::t_a2f941e6f99e69 221-227
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "2101d6ec147a87e1d463a2be8df0b127ce83ee6e",
+  "prompts": {},
+  "sessions": {
+    "s_f095daf9648018": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a288aa-b30e-7279-be07-3c4ad96ac337",
+        "model": "swe-2-1"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
