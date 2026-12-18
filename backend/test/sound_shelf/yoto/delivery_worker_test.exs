@@ -286,6 +286,35 @@ defmodule SoundShelf.Yoto.DeliveryWorkerTest do
       assert audiobook.cover_path == fixture.cover_path
       assert audiobook.cover_error == nil
     end
+
+    test "an unexpected cover read shape degrades to audio-only instead of raising", %{root: root} do
+      {fixture, delivery} = accepted_delivery(root, :saved)
+      stub_provider(put_success_responses())
+
+      # No natural state produces this shape — the trusted read always sets
+      # bytes and media type for an available cover — so the test stubs the
+      # read seam with the latent shape the typed struct does not prevent.
+      Process.put({DeliveryWorker, :cover_read}, fn _audiobook_id ->
+        {:ok, %{outcome: :available, bytes: nil, media_type: nil}}
+      end)
+
+      log =
+        capture_log(fn ->
+          assert %{success: 1, failure: 0, discard: 0} = drain_yoto()
+        end)
+
+      assert log =~ "event=yoto_delivery_cover_skipped"
+      assert log =~ "reason=cover_unavailable"
+
+      persisted = Yoto.get_delivery!(delivery.id)
+      assert persisted.status == :delivered
+      assert persisted.failure_code == nil
+
+      requests = receive_provider_requests(4)
+      assert Enum.map(requests, & &1.kind) == [:upload_url, :put, :poll, :create]
+      refute Map.has_key?(List.last(requests).json["metadata"], "cover")
+      refute_received {:provider_request, _request}
+    end
   end
 
   describe "transition actions" do

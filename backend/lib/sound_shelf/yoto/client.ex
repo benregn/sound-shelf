@@ -24,7 +24,7 @@ defmodule SoundShelf.Yoto.Client do
   @max_duration_seconds 3_600
   @max_file_size 100_000_000
   @stream_chunk_bytes 65_536
-  @max_signed_url_bytes 8_192
+  @max_url_bytes 8_192
 
   @upload_id_pattern ~r/\A[A-Za-z0-9_-]{1,128}\z/
   @transcoded_hash_pattern ~r/\A(?:[A-Za-z0-9_-]{43}|[A-Fa-f0-9]{64})\z/
@@ -150,8 +150,11 @@ defmodule SoundShelf.Yoto.Client do
   """
   @spec upload_cover(String.t(), binary(), String.t()) ::
           {:ok, String.t()} | {:error, failure()}
+  # The media type is the backend's own allowlist — the same two values the
+  # trusted cover read derives from the fixed cover names — because it is
+  # placed verbatim in a request header to the provider.
   def upload_cover(token, bytes, media_type)
-      when is_binary(token) and is_binary(bytes) and is_binary(media_type) do
+      when is_binary(token) and is_binary(bytes) and media_type in ["image/jpeg", "image/png"] do
     options = [
       method: :post,
       url: "/media/coverImage/user/me/upload",
@@ -173,6 +176,11 @@ defmodule SoundShelf.Yoto.Client do
       {:error, _exception} ->
         {:error, :request_failed}
     end
+  end
+
+  def upload_cover(token, bytes, media_type)
+      when is_binary(token) and is_binary(bytes) and is_binary(media_type) do
+    {:error, :invalid_response}
   end
 
   @doc """
@@ -289,7 +297,7 @@ defmodule SoundShelf.Yoto.Client do
   end
 
   defp validate_signed_url(url) do
-    if byte_size(url) <= @max_signed_url_bytes and String.valid?(url) and
+    if byte_size(url) <= @max_url_bytes and String.valid?(url) and
          not Regex.match?(@control_or_space_pattern, url) do
       case URI.new(url) do
         {:ok, %{scheme: "https", host: host, port: 443, userinfo: nil, fragment: nil}}
@@ -673,7 +681,8 @@ defmodule SoundShelf.Yoto.Client do
   # so it needs no destination policy beyond a usable absolute HTTPS URL: no
   # credentials, no downgrade, no control characters.
   defp usable_cover_media_url?(url) do
-    String.valid?(url) and not Regex.match?(@control_or_space_pattern, url) and
+    byte_size(url) <= @max_url_bytes and String.valid?(url) and
+      not Regex.match?(@control_or_space_pattern, url) and
       match?(
         {:ok, %{scheme: "https", host: host, userinfo: nil}}
         when is_binary(host) and host != "",
