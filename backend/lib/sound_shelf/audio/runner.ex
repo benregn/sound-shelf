@@ -78,7 +78,13 @@ defmodule SoundShelf.Audio.Runner do
 
         collect(child, os_pid, owner, deadline, limits, %{stdout: [], stderr: []})
 
-      {:error, _reason} ->
+      {:error, reason} ->
+        require Logger
+
+        Logger.warning(
+          "media_runner_start_failed_debug event=media_runner_start_failed_debug reason=#{inspect(reason)}"
+        )
+
         {:error, :command_failed}
     end
   end
