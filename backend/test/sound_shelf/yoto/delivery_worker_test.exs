@@ -1,0 +1,753 @@
+defmodule SoundShelf.Yoto.DeliveryWorkerTest do
+  @moduledoc """
+  Queue-drained delivery-worker coverage against a controlled HTTP provider.
+  """
+
+  use SoundShelf.DataCase, async: false
+
+  import SoundShelf.Yoto.VaultFixture, only: [install_synthetic_vault: 1]
+
+  alias SoundShelf.Library
+  alias SoundShelf.Repo
+  alias SoundShelf.Yoto
+  alias SoundShelf.Yoto.Client
+  alias SoundShelf.Yoto.DeliveryFixture
+  alias SoundShelf.Yoto.DeliveryWorker
+  alias SoundShelf.Yoto.TokenClient
+
+  setup :install_synthetic_vault
+  setup {SoundShelf.TmpCase, :setup_tmp_dir}
+
+  @worker "SoundShelf.Yoto.DeliveryWorker"
+  @upload_id "-JTCEUt18dYMVDUx_8Ncy"
+  @signed_url "https://signed-upload.example.test/upload/#{@upload_id}?X-Amz-Signature=signed-query-canary&x-id=PutObject"
+  @transcoded_hash "ZCLKqoOhYCsXwwANZyIoaKSPHO8np9ohLD36dtGfjQE"
+  @card_id "31yYU"
+  @active_states [:available, :scheduled, :executing, :retryable, :suspended]
+
+  setup %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+    Process.put({DeliveryWorker, :storage_root}, storage_root)
+
+    Req.Test.verify_on_exit!()
+    Process.put({Client, :req_test_options}, plug: {Req.Test, self()})
+    Process.put({TokenClient, :req_test_options}, plug: {Req.Test, self()})
+
+    {:ok, root: root, storage_root: storage_root}
+  end
+
+  describe "successful delivery" do
+    test "drains the real job through upload, polling and one playlist create", %{root: root} do
+      {%{ready: ready} = fixture, delivery} = accepted_delivery(root)
+      subscribe_delivery(ready)
+      import_jobs_before = import_job_count(ready.id)
+      stub_provider(put_success_responses())
+
+      assert %{success: 1, failure: 0, discard: 0} = drain_yoto()
+
+      persisted = Yoto.get_delivery!(delivery.id)
+      assert persisted.status == :delivered
+      assert persisted.playlist_id == @card_id
+      assert persisted.playlist_title == ready.title
+      assert persisted.failure_code == nil
+
+      assert_received {:yoto_delivery_changed, audiobook_id}
+      assert audiobook_id == ready.id
+
+      requests = receive_provider_requests(4)
+      assert Enum.map(requests, & &1.kind) == [:upload_url, :put, :poll, :create]
+
+      [upload, put, poll, create] = requests
+      assert_upload_request(upload, fixture)
+      assert_put_request(put, fixture)
+      assert poll.query == %{"loudnorm" => "false"}
+      assert_create_payload(create, ready.title)
+      assert import_job_count(ready.id) == import_jobs_before
+    end
+
+    test "checksum reuse skips PUT but still validates the transcode and creates once", %{
+      root: root
+    } do
+      {_fixture, delivery} = accepted_delivery(root)
+      stub_provider(reuse_success_responses())
+
+      assert %{success: 1, failure: 0} = drain_yoto()
+      assert Yoto.get_delivery!(delivery.id).status == :delivered
+
+      requests = receive_provider_requests(3)
+      assert Enum.map(requests, & &1.kind) == [:upload_url, :poll, :create]
+    end
+
+    test "reopening the same job and replaying a terminal job send no further requests", %{
+      root: root
+    } do
+      {_fixture, delivery} = accepted_delivery(root)
+      stub_provider(put_success_responses())
+
+      assert %{success: 1} = drain_yoto()
+      assert Yoto.get_delivery!(delivery.id).status == :delivered
+      receive_provider_requests(4)
+
+      assert :ok = DeliveryWorker.perform(%Oban.Job{args: %{"delivery_id" => delivery.id}})
+      reinsert_delivery_job(delivery.id)
+      assert %{success: 1} = drain_yoto()
+      refute_received {:provider_request, _request}
+
+      assert {:error, _duplicate} = Yoto.accept_delivery(delivery.audiobook_id)
+
+      assert {:error, _not_failed} =
+               delivery.id |> Yoto.get_delivery!() |> Yoto.retry_delivery()
+    end
+
+    test "a long Unicode title is bounded without changing the library title", %{root: root} do
+      long_title =
+        "T́he very long audiobook title with words and combining marks " <>
+          String.duplicate("áb🙂 ", 35) <> String.duplicate("x", 80)
+
+      fixture = DeliveryFixture.ready_audiobook(root, long_title)
+      DeliveryFixture.connect()
+
+      assert {:ok, delivery} =
+               Yoto.accept_delivery(fixture.ready.id, %{}, private_arguments: %{storage_root: fixture.storage_root})
+
+      stub_provider(put_success_responses())
+
+      assert %{success: 1} = drain_yoto()
+      persisted = Yoto.get_delivery!(delivery.id)
+
+      assert persisted.status == :delivered
+      assert String.length(persisted.playlist_title) <= 140
+      assert String.trim(persisted.playlist_title) != ""
+      assert Library.get_audiobook!(fixture.ready.id).title == long_title
+
+      requests = receive_provider_requests(4)
+      create = List.last(requests)
+      assert create.json["title"] == persisted.playlist_title
+
+      assert create.json["content"]["chapters"] |> hd() |> Map.get("title") ==
+               persisted.playlist_title
+    end
+  end
+
+  describe "transition actions" do
+    test "terminal transitions require their persisted source state and validate the association",
+         %{
+           root: root
+         } do
+      {_fixture, delivery} = accepted_delivery(root)
+
+      assert {:error, _not_creating} = Yoto.complete_delivery(delivery, @card_id, "Title")
+      assert {:error, _not_creating} = Yoto.mark_delivery_unknown(delivery)
+      assert {:error, _invalid} = Yoto.fail_pending_delivery(delivery, :create_rejected)
+
+      assert {:ok, failed} = Yoto.fail_pending_delivery(delivery, :upload_failed)
+      assert failed.status == :failed
+      assert failed.failure_code == :upload_failed
+
+      assert {:error, _stale_pending} = Yoto.complete_delivery(delivery, @card_id, "Title")
+      assert {:error, _not_pending} = Yoto.fail_pending_delivery(failed, :upload_failed)
+    end
+
+    test "completion writes the validated card and exact title in one delivered update", %{
+      root: root
+    } do
+      {_fixture, delivery} = accepted_delivery(root)
+      assert {:ok, claimed} = Yoto.claim_delivery_creation(delivery)
+
+      for {playlist_id, title} <- [
+            {"BAD-!", "Title"},
+            {"TOOLONG", "Title"},
+            {@card_id, ""},
+            {@card_id, "   "},
+            {@card_id, String.duplicate("x", 141)}
+          ] do
+        assert {:error, _invalid} = Yoto.complete_delivery(claimed, playlist_id, title)
+      end
+
+      title = "Exact submitted title"
+      assert {:ok, delivered} = Yoto.complete_delivery(claimed, @card_id, title)
+      assert delivered.status == :delivered
+      assert delivered.playlist_id == @card_id
+      assert delivered.playlist_title == title
+
+      assert {:error, _lost_transition} = Yoto.complete_delivery(claimed, "aaaaA", "Other")
+      assert {:error, _lost_transition} = Yoto.mark_delivery_unknown(claimed)
+      assert Yoto.get_delivery!(delivery.id).status == :delivered
+    end
+
+    test "unknown is guarded and delivered rows cannot be overwritten", %{root: root} do
+      {_fixture, delivery} = accepted_delivery(root)
+      assert {:ok, claimed} = Yoto.claim_delivery_creation(delivery)
+      assert {:ok, unknown} = Yoto.mark_delivery_unknown(claimed)
+      assert unknown.status == :unknown
+
+      assert {:error, _lost_transition} = Yoto.complete_delivery(claimed, @card_id, "Title")
+      assert Yoto.get_delivery!(delivery.id).status == :unknown
+    end
+  end
+
+  describe "pre-create failures" do
+    test "a master removed after acceptance fails before any remote call", %{root: root} do
+      {fixture, delivery} = accepted_delivery(root)
+      subscribe_delivery(fixture.ready)
+      master_file = Path.join(fixture.storage_root, fixture.master_path)
+      File.rm!(master_file)
+      stub_provider(put_success_responses())
+
+      assert %{success: 1} = drain_yoto()
+
+      persisted = Yoto.get_delivery!(delivery.id)
+      assert persisted.status == :failed
+      assert persisted.failure_code == :master_unavailable
+      assert persisted.playlist_id == nil
+      assert_received {:yoto_delivery_changed, audiobook_id}
+      assert audiobook_id == fixture.ready.id
+      refute_received {:provider_request, _request}
+    end
+
+    test "a marked connection fails as reconnect-required before media calls", %{root: root} do
+      {fixture, delivery} = accepted_delivery(root)
+      connection = Yoto.current_connection!()
+      assert {:ok, _marked} = Yoto.require_reconnection(connection)
+      subscribe_delivery(fixture.ready)
+      stub_provider(put_success_responses())
+
+      assert %{success: 1} = drain_yoto()
+
+      persisted = Yoto.get_delivery!(delivery.id)
+      assert persisted.status == :failed
+      assert persisted.failure_code == :reconnect_required
+      refute_received {:provider_request, _request}
+      assert_received {:yoto_delivery_changed, audiobook_id}
+      assert audiobook_id == fixture.ready.id
+    end
+
+    test "an expired refresh is sent once and a refusal fails as reconnect-required", %{
+      root: root
+    } do
+      fixture = DeliveryFixture.ready_audiobook(root)
+      DeliveryFixture.connect_expired()
+
+      assert {:ok, delivery} =
+               Yoto.accept_delivery(fixture.ready.id, %{}, private_arguments: %{storage_root: fixture.storage_root})
+
+      stub_provider([{:token, {:json, 400, %{"error" => "invalid_grant"}}}])
+
+      assert %{success: 1} = drain_yoto()
+
+      persisted = Yoto.get_delivery!(delivery.id)
+      assert persisted.status == :failed
+      assert persisted.failure_code == :reconnect_required
+      assert Yoto.current_connection!().reconnect_required
+
+      assert [%{kind: :token}] = receive_provider_requests(1)
+      refute_received {:provider_request, _request}
+    end
+
+    test "PUT rejection fails the delivery before polling or creating", %{root: root} do
+      {_fixture, delivery} = accepted_delivery(root)
+
+      stub_provider([
+        upload_url_response(),
+        {:put, {:empty, 403}},
+        {:poll, {:json, 200, ready_transcode()}},
+        create_response()
+      ])
+
+      assert %{success: 1} = drain_yoto()
+
+      persisted = Yoto.get_delivery!(delivery.id)
+      assert persisted.status == :failed
+      assert persisted.failure_code == :upload_failed
+      assert provider_request_kinds(2) == [:upload_url, :put]
+      refute_received {:provider_request, _request}
+    end
+
+    test "malformed, rejected and over-limit transcodes fail before create", %{root: root} do
+      failure_bodies = [
+        %{},
+        %{"error" => %{"code" => "rejected"}},
+        put_in(ready_transcode(), ["transcode", "transcodedInfo", "fileSize"], 100_000_001),
+        put_in(ready_transcode(), ["transcode", "transcodedInfo", "duration"], 3_600)
+      ]
+
+      for body <- failure_bodies do
+        {_fixture, delivery} = accepted_delivery(root)
+
+        stub_provider([
+          upload_url_response(),
+          {:put, {:empty, 200}},
+          {:poll, {:json, 200, body}},
+          create_response()
+        ])
+
+        assert %{success: 1} = drain_yoto()
+        persisted = Yoto.get_delivery!(delivery.id)
+        assert persisted.status == :failed
+        assert persisted.failure_code == :transcode_failed
+        assert provider_request_kinds(3) == [:upload_url, :put, :poll]
+        refute_received {:provider_request, _request}
+      end
+    end
+
+    test "checksum reuse applies the same transcode validation", %{root: root} do
+      {_fixture, delivery} = accepted_delivery(root)
+      body = put_in(ready_transcode(), ["transcode", "transcodedInfo", "duration"], 3_600)
+
+      stub_provider([
+        reuse_upload_url_response(),
+        {:poll, {:json, 200, body}},
+        create_response()
+      ])
+
+      assert %{success: 1} = drain_yoto()
+      persisted = Yoto.get_delivery!(delivery.id)
+      assert persisted.status == :failed
+      assert persisted.failure_code == :transcode_failed
+      assert provider_request_kinds(2) == [:upload_url, :poll]
+    end
+
+    test "transcode deadline exhaustion is a terminal timeout before create", %{root: root} do
+      install_fake_clock()
+      {_fixture, delivery} = accepted_delivery(root)
+
+      stub_provider([
+        upload_url_response(),
+        {:put, {:empty, 200}},
+        {:poll,
+         fn conn ->
+           advance_fake_clock(1_800_001)
+           send_json(conn, 200, ready_transcode())
+         end},
+        create_response()
+      ])
+
+      assert %{success: 1} = drain_yoto()
+      persisted = Yoto.get_delivery!(delivery.id)
+      assert persisted.status == :failed
+      assert persisted.failure_code == :transcode_timeout
+      assert provider_request_kinds(3) == [:upload_url, :put, :poll]
+      refute_received {:provider_request, _request}
+    end
+  end
+
+  describe "post-claim ambiguity" do
+    test "a create timeout records unknown and blocks clicks, retry and replay", %{root: root} do
+      {fixture, delivery} = accepted_delivery(root)
+      subscribe_delivery(fixture.ready)
+
+      stub_provider(create_error_responses({:transport, :timeout}))
+
+      assert %{success: 1} = drain_yoto()
+      assert_unknown_delivery(delivery.id)
+      assert_received {:yoto_delivery_changed, audiobook_id}
+      assert audiobook_id == fixture.ready.id
+      assert_create_was_attempted_once()
+      assert_replay_is_inert(delivery)
+    end
+
+    test "a lost create reply records unknown and blocks another create", %{root: root} do
+      {_fixture, delivery} = accepted_delivery(root)
+      stub_provider(create_error_responses({:transport, :closed}))
+
+      assert %{success: 1} = drain_yoto()
+      assert_unknown_delivery(delivery.id)
+      assert_create_was_attempted_once()
+      assert_replay_is_inert(delivery)
+    end
+
+    test "a malformed successful create response records unknown", %{root: root} do
+      {_fixture, delivery} = accepted_delivery(root)
+      stub_provider(create_error_responses({:json, 200, %{}}))
+
+      assert %{success: 1} = drain_yoto()
+      assert_unknown_delivery(delivery.id)
+      assert_create_was_attempted_once()
+      assert_replay_is_inert(delivery)
+    end
+
+    test "a crash after the claim leaves creating without a fake outgoing create", %{root: root} do
+      {_fixture, delivery} = accepted_delivery(root)
+
+      crash =
+        {:before_dispatch,
+         fn _conn ->
+           send(self(), {:status_at_create_entry, Yoto.get_delivery!(delivery.id).status})
+           raise "simulated create entry crash"
+         end}
+
+      stub_provider([
+        upload_url_response(),
+        {:put, {:empty, 200}},
+        {:poll, {:json, 200, ready_transcode()}},
+        {:create, crash}
+      ])
+
+      assert %{discard: 1} = drain_yoto()
+
+      persisted = Yoto.get_delivery!(delivery.id)
+      assert persisted.status == :creating
+      assert persisted.playlist_id == nil
+      assert_received {:status_at_create_entry, :creating}
+      refute_received {:yoto_delivery_changed, _audiobook_id}
+      assert provider_request_kinds(3) == [:upload_url, :put, :poll]
+      refute_received {:provider_request, _request}
+      assert_replay_is_inert(delivery)
+    end
+
+    test "a failed local association update records unknown after a valid create", %{root: root} do
+      {_fixture, delivery} = accepted_delivery(root)
+
+      Repo.query!(
+        "ALTER TABLE yoto_deliveries ADD CONSTRAINT reject_delivered_for_test CHECK (status <> 'delivered')",
+        []
+      )
+
+      stub_provider(put_success_responses())
+
+      assert %{success: 1} = drain_yoto()
+      assert_unknown_delivery(delivery.id)
+      assert_create_was_attempted_once()
+      assert_replay_is_inert(delivery)
+    end
+  end
+
+  describe "job shape and duplicate claims" do
+    test "the committed job is serial, ID-only and single-attempt", %{root: root} do
+      {_fixture, delivery} = accepted_delivery(root)
+
+      query =
+        from(job in Oban.Job,
+          where: job.worker == ^@worker and job.args["delivery_id"] == ^delivery.id
+        )
+
+      assert [job] = Repo.all(query)
+      assert job.args == %{"delivery_id" => delivery.id}
+      assert job.queue == "yoto"
+      assert job.max_attempts == 1
+    end
+
+    test "non-pending replay and a competing prior claim perform no remote work", %{root: root} do
+      {_fixture, delivery} = accepted_delivery(root)
+      assert {:ok, _claimed} = Yoto.claim_delivery_creation(delivery)
+      stub_provider(put_success_responses())
+
+      assert %{success: 1} = drain_yoto()
+      assert Yoto.get_delivery!(delivery.id).status == :creating
+      refute_received {:provider_request, _request}
+    end
+  end
+
+  defp accepted_delivery(root) do
+    fixture = DeliveryFixture.ready_audiobook(root)
+    DeliveryFixture.connect()
+
+    assert {:ok, delivery} =
+             Yoto.accept_delivery(fixture.ready.id, %{}, private_arguments: %{storage_root: fixture.storage_root})
+
+    {fixture, delivery}
+  end
+
+  defp subscribe_delivery(ready) do
+    Phoenix.PubSub.subscribe(SoundShelf.PubSub, Yoto.delivery_topic(ready.id))
+  end
+
+  defp drain_yoto, do: Oban.drain_queue(queue: :yoto)
+
+  defp put_success_responses do
+    [
+      upload_url_response(),
+      {:put, {:empty, 200}},
+      {:poll, {:json, 200, ready_transcode()}},
+      create_response()
+    ]
+  end
+
+  defp reuse_success_responses do
+    [
+      reuse_upload_url_response(),
+      {:poll, {:json, 200, ready_transcode()}},
+      create_response()
+    ]
+  end
+
+  defp create_error_responses(create_response) do
+    [
+      upload_url_response(),
+      {:put, {:empty, 200}},
+      {:poll, {:json, 200, ready_transcode()}},
+      {:create, create_response}
+    ]
+  end
+
+  defp upload_url_response do
+    {:upload_url, {:json, 200, %{"upload" => %{"uploadId" => @upload_id, "uploadUrl" => @signed_url}}}}
+  end
+
+  defp reuse_upload_url_response do
+    {:upload_url, {:json, 200, %{"upload" => %{"uploadId" => @upload_id, "uploadUrl" => nil}}}}
+  end
+
+  defp create_response do
+    {:create, {:json, 200, %{"card" => %{"cardId" => @card_id}}}}
+  end
+
+  defp ready_transcode do
+    %{
+      "transcode" => %{
+        "transcodedSha256" => @transcoded_hash,
+        "transcodedInfo" => %{
+          "duration" => 59.5,
+          "fileSize" => 1_536_000,
+          "channels" => 2,
+          "format" => "aac"
+        }
+      }
+    }
+  end
+
+  defp assert_unknown_delivery(delivery_id) do
+    persisted = Yoto.get_delivery!(delivery_id)
+    assert persisted.status == :unknown
+    assert persisted.playlist_id == nil
+    assert persisted.playlist_title == nil
+  end
+
+  defp assert_create_was_attempted_once do
+    requests = receive_provider_requests(4)
+    assert Enum.map(requests, & &1.kind) == [:upload_url, :put, :poll, :create]
+  end
+
+  defp assert_replay_is_inert(delivery) do
+    assert :ok = DeliveryWorker.perform(%Oban.Job{args: %{"delivery_id" => delivery.id}})
+    assert {:error, _duplicate} = Yoto.accept_delivery(delivery.audiobook_id)
+
+    assert {:error, _not_failed} =
+             delivery.id |> Yoto.get_delivery!() |> Yoto.retry_delivery()
+
+    reinsert_delivery_job(delivery.id)
+    assert %{success: 1} = drain_yoto()
+    refute_received {:provider_request, _request}
+  end
+
+  defp reinsert_delivery_job(delivery_id) do
+    job =
+      Oban.Job.new(%{"delivery_id" => delivery_id},
+        worker: @worker,
+        queue: :yoto,
+        max_attempts: 1,
+        unique: [period: :infinity, states: @active_states, keys: [:delivery_id]]
+      )
+
+    assert {:ok, _job} = Oban.insert(job)
+  end
+
+  defp master_download(fixture) do
+    Library.master_download(fixture.ready.id, %{}, private_arguments: %{storage_root: fixture.storage_root})
+  end
+
+  defp assert_upload_request(request, fixture) do
+    assert request.method == "GET"
+    assert request.host == "api.yotoplay.com"
+    assert request.path == "/media/transcode/audio/uploadUrl"
+
+    assert {:ok, %{outcome: :available, filename: filename, path: path}} =
+             master_download(fixture)
+
+    expected_sha =
+      path |> File.read!() |> then(&:crypto.hash(:sha256, &1)) |> Base.encode16(case: :lower)
+
+    assert request.query["sha256"] == expected_sha
+    assert request.query["filename"] == filename
+  end
+
+  defp assert_put_request(request, fixture) do
+    assert {:ok, %{outcome: :available, path: path, media_type: media_type}} =
+             master_download(fixture)
+
+    assert request.method == "PUT"
+    assert request.host == "signed-upload.example.test"
+    assert request.content_type == media_type
+    assert request.content_length == Integer.to_string(File.stat!(path).size)
+    assert request.authorization == nil
+    assert request.body == File.read!(path)
+  end
+
+  defp assert_create_payload(request, title) do
+    payload = request.json
+    assert request.method == "POST"
+    assert request.host == "api.yotoplay.com"
+    assert request.path == "/content"
+    assert request.authorization == "Bearer synthetic-access-token"
+    refute Map.has_key?(payload, "cardId")
+    assert payload["title"] == title
+    assert payload["metadata"]["media"] == %{"duration" => 59.5, "fileSize" => 1_536_000}
+
+    assert %{
+             "content" => %{
+               "chapters" => [
+                 %{
+                   "key" => "01",
+                   "title" => ^title,
+                   "display" => %{"icon16x16" => nil},
+                   "defaultTrackDisplay" => nil,
+                   "defaultTrackAmbient" => nil,
+                   "tracks" => [track]
+                 }
+               ]
+             }
+           } = payload
+
+    assert track["key"] == "01"
+    assert track["title"] == title
+    assert track["type"] == "audio"
+    assert track["trackUrl"] == "yoto:#" <> @transcoded_hash
+    assert track["duration"] == 59.5
+    assert track["fileSize"] == 1_536_000
+    assert track["channels"] == "stereo"
+    assert track["format"] == "aac"
+    assert track["overlayLabel"] == "1"
+    assert track["uid"] == ""
+    assert Map.has_key?(track, "display")
+    assert track["display"] == nil
+  end
+
+  defp import_job_count(audiobook_id) do
+    query =
+      from(job in Oban.Job,
+        where:
+          job.worker == "SoundShelf.Library.ImportWorker" and
+            job.args["audiobook_id"] == ^audiobook_id
+      )
+
+    Repo.aggregate(query, :count)
+  end
+
+  defp provider_request_kinds(count) do
+    count
+    |> receive_provider_requests()
+    |> Enum.map(& &1.kind)
+  end
+
+  defp receive_provider_requests(count) do
+    for _request_index <- 1..count do
+      assert_received {:provider_request, request}
+      request
+    end
+  end
+
+  defp stub_provider(responses) do
+    test = self()
+    {:ok, agent} = Agent.start_link(fn -> responses end)
+
+    Req.Test.stub(self(), fn conn ->
+      kind = request_kind(conn)
+      response = Agent.get_and_update(agent, fn [next | rest] -> {next, rest} end)
+      respond_expected(conn, kind, response, test)
+    end)
+  end
+
+  defp respond_expected(conn, kind, {kind, responder}, test) do
+    case responder do
+      {:before_dispatch, fun} ->
+        fun.(conn)
+
+      _ordinary_response ->
+        {body, conn} = read_all(conn)
+        send(test, {:provider_request, observe_request(conn, kind, body)})
+        respond(conn, responder)
+    end
+  end
+
+  defp respond_expected(conn, kind, response, test) do
+    send(test, {:unexpected_provider_request, kind, response})
+    Plug.Conn.send_resp(conn, :internal_server_error, "unexpected request")
+  end
+
+  defp respond(conn, {:json, status, body}), do: send_json(conn, status, body)
+  defp respond(conn, {:empty, status}), do: Plug.Conn.send_resp(conn, status, "")
+  defp respond(conn, {:transport, reason}), do: Req.Test.transport_error(conn, reason)
+  defp respond(conn, fun) when is_function(fun, 1), do: fun.(conn)
+
+  defp request_kind(%{method: "POST", host: "login.yotoplay.com"}), do: :token
+
+  defp request_kind(%{method: "GET", request_path: "/media/transcode/audio/uploadUrl"}),
+    do: :upload_url
+
+  defp request_kind(%{method: "PUT"}), do: :put
+
+  defp request_kind(%{method: "GET", request_path: "/media/upload/" <> upload_path}) do
+    if upload_path == @upload_id <> "/transcoded", do: :poll, else: :unexpected
+  end
+
+  defp request_kind(%{method: "POST", request_path: "/content"}), do: :create
+
+  defp request_kind(_conn), do: :unexpected
+
+  defp observe_request(conn, kind, body) do
+    conn = Plug.Conn.fetch_query_params(conn)
+
+    %{
+      kind: kind,
+      method: conn.method,
+      host: conn.host,
+      path: conn.request_path,
+      query: conn.query_params,
+      authorization: req_header(conn, "authorization"),
+      content_type: req_header(conn, "content-type"),
+      content_length: req_header(conn, "content-length"),
+      body: body,
+      json: decode_json(body)
+    }
+  end
+
+  defp req_header(conn, name) do
+    case Plug.Conn.get_req_header(conn, name) do
+      [] -> nil
+      values -> Enum.join(values, ", ")
+    end
+  end
+
+  defp decode_json(""), do: nil
+
+  defp decode_json(body) do
+    case Jason.decode(body) do
+      {:ok, decoded} -> decoded
+      {:error, _error} -> nil
+    end
+  end
+
+  defp read_all(conn, body \\ "") do
+    case Plug.Conn.read_body(conn, length: 65_536) do
+      {:ok, chunk, conn} -> {body <> chunk, conn}
+      {:more, chunk, conn} -> read_all(conn, body <> chunk)
+    end
+  end
+
+  defp send_json(conn, status, body) do
+    conn
+    |> Plug.Conn.put_resp_content_type("application/json")
+    |> Plug.Conn.send_resp(status, Jason.encode!(body))
+  end
+
+  defp install_fake_clock do
+    Process.put({Client, :clock_time}, 0)
+
+    Process.put({Client, :monotonic_ms}, fn ->
+      Process.get({Client, :clock_time})
+    end)
+
+    Process.put({Client, :system_time_ms}, fn ->
+      Process.get({Client, :clock_time})
+    end)
+
+    Process.put({Client, :sleep}, fn milliseconds ->
+      advance_fake_clock(milliseconds)
+      :ok
+    end)
+  end
+
+  defp advance_fake_clock(milliseconds) do
+    Process.put({Client, :clock_time}, Process.get({Client, :clock_time}) + milliseconds)
+  end
+end
