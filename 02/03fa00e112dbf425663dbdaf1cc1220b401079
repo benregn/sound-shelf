@@ -1,0 +1,19 @@
+backend/lib/sound_shelf/audio/runner.ex
+  s_fc365e9a1bad6c::t_14e6e7727394c3 113-119
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "0203fa00e112dbf425663dbdaf1cc1220b401079",
+  "prompts": {},
+  "sessions": {
+    "s_fc365e9a1bad6c": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a28b32-1f29-70fa-9faa-678dd619247c",
+        "model": "swe-2-1"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
