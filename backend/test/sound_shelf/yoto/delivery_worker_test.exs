@@ -14,7 +14,9 @@ defmodule SoundShelf.Yoto.DeliveryWorkerTest do
   alias SoundShelf.Yoto.Client
   alias SoundShelf.Yoto.DeliveryFixture
   alias SoundShelf.Yoto.DeliveryWorker
+  alias SoundShelf.Yoto.FinchRewriteAdapter
   alias SoundShelf.Yoto.TokenClient
+  alias SoundShelf.Yoto.TransportServer
 
   setup :install_synthetic_vault
   setup {SoundShelf.TmpCase, :setup_tmp_dir}
@@ -233,6 +235,40 @@ defmodule SoundShelf.Yoto.DeliveryWorkerTest do
       refute_received {:provider_request, _request}
     end
 
+    test "a stream failure on the real Finch transport persists failed", %{root: root} do
+      {fixture, delivery} = accepted_delivery(root)
+      subscribe_delivery(fixture.ready)
+      master_file = Path.join(fixture.storage_root, fixture.master_path)
+      server = TransportServer.start(self(), fn -> File.rm!(master_file) end)
+      api_path = "/media/transcode/audio/uploadUrl"
+      transport_key = FinchRewriteAdapter.install(server.port, server.cacertfile)
+
+      on_exit(fn ->
+        FinchRewriteAdapter.remove(transport_key)
+        TransportServer.stop(server)
+      end)
+
+      Process.put({Client, :req_test_options},
+        adapter: FinchRewriteAdapter,
+        finch_private: %{yoto_transport_target: transport_key}
+      )
+
+      capture_log(fn ->
+        assert %{success: 1, failure: 0, discard: 0} = drain_yoto()
+      end)
+
+      persisted = Yoto.get_delivery!(delivery.id)
+      assert persisted.status == :failed
+      assert persisted.failure_code == :upload_failed
+      assert persisted.playlist_id == nil
+      assert_received {:yoto_transport_request, "GET", ^api_path, query, "", headers}
+      assert URI.decode_query(query)["sha256"]
+      assert {"authorization", "Bearer synthetic-access-token"} in headers
+      refute_received {:yoto_transport_request, _method, _path, _query, _body, _headers}
+      assert_received {:yoto_delivery_changed, audiobook_id}
+      assert audiobook_id == fixture.ready.id
+    end
+
     test "a master that grows beyond the byte ceiling fails as too large", %{root: root} do
       {fixture, delivery} = accepted_delivery(root)
       subscribe_delivery(fixture.ready)
@@ -362,6 +398,7 @@ defmodule SoundShelf.Yoto.DeliveryWorkerTest do
       failure_bodies = [
         %{},
         %{"transcode" => %{}},
+        put_in(ready_transcode(), ["transcode", "transcodedInfo"], %{"unrelated" => true}),
         %{"error" => %{"code" => "rejected"}},
         put_in(ready_transcode(), ["transcode", "transcodedInfo", "fileSize"], 100_000_001),
         put_in(ready_transcode(), ["transcode", "transcodedInfo", "duration"], 3_600)

@@ -8,6 +8,8 @@ defmodule SoundShelf.Yoto.ClientTest do
   import ExUnit.CaptureLog
 
   alias SoundShelf.Yoto.Client
+  alias SoundShelf.Yoto.FinchRewriteAdapter
+  alias SoundShelf.Yoto.TransportServer
 
   @api_host "api.yotoplay.com"
   @token "synthetic-access-canary"
@@ -43,6 +45,31 @@ defmodule SoundShelf.Yoto.ClientTest do
       assert observation.query["filename"] == "A safe book.mp3"
       assert observation.authorization == "Bearer #{@token}"
       assert observation.accept == "application/json"
+    end
+
+    test "uses the real Finch transport for an upload-url request" do
+      server = TransportServer.start(self())
+      path = "/media/transcode/audio/uploadUrl"
+      transport_key = FinchRewriteAdapter.install(server.port, server.cacertfile)
+
+      on_exit(fn ->
+        FinchRewriteAdapter.remove(transport_key)
+        TransportServer.stop(server)
+      end)
+
+      Process.put({Client, :req_test_options},
+        adapter: FinchRewriteAdapter,
+        finch_private: %{yoto_transport_target: transport_key}
+      )
+
+      assert {:ok, %{upload_id: @upload_id, upload_url: @signed_url}} =
+               Client.request_upload(@token, @sha_256, "A safe book.mp3")
+
+      assert_received {:yoto_transport_request, "GET", ^path, query, "", headers}
+      assert URI.decode_query(query)["sha256"] == @sha_256
+      assert URI.decode_query(query)["filename"] == "A safe book.mp3"
+      assert {"authorization", "Bearer #{@token}"} in headers
+      assert {"accept", "application/json"} in headers
     end
 
     test "an explicit null upload URL reuses the upload ID without requiring a PUT" do
@@ -155,6 +182,35 @@ defmodule SoundShelf.Yoto.ClientTest do
       assert request.content_length == Integer.to_string(File.stat!(path).size)
       assert request.authorization == nil
       assert request.body == File.read!(path)
+    end
+
+    test "streams the master bytes through the real Finch transport" do
+      server = TransportServer.start(self())
+      signed_uri = URI.parse(@signed_url)
+      signed_path = signed_uri.path
+      transport_key = FinchRewriteAdapter.install(server.port, server.cacertfile)
+
+      on_exit(fn ->
+        FinchRewriteAdapter.remove(transport_key)
+        TransportServer.stop(server)
+      end)
+
+      Process.put({Client, :req_test_options},
+        adapter: FinchRewriteAdapter,
+        finch_private: %{yoto_transport_target: transport_key}
+      )
+
+      path = temporary_master(String.duplicate("0123456789abcdef", 1024))
+      size = File.stat!(path).size
+
+      assert :ok = Client.put_master(@signed_url, path, "audio/mpeg", size)
+
+      assert_received {:yoto_transport_request, "PUT", ^signed_path, query, body, headers}
+      assert query == "X-Amz-Signature=signed-query-canary&x-id=PutObject"
+      assert body == File.read!(path)
+      assert {"content-type", "audio/mpeg"} in headers
+      assert {"content-length", Integer.to_string(size)} in headers
+      refute Enum.any?(headers, fn {name, _value} -> String.downcase(name) == "authorization" end)
     end
 
     test "accepts every 2xx response and rejects redirects without following them" do
@@ -311,6 +367,12 @@ defmodule SoundShelf.Yoto.ClientTest do
         %{"transcode" => %{"unrelated" => true}},
         %{"transcode" => %{"transcodedSha256" => 42, "transcodedInfo" => nil}},
         %{"transcode" => %{"transcodedSha256" => @transcoded_hash, "transcodedInfo" => 42}},
+        %{
+          "transcode" => %{
+            "transcodedSha256" => @transcoded_hash,
+            "transcodedInfo" => %{"unrelated" => true}
+          }
+        },
         %{"error" => %{"code" => "failed"}},
         %{"transcode" => %{"error" => "failed"}}
       ]
