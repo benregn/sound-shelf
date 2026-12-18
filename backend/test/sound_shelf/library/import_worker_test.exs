@@ -43,8 +43,12 @@ defmodule SoundShelf.Library.ImportWorkerTest do
       # the acceptance commits the import job with the record
       assert Repo.aggregate(Oban.Job, :count) == jobs + 1
 
+      # the worker entry point, not the implementation beneath it: an
+      # automatic delivery enqueue would live in perform/2
+      job = committed_job(audiobook.id)
+
       assert :ok =
-               ImportWorker.import_audiobook(audiobook.id,
+               ImportWorker.perform(job,
                  root: storage_root,
                  media_opts: [executable: capture]
                )
