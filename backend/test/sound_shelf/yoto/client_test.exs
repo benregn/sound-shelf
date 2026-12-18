@@ -780,6 +780,53 @@ defmodule SoundShelf.Yoto.ClientTest do
     end
   end
 
+  describe "TLS verification of the real transport" do
+    test "an untrusted certificate is rejected before any request reaches the server" do
+      server = TransportServer.start(self())
+      foreign = TransportServer.start(self())
+      # Trust only the foreign CA while connecting to the first server: the
+      # presented chain cannot verify, however genuine the certificate is.
+      transport_key = FinchRewriteAdapter.install(server.port, foreign.cacertfile)
+
+      on_exit(fn ->
+        FinchRewriteAdapter.remove(transport_key)
+        TransportServer.stop(server)
+        TransportServer.stop(foreign)
+      end)
+
+      Process.put({Client, :req_test_options},
+        adapter: FinchRewriteAdapter,
+        finch_private: %{yoto_transport_target: transport_key}
+      )
+
+      assert {:error, :request_failed} = Client.request_upload(@token, @sha_256, "book.mp3")
+
+      refute_received {:yoto_transport_request, _, _, _, _, _}
+    end
+
+    test "a certificate for a different hostname is rejected before any request reaches the server" do
+      server = TransportServer.start(self())
+      # The certificate covers only the DNS name localhost and is signed by
+      # the pinned CA, so connecting through the loopback address exercises
+      # exactly one defect: the presented name is not the requested one.
+      transport_key = FinchRewriteAdapter.install(server.port, server.cacertfile, "127.0.0.1")
+
+      on_exit(fn ->
+        FinchRewriteAdapter.remove(transport_key)
+        TransportServer.stop(server)
+      end)
+
+      Process.put({Client, :req_test_options},
+        adapter: FinchRewriteAdapter,
+        finch_private: %{yoto_transport_target: transport_key}
+      )
+
+      assert {:error, :request_failed} = Client.request_upload(@token, @sha_256, "book.mp3")
+
+      refute_received {:yoto_transport_request, _, _, _, _, _}
+    end
+  end
+
   describe "privacy" do
     test "signed query and bearer canaries never appear in errors or logs" do
       path = temporary_master("master bytes")

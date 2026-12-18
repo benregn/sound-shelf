@@ -4,12 +4,12 @@ defmodule SoundShelf.Yoto.FinchRewriteAdapter do
   pointing a fixed production-style URL at the local TLS transport server.
   """
 
-  def install(port, cacertfile) do
+  def install(port, cacertfile, host \\ "localhost") do
     key = System.unique_integer([:positive])
 
     key
     |> key()
-    |> :persistent_term.put(%{port: port, cacertfile: cacertfile})
+    |> :persistent_term.put(%{port: port, cacertfile: cacertfile, host: host})
 
     key
   end
@@ -35,7 +35,7 @@ defmodule SoundShelf.Yoto.FinchRewriteAdapter do
 
     request = %{
       request
-      | url: %{request.url | host: "localhost", port: target.port},
+      | url: %{request.url | host: target.host, port: target.port},
         options: Map.put(request.options, :finch, finch_options)
     }
 
