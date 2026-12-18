@@ -13,7 +13,7 @@ defmodule SoundShelf.Repo.Migrations.ExpandYotoDeliveryFailureCodes do
     create constraint(:yoto_deliveries, :yoto_deliveries_failure_code_safe,
              check: """
                failure_code IS NULL OR failure_code IN (
-               'create_rejected', 'master_unavailable', 'reconnect_required',
+               'master_unavailable', 'too_large', 'reconnect_required',
                'connection_unavailable', 'upload_failed', 'transcode_failed',
                'transcode_timeout', 'invalid_playlist'
              )

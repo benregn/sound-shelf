@@ -5,6 +5,7 @@ defmodule SoundShelf.Yoto.DeliveryWorkerTest do
 
   use SoundShelf.DataCase, async: false
 
+  import ExUnit.CaptureLog
   import SoundShelf.Yoto.VaultFixture, only: [install_synthetic_vault: 1]
 
   alias SoundShelf.Library
@@ -202,6 +203,52 @@ defmodule SoundShelf.Yoto.DeliveryWorkerTest do
       refute_received {:provider_request, _request}
     end
 
+    test "a master removed before streaming fails without reaching polling or creating", %{
+      root: root
+    } do
+      {fixture, delivery} = accepted_delivery(root)
+      subscribe_delivery(fixture.ready)
+      master_file = Path.join(fixture.storage_root, fixture.master_path)
+
+      upload_response = fn conn ->
+        File.rm!(master_file)
+
+        send_json(conn, 200, %{
+          "upload" => %{"uploadId" => @upload_id, "uploadUrl" => @signed_url}
+        })
+      end
+
+      stub_provider([{:upload_url, upload_response}, {:put, {:empty, 200}}])
+
+      capture_log(fn ->
+        assert %{success: 1, failure: 0, discard: 0} = drain_yoto()
+      end)
+
+      persisted = Yoto.get_delivery!(delivery.id)
+      assert persisted.status == :failed
+      assert persisted.failure_code == :upload_failed
+      assert_received {:yoto_delivery_changed, audiobook_id}
+      assert audiobook_id == fixture.ready.id
+      assert provider_request_kinds(1) == [:upload_url]
+      refute_received {:provider_request, _request}
+    end
+
+    test "a master that grows beyond the byte ceiling fails as too large", %{root: root} do
+      {fixture, delivery} = accepted_delivery(root)
+      subscribe_delivery(fixture.ready)
+      make_sparse_oversize(Path.join(fixture.storage_root, fixture.master_path))
+      stub_provider(put_success_responses())
+
+      assert %{success: 1} = drain_yoto()
+
+      persisted = Yoto.get_delivery!(delivery.id)
+      assert persisted.status == :failed
+      assert persisted.failure_code == :too_large
+      assert_received {:yoto_delivery_changed, audiobook_id}
+      assert audiobook_id == fixture.ready.id
+      refute_received {:provider_request, _request}
+    end
+
     test "an unusable credential vault fails as connection-unavailable before media calls", %{
       root: root
     } do
@@ -291,9 +338,30 @@ defmodule SoundShelf.Yoto.DeliveryWorkerTest do
       refute_received {:provider_request, _request}
     end
 
+    test "a well-formed partial transcode keeps polling before one create", %{root: root} do
+      {_fixture, delivery} = accepted_delivery(root)
+
+      partial = %{
+        "transcode" => %{"transcodedSha256" => @transcoded_hash, "transcodedInfo" => %{}}
+      }
+
+      stub_provider([
+        upload_url_response(),
+        {:put, {:empty, 200}},
+        {:poll, {:json, 200, partial}},
+        {:poll, {:json, 200, ready_transcode()}},
+        create_response()
+      ])
+
+      assert %{success: 1} = drain_yoto()
+      assert Yoto.get_delivery!(delivery.id).status == :delivered
+      assert provider_request_kinds(5) == [:upload_url, :put, :poll, :poll, :create]
+    end
+
     test "malformed, rejected and over-limit transcodes fail before create", %{root: root} do
       failure_bodies = [
         %{},
+        %{"transcode" => %{}},
         %{"error" => %{"code" => "rejected"}},
         put_in(ready_transcode(), ["transcode", "transcodedInfo", "fileSize"], 100_000_001),
         put_in(ready_transcode(), ["transcode", "transcodedInfo", "duration"], 3_600)
@@ -677,6 +745,12 @@ defmodule SoundShelf.Yoto.DeliveryWorkerTest do
     assert track["uid"] == ""
     assert Map.has_key?(track, "display")
     assert track["display"] == nil
+  end
+
+  defp make_sparse_oversize(path) do
+    {:ok, file} = File.open(path, [:read, :write, :raw, :binary])
+    :ok = :file.pwrite(file, 100_000_000, <<0>>)
+    :ok = File.close(file)
   end
 
   defp import_job_count(audiobook_id) do

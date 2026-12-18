@@ -25,7 +25,6 @@ defmodule SoundShelf.Yoto.DeliveryWorker do
   @max_size_bytes 100_000_000
   @hash_chunk_bytes 1_048_576
   @title_length 140
-  @word_boundary_window 40
   @worker_timeout_ms 45 * 60 * 1_000
 
   @impl Oban.Worker
@@ -97,10 +96,13 @@ defmodule SoundShelf.Yoto.DeliveryWorker do
 
   defp master_size(path) do
     case File.stat(path) do
-      {:ok, %{size: size}} when is_integer(size) and size > 0 and size <= @max_size_bytes ->
+      {:ok, %{size: size}} when is_integer(size) and size > @max_size_bytes ->
+        {:error, :too_large}
+
+      {:ok, %{size: size}} when is_integer(size) and size > 0 ->
         {:ok, size}
 
-      _unavailable_or_oversized ->
+      _unavailable ->
         {:error, :master_unavailable}
     end
   end
@@ -179,9 +181,7 @@ defmodule SoundShelf.Yoto.DeliveryWorker do
 
   # SQL counts code points, while String operations in Elixir usually count
   # grapheme clusters. The hard limit therefore accounts for the code points of
-  # each whole grapheme, so a combining sequence is never split. When the cut
-  # would land inside a word and a blank occurs near the boundary, the title is
-  # shortened at that blank instead; otherwise the whole-grapheme prefix is used.
+  # each whole grapheme, so a combining sequence is never split.
   defp destination_title(title) do
     trimmed = String.trim(title)
 
@@ -198,10 +198,8 @@ defmodule SoundShelf.Yoto.DeliveryWorker do
   end
 
   defp bounded_title(title) do
-    {prefix, next_grapheme} = title_prefix(String.graphemes(title), @title_length)
-    hard_title = join_title_prefix(prefix)
-    candidate = word_boundary_title(prefix, next_grapheme, hard_title)
-    candidate = String.trim(candidate)
+    {prefix, _next_grapheme} = title_prefix(String.graphemes(title), @title_length)
+    candidate = prefix |> Enum.join() |> String.trim()
 
     if candidate == "" do
       {:error, :invalid_playlist}
@@ -216,49 +214,13 @@ defmodule SoundShelf.Yoto.DeliveryWorker do
     width = codepoint_length(grapheme)
 
     if used + width <= limit do
-      title_prefix(rest, limit, used + width, [{grapheme, used} | acc])
+      title_prefix(rest, limit, used + width, [grapheme | acc])
     else
       {Enum.reverse(acc), grapheme}
     end
   end
 
   defp title_prefix([], _limit, _used, acc), do: {Enum.reverse(acc), nil}
-
-  defp join_title_prefix(prefix) do
-    Enum.map_join(prefix, &elem(&1, 0))
-  end
-
-  defp word_boundary_title(prefix, next_grapheme, hard_title) do
-    if blank_grapheme?(next_grapheme) do
-      String.trim_trailing(hard_title)
-    else
-      case blank_boundary(prefix) do
-        nil -> hard_title
-        boundary -> prefix_title_before(prefix, boundary)
-      end
-    end
-  end
-
-  defp blank_boundary(prefix) do
-    cutoff = @title_length - @word_boundary_window
-
-    prefix
-    |> Enum.filter(fn {grapheme, position} ->
-      blank_grapheme?(grapheme) and position > 0 and position >= cutoff
-    end)
-    |> Enum.map(&elem(&1, 1))
-    |> List.last()
-  end
-
-  defp prefix_title_before(prefix, boundary) do
-    prefix
-    |> Enum.take_while(fn {_grapheme, position} -> position < boundary end)
-    |> join_title_prefix()
-    |> String.trim_trailing()
-  end
-
-  defp blank_grapheme?(nil), do: false
-  defp blank_grapheme?(grapheme), do: String.trim(grapheme) == ""
 
   defp codepoint_length(text), do: text |> String.codepoints() |> length()
 

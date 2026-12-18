@@ -109,7 +109,9 @@ defmodule SoundShelf.Yoto.Client do
         finch: [pool_timeout: @put_timeout_ms]
       ]
 
-      case options |> merge_test_plug() |> Req.new() |> Req.request() do
+      request = options |> merge_test_plug() |> Req.new()
+
+      case isolated_put_request(request) do
         {:ok, %{status: status}} when status in 200..299 -> :ok
         {:ok, %{status: status}} when status in 400..499 -> {:error, :upload_rejected}
         {:ok, _response} -> {:error, :upstream_error}
@@ -148,6 +150,21 @@ defmodule SoundShelf.Yoto.Client do
 
       _unproven_response_or_error ->
         {:error, :ambiguous}
+    end
+  end
+
+  # A lazy file stream can raise while Finch consumes it. The upload runs in
+  # an unlinked task so that ordinary read failure becomes the client's error
+  # tuple instead of crashing the one delivery worker after acceptance.
+  defp isolated_put_request(request) do
+    task =
+      Task.Supervisor.async_nolink(SoundShelf.Yoto.TaskSupervisor, fn ->
+        Req.request(request)
+      end)
+
+    case Task.yield(task, :infinity) do
+      {:ok, result} -> result
+      {:exit, _reason} -> {:error, :request_failed}
     end
   end
 
@@ -336,49 +353,101 @@ defmodule SoundShelf.Yoto.Client do
     end
   end
 
+  # The transcode route is not in the cached OpenAPI. A response with at
+  # least one expected key is a plausible in-progress result while absent
+  # fields stay pending; unrelated or invalid values are malformed and fail
+  # immediately instead of occupying the serial queue until the deadline.
   defp transcode_state(transcode) do
     cond do
       Map.get(transcode, "error") != nil ->
         {:error, :transcode_rejected}
 
-      pending_transcode?(transcode) ->
-        :pending
+      not transcode_key?(transcode) ->
+        {:error, :invalid_response}
 
       true ->
-        ready_transcode(transcode)
+        transcode_progress(transcode)
     end
   end
 
-  defp pending_transcode?(transcode) do
-    Map.get(transcode, "transcodedSha256") in [nil, ""] and
-      is_nil(Map.get(transcode, "transcodedInfo"))
+  defp transcode_key?(transcode) do
+    Map.has_key?(transcode, "transcodedSha256") or Map.has_key?(transcode, "transcodedInfo")
   end
 
-  defp ready_transcode(transcode) do
-    with {:ok, hash} <- transcoded_hash(Map.get(transcode, "transcodedSha256")),
-         %{} = info <- Map.get(transcode, "transcodedInfo"),
-         {:ok, duration} <- transcode_duration(Map.get(info, "duration")),
-         {:ok, file_size} <- transcode_file_size(Map.get(info, "fileSize")),
-         {:ok, channels} <- transcode_channels(Map.get(info, "channels")),
-         {:ok, format} <- transcode_format(Map.get(info, "format")) do
-      {:ready,
-       %{
-         transcoded_sha256: hash,
-         duration: duration,
-         fileSize: file_size,
-         channels: channels,
-         format: format
-       }}
-    else
-      _invalid_ready_result -> {:error, :invalid_response}
+  defp transcode_progress(transcode) do
+    hash = transcoded_hash_state(Map.get(transcode, "transcodedSha256"))
+    info = transcode_info_state(Map.get(transcode, "transcodedInfo"))
+
+    cond do
+      hash == :invalid or info == :invalid ->
+        {:error, :invalid_response}
+
+      match?({:ready, _hash}, hash) and match?({:ready, _media}, info) ->
+        {:ready, hash} = hash
+        {:ready, media} = info
+        {:ready, Map.put(media, :transcoded_sha256, hash)}
+
+      true ->
+        :pending
     end
   end
 
-  defp transcoded_hash(hash) when is_binary(hash) do
-    if Regex.match?(@transcoded_hash_pattern, hash), do: {:ok, hash}, else: :error
+  defp transcoded_hash_state(nil), do: :pending
+
+  defp transcoded_hash_state(""), do: :pending
+
+  defp transcoded_hash_state(hash) when is_binary(hash) do
+    if Regex.match?(@transcoded_hash_pattern, hash), do: {:ready, hash}, else: :invalid
   end
 
-  defp transcoded_hash(_hash), do: :error
+  defp transcoded_hash_state(_hash), do: :invalid
+
+  defp transcode_info_state(nil), do: :pending
+
+  defp transcode_info_state(info) when is_map(info) do
+    duration = transcode_field_state(Map.get(info, "duration"), &transcode_duration/1)
+    file_size = transcode_field_state(Map.get(info, "fileSize"), &transcode_file_size/1)
+    channels = transcode_field_state(Map.get(info, "channels"), &transcode_channels/1)
+    format = transcode_field_state(Map.get(info, "format"), &transcode_format/1)
+    states = [duration, file_size, channels, format]
+
+    summary =
+      Enum.reduce(states, :ready, fn
+        :invalid, _acc -> :invalid
+        _state, :invalid -> :invalid
+        :pending, :ready -> :pending
+        :pending, acc -> acc
+        {:ready, _value}, acc -> acc
+      end)
+
+    case summary do
+      :invalid ->
+        :invalid
+
+      :pending ->
+        :pending
+
+      :ready ->
+        {:ready,
+         %{
+           duration: elem(duration, 1),
+           fileSize: elem(file_size, 1),
+           channels: elem(channels, 1),
+           format: elem(format, 1)
+         }}
+    end
+  end
+
+  defp transcode_info_state(_info), do: :invalid
+
+  defp transcode_field_state(nil, _validator), do: :pending
+
+  defp transcode_field_state(value, validator) do
+    case validator.(value) do
+      {:ok, validated} -> {:ready, validated}
+      :error -> :invalid
+    end
+  end
 
   defp transcode_duration(duration)
        when is_number(duration) and duration > 0 and duration < @max_duration_seconds do
@@ -401,6 +470,8 @@ defmodule SoundShelf.Yoto.Client do
   defp transcode_channels("mono"), do: {:ok, "mono"}
   defp transcode_channels("stereo"), do: {:ok, "stereo"}
   defp transcode_channels(_channels), do: :error
+
+  defp transcode_format(""), do: {:ok, ""}
 
   defp transcode_format(format) when is_binary(format) do
     if format in @supported_formats, do: {:ok, format}, else: :error

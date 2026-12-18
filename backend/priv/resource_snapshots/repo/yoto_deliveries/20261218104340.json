@@ -133,7 +133,7 @@
         "failure_code"
       ],
       "base_filter": null,
-      "check": "failure_code IS NULL OR failure_code IN (\n  'create_rejected', 'master_unavailable', 'reconnect_required',\n  'connection_unavailable', 'upload_failed', 'transcode_failed',\n  'transcode_timeout', 'invalid_playlist'\n)\n",
+      "check": "failure_code IS NULL OR failure_code IN (\n  'master_unavailable', 'too_large', 'reconnect_required',\n  'connection_unavailable', 'upload_failed', 'transcode_failed',\n  'transcode_timeout', 'invalid_playlist'\n)\n",
       "name": "yoto_deliveries_failure_code_safe"
     },
     {
@@ -157,7 +157,7 @@
   "custom_indexes": [],
   "custom_statements": [],
   "has_create_action": true,
-  "hash": "D17EB07C26893F2B7C1D1D9940B91D60AB553E6869E6E815C2FDC3136615B0A6",
+  "hash": "0BB4E328CADFF0168A8C5E5138FA690BEBECB931B99BC1D596D228870E3C80C5",
   "identities": [
     {
       "all_tenants?": false,

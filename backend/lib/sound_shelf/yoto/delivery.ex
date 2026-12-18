@@ -3,9 +3,10 @@ defmodule SoundShelf.Yoto.Delivery do
   The one durable delivery identity of an audiobook.
 
   A delivery starts as `pending`. Retrying is permitted only from `failed`,
-  and claiming playlist creation is permitted only from `pending`. The
-  database permits one row for an audiobook, so a repeated acceptance can
-  never create a second delivery identity.
+  claiming playlist creation is permitted only from `pending`, and the
+  worker-owned terminal outcomes are `delivered`, `failed` and `unknown`.
+  The database permits one row for an audiobook, so a repeated acceptance
+  can never create a second delivery identity.
 
   The resource stores only durable delivery state: no connection reference,
   credential, checksum, path, upload ID, job ledger or provider response.
@@ -34,7 +35,7 @@ defmodule SoundShelf.Yoto.Delivery do
                        "yoto_deliveries_failure_code_safe",
                        check: """
                        failure_code IS NULL OR failure_code IN (
-                         'create_rejected', 'master_unavailable', 'reconnect_required',
+                         'master_unavailable', 'too_large', 'reconnect_required',
                          'connection_unavailable', 'upload_failed', 'transcode_failed',
                          'transcode_timeout', 'invalid_playlist'
                        )
@@ -58,8 +59,6 @@ defmodule SoundShelf.Yoto.Delivery do
     initial_states([:pending])
     default_initial_state(:pending)
 
-    # Delivered, failed and unknown are valid persisted outcomes. This ticket
-    # has no worker actions that move a row into those states yet.
     extra_states([:delivered, :unknown])
 
     transitions do
@@ -158,6 +157,7 @@ defmodule SoundShelf.Yoto.Delivery do
 
         constraints one_of: [
                       :master_unavailable,
+                      :too_large,
                       :reconnect_required,
                       :connection_unavailable,
                       :upload_failed,
@@ -228,8 +228,8 @@ defmodule SoundShelf.Yoto.Delivery do
 
     attribute :failure_code, :atom do
       constraints one_of: [
-                    :create_rejected,
                     :master_unavailable,
+                    :too_large,
                     :reconnect_required,
                     :connection_unavailable,
                     :upload_failed,

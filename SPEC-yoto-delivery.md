@@ -14,7 +14,7 @@ This capability depends on `audiobook-backend` for owned ready media and on `yot
 
 ### Agreed release sequence
 
-- **v0.1:** Only books strictly shorter than 60 minutes. One new playlist per book, with one chapter containing one audio track. Include the title and available saved cover. Connect one Yoto account and retain the connection across restarts. Store the completed playlist association and prevent duplicate sends. No progress display.
+- **v0.1:** Only books strictly shorter than 60 minutes. One new playlist per book, with one chapter containing one audio track. Include the title; the available saved cover belongs to the #175 slice, not the first Send slice (#172). Connect one Yoto account and retain the connection across restarts. Store the completed playlist association and prevent duplicate sends. No progress display.
 - **Next delivery extension:** Add books to existing playlists. This comes soon after v0.1 and is independent of the splitting milestones; it is not permission to build a playlist editor now.
 - **v0.5:** Split longer books automatically at detected silence gaps into tracks within Yoto's limits. Leave the master unchanged.
 - **v1.0:** Reuse the silence-detection candidates and provide a simple UI to audition five seconds before and after a candidate and choose split points.
@@ -52,7 +52,7 @@ Yoto's [MYO support limits](https://support.yotoplay.com/en_gb/how-much-audio-fi
 - Use a conservative proposed byte ceiling of 100,000,000 bytes for both the source upload and the Yoto-transcoded track. Unknown or invalid size/duration is not eligible. Confirm the provider's size interpretation during the first real delivery.
 - Upload the existing master as-is using its trusted media type. Do not split, normalize, compress, or re-encode it locally for v0.1. Oversized or unsupported files receive a clear refusal rather than a hidden conversion.
 - The job resolves the master again through `Library.master_download` before upload; the returned transcode (step 5 below) is the final limit check, so the job does not re-probe the master. Probes and remote calls remain outside database transactions.
-- Upload the saved cover when available; do not refetch the original cover URL. Missing, unreadable, or refused artwork is logged and falls back to an audio-only playlist; it never fails successful audio delivery and stores no warning.
+- **#175 cover slice:** Upload the saved cover when available; do not refetch the original cover URL. Missing, unreadable, or refused artwork is logged and falls back to an audio-only playlist; it never fails successful audio delivery and stores no warning.
 - Bound the derived Yoto playlist title to the documented 140-character maximum without changing SoundShelf's title. Use it for the chapter and track title. No additional metadata editing or icon upload is required.
 
 ### Upload and playlist contract
@@ -62,7 +62,7 @@ Yoto's [MYO support limits](https://support.yotoplay.com/en_gb/how-much-audio-fi
 3. If `uploadUrl` is present, stream the file to it with PUT and the correct content type. If it is null, use the returned `uploadId` without another upload; this is documented checksum reuse.
 4. Poll `GET /media/upload/{uploadId}/transcoded?loudnorm=false` until the transcoded SHA256 and complete media information are available, or a finite deadline is reached. This route appears in the guide, not the cached OpenAPI paths.
 5. Validate the returned track duration and byte size against the delivery limits. Use the returned format, duration, size, and documented channel representation, not assumptions from the source master.
-6. If a saved cover is available, POST its bytes to `/media/coverImage/user/me/upload?autoconvert=true&coverType=default`. Use the returned media URL as `metadata.cover.imageL`.
+6. **#175 cover slice:** If a saved cover is available, POST its bytes to `/media/coverImage/user/me/upload?autoconvert=true&coverType=default`. Use the returned media URL as `metadata.cover.imageL`. The first Send slice (#172) creates the audio-only playlist without this step.
 7. POST `/content` without `cardId`, with one chapter and one `audio` track whose URL is `yoto:#<transcodedSha256>`. No stream track, public SoundShelf audio URL, or physical-card operation is used.
 8. Validate the returned `card.cardId` and save the association before reporting success.
 
@@ -114,7 +114,7 @@ Every numbered case requires automated coverage; real-provider checks supplement
 3. **D3 - Media upload:** The client streams the correct owned file with its checksum and media type. Null upload URLs reuse the returned upload ID without PUT. No local conversion occurs, TLS checks remain enabled, and bearer credentials are never forwarded to the signed upload host.
 4. **D4 - Transcoding:** Pending, ready, rejected, malformed, rate-limited, and timed-out results are handled within finite bounds. `loudnorm=false` is supplied. Invalid or over-limit returned media information prevents playlist creation.
 5. **D5 - Playlist creation:** Create sends no `cardId`, contains exactly one chapter and one audio track, uses the transcoded reference and metadata, and saves the returned playlist association. Long titles receive a valid bounded destination title without changing library metadata.
-6. **D6 - Cover:** An available saved cover is uploaded and referenced. Absent, unreadable, or refused cover yields a usable audio-only playlist, without refetching the original URL or retrying successful audio.
+6. **D6 - Cover (#175):** An available saved cover is uploaded and referenced. Absent, unreadable, or refused cover yields a usable audio-only playlist, without refetching the original URL or retrying successful audio. This case is not part of the first Send slice (#172).
 7. **D7 - Duplicate safety:** An active or delivered identity cannot be sent again. A safe pre-create failure can retry using the same identity. A timeout, crash, or local write failure across the create boundary blocks blind retry; a replayed worker never clears the dispatch guard or creates another playlist.
 8. **D8 - Detail page:** Acceptance disables Send to Yoto, success shows the stored association, and failure/unknown results show bounded actionable text. Navigation and reload restore the persisted behavior. No percentage, stage, elapsed-time display, or progress screen appears.
 9. **D9 - Isolation:** Every delivery outcome leaves the audiobook's metadata, ready state, master bytes, download, and import execution unchanged. Delivery uses its own queue, and no import completion automatically enqueues it.
