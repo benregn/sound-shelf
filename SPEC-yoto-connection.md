@@ -2,7 +2,7 @@
 
 Module id: `yoto-connection`.
 
-Status: Approved product scope, separated from delivery at the user's request after spec review. Encrypted persistence, the OAuth flow, and the settings page are implemented; refresh (#169) is not.
+Status: Approved product scope, separated from delivery at the user's request after spec review. Encrypted persistence, the OAuth flow, the settings page, and refresh (#169) are implemented with green automated coverage; sanitized real-provider login/refresh/restart evidence remains pending in [docs/yoto-v0.1-verification.md](docs/yoto-v0.1-verification.md).
 
 ## Objective and assumptions
 
