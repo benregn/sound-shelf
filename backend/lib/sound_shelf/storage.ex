@@ -726,6 +726,10 @@ defmodule SoundShelf.Storage do
   defp upload_source_format(%{extension: ".m4a"}), do: :m4a
 
   defp cleanup_failed_stage(reservation, attempt, format, reason, opts) do
+    Logger.warning(
+      "upload_staging_failed_debug event=upload_staging_failed_debug id=#{reservation.audiobook_id} reason=#{inspect(reason)}"
+    )
+
     source_cleanup =
       if attempt do
         discard_source_attempt(attempt, format, opts)
