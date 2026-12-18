@@ -110,7 +110,13 @@ defmodule SoundShelf.Audio.Runner do
            {stream, chunks |> Enum.reverse() |> IO.iodata_to_binary()}
          end)}
 
-      {:EXIT, ^child, _reason} ->
+      {:EXIT, ^child, reason} ->
+        require Logger
+
+        Logger.warning(
+          "media_runner_failed_debug event=media_runner_failed_debug reason=#{inspect(reason)} stderr=#{inspect(output.stderr |> Enum.reverse() |> IO.iodata_to_binary())} stdout=#{inspect(output.stdout |> Enum.reverse() |> IO.iodata_to_binary())}"
+        )
+
         {:error, :command_failed}
 
       {:DOWN, ^owner, :process, _caller, _reason} ->
