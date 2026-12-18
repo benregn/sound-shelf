@@ -243,9 +243,16 @@ reconciliation mechanism.
 ## Operations runbook (#174)
 
 This is the setup and exceptional-recovery procedure for the private single-user
-deployment. It assumes the release shell is already trusted: these commands are
-not routes, LiveView controls, public API operations or ordinary domain calls.
-Never pass a delivery/card ID or recovery instruction from a browser.
+deployment. It assumes the release shell is already trusted. Open that shell on
+the running deployment with:
+
+```sh
+docker compose exec app /app/bin/sound_shelf remote
+```
+
+These commands are not routes, LiveView controls, public API operations or
+ordinary domain calls. Never pass a delivery/card ID or recovery instruction
+from a browser.
 
 ### Setup and connection
 

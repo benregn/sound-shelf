@@ -26,6 +26,7 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
   alias SoundShelf.Repo
   alias SoundShelf.Yoto
   alias SoundShelf.Yoto.Client
+  alias SoundShelf.Yoto.Delivery.Changes.EnqueueDelivery
   alias SoundShelf.Yoto.DeliveryFixture
   alias SoundShelf.Yoto.TokenClient
   alias SoundShelfWeb.AudiobookLive.Show
@@ -1683,6 +1684,56 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
       assert_library_unchanged(fixture, library_before)
     end
 
+    test "an orphaned executing delivery job rescued by Lifeline turns the open page uncertain",
+         %{
+           conn: conn,
+           fixture: fixture
+         } do
+      DeliveryFixture.connect()
+      assert {:ok, delivery} = Yoto.accept_delivery(fixture.ready.id)
+      assert {:ok, claimed} = Yoto.claim_delivery_creation(delivery)
+      assert claimed.status == :creating
+
+      session =
+        conn
+        |> visit("/audiobooks/#{fixture.ready.id}")
+        |> assert_has("#yoto-delivery-status", text: "being sent to Yoto")
+
+      # The worker died after the queue handed the job out: the job remains
+      # executing with its one attempt exhausted, while the delivery row
+      # stays creating. Oban Lifeline is the real owner of this settlement;
+      # it discards the orphan and emits only the job ID, queue and state.
+      job_record =
+        case yoto_jobs(delivery.id) do
+          [job] -> job
+          jobs -> flunk("expected exactly one yoto job, got #{length(jobs)}")
+        end
+
+      job_record
+      |> Ecto.Changeset.change(
+        state: "executing",
+        attempt: 1,
+        attempted_at: DateTime.add(DateTime.utc_now(), -2, :second)
+      )
+      |> Repo.update!()
+
+      Phoenix.PubSub.subscribe(SoundShelf.PubSub, Yoto.delivery_topic(fixture.ready.id))
+      rescue_orphaned_jobs!()
+
+      assert Repo.get!(Oban.Job, job_record.id).state == "discarded"
+      assert_received {:yoto_delivery_changed, announced_id}
+      assert announced_id == fixture.ready.id
+      assert_has(session, "#yoto-delivery-status", text: "outcome is uncertain", timeout: 2_000)
+      assert_has(session, "#yoto-delivery-status", text: "Check the Yoto app.")
+      refute_has(session, "button#send-to-yoto")
+      refute_has(session, "button#retry-yoto-delivery")
+      refute_has(session, "#yoto-delivery", text: "%")
+
+      assert {:ok, still_creating} = Yoto.delivery_for_audiobook(fixture.ready.id)
+      assert still_creating.status == :creating
+      assert still_creating.playlist_id == nil
+    end
+
     test "a stopped creating delivery is uncertain on open and after a reload", %{
       conn: conn,
       fixture: fixture
@@ -1807,6 +1858,37 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
       assert retried.status == :pending
 
       assert [%Oban.Job{}, %Oban.Job{state: "available"}] = yoto_jobs(delivery.id)
+    end
+
+    test "a retry whose job cannot start explains the refusal instead of failing silently", %{
+      conn: conn,
+      fixture: fixture
+    } do
+      DeliveryFixture.connect()
+      assert {:ok, delivery} = Yoto.accept_delivery(fixture.ready.id)
+      finish_delivery_job(delivery.id)
+      assert {:ok, _failed} = Yoto.fail_pending_delivery(delivery, :upload_failed)
+
+      session =
+        conn
+        |> visit("/audiobooks/#{fixture.ready.id}")
+        |> assert_has("button#retry-yoto-delivery")
+
+      # The forced insertion failure runs in this process because the test
+      # invokes the LiveView callback directly. It exercises the same domain
+      # refusal the click reaches, without changing production job shape.
+      Process.put({EnqueueDelivery, :insert}, fn _job -> {:error, %Ecto.Changeset{}} end)
+
+      socket = live_socket(session)
+      {:noreply, pending_socket} = Show.handle_event("retry_yoto_delivery", %{}, socket)
+      assert_receive :retry_yoto_delivery
+      {:noreply, refused_socket} = Show.handle_info(:retry_yoto_delivery, pending_socket)
+
+      assert_has(page_of(conn, refused_socket), "#yoto-retry-message", text: "The retry was not accepted.")
+
+      assert {:ok, still_failed} = Yoto.delivery_for_audiobook(fixture.ready.id)
+      assert still_failed.status == :failed
+      assert [%Oban.Job{}] = yoto_jobs(delivery.id)
     end
 
     test "a stale or repeated retry event cannot duplicate the replacement job", %{
@@ -2190,12 +2272,41 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
     :ok
   end
 
+  # A real isolated Oban instance runs the real Lifeline plugin against the
+  # same job table. The test sends the plugin one rescue tick and uses the
+  # GenServer call that follows it as the synchronization point: when the
+  # state answer returns, the rescue transaction and its telemetry handlers
+  # have completed. No queue or consumer is part of the instance.
+  defp rescue_orphaned_jobs! do
+    name = SoundShelf.LifelineRegressionOban
+
+    start_supervised!(
+      {Oban,
+       [
+         name: name,
+         repo: Repo,
+         engine: Oban.Engines.Basic,
+         notifier: {Oban.Notifiers.Isolated, []},
+         peer: {Oban.Peers.Isolated, leader?: true},
+         plugins: [{Oban.Lifeline, [interval: 60_000, rescue_after: 1]}],
+         queues: [],
+         stager: false
+       ]}
+    )
+
+    lifeline = Oban.Registry.whereis(name, {:plugin, Oban.Lifeline})
+    send(lifeline, :rescue)
+    _state = :sys.get_state(lifeline)
+    :ok
+  end
+
   defp yoto_jobs(delivery_id) do
     query =
       from(job in Oban.Job,
         where:
           job.worker == "SoundShelf.Yoto.DeliveryWorker" and
-            job.args["delivery_id"] == ^delivery_id
+            job.args["delivery_id"] == ^delivery_id,
+        order_by: [asc: job.id]
       )
 
     Repo.all(query)
