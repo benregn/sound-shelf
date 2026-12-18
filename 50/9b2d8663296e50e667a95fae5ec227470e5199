@@ -1,0 +1,79 @@
+backend/test/sound_shelf_web/live/audiobook_live/show_test.exs
+  s_9180b2c9609ad0::t_e6c1b3e2ab71ab 1887
+  s_9180b2c9609ad0::t_0516c2dd6b3929 1692-1719,1721-1723,1726-1736,1892
+  s_9180b2c9609ad0::t_09ddacde1b4897 2275-2302
+  s_9180b2c9609ad0::t_49525143f80a7e 29,1863-1886,1888-1891
+  s_9180b2c9609ad0::t_cc1bc07e9222fc 1687-1691
+  s_9180b2c9609ad0::t_572433d6e08399 1720,1724-1725
+  s_9180b2c9609ad0::t_e5c11b50c77f75 2308-2309
+  s_9180b2c9609ad0::t_bb1239f208b0e7 1893
+backend/lib/sound_shelf_web/live/audiobook_live/yoto_panel.ex
+  s_9180b2c9609ad0::t_04b825f0144944 98,121-131
+  s_9180b2c9609ad0::t_013cc5e19316cc 180-215
+  s_9180b2c9609ad0::t_340870119b4d5d 216-220
+  s_9180b2c9609ad0::t_e044dce6c8c4c6 89-97,99-120,132-179
+  s_9180b2c9609ad0::t_cd0873dd90b72f 1-88,221-225
+backend/lib/sound_shelf/yoto/delivery/changes/notify_delivery_change.ex
+  s_9180b2c9609ad0::t_43401586488c7a 29,37-45
+  s_9180b2c9609ad0::t_66418412f60e5b 46
+backend/lib/sound_shelf/yoto/delivery_worker.ex
+  s_9180b2c9609ad0::t_7e142f96807c52 303-309
+backend/test/sound_shelf_web/live/audiobook_live/yoto_panel_test.exs
+  s_9180b2c9609ad0::t_8454ce9731eecc 1-52,69-74
+  s_9180b2c9609ad0::t_f2307a0c3a50e6 53-68
+backend/lib/sound_shelf/yoto/delivery/validations/recovery_guard.ex
+  s_9180b2c9609ad0::t_2e6bc15cb1e5af 35-39
+backend/lib/sound_shelf/yoto/delivery_job_events.ex
+  s_9180b2c9609ad0::t_8920a106b4537d 121-122
+  s_9180b2c9609ad0::t_c361be5f33d12b 160,180-190
+  s_9180b2c9609ad0::t_f854d7e802813f 141-143
+  s_9180b2c9609ad0::t_0b4e5d1e6d2a46 15-22,30,36,67,90-96,99-111,118-120,123,133-140,144-149,154-156,161-163,176-178
+  s_9180b2c9609ad0::t_962a01da826d87 179
+backend/docs/yoto.md
+  s_9180b2c9609ad0::t_fc9dad89f5fc91 242-251
+backend/lib/sound_shelf_web/live/audiobook_live/show.ex
+  s_9180b2c9609ad0::t_bbf9bc0d63f849 850-855
+  s_9180b2c9609ad0::t_af1b6e90b3476c 64,800,806,809,812,820,827,845,863
+  s_9180b2c9609ad0::t_d00fe6ab2431e4 323,348,354,420
+  s_9180b2c9609ad0::t_388efd2e8ae3e2 333,412,431-438
+  s_9180b2c9609ad0::t_81ce9bde147b44 382-385
+  s_9180b2c9609ad0::t_fca54231096b82 393
+  s_9180b2c9609ad0::t_0b27a39727e704 332,336
+  s_9180b2c9609ad0::t_211fed3e967a52 836,839,874
+  s_9180b2c9609ad0::t_29cac0b35e5d9e 341
+  s_9180b2c9609ad0::t_2b33d4f4b65cb4 439-440
+backend/lib/sound_shelf/application.ex
+  s_9180b2c9609ad0::t_fa57ed8168a2ee 45-47
+backend/test/sound_shelf/yoto/delivery_job_events_test.exs
+  s_9180b2c9609ad0::t_8c3c65a7da7ba3 24,46,62,88,105
+  s_9180b2c9609ad0::t_eda61c9129bdf8 1-23,25-45,47-61,63-72,74-87,89-104,106-119,130-176
+  s_9180b2c9609ad0::t_e6c1b3e2ab71ab 120-129
+  s_9180b2c9609ad0::t_b8c753b5971916 73
+backend/lib/sound_shelf/oban_job_activity.ex
+  s_9180b2c9609ad0::t_326be5b3555a5d 34-51
+backend/lib/sound_shelf/yoto/delivery/actions/delivery_controls.ex
+  s_9180b2c9609ad0::t_f1e2feb5a9ccfb 39-41
+backend/lib/sound_shelf/yoto/delivery/changes/enqueue_delivery.ex
+  s_9180b2c9609ad0::t_86e508a76a1dd0 54,67-73
+  s_9180b2c9609ad0::t_c210eab11f003f 74-76
+backend/lib/sound_shelf/yoto/delivery/active_job.ex
+  s_9180b2c9609ad0::t_c3ed1390434cfc 12-19
+backend/lib/sound_shelf/yoto.ex
+  s_9180b2c9609ad0::t_1f7219e013827c 45-51,54-62
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "509b2d8663296e50e667a95fae5ec227470e5199",
+  "prompts": {},
+  "sessions": {
+    "s_9180b2c9609ad0": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a289af-5113-7166-8aab-c531d6dbc779",
+        "model": "swe-2-1"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
