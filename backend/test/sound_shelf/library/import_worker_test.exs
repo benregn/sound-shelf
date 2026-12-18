@@ -80,6 +80,12 @@ defmodule SoundShelf.Library.ImportWorkerTest do
       refute book
              |> File.ls!()
              |> Enum.any?(&String.starts_with?(&1, ".attempt-"))
+
+      # import completion never enqueues a Yoto delivery: delivery is
+      # explicit, so the only jobs in the table are the import jobs
+      yoto_jobs = from(job in Oban.Job, where: job.queue == "yoto")
+      refute Repo.exists?(yoto_jobs)
+      assert Repo.aggregate(Oban.Job, :count) == jobs + 1
     end
   end
 
