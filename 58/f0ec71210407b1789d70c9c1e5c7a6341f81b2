@@ -1,0 +1,33 @@
+devenv.nix
+  s_295868a155a3e7::t_7842df26c397f6 26-32
+DEVENV-DEPLOY-SPIKE.md
+  s_295868a155a3e7::t_2be56022b2c716 1-87
+devenv.lock
+  s_0e53e7b9f4b6eb::t_510cc65073e2c8 20-54,94-95
+devenv.yaml
+  s_0e53e7b9f4b6eb::t_cbc453203a6b27 3-9
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "58f0ec71210407b1789d70c9c1e5c7a6341f81b2",
+  "prompts": {},
+  "sessions": {
+    "s_0e53e7b9f4b6eb": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a28a21-2ccf-707b-b052-772850c536ed",
+        "model": "MiniMax-M3.1-Flash"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_295868a155a3e7": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "801fe3c5-3ab1-483d-9252-285ae5c7e43e",
+        "model": "gpt-6.1-terra"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
