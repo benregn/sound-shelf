@@ -21,7 +21,33 @@ defmodule SoundShelf.Yoto do
       define :accept_delivery, action: :accept_delivery, args: [:audiobook_id]
       define :retry_delivery, action: :retry_delivery
       define :claim_delivery_creation, action: :claim_delivery_creation
+      define :fail_pending_delivery, action: :fail_pending_delivery, args: [:failure_code]
+      define :complete_delivery, action: :complete_delivery, args: [:playlist_id, :playlist_title]
+      define :mark_delivery_unknown, action: :mark_delivery_unknown
       define :get_delivery, action: :read, get_by: [:id]
+
+      define :delivery_for_audiobook,
+        action: :read,
+        get_by: [:audiobook_id],
+        not_found_error?: false
+
+      define :delivery_eligibility, action: :delivery_eligibility, args: [:audiobook_id]
     end
+  end
+
+  @doc "Names the ID-only delivery-change topic of one audiobook."
+  @spec delivery_topic(String.t()) :: String.t()
+  def delivery_topic(audiobook_id) when is_binary(audiobook_id) do
+    "yoto:delivery:" <> audiobook_id
+  end
+
+  @doc "Publishes an ID-only delivery-change notification for one audiobook."
+  @spec notify_delivery_changed(String.t()) :: :ok | {:error, term()}
+  def notify_delivery_changed(audiobook_id) when is_binary(audiobook_id) do
+    Phoenix.PubSub.broadcast(
+      SoundShelf.PubSub,
+      delivery_topic(audiobook_id),
+      {:yoto_delivery_changed, audiobook_id}
+    )
   end
 end

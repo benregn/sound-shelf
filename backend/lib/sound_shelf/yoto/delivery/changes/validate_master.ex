@@ -48,6 +48,25 @@ defmodule SoundShelf.Yoto.Delivery.Changes.ValidateMaster do
     end
   end
 
+  @doc """
+  Checks the owned master eligibility of one audiobook without a write.
+
+  The options are trusted server options: `storage_root` chooses the root only
+  in tests, while `probe` and `stat` are narrow seams used by the existing
+  acceptance tests. The function reads filesystem metadata and probes media,
+  but it never writes, enqueues or performs network input.
+  """
+  @spec check_master(String.t(), keyword()) :: :ok | {:error, atom()}
+  def check_master(audiobook_id, opts) when is_binary(audiobook_id) do
+    with {:available, path} <- master(audiobook_id, Keyword.get(opts, :storage_root)),
+         {:ok, size} <- size(path, Keyword.get(opts, :stat, &File.stat/1)),
+         :ok <- size_within_limit(size) do
+      probe(path, Keyword.get(opts, :probe, &Audio.probe/1))
+    end
+  end
+
+  def check_master(_audiobook_id, _opts), do: {:error, :not_found}
+
   # A fully atomic retry cannot replay a before_action hook. These atomic
   # validations make the same singleton-row status test part of the UPDATE
   # statement itself, so it is still read inside the short write transaction
@@ -107,10 +126,15 @@ defmodule SoundShelf.Yoto.Delivery.Changes.ValidateMaster do
   end
 
   defp validate_eligible_master(changeset, audiobook_id) do
-    with {:available, path} <- master(audiobook_id, storage_root(changeset)),
-         {:ok, size} <- size(path, stat(changeset)),
-         :ok <- size_within_limit(size) do
-      probe(path, probe(changeset))
+    opts = [
+      storage_root: storage_root(changeset),
+      probe: probe(changeset),
+      stat: stat(changeset)
+    ]
+
+    case check_master(audiobook_id, opts) do
+      :ok -> :ok
+      {:error, code} -> {:error, refusal(code)}
     end
   end
 
@@ -152,26 +176,26 @@ defmodule SoundShelf.Yoto.Delivery.Changes.ValidateMaster do
 
     case Library.master_download(audiobook_id, private_arguments: private_arguments) do
       {:ok, %{outcome: :available, path: path}} when is_binary(path) -> {:available, path}
-      {:ok, %{outcome: :not_found}} -> {:error, refusal(:not_found)}
-      {:ok, %{outcome: :not_ready}} -> {:error, refusal(:not_ready)}
-      {:ok, %{outcome: :unavailable}} -> {:error, refusal(:master_unavailable)}
+      {:ok, %{outcome: :not_found}} -> {:error, :not_found}
+      {:ok, %{outcome: :not_ready}} -> {:error, :not_ready}
+      {:ok, %{outcome: :unavailable}} -> {:error, :master_unavailable}
     end
   end
 
   defp size(path, stat) do
     case stat.(path) do
       {:ok, %{size: size}} when is_integer(size) and size > 0 -> {:ok, size}
-      _unavailable -> {:error, refusal(:master_unavailable)}
+      _unavailable -> {:error, :master_unavailable}
     end
   end
 
   defp size_within_limit(size) when size <= @max_size_bytes, do: :ok
-  defp size_within_limit(_size), do: {:error, refusal(:too_large)}
+  defp size_within_limit(_size), do: {:error, :too_large}
 
   defp probe(path, probe) do
     case probe.(path) do
       {:ok, media} -> duration(media)
-      {:error, _reason} -> {:error, refusal(:invalid_media)}
+      {:error, _reason} -> {:error, :invalid_media}
     end
   end
 
@@ -181,14 +205,14 @@ defmodule SoundShelf.Yoto.Delivery.Changes.ValidateMaster do
         :ok
 
       duration when is_number(duration) and duration >= @max_duration_seconds ->
-        {:error, refusal(:too_long)}
+        {:error, :too_long}
 
       _unknown_or_invalid ->
-        {:error, refusal(:unknown_duration)}
+        {:error, :unknown_duration}
     end
   end
 
-  defp duration(_media), do: {:error, refusal(:unknown_duration)}
+  defp duration(_media), do: {:error, :unknown_duration}
 
   defp connection do
     case Yoto.connection_status() do

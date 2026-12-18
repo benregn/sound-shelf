@@ -32,7 +32,13 @@ defmodule SoundShelf.Yoto.Delivery do
 
       check_constraint :failure_code,
                        "yoto_deliveries_failure_code_safe",
-                       check: "failure_code IS NULL OR failure_code IN ('create_rejected')",
+                       check: """
+                       failure_code IS NULL OR failure_code IN (
+                         'create_rejected', 'master_unavailable', 'reconnect_required',
+                         'connection_unavailable', 'upload_failed', 'transcode_failed',
+                         'transcode_timeout', 'invalid_playlist'
+                       )
+                       """,
                        message: "must be a safe failure code"
 
       check_constraint :playlist_id,
@@ -59,6 +65,9 @@ defmodule SoundShelf.Yoto.Delivery do
     transitions do
       transition(:retry_delivery, from: [:failed], to: [:pending])
       transition(:claim_delivery_creation, from: [:pending], to: [:creating])
+      transition(:fail_pending_delivery, from: [:pending], to: [:failed])
+      transition(:complete_delivery, from: [:creating], to: [:delivered])
+      transition(:mark_delivery_unknown, from: [:creating], to: [:unknown])
     end
   end
 
@@ -138,13 +147,96 @@ defmodule SoundShelf.Yoto.Delivery do
 
       change transition_state(:creating)
     end
+
+    update :fail_pending_delivery do
+      description "Marks a pending delivery failed before remote playlist creation."
+
+      transaction? true
+
+      argument :failure_code, :atom do
+        allow_nil? false
+
+        constraints one_of: [
+                      :master_unavailable,
+                      :reconnect_required,
+                      :connection_unavailable,
+                      :upload_failed,
+                      :transcode_failed,
+                      :transcode_timeout,
+                      :invalid_playlist
+                    ]
+      end
+
+      change set_attribute(:failure_code, arg(:failure_code))
+      change transition_state(:failed)
+    end
+
+    update :complete_delivery do
+      description "Marks a claimed delivery delivered with its returned playlist association."
+
+      transaction? true
+
+      argument :playlist_id, :string do
+        allow_nil? false
+        constraints trim?: false, match: ~r/\A[A-Za-z0-9]{5}\z/
+      end
+
+      argument :playlist_title, :string do
+        allow_nil? false
+        constraints trim?: false, min_length: 1, max_length: 140, match: ~r/\S/
+      end
+
+      change set_attribute(:playlist_id, arg(:playlist_id))
+      change set_attribute(:playlist_title, arg(:playlist_title))
+      change transition_state(:delivered)
+    end
+
+    update :mark_delivery_unknown do
+      description "Marks a claimed delivery unknown without clearing the create guard."
+
+      transaction? true
+
+      change transition_state(:unknown)
+    end
+
+    action :delivery_eligibility, :atom do
+      description "Checks the delivery eligibility of one audiobook without writing anything."
+
+      argument :audiobook_id, :string do
+        allow_nil? false
+
+        description """
+        The ID of the audiobook whose owned master eligibility is checked.
+        It is the only input: no caller chooses a path, a filename or a root.
+        """
+      end
+
+      run fn input, _context ->
+        case SoundShelf.Yoto.Delivery.Changes.ValidateMaster.check_master(
+               input.arguments.audiobook_id,
+               []
+             ) do
+          :ok -> {:ok, :eligible}
+          {:error, code} -> {:ok, code}
+        end
+      end
+    end
   end
 
   attributes do
     uuid_v7_primary_key :id
 
     attribute :failure_code, :atom do
-      constraints one_of: [:create_rejected]
+      constraints one_of: [
+                    :create_rejected,
+                    :master_unavailable,
+                    :reconnect_required,
+                    :connection_unavailable,
+                    :upload_failed,
+                    :transcode_failed,
+                    :transcode_timeout,
+                    :invalid_playlist
+                  ]
     end
 
     attribute :playlist_id, :string do
