@@ -1,0 +1,39 @@
+backend/test/sound_shelf_web/live/audiobook_live/chapters_test.exs
+  s_67b8a432e27c86::t_6ffeeab4493842 1-80,82-238,240-262
+  s_67b8a432e27c86::t_c3667a8d5c7a34 81,239
+backend/assets/js/app.js
+  s_67b8a432e27c86::t_460249c38613b6 27,36
+backend/assets/js/chapter_player.js
+  s_67b8a432e27c86::t_6ffeeab4493842 1-47
+backend/lib/sound_shelf_web/live/audiobook_live/chapters.ex
+  s_67b8a432e27c86::t_f11598b04fbe48 174-179
+  s_67b8a432e27c86::t_f68e127b0bc54c 106-108
+  s_67b8a432e27c86::t_12444452a0c4ce 75-77,170
+  s_67b8a432e27c86::t_6ffeeab4493842 1-30,42-74,78-105,109-169,171-173,180-237
+  s_67b8a432e27c86::t_401e7386e02469 31-41
+backend/lib/sound_shelf_web/live/audiobook_live/show.ex
+  s_67b8a432e27c86::t_7834e97a3d7ea1 90,92-97,99-114,116
+  s_67b8a432e27c86::t_7a2223c9aada10 859-867
+backend/lib/sound_shelf_web/router.ex
+  s_67b8a432e27c86::t_661bcb46c897a2 32
+backend/test/js/chapter_player_test.mjs
+  s_67b8a432e27c86::t_6ffeeab4493842 1-169
+backend/lib/sound_shelf_web/live/audiobook_live.ex
+  s_67b8a432e27c86::t_b4090ec1ddc90a 1-51
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "857bb2294423b874dcce9c6944a33154845f5ecc",
+  "prompts": {},
+  "sessions": {
+    "s_67b8a432e27c86": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a28fa4-d5a2-7098-a363-ee8785779c4e",
+        "model": "swe-2-1"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
