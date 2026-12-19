@@ -1,0 +1,19 @@
+backend/test/test_helper.exs
+  s_fc365e9a1bad6c::t_96103a5f0c1a06 1-9
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "c6e0e8707a534252359d1abb9f66d60d89b721a2",
+  "prompts": {},
+  "sessions": {
+    "s_fc365e9a1bad6c": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a28b32-1f29-70fa-9faa-678dd619247c",
+        "model": "swe-2-1"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
