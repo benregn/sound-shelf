@@ -37,6 +37,20 @@ defmodule SoundShelf.Yoto.RestartCompositionTest do
     run_child(epoch2_delivery_script(), tmp_dir, partition)
   end
 
+  test "an interrupted create boundary stays inert across a restart", %{tmp_dir: tmp_dir} do
+    partition = fresh_database!()
+
+    run_child(epoch1_boundary_script(), tmp_dir, partition)
+    run_child(epoch2_boundary_script(), tmp_dir, partition)
+  end
+
+  test "a restart preserves a completed association and blocks another send", %{tmp_dir: tmp_dir} do
+    partition = fresh_database!()
+
+    run_child(epoch1_delivered_script(), tmp_dir, partition)
+    run_child(epoch2_delivered_script(), tmp_dir, partition)
+  end
+
   # Creates the dedicated throwaway database `sound_shelf_test<partition>`
   # the children re-derive from their own MIX_TEST_PARTITION, and registers
   # its removal. The parent never writes test data itself.
@@ -122,12 +136,12 @@ defmodule SoundShelf.Yoto.RestartCompositionTest do
     """
   end
 
-  defp connect_step do
+  defp connect_step(expires_at \\ "~U[2030-01-01 00:00:00Z]") do
     """
     {:ok, _connection} =
       SoundShelf.Yoto.save_connection(%{
         tokens: %{access_token: "restart-access-token", refresh_token: "restart-refresh-token"},
-        expires_at: ~U[2030-01-01 00:00:00Z],
+        expires_at: #{expires_at},
         scopes: ["user:content:manage", "offline_access"]
       })
     """
@@ -141,7 +155,7 @@ defmodule SoundShelf.Yoto.RestartCompositionTest do
       {:ok, _} = Application.ensure_all_started(:sound_shelf)
       Process.put(:restart_stage, 4)
       """ <>
-      connect_step() <>
+      connect_step("~U[2020-01-01 00:00:00Z]") <>
       """
       # the pair is committed durable state, not transaction-local
       assert SoundShelf.Yoto.current_connection() != nil
@@ -155,10 +169,43 @@ defmodule SoundShelf.Yoto.RestartCompositionTest do
       Process.put(:restart_stage, 3)
       {:ok, _} = Application.ensure_all_started(:sound_shelf)
       Process.put(:restart_stage, 4)
-      # A separate process with nothing in memory reads the row through the
-      # real consumer path: the pair decrypts with the same configured key
-      # and the unexpired access token needs no provider contact.
-      assert {:ok, "restart-access-token"} = SoundShelf.Yoto.AccessToken.fetch()
+      # A separate process with nothing in memory decrypts both halves of
+      # the pair byte-exact with the same configured key.
+      row = Ash.read_one!(SoundShelf.Yoto.Connection)
+      assert Ash.load!(row, :tokens).tokens == %{
+        access_token: "restart-access-token",
+        refresh_token: "restart-refresh-token"
+      }
+      # The real consumer path: the expired pair refreshes through the
+      # controlled provider, which must receive exactly the refresh token
+      # the first epoch committed — proof the pair survived usable, not
+      # merely present — and the rotated pair is saved before use.
+      Process.put({SoundShelf.Yoto.TokenClient, :req_test_options}, plug: {Req.Test, self()})
+      script = self()
+      Req.Test.stub(self(), fn plug_conn ->
+        {:ok, body, plug_conn} = Plug.Conn.read_body(plug_conn)
+        send(script, {:refresh_request, URI.decode_query(body)})
+        plug_conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.send_resp(200, Jason.encode!(%{
+          "access_token" => "restart-new-access-token",
+          "refresh_token" => "restart-new-refresh-token",
+          "token_type" => "Bearer",
+          "expires_in" => 3600,
+          "scope" => "user:content:manage offline_access"
+        }))
+      end)
+      Process.put(:restart_stage, 5)
+      assert {:ok, "restart-new-access-token"} = SoundShelf.Yoto.AccessToken.fetch()
+      assert_received {:refresh_request, form}
+      assert form["grant_type"] == "refresh_token"
+      assert form["refresh_token"] == "restart-refresh-token"
+      rotated = Ash.load!(Ash.read_one!(SoundShelf.Yoto.Connection), :tokens)
+      assert rotated.tokens == %{
+        access_token: "restart-new-access-token",
+        refresh_token: "restart-new-refresh-token"
+      }
+      assert {:ok, "restart-new-access-token"} = SoundShelf.Yoto.AccessToken.fetch()
       IO.write("restart-check-ok")
       """
   end
@@ -241,6 +288,167 @@ defmodule SoundShelf.Yoto.RestartCompositionTest do
       assert :ok =
         SoundShelf.Yoto.DeliveryWorker.perform(%Oban.Job{args: %{"delivery_id" => delivery.id}})
       assert collect.(collect, []) == []
+      IO.write("restart-check-ok")
+      """
+  end
+
+  # The controlled-provider installation and the mailbox collector the
+  # epoch-2 scripts share.
+  defp provider_step do
+    """
+    Process.put({SoundShelf.Yoto.Client, :req_test_options}, plug: {Req.Test, self()})
+    Process.put({SoundShelf.Yoto.TokenClient, :req_test_options}, plug: {Req.Test, self()})
+    Req.Test.stub(
+      self(),
+      SoundShelf.Yoto.ProviderStub.plug(self(), SoundShelf.Yoto.ProviderStub.put_success_responses())
+    )
+    collect = fn collect, acc ->
+      receive do
+        {:provider_request, request} -> collect.(collect, [request.kind | acc])
+      after
+        0 -> Enum.reverse(acc)
+      end
+    end
+    """
+  end
+
+  # Epoch 1 of the create-boundary scenario: one delivery is claimed into
+  # `creating` (the crash-at-create-entry shape) and another into `unknown`
+  # (the lost-reply shape, where the create may have reached the provider).
+  defp epoch1_boundary_script do
+    boot_prelude() <>
+      migration_step() <>
+      """
+      Process.put(:restart_stage, 3)
+      {:ok, _} = Application.ensure_all_started(:sound_shelf)
+      Process.put(:restart_stage, 4)
+      """ <>
+      connect_step() <>
+      """
+      root = System.fetch_env!("SOUND_SHELF_STORAGE_ROOT")
+      tmp = System.fetch_env!("RESTART_TEST_TMP")
+      %{ready: ready_c} = SoundShelf.Yoto.DeliveryFixture.ready_audiobook_in_storage(root, Path.join(tmp, "input-c"))
+      %{ready: ready_u} = SoundShelf.Yoto.DeliveryFixture.ready_audiobook_in_storage(root, Path.join(tmp, "input-u"))
+      {:ok, delivery_c} = SoundShelf.Yoto.accept_delivery(ready_c.id, private_arguments: %{storage_root: root})
+      {:ok, claimed} = SoundShelf.Yoto.claim_delivery_creation(delivery_c)
+      assert claimed.status == :creating
+      {:ok, delivery_u} = SoundShelf.Yoto.accept_delivery(ready_u.id, private_arguments: %{storage_root: root})
+      {:ok, claimed_u} = SoundShelf.Yoto.claim_delivery_creation(delivery_u)
+      {:ok, unknown} = SoundShelf.Yoto.mark_delivery_unknown(claimed_u)
+      assert unknown.status == :unknown
+      assert length(Ash.read!(SoundShelf.Yoto.Delivery)) == 2
+      assert length(SoundShelf.Repo.all(from job in Oban.Job, where: job.queue == "yoto")) == 2
+      IO.write("restart-check-ok")
+      """
+  end
+
+  # Epoch 2 of the create-boundary scenario: both dangerous states survive
+  # the process death untouched, replaying either committed job performs no
+  # remote work at all, blind retry stays refused, and no duplicate row or
+  # job appears.
+  defp epoch2_boundary_script do
+    boot_prelude() <>
+      """
+      Process.put(:restart_stage, 3)
+      {:ok, _} = Application.ensure_all_started(:sound_shelf)
+      Process.put(:restart_stage, 4)
+      root = System.fetch_env!("SOUND_SHELF_STORAGE_ROOT")
+
+      deliveries = Ash.read!(SoundShelf.Yoto.Delivery)
+      assert length(deliveries) == 2
+      assert Enum.sort(Enum.map(deliveries, & &1.status)) == [:creating, :unknown]
+      assert Enum.all?(deliveries, &(&1.playlist_id == nil))
+      assert length(SoundShelf.Repo.all(from job in Oban.Job, where: job.queue == "yoto")) == 2
+      """ <>
+      provider_step() <>
+      """
+      Process.put(:restart_stage, 5)
+      for delivery <- deliveries do
+        assert :ok =
+          SoundShelf.Yoto.DeliveryWorker.perform(%Oban.Job{args: %{"delivery_id" => delivery.id}})
+      end
+      assert collect.(collect, []) == []
+
+      # Neither row moved: no association, no status change, no new job, and
+      # blind retry of the unknown row stays refused without the confirmed
+      # operator path.
+      Process.put(:restart_stage, 6)
+      for delivery <- deliveries do
+        reloaded = SoundShelf.Yoto.get_delivery!(delivery.id)
+        assert reloaded.status == delivery.status
+        assert reloaded.playlist_id == nil
+      end
+      assert length(SoundShelf.Repo.all(from job in Oban.Job, where: job.queue == "yoto")) == 2
+      unknown = Enum.find(deliveries, &(&1.status == :unknown))
+      assert {:error, _} =
+        SoundShelf.Yoto.retry_delivery(unknown, private_arguments: %{storage_root: root})
+      assert collect.(collect, []) == []
+      IO.write("restart-check-ok")
+      """
+  end
+
+  # Epoch 1 of the completed-association scenario: the delivery drains to
+  # `delivered` through the controlled provider before the process dies.
+  defp epoch1_delivered_script do
+    boot_prelude() <>
+      migration_step() <>
+      """
+      Process.put(:restart_stage, 3)
+      {:ok, _} = Application.ensure_all_started(:sound_shelf)
+      Process.put(:restart_stage, 4)
+      """ <>
+      connect_step() <>
+      """
+      root = System.fetch_env!("SOUND_SHELF_STORAGE_ROOT")
+      input = Path.join(System.fetch_env!("RESTART_TEST_TMP"), "input")
+      %{ready: ready} = SoundShelf.Yoto.DeliveryFixture.ready_audiobook_in_storage(root, input)
+      {:ok, delivery} = SoundShelf.Yoto.accept_delivery(ready.id, private_arguments: %{storage_root: root})
+      """ <>
+      provider_step() <>
+      """
+      Process.put(:restart_stage, 5)
+      assert %{success: 1, failure: 0} = Oban.drain_queue(queue: :yoto)
+      assert collect.(collect, []) == [:upload_url, :put, :poll, :create]
+      reloaded = SoundShelf.Yoto.get_delivery!(delivery.id)
+      assert reloaded.status == :delivered
+      assert reloaded.playlist_id == SoundShelf.Yoto.ProviderStub.card_id()
+      IO.write("restart-check-ok")
+      """
+  end
+
+  # Epoch 2 of the completed-association scenario: the association survives
+  # the process death byte-exact, another send stays refused without a
+  # duplicate row or job, and a replay performs no remote work.
+  defp epoch2_delivered_script do
+    boot_prelude() <>
+      """
+      Process.put(:restart_stage, 3)
+      {:ok, _} = Application.ensure_all_started(:sound_shelf)
+      Process.put(:restart_stage, 4)
+      root = System.fetch_env!("SOUND_SHELF_STORAGE_ROOT")
+
+      assert [delivery] = Ash.read!(SoundShelf.Yoto.Delivery)
+      assert delivery.status == :delivered
+      assert delivery.playlist_id == SoundShelf.Yoto.ProviderStub.card_id()
+      assert is_binary(delivery.playlist_title)
+      assert length(SoundShelf.Repo.all(from job in Oban.Job, where: job.queue == "yoto")) == 1
+      """ <>
+      provider_step() <>
+      """
+      Process.put(:restart_stage, 5)
+      assert {:error, _} =
+        SoundShelf.Yoto.accept_delivery(delivery.audiobook_id, private_arguments: %{storage_root: root})
+      assert {:error, _} =
+        SoundShelf.Yoto.retry_delivery(delivery, private_arguments: %{storage_root: root})
+      assert :ok =
+        SoundShelf.Yoto.DeliveryWorker.perform(%Oban.Job{args: %{"delivery_id" => delivery.id}})
+      assert collect.(collect, []) == []
+
+      reloaded = SoundShelf.Yoto.get_delivery!(delivery.id)
+      assert reloaded.status == :delivered
+      assert reloaded.playlist_id == SoundShelf.Yoto.ProviderStub.card_id()
+      assert length(Ash.read!(SoundShelf.Yoto.Delivery)) == 1
+      assert length(SoundShelf.Repo.all(from job in Oban.Job, where: job.queue == "yoto")) == 1
       IO.write("restart-check-ok")
       """
   end
