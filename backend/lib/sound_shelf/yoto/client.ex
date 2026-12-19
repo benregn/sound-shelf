@@ -531,7 +531,10 @@ defmodule SoundShelf.Yoto.Client do
   defp retry_after_value(_value), do: nil
 
   # HTTP dates are GMT. IMF-fixdate is the modern form; RFC 850 and asctime
-  # are accepted because HTTP-date parsers must accept all three.
+  # are accepted because HTTP-date parsers must accept all three. Localize was
+  # considered and rejected: its locale/CLDR parser is intentionally lenient,
+  # uses an 80/20 two-digit-year window rather than RFC 9110's 50-year rule;
+  # a CLDR localization dependency is unnecessary for this fixed wire grammar.
   defp http_date_ms(value) do
     with {:ok, date, time} <- parse_http_date(value) do
       timestamp =
@@ -560,8 +563,7 @@ defmodule SoundShelf.Yoto.Client do
 
       match = Regex.run(rfc_850, value) ->
         [_full_match, day, month, short_year, hour, minute, second] = match
-        year_number = String.to_integer(short_year)
-        year = if year_number < 50, do: 2_000 + year_number, else: 1_900 + year_number
+        year = rfc850_year(short_year)
         build_http_date(year, month, day, hour, minute, second)
 
       match = Regex.run(asctime, value) ->
@@ -570,6 +572,20 @@ defmodule SoundShelf.Yoto.Client do
 
       true ->
         :error
+    end
+  end
+
+  # RFC 9110 interprets a two-digit year more than 50 years in the future
+  # as the most recent matching year in the past.
+  defp rfc850_year(short_year) do
+    year_number = String.to_integer(short_year)
+    current_year = system_time_ms() |> DateTime.from_unix!(:millisecond) |> Map.fetch!(:year)
+    candidate = div(current_year, 100) * 100 + year_number
+
+    if candidate > current_year + 50 do
+      candidate - 100
+    else
+      candidate
     end
   end
 

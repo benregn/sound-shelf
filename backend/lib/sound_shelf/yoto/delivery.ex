@@ -15,7 +15,10 @@ defmodule SoundShelf.Yoto.Delivery do
   use Ash.Resource,
     domain: SoundShelf.Yoto,
     data_layer: AshPostgres.DataLayer,
-    extensions: [AshStateMachine]
+    extensions: [AshStateMachine],
+    notifiers: [Ash.Notifier.PubSub]
+
+  alias Ash.Notifier.PubSub.Info
 
   postgres do
     repo SoundShelf.Repo
@@ -199,6 +202,28 @@ defmodule SoundShelf.Yoto.Delivery do
       change transition_state(:unknown)
     end
 
+    action :delivery_topic, :string do
+      description "Names the topic that announces committed changes of one delivery."
+
+      argument :audiobook_id, :uuid_v7 do
+        allow_nil? false
+
+        description """
+        The ID of the audiobook whose delivery topic is named. The topic is
+        the resource's publication prefix, the delivery segment and this ID,
+        joined with the publication delimiter.
+        """
+      end
+
+      run fn input, _context ->
+        {:ok,
+         Enum.join(
+           [Info.prefix(__MODULE__), "delivery", input.arguments.audiobook_id],
+           Info.delimiter(__MODULE__)
+         )}
+      end
+    end
+
     action :delivery_eligibility, :atom do
       description "Checks the delivery eligibility of one audiobook without writing anything."
 
@@ -221,6 +246,28 @@ defmodule SoundShelf.Yoto.Delivery do
         end
       end
     end
+  end
+
+  # Acceptance, retry and worker-owned terminal writes are announced after
+  # their commits. The payload carries only the audiobook ID; readers reread
+  # durable state before rendering it.
+  pub_sub do
+    module Phoenix.PubSub
+    name SoundShelf.PubSub
+    prefix "yoto"
+
+    transform fn notification ->
+      case notification.data do
+        %{audiobook_id: audiobook_id} -> {:yoto_delivery_changed, audiobook_id}
+        _other -> {:yoto_delivery_changed, nil}
+      end
+    end
+
+    publish :accept_delivery, ["delivery", :audiobook_id]
+    publish :retry_delivery, ["delivery", :audiobook_id]
+    publish :fail_pending_delivery, ["delivery", :audiobook_id]
+    publish :complete_delivery, ["delivery", :audiobook_id]
+    publish :mark_delivery_unknown, ["delivery", :audiobook_id]
   end
 
   attributes do

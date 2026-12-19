@@ -335,6 +335,26 @@ defmodule SoundShelf.Yoto.ClientTest do
       assert_received {:slept, 2_000}
     end
 
+    test "parses obsolete Retry-After dates with the RFC rolling two-digit year" do
+      install_fake_clock()
+
+      now = DateTime.new!(~D[2076-06-02], ~T[00:00:05], "Etc/UTC")
+      now_ms = DateTime.to_unix(now, :millisecond)
+
+      headers = [
+        "Tuesday, 02-Jun-76 00:00:10 GMT",
+        "Tue Jun  2 00:00:10 2076"
+      ]
+
+      for header <- headers do
+        Process.put({Client, :clock_time}, now_ms)
+        poll_stub([{429, %{}, [{"retry-after", header}]}, ready_response()])
+
+        assert {:ok, _media} = Client.await_transcode(@token, @upload_id)
+        assert_received {:slept, 5_000}
+      end
+    end
+
     test "times out without another call when the server wait cannot fit the deadline" do
       install_fake_clock()
       poll_stub([{429, %{}, [{"retry-after", "1800"}]}, ready_response()])

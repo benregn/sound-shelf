@@ -192,9 +192,11 @@ response. Its job is constructed with the string worker name
 Basic engine exactly one application instance may consume those queues.
 
 #172 includes the performing worker and the audiobook-page Send control. The
-job remains ID-only. The worker rereads the delivery, resolves the owned ready
-master again through `Library.master_download`, hashes and streams that file
-without probing, converting or writing it, obtains a token through
+job remains ID-only. `DeliveryWorker` is the thin Oban shell and delegates the
+flow to the plain `DeliveryOrchestrator`, so orchestration can be tested
+without job mechanics. The orchestrator rereads the delivery, resolves the
+owned ready master again through `Library.master_download`, hashes and streams
+that file without probing, converting or writing it, obtains a token through
 `AccessToken.fetch/0`, uploads or reuses the checksum upload ID, validates the
 transcoded media, and only then uses `claim_delivery_creation` immediately
 before the single playlist-create POST. It uses `delivery_for_audiobook` and
@@ -210,8 +212,9 @@ moves `creating` to `unknown` when that guarded write commits. A crash or
 unavailable database leaves `creating` intact. `creating` and `unknown` are
 not retryable in v0.1, no response is treated as a safe create rejection, and
 the create POST is never retried: even a 4xx body is not proof that no card
-was written. Terminal rows are announced only after their commit with an
-ID-only PubSub message.
+was written. Acceptance, retry and terminal rows are announced only after
+their commit by the resource's Ash PubSub notifier with an ID-only message.
+The topic name is exposed through the `delivery_topic` action.
 
 The controlled implementation contract is not live-provider evidence. The
 lowercase-hex source SHA256 encoding, the explicit-null pending poll shape,
@@ -360,6 +363,9 @@ established for it:
   `Retry-After` — no published numeric rate limit or guaranteed
   `Retry-After` behavior is documented. The spec also proposes 30 seconds
   for API/token requests and 10 minutes for an audio PUT. [policy]
+  `Localize` was investigated for the HTTP-date parser and not adopted: it is
+  a lenient locale/CLDR parser with an 80/20 two-digit-year window, while
+  `Retry-After` needs RFC 9110's fixed GMT wire grammar and 50-year rule.
 
 Transcode output [doc] `vendor:openapi.json` `.tags[6].description` (Media
 tag prose, not live observation): MP4 container, AAC `libfdk_aac`, 128 Kbps;
