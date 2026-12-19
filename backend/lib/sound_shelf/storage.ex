@@ -41,6 +41,8 @@ defmodule SoundShelf.Storage do
   @attempt_attempts 5
   @attempt_name ~r/^\.attempt-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
   @source_name ~r/^\.source-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+  @backup_name ~r/\.pre-chapters-\d{8}T\d{6}Z-\d{6}\.(mp3|m4a)$/
+  @backup_max_age_seconds 30 * 86_400
 
   @doc "Reserves a private audiobook directory before a source format is known."
   def reserve_audiobook(metadata, opts \\ [])
@@ -435,6 +437,43 @@ defmodule SoundShelf.Storage do
       {:ok, path}
     else
       _invalid -> {:error, :cover_unavailable}
+    end
+  end
+
+  @doc """
+  Removes chapter backups older than thirty days inside owned book directories.
+
+  The sweep walks the storage root exactly two levels deep: author
+  directories hold book directories, and anything else — deeper nesting,
+  foreign files, symlinks — is never descended into. A book directory is
+  swept only when its private owner marker validates against the directory
+  itself; every other directory and file stays untouched. Inside a swept
+  directory only regular files with the pre-chapters backup name and a
+  modification time older than thirty days are removed. Masters, recent
+  backups, foreign files and everything outside an owned book directory
+  stay exactly as they are. The result is the number of removed backups.
+  """
+  @spec sweep_chapter_backups(keyword()) :: {:ok, non_neg_integer()} | {:error, atom()}
+  def sweep_chapter_backups(opts \\ []) do
+    stat_fun = stat_fun(opts)
+
+    with {:ok, root} <- storage_root(opts) do
+      sweep_existing_root(root, stat_fun)
+    end
+  end
+
+  # A missing root means nothing was ever staged, so there is nothing to
+  # sweep; an existing root must still be the private owned storage root.
+  defp sweep_existing_root(root, stat_fun) do
+    case stat_fun.(root) do
+      {:error, :enoent} ->
+        {:ok, 0}
+
+      _present_stat ->
+        case validate_root(root, stat_fun) do
+          :ok -> {:ok, sweep_root(root, stat_fun)}
+          {:error, _reason} -> {:error, :unsafe_storage_root}
+        end
     end
   end
 
@@ -1196,6 +1235,95 @@ defmodule SoundShelf.Storage do
     case File.ls(book_path) do
       {:ok, [@owner_file]} -> :ok
       _unexpected_result -> {:error, :unexpected_files}
+    end
+  end
+
+  # The sweep descends exactly two levels: author directories hold book
+  # directories. A symlink or a foreign file is never a directory by lstat,
+  # so it is never descended into.
+  defp sweep_root(root, stat_fun) do
+    cutoff = System.system_time(:second) - @backup_max_age_seconds
+
+    root
+    |> child_directories(stat_fun)
+    |> Enum.flat_map(fn {author_path, author} ->
+      author_path
+      |> child_directories(stat_fun)
+      |> Enum.map(fn {book_path, book} -> {book_path, author <> "/" <> book} end)
+    end)
+    |> Enum.reduce(0, fn {book_path, directory}, removed ->
+      removed + sweep_owned_book(book_path, directory, cutoff, stat_fun)
+    end)
+  end
+
+  defp child_directories(path, stat_fun) do
+    case File.ls(path) do
+      {:ok, entries} ->
+        entries
+        |> Enum.filter(&directory_entry?(path, &1, stat_fun))
+        |> Enum.map(fn entry -> {Path.join(path, entry), entry} end)
+
+      {:error, _reason} ->
+        []
+    end
+  end
+
+  defp directory_entry?(path, entry, stat_fun) do
+    full_path = Path.join(path, entry)
+
+    case stat_fun.(full_path) do
+      {:ok, %File.Stat{type: :directory}} -> true
+      _other_stat -> false
+    end
+  end
+
+  # A book directory is swept only when its owner marker is a valid version
+  # two marker whose storage directory is the directory's own relative path
+  # and the owned validation passes. Anything else stays untouched.
+  defp sweep_owned_book(book_path, directory, cutoff, stat_fun) do
+    case sweep_ownership(book_path, directory, stat_fun) do
+      :ok -> sweep_backups(book_path, cutoff)
+      {:error, _reason} -> 0
+    end
+  end
+
+  defp sweep_ownership(book_path, directory, stat_fun) do
+    marker_path = Path.join(book_path, @owner_file)
+
+    with {:ok, contents} <- File.read(marker_path),
+         {:ok, marker} <- Jason.decode(contents),
+         %{"version" => 2, "audiobook_id" => identity, "storage_directory" => ^directory} <-
+           marker,
+         :ok <- validate_owned_book(book_path, identity, directory, stat_fun) do
+      :ok
+    else
+      _invalid_result -> {:error, :not_owned}
+    end
+  end
+
+  # Inside an owned book directory only regular files with the strict
+  # pre-chapters backup name and a modification time older than the cutoff
+  # are removed. The lstat never follows a symlink, so a matching symlink
+  # stays exactly as it is.
+  defp sweep_backups(book_path, cutoff) do
+    case File.ls(book_path) do
+      {:ok, entries} ->
+        entries
+        |> Enum.filter(&Regex.match?(@backup_name, &1))
+        |> Enum.count(&remove_old_backup(Path.join(book_path, &1), cutoff))
+
+      {:error, _reason} ->
+        0
+    end
+  end
+
+  defp remove_old_backup(path, cutoff) do
+    with {:ok, %File.Stat{type: :regular, mtime: mtime}} <- File.lstat(path, time: :posix),
+         true <- mtime < cutoff,
+         :ok <- File.rm(path) do
+      true
+    else
+      _kept_result -> false
     end
   end
 
