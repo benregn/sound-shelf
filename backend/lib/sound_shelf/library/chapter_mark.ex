@@ -49,6 +49,7 @@ defmodule SoundShelf.Library.ChapterMark do
     data_layer: AshPostgres.DataLayer
 
   alias SoundShelf.Library.ChapterMark.Changes.ValidateMarkablePosition
+  alias SoundShelf.Library.ChapterMark.Changes.ValidateUnmarkableBook
 
   postgres do
     repo SoundShelf.Repo
@@ -105,7 +106,29 @@ defmodule SoundShelf.Library.ChapterMark do
     end
 
     destroy :unmark do
-      description "Unmarks one draft chapter start."
+      description """
+      Unmarks one draft chapter start of a book that is still editable.
+      Unmarking is gated by the same master eligibility as marking, so a
+      stale page cannot keep editing a book whose master gained embedded
+      chapters after it loaded.
+      """
+
+      argument :storage_root, :string do
+        allow_nil? true
+        public? false
+
+        description """
+        The storage root the master resolution and the probe use. Production
+        leaves it unset and uses the configured root.
+        """
+      end
+
+      change {ValidateUnmarkableBook, []}
+
+      # The eligibility probe of the validation cannot run inside a database
+      # query, so the destroy is not atomic — exactly like the probe of the
+      # mark validation.
+      require_atomic? false
     end
 
     read :list_for_book do

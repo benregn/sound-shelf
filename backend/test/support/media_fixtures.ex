@@ -188,6 +188,41 @@ defmodule SoundShelf.MediaFixtures do
     path
   end
 
+  @doc """
+  A real AAC/M4A whose one quiet gap ends exactly on a whole second.
+
+  The silence runs 1.0–4.00006 seconds of a six-second file, which the
+  silence detector reports as `silence_end: 4` — an integer, without the
+  decimal point the detector prints for fractional ends. Real audio
+  follows the end, so a scan of this file reports exactly one suggestion,
+  at four seconds. The encoding options are part of the recipe — even a
+  bitrate flag shifts the frame quantization and the end is no longer
+  printed as a bare integer.
+  """
+  def whole_second_gap_m4a(root, name \\ "whole-second-gap.m4a") do
+    path = Path.join(root, name)
+
+    {_output, 0} =
+      System.cmd(
+        "ffmpeg",
+        [
+          "-nostdin",
+          "-v",
+          "error",
+          "-f",
+          "lavfi",
+          "-i",
+          "aevalsrc=exprs=if(between(t\\,1\\,4.00006)\\,0\\,0.3):s=48000:d=6",
+          "-c:a",
+          "aac",
+          path
+        ],
+        stderr_to_stdout: true
+      )
+
+    path
+  end
+
   @doc "A real MP3 without any audible signal."
   def silent_mp3(root, name \\ "silent.mp3") do
     path = Path.join(root, name)

@@ -1,0 +1,78 @@
+defmodule SoundShelf.Library.ChapterMark.Changes.MasterEligibility do
+  @moduledoc """
+  The master eligibility every chapter-mark write is checked against.
+
+  Marking and unmarking are both edits of the one draft review, so both are
+  gated by the same eligibility: the audiobook must exist and be ready, its
+  owned master must resolve and probe, and the master must not carry
+  embedded chapters. The embedded-chapters refusal is what keeps a saved
+  book uneditable in this release, because chapters written to the file are
+  embedded chapters — and it applies to unmarking exactly as to marking,
+  or a stale page could keep editing a finished book.
+
+  The verification reads the master itself through the library's own
+  owned-master resolution and the audio substrate. It never trusts a
+  position, a duration, a path or a chapter list of the caller.
+  """
+
+  alias SoundShelf.Audio
+  alias SoundShelf.Library
+
+  @doc """
+  Verifies the master of one audiobook is eligible for review edits.
+
+  Returns the probed media of the eligible master so the caller can check
+  its own bounds against it, or the fixed refusal code. The storage root is
+  the trusted per-call root of the tests; production passes nil and the
+  resolution uses the configured root.
+  """
+  @spec verify(String.t(), String.t() | nil) :: {:ok, map()} | {:error, atom()}
+  def verify(audiobook_id, storage_root) do
+    with {:ok, path} <- master(audiobook_id, storage_root),
+         {:ok, media} <- probe(path),
+         :ok <- no_embedded_chapters(media) do
+      {:ok, media}
+    end
+  end
+
+  @doc "The fixed message of one refusal code."
+  @spec message(atom()) :: String.t()
+  def message(:not_found), do: "Audiobook not found"
+  def message(:not_ready), do: "Audiobook is not ready"
+  def message(:master_unavailable), do: "The master file is missing or unreadable"
+  def message(:invalid_media), do: "The master audio could not be validated"
+  def message(:embedded_chapters), do: "The master already has embedded chapters"
+
+  # The owned ready master, resolved by the library's own action. The
+  # resolution reads the record's own state, so a processing or failed book
+  # is refused before any file is probed.
+  defp master(audiobook_id, storage_root) do
+    private_arguments =
+      if is_binary(storage_root), do: %{storage_root: storage_root}, else: %{}
+
+    case Library.master_download(audiobook_id, private_arguments: private_arguments) do
+      {:ok, %{outcome: :available, path: path}} when is_binary(path) -> {:ok, path}
+      {:ok, %{outcome: :not_found}} -> {:error, :not_found}
+      {:ok, %{outcome: :not_ready}} -> {:error, :not_ready}
+      {:ok, %{outcome: :unavailable}} -> {:error, :master_unavailable}
+    end
+  end
+
+  defp probe(path) do
+    case Audio.probe(path) do
+      {:ok, media} -> {:ok, media}
+      {:error, _reason} -> {:error, :invalid_media}
+    end
+  end
+
+  # The chapter helper exists for chapterless books. Embedded chapters are
+  # also what a successful write looks like, so this refusal is what keeps a
+  # saved book uneditable in this release.
+  defp no_embedded_chapters(media) do
+    case Map.get(media, :chapters) do
+      [] -> :ok
+      nil -> :ok
+      _chapters -> {:error, :embedded_chapters}
+    end
+  end
+end

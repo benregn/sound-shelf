@@ -13,7 +13,6 @@ defmodule SoundShelfWeb.AudiobookPreviewTest do
   import SoundShelf.Generator
   import SoundShelf.ReadyBookHelpers
 
-  alias SoundShelf.Library
   alias SoundShelf.MediaFixtures
 
   setup {SoundShelf.TmpCase, :setup_tmp_dir}

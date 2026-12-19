@@ -147,7 +147,7 @@ defmodule SoundShelf.Library.ChapterMarkTest do
     assert {:ok, first} = mark(ready, storage_root, 1_000)
     assert {:ok, second} = mark(ready, storage_root, 9_000)
 
-    assert :ok = Library.unmark_chapter(first)
+    assert :ok = unmark(first, storage_root)
 
     assert [remaining] = Library.list_chapter_marks!(ready.id)
     assert remaining.id == second.id
@@ -157,10 +157,45 @@ defmodule SoundShelf.Library.ChapterMarkTest do
     %{ready: ready, storage_root: storage_root} = ready_book(root)
 
     assert {:ok, mark} = mark(ready, storage_root, 1_000)
-    assert :ok = Library.unmark_chapter(mark)
+    assert :ok = unmark(mark, storage_root)
 
-    assert {:error, _error} = Library.unmark_chapter(mark)
+    assert {:error, _error} = unmark(mark, storage_root)
     assert Library.list_chapter_marks!(ready.id) == []
+  end
+
+  test "unmark is refused once the master carries embedded chapters", %{tmp_dir: root} do
+    %{ready: ready, storage_root: storage_root, absolute_master_path: master_path} =
+      ready_book(root)
+
+    assert {:ok, mark} = mark(ready, storage_root, 1_000)
+
+    # The page that loaded while the book was chapterless can still hold the
+    # mark, but the book has since gained embedded chapters — what a finished
+    # book looks like — and editing it is over.
+    input_root = Path.join(root, "input-embedded")
+    File.mkdir!(input_root)
+    embedded = MediaFixtures.decorated(input_root, "mp3", "libmp3lame", chapters: :multiple)
+    File.cp!(embedded, master_path)
+    # The copy re-creates the master with the umask's permissions, but the
+    # owned-master resolution only serves a private file.
+    File.chmod!(master_path, 0o600)
+
+    assert {:error, error} = unmark(mark, storage_root)
+    assert error_code(error) == :embedded_chapters
+    assert [%{position_ms: 1_000}] = Library.list_chapter_marks!(ready.id)
+  end
+
+  test "unmark is refused when the master is missing", %{tmp_dir: root} do
+    %{ready: ready, storage_root: storage_root, absolute_master_path: master_path} =
+      ready_book(root)
+
+    assert {:ok, mark} = mark(ready, storage_root, 1_000)
+
+    File.rm!(master_path)
+
+    assert {:error, error} = unmark(mark, storage_root)
+    assert error_code(error) == :master_unavailable
+    assert [%{position_ms: 1_000}] = Library.list_chapter_marks!(ready.id)
   end
 
   test "the positions are listed in playback order, not insertion order", %{tmp_dir: root} do
@@ -198,6 +233,11 @@ defmodule SoundShelf.Library.ChapterMarkTest do
 
     input = MediaFixtures.mono_mp3(input_root, "mono-#{suffix}.mp3")
     ready_audiobook(storage_root, input)
+  end
+
+  # Unmarking resolves the master through the same trusted per-call root.
+  defp unmark(mark, storage_root) do
+    Library.unmark_chapter(mark, private_arguments: %{storage_root: storage_root})
   end
 
   # The trusted per-call storage root is private input of the action.
