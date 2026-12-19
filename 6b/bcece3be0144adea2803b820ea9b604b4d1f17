@@ -1,0 +1,25 @@
+SPEC-chapter-helper.md
+  s_5bfc44e2292d32::t_6dfc5a39c2597a 1-2,4-12,14-17,20-24,26
+  s_5bfc44e2292d32::t_aeac761d6930ef 3,13,19,25
+  s_5bfc44e2292d32::t_d0708d1e4e45a7 18
+tasks/chapter-helper-plan.md
+  s_5bfc44e2292d32::t_7336ebca977672 1-8,11-15,18,20-22,26-49
+  s_5bfc44e2292d32::t_6a6a18894d7c61 9-10,16-17,19,23
+  s_5bfc44e2292d32::t_1555b13f4da9d8 24-25
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "6bbcece3be0144adea2803b820ea9b604b4d1f17",
+  "prompts": {},
+  "sessions": {
+    "s_5bfc44e2292d32": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "dad1f7e0-1447-47ae-b1a2-69eb6ef42cc4",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
