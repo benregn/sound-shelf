@@ -16,3 +16,18 @@ The 20-second tone fixture has interior gaps ending at 4, 9 and 16 s (1, 2 and 4
 | −35 dB / 3.5 s | 0.21 / 991 / 1 | 10.56 / 1,513 / 3 | 7.63 / 1,666 / 4 | 2 / 3 / 2 |
 
 **Decision:** start with **−40 dB / 2.5 s**. It finds the three planted gaps that satisfy that duration while returning only seven candidates on the untouched book. The tone assertion verifies a single suggestion at 16.01 s, the gap *end*, not the start or EOF. Keep at most **150 suggestions** in time order; report truncation instead of implying a complete scan. Hard-stop FFmpeg at **30 s**; timeout must leave manual marking available. Start with a **page-bound asynchronous scan** using the existing media runner, not Oban: this long sample took 6–8 s at the chosen setting and produced under 3 KiB of diagnostics. Revisit with Oban only if representative slower hosts routinely time out or resumable scans become necessary. See FFmpeg's [`silencedetect` documentation](https://ffmpeg.org/ffmpeg-filters.html#silencedetect).
+
+## T2 — Stream-copy chapter tagging
+
+Run `devenv shell -- python3 scripts/spikes/chapter-helper/tagging.py NEW_DISPOSABLE_DIRECTORY`. The 24 s fixtures pair MP3 or AAC/M4A with one attached JPEG or PNG and all seven supported tags. Using [FFmetadata](https://ffmpeg.org/ffmpeg-formats.html#metadata), explicitly map the source audio, artwork and global tags and take chapters from the metadata input (`-map_chapters 1 -c copy`). Compare independent SHA-256 stream hashes (compressed audio and cover payload), disposition and the seven tags (`title`, `artist`, `album`, `comment`, `date`, `genre`, `composer`). All eight candidate remuxes preserved them. This is not a promise about arbitrary tags, artwork formats, chapter counts, or players.
+
+| Requested first start | MP3 via ffprobe | AAC/M4A via ffprobe |
+| --- | --- | --- |
+| 5.123 s | 5.123 s | **0.000 s**, even with `-movflags +disable_chpl` |
+| 0 s, explicitly marked | 0.000 s | 0.000 s |
+
+Every second start was 13.456 s; first and second ends were 13.456 s and 24.000 s. `Chapter 1` and `Chapter 2` labels were exact. Use **±1 ms** container verification tolerance for this tested writing path; it does not excuse a timestamp moved to zero. MP3 stores ID3 chapters without another stream. The M4A output includes a chapter data track; the pinned muxer/probe path did not preserve a nonzero first start. The verifier must not treat a matching chapter count as sufficient.
+
+`player_check.py` opened both formats and both start cases using IINA’s bundled **libmpv 0.35.0-419** (null audio output, no user configuration; no GUI required). It saw both labels in each file, played from the opening, then selected the second chapter and measured playback at 13.431 s for MP3 and 13.456 s for M4A. The MP3 first chapter was visible at 5.098 s in the late case (about one encoder-delay frame from the container time), while playback still started at the opening. The M4A player also reported the late case's first chapter at zero. Reproduce on this Mac with `devenv shell -- env DYLD_FALLBACK_LIBRARY_PATH=/Applications/IINA.app/Contents/Frameworks /opt/homebrew/bin/python3 scripts/spikes/chapter-helper/player_check.py /Applications/IINA.app/Contents/Frameworks/libmpv.2.dylib NEW_DISPOSABLE_DIRECTORY/{late,zero}-jpg.{mp3,m4a}` (expand the braces from the calling shell).
+
+**Decision:** Offer 0:00 as a selectable suggestion, never a forced mark. MP3 passes the tested stream-copy and pre-roll path. **Hold M4A publishing** under the current spec: a selectable zero does not make the nonzero case correct. Find a verified stream-copy path preserving a late first mark, or explicitly narrow supported formats before planning publication. Do not silently add or move a chapter to 0:00.
