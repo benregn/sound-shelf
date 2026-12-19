@@ -355,6 +355,20 @@ defmodule SoundShelf.Yoto.ClientTest do
       end
     end
 
+    test "uses the deliberate two-digit year pivot on both century branches" do
+      install_fake_clock()
+
+      cases = [
+        {DateTime.new!(~D[2049-06-01], ~T[23:59:55], "Etc/UTC"), "Wednesday, 02-Jun-49 00:00:00 GMT"},
+        {DateTime.new!(~D[1950-06-01], ~T[23:59:55], "Etc/UTC"), "Friday, 02-Jun-50 00:00:00 GMT"}
+      ]
+
+      for {now, header} <- cases do
+        assert {:ok, _media} = await_after_date(now, header)
+        assert_received {:slept, 5_000}
+      end
+    end
+
     test "accepts an asctime two-digit day with exactly one separator space" do
       install_fake_clock()
       now = DateTime.new!(~D[2076-06-11], ~T[23:59:55], "Etc/UTC")
@@ -400,7 +414,10 @@ defmodule SoundShelf.Yoto.ClientTest do
         "Tue Jun 2 00:00:00 2026",
         "Tue Jun  02 00:00:00 2026",
         "Tue  Jun  2 00:00:00 2026",
-        "\u00A0Tuesday, 02-Jun-26 00:00:00 GMT"
+        "\u00A0Tuesday, 02-Jun-26 00:00:00 GMT",
+        "Tue, 02 Jun 2026 00:00:00 GMT\n",
+        "Tuesday, 02-Jun-26 00:00:00 GMT\n",
+        "Tue Jun  2 00:00:00 2026\n"
       ]
 
       for header <- malformed do
@@ -697,7 +714,13 @@ defmodule SoundShelf.Yoto.ClientTest do
   defp respond_poll(conn, {status, body, headers}) do
     conn =
       Enum.reduce(headers, conn, fn {name, value}, acc ->
-        Plug.Conn.put_resp_header(acc, name, value)
+        if String.contains?(value, ["\n", "\r", "\0"]) do
+          # Plug rejects control characters in helpers. Install the malformed
+          # test value directly so the parser's own rejection is still tested.
+          %{acc | resp_headers: [{name, value} | acc.resp_headers]}
+        else
+          Plug.Conn.put_resp_header(acc, name, value)
+        end
       end)
 
     send_json(conn, status, body)
