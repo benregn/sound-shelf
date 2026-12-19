@@ -1247,7 +1247,7 @@ defmodule SoundShelf.Storage do
     |> Enum.flat_map(fn {author_path, author} ->
       author_path
       |> child_directories(stat_fun)
-      |> Enum.map(fn {book_path, book} -> {book_path, author <> "/" <> book} end)
+      |> Enum.map(fn {book_path, book} -> {book_path, Path.join(author, book)} end)
     end)
     |> Enum.reduce(0, fn {book_path, directory}, removed ->
       removed + sweep_owned_book(book_path, directory, cutoff, stat_fun)
@@ -1268,11 +1268,7 @@ defmodule SoundShelf.Storage do
 
   defp directory_entry?(path, entry, stat_fun) do
     full_path = Path.join(path, entry)
-
-    case stat_fun.(full_path) do
-      {:ok, %File.Stat{type: :directory}} -> true
-      _other_stat -> false
-    end
+    match?({:ok, %File.Stat{type: :directory}}, stat_fun.(full_path))
   end
 
   # A book directory is swept only when its owner marker is a valid version

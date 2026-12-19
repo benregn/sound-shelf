@@ -741,7 +741,7 @@ defmodule SoundShelf.Media do
 
   defp ffmetadata_content(plan) do
     chapters =
-      Enum.map_join(plan, "", fn chapter ->
+      Enum.map_join(plan, fn chapter ->
         "[CHAPTER]\n" <>
           "TIMEBASE=1/1000\n" <>
           "START=#{chapter.start_ms}\n" <>
