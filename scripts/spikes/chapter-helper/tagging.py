@@ -64,14 +64,17 @@ def main(work):
                 assert original == actual, (original, actual)
                 chapters = [(float(c["start_time"]), float(c["end_time"]), c["tags"]["title"])
                             for c in after["chapters"]]
-                # Record the observed muxer divergence as a regression check, not as success.
-                first = MARKS[0][0] if metadata == late and ext == "mp3" else 0
+                first = MARKS[0][0] if metadata == late else 0
                 expected = [(first, *MARKS[0][1:]), MARKS[1]]
-                print(json.dumps(dict(output=candidate.name, chapters=chapters, **actual,
-                                      streams=[s["codec_type"] for s in after["streams"]])), flush=True)
                 assert len(chapters) == len(expected)
-                for (start, end, title), (want_start, want_end, want_title) in zip(chapters, expected):
-                    assert abs(start - want_start) <= TOLERANCE, (candidate, chapters)
+                first_start_preserved = abs(chapters[0][0] - first) <= TOLERANCE
+                print(json.dumps(dict(output=candidate.name, chapters=chapters, **actual,
+                                      first_start_preserved=first_start_preserved,
+                                      streams=[s["codec_type"] for s in after["streams"]])), flush=True)
+                # Probe the late M4A start without requiring the muxer's known incorrect result.
+                for index, ((start, end, title), (want_start, want_end, want_title)) in enumerate(zip(chapters, expected)):
+                    if not (index == 0 and metadata == late and ext == "m4a"):
+                        assert abs(start - want_start) <= TOLERANCE, (candidate, chapters)
                     assert abs(end - want_end) <= TOLERANCE, (candidate, chapters)
                     assert title == want_title, (candidate, chapters)
 

@@ -1,4 +1,6 @@
 # Disposable only. From backend/ with a private test DB:
+# NEW_WORK_DIR must be an absolute path under a real directory with no symlink
+# components (e.g. the worktree's scratch/; macOS /tmp is a symlink).
 # MIX_ENV=test MIX_TEST_PARTITION=_chapter215_seek mix ash.setup --quiet
 # MIX_ENV=test MIX_TEST_PARTITION=_chapter215_seek mix run ../scripts/spikes/chapter-helper/seek.exs INPUT_MP3 NEW_WORK_DIR
 

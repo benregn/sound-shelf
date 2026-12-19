@@ -33,19 +33,26 @@ def mute(gaps):
 
 def scan(path, noise, minimum):
     started = time.monotonic()
-    log = ffmpeg(
-        "-nostats", "-i", path, "-map", "0:a:0", "-af",
-        f"silencedetect=n={noise}dB:d={minimum}", "-f", "null", "-",
-        stderr=sp.PIPE, timeout=TIMEOUT,
-    ).stderr
-    # An EOF silence also emits silence_end; there is no following audio there.
-    duration = float(sp.check_output([
-        "ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path,
-    ]))
-    elapsed = time.monotonic() - started
+    log = b""
+    try:
+        log = ffmpeg(
+            "-nostats", "-i", path, "-map", "0:a:0", "-af",
+            f"silencedetect=n={noise}dB:d={minimum}", "-f", "null", "-",
+            stderr=sp.PIPE, timeout=TIMEOUT,
+        ).stderr
+        # An EOF silence also emits silence_end; there is no following audio there.
+        duration = float(sp.check_output([
+            "ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path,
+        ], timeout=max(0, TIMEOUT - (time.monotonic() - started))))
+    except sp.TimeoutExpired as error:
+        return dict(timed_out=True, suggestions=[], total=None, capped=False,
+                    stderr_bytes=len(log or error.stderr or b""),
+                    seconds=round(time.monotonic() - started, 2))
     ends = [float(end) for end in re.findall(rb"silence_end: ([\d.]+)", log)]
     usable = [end for end in ends if end < duration - 0.1]
-    return usable[:MAX_SUGGESTIONS], len(usable), len(log), round(elapsed, 2)
+    return dict(timed_out=False, suggestions=usable[:MAX_SUGGESTIONS], total=len(usable),
+                capped=len(usable) > MAX_SUGGESTIONS, stderr_bytes=len(log),
+                seconds=round(time.monotonic() - started, 2))
 
 
 def score(ends, key):
@@ -91,15 +98,16 @@ def main(source, work):
     for preset in PRESETS:
         for name, path, key in [("fixture", fixture, short_key), ("original", original, []),
                                 ("stripped", stripped, long_key)]:
-            suggestions, total, log_bytes, seconds = scan(path, *preset)
-            if preset == (-40, 2.5) and name == "fixture":
-                assert len(suggestions) == 1 and abs(suggestions[0] - 16) <= TOLERANCE
-            result = dict(preset=preset, input=name, seconds=seconds, stderr_bytes=log_bytes,
-                          total=total, returned=len(suggestions), capped=total > MAX_SUGGESTIONS)
-            if key:
-                result.update(score(suggestions, key))
-            if name == "fixture":
-                result["gap_ends"] = suggestions
+            result = scan(path, *preset)
+            suggestions = result.pop("suggestions")
+            result.update(preset=preset, input=name, returned=len(suggestions))
+            if not result["timed_out"]:
+                if preset == (-40, 2.5) and name == "fixture":
+                    assert len(suggestions) == 1 and abs(suggestions[0] - 16) <= TOLERANCE
+                if key and not result["capped"]:
+                    result.update(score(suggestions, key))
+                if name == "fixture":
+                    result["gap_ends"] = suggestions
             print(json.dumps(result), flush=True)
 
 
