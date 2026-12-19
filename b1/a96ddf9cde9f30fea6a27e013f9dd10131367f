@@ -1,0 +1,32 @@
+backend/test/sound_shelf/yoto/delivery_job_events_test.exs
+  s_9180b2c9609ad0::t_3183c6c4a908c0 103
+  s_9180b2c9609ad0::t_01114024d0c34d 88-102,104-153
+backend/lib/sound_shelf/yoto/isolated.ex
+  s_9180b2c9609ad0::t_9226bef1a0def3 1-35
+backend/lib/sound_shelf/yoto/delivery_job_events.ex
+  s_9180b2c9609ad0::t_97b9cc05cd8ab5 22-24,35,141-145,149-150,153-159,162,167-177,205,220-221
+  s_9180b2c9609ad0::t_9203a8f2f9aa43 151,160-161,163-166,203-204,206,223
+  s_9180b2c9609ad0::t_7583dd85113c4e 187,199-202
+  s_9180b2c9609ad0::t_fb21cf1102b403 207
+  s_9180b2c9609ad0::t_f7688923fc75a3 222
+  s_9180b2c9609ad0::t_0d3a898694cddb 224
+backend/lib/sound_shelf/yoto/client.ex
+  s_9180b2c9609ad0::t_e9dc2442654b37 176,178
+  s_9180b2c9609ad0::t_708ac8e1210189 16-17
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "b1a96ddf9cde9f30fea6a27e013f9dd10131367f",
+  "prompts": {},
+  "sessions": {
+    "s_9180b2c9609ad0": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a289af-5113-7166-8aab-c531d6dbc779",
+        "model": "swe-2-1"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
