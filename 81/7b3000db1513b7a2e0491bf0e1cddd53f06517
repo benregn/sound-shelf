@@ -1,0 +1,19 @@
+docs/yoto-v0.1-verification.md
+  s_dd8d831ce15ff6::t_e919bac45e6a47 142
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "817b3000db1513b7a2e0491bf0e1cddd53f06517",
+  "prompts": {},
+  "sessions": {
+    "s_dd8d831ce15ff6": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a28b00-3f71-74b7-bc22-8cbcc97db185",
+        "model": "swe-2-1"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
