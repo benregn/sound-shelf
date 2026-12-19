@@ -1,0 +1,34 @@
+backend/test/sound_shelf/media/chapter_write_test.exs
+  s_f0f462718284bb::t_bbfb4d5cb421d1 83-110,114-125,127-128
+  s_f0f462718284bb::t_8aa4973156b265 111-113,133-136,161-164,190-193,218-221,251-254
+  s_f0f462718284bb::t_2a352a87f06375 78,126,151,181,210
+  s_f0f462718284bb::t_a0fbe719d032cd 1-77,79-82,129-132,137-150,152-160,165-180,182-189,194-209,211-217,222-250,255-261,264-385,394-413
+  s_f0f462718284bb::t_de5261d0dae38d 262-263
+  s_f0f462718284bb::t_6a21e5c931884a 386-393
+backend/lib/sound_shelf/storage.ex
+  s_f0f462718284bb::t_f19c6e72bf3de9 343-345
+  s_f0f462718284bb::t_f2fd0c7e04e596 315-342,346-365,441-546
+  s_f0f462718284bb::t_3cff28744debfd 547
+backend/lib/sound_shelf/media.ex
+  s_f0f462718284bb::t_940790d686c01b 138-141,394-431,433-437,638-707,709-812,823-845,848-859,861-883,885-888,891-896,898-899,901-926
+  s_f0f462718284bb::t_03c3c94240de46 813,884,889-890,897,900
+  s_f0f462718284bb::t_8aa4973156b265 814-821,860
+  s_f0f462718284bb::t_2576815bfb7c32 432,708,822,846-847
+  s_f0f462718284bb::t_16ae75299eb31b 927
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "3f2c28919a66d8a18a377fe1af0497b139a14302",
+  "prompts": {},
+  "sessions": {
+    "s_f0f462718284bb": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a28fa4-d680-704c-bfba-ac27b736a4ba",
+        "model": "swe-2-1"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
