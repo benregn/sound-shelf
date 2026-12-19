@@ -363,9 +363,19 @@ established for it:
   `Retry-After` — no published numeric rate limit or guaranteed
   `Retry-After` behavior is documented. The spec also proposes 30 seconds
   for API/token requests and 10 minutes for an audio PUT. [policy]
-  `Localize` was investigated for the HTTP-date parser and not adopted: it is
-  a lenient locale/CLDR parser with an 80/20 two-digit-year window, while
-  `Retry-After` needs RFC 9110's fixed GMT wire grammar and 50-year rule.
+  [implementation] HTTP-date parsing stays deliberately hand-rolled after
+  library research: Cowlib does not validate civil dates, Hackney is a
+  whole client stack, OTP `inets` is deprecated for this use, Req 0.7.5
+  parses only IMF-fixdate, `Localize` is lenient locale/CLDR parsing, and
+  even closest-match `gleam_time` would be an extra dependency for a small
+  fixed grammar. The local parser uses exact wire shapes, SP/HTAB-only outer
+  whitespace, the injected UTC clock for delay subtraction, calendar/time
+  validation, and maps `23:59:60` to the following POSIX second. Weekday
+  agreement is tolerated. Owner scope deliberately uses naive obsolete-year
+  resolution (`00..49` as 20xx, `50..99` as 19xx) and skips RFC 9110's
+  rolling 50-year window; the polling deadline bounds wrong-century delays.
+  If this is ever upstreamed, extend Req's non-bang HTTP-date parser rather
+  than add a date dependency.
 
 Transcode output [doc] `vendor:openapi.json` `.tags[6].description` (Media
 tag prose, not live observation): MP4 container, AAC `libfdk_aac`, 128 Kbps;

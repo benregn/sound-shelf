@@ -29,6 +29,20 @@ defmodule SoundShelf.Yoto.Client do
   @card_id_pattern ~r/\A[A-Za-z0-9]{5}\z/
   @control_or_space_pattern ~r/[\x00-\x20\x7F]/
   @supported_formats ~w(mp3 aac alac flac pcm_s16le opus ogg x-m4a wav aiff mpeg)
+  @http_months %{
+    "Jan" => 1,
+    "Feb" => 2,
+    "Mar" => 3,
+    "Apr" => 4,
+    "May" => 5,
+    "Jun" => 6,
+    "Jul" => 7,
+    "Aug" => 8,
+    "Sep" => 9,
+    "Oct" => 10,
+    "Nov" => 11,
+    "Dec" => 12
+  }
   @media_info_keys ~w(duration fileSize channels format)
 
   @type upload :: %{upload_id: String.t(), upload_url: String.t() | nil}
@@ -516,13 +530,15 @@ defmodule SoundShelf.Yoto.Client do
   end
 
   defp retry_after_value(value) when is_binary(value) do
-    value = String.trim(value)
+    value = trim_http_ows(value)
 
     if Regex.match?(~r/\A\d+\z/, value) do
       String.to_integer(value) * 1_000
     else
+      now_ms = system_time_ms()
+
       case http_date_ms(value) do
-        {:ok, at} -> max(at - system_time_ms(), 0)
+        {:ok, at} -> max(at - now_ms, 0)
         :error -> nil
       end
     end
@@ -530,19 +546,25 @@ defmodule SoundShelf.Yoto.Client do
 
   defp retry_after_value(_value), do: nil
 
+  defp trim_http_ows(value), do: Regex.replace(~r/\A[ \t]+|[ \t]+\z/, value, "")
+
   # HTTP dates are GMT. IMF-fixdate is the modern form; RFC 850 and asctime
-  # are accepted because HTTP-date parsers must accept all three. Localize was
-  # considered and rejected: its locale/CLDR parser is intentionally lenient,
-  # uses an 80/20 two-digit-year window rather than RFC 9110's 50-year rule;
-  # a CLDR localization dependency is unnecessary for this fixed wire grammar.
+  # are accepted because HTTP-date parsers must accept all three. Library
+  # research found no small maintained drop-in with these exact shapes,
+  # calendar validation and a non-raising fallback: Cowlib does not validate
+  # civil dates, Hackney is a whole client stack, OTP's inets helper is
+  # deprecated for this use, Req parses only IMF-fixdate, and Localize is a
+  # lenient CLDR parser. `gleam_time` is closest, but still an extra
+  # dependency for this small fixed grammar. Weekday agreement is tolerated;
+  # shape, zone, calendar date and time are strict.
   defp http_date_ms(value) do
-    with {:ok, date, time} <- parse_http_date(value) do
+    with {:ok, date, time, adjustment_ms} <- parse_http_date(value) do
       timestamp =
         date
         |> DateTime.new!(time, "Etc/UTC")
         |> DateTime.to_unix(:millisecond)
 
-      {:ok, timestamp}
+      {:ok, timestamp + adjustment_ms}
     end
   end
 
@@ -554,7 +576,7 @@ defmodule SoundShelf.Yoto.Client do
       ~r/^(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), (\d{2})-(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)-(\d{2}) (\d{2}):(\d{2}):(\d{2}) GMT$/
 
     asctime =
-      ~r/^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) +(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) +(\d{1,2}) (\d{2}):(\d{2}):(\d{2}) (\d{4})$/
+      ~r/^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{2}| \d) (\d{2}):(\d{2}):(\d{2}) (\d{4})$/
 
     cond do
       match = Regex.run(imf, value) ->
@@ -567,7 +589,8 @@ defmodule SoundShelf.Yoto.Client do
         build_http_date(year, month, day, hour, minute, second)
 
       match = Regex.run(asctime, value) ->
-        [_full_match, month, day, hour, minute, second, year] = match
+        [_full_match, month, padded_day, hour, minute, second, year] = match
+        day = String.trim_leading(padded_day, " ")
         build_http_date(year, month, day, hour, minute, second)
 
       true ->
@@ -575,48 +598,38 @@ defmodule SoundShelf.Yoto.Client do
     end
   end
 
-  # RFC 9110 interprets a two-digit year more than 50 years in the future
-  # as the most recent matching year in the past.
+  # shortcut: obsolete-format year resolution is naive; RFC 9110 50y window
+  # intentionally skipped — hobby scope, delay is deadline-clamped anyway
   defp rfc850_year(short_year) do
     year_number = String.to_integer(short_year)
-    current_year = system_time_ms() |> DateTime.from_unix!(:millisecond) |> Map.fetch!(:year)
-    candidate = div(current_year, 100) * 100 + year_number
-
-    if candidate > current_year + 50 do
-      candidate - 100
-    else
-      candidate
-    end
+    if year_number < 50, do: 2_000 + year_number, else: 1_900 + year_number
   end
 
   defp build_http_date(year, month_name, day, hour, minute, second) do
-    months = %{
-      "Jan" => 1,
-      "Feb" => 2,
-      "Mar" => 3,
-      "Apr" => 4,
-      "May" => 5,
-      "Jun" => 6,
-      "Jul" => 7,
-      "Aug" => 8,
-      "Sep" => 9,
-      "Oct" => 10,
-      "Nov" => 11,
-      "Dec" => 12
-    }
-
     year_number = integer(year)
     day_number = integer(day)
     hour_number = integer(hour)
     minute_number = integer(minute)
     second_number = integer(second)
 
-    with month when is_integer(month) <- Map.get(months, month_name),
+    with month when is_integer(month) <- Map.get(@http_months, month_name),
          {:ok, date} <- Date.new(year_number, month, day_number),
-         {:ok, time} <- Time.new(hour_number, minute_number, second_number) do
-      {:ok, date, time}
+         {:ok, time, adjustment_ms} <- build_http_time(hour_number, minute_number, second_number) do
+      {:ok, date, time, adjustment_ms}
     else
       _invalid_date -> :error
+    end
+  end
+
+  # HTTP permits 23:59:60 for a leap second. Elixir's civil types cannot
+  # represent it, so treat it as the following POSIX second without trying
+  # to maintain a leap-second table.
+  defp build_http_time(23, 59, 60), do: {:ok, ~T[23:59:59], 1_000}
+
+  defp build_http_time(hour, minute, second) do
+    case Time.new(hour, minute, second) do
+      {:ok, time} -> {:ok, time, 0}
+      {:error, _reason} -> :error
     end
   end
 
