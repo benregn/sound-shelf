@@ -16,6 +16,17 @@ defmodule SoundShelf.Audio.GapScanTest do
     assert_in_delta second, 11.3, 0.3
   end
 
+  test "scan reports a gap end that lands exactly on a whole second", %{tmp_dir: root} do
+    # The detector prints a whole-second end as an integer — `silence_end: 4`
+    # without a decimal point — which is legitimate output the scan must parse.
+    path = MediaFixtures.whole_second_gap_m4a(root)
+
+    assert {:ok, %GapScan.Result{suggestions: [end_of_gap], total: 1, truncated: false}} =
+             GapScan.scan(path)
+
+    assert_in_delta end_of_gap, 4.0, 0.3
+  end
+
   test "scan excludes a gap end that no real audio follows", %{tmp_dir: root} do
     path = MediaFixtures.trailing_gap_mp3(root)
 

@@ -116,8 +116,12 @@ defmodule SoundShelf.Audio.GapScan do
     max_suggestions = Keyword.get(opts, :max_suggestions, @max_suggestions)
 
     ends =
-      for [_all, ending] <- Regex.scan(~r/silence_end: ([\d.]+)/, stderr) do
-        String.to_float(ending)
+      for [_all, ending] <- Regex.scan(~r/silence_end: (\d+(?:\.\d+)?)/, stderr) do
+        # The detector prints a whole-second end as a bare integer —
+        # `silence_end: 4` without a decimal point — which String.to_float/1
+        # rejects. Float.parse/1 reads both forms.
+        {seconds, ""} = Float.parse(ending)
+        seconds
       end
 
     usable = Enum.filter(ends, &(&1 < duration - @eof_margin_seconds))

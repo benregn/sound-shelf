@@ -11,15 +11,14 @@ defmodule SoundShelf.Library.ChapterMark.Changes.ValidateMarkablePosition do
   owned master can be resolved and probed, when the master carries no
   embedded chapters and when the position is inside the probed duration. The
   beginning of the book is a valid start; a start at the very end of the
-  audio or beyond it is refused.
+  audio or beyond it is refused. The master eligibility is the one every
+  review edit shares; this change adds the position's own bounds to it.
   """
 
   use Ash.Resource.Change
 
-  alias Ash.Error.Changes.InvalidArgument
   alias Ash.Error.Changes.InvalidAttribute
-  alias SoundShelf.Audio
-  alias SoundShelf.Library
+  alias SoundShelf.Library.ChapterMark.Changes.MasterEligibility
 
   @impl Ash.Resource.Change
   def change(changeset, _opts, _context) do
@@ -54,44 +53,10 @@ defmodule SoundShelf.Library.ChapterMark.Changes.ValidateMarkablePosition do
         {:error, refusal(:audiobook_id, :not_found)}
 
       audiobook_id ->
-        with {:ok, path} <- master(audiobook_id, storage_root(changeset)),
-             {:ok, media} <- probe(path),
-             :ok <- no_embedded_chapters(media) do
-          within_duration(changeset, media)
+        case MasterEligibility.verify(audiobook_id, storage_root(changeset)) do
+          {:ok, media} -> within_duration(changeset, media)
+          {:error, code} -> {:error, refusal(:audiobook_id, code)}
         end
-    end
-  end
-
-  # The owned ready master, resolved by the library's own action. The
-  # resolution reads the record's own state, so a processing or failed book
-  # is refused before any file is probed.
-  defp master(audiobook_id, storage_root) do
-    private_arguments =
-      if is_binary(storage_root), do: %{storage_root: storage_root}, else: %{}
-
-    case Library.master_download(audiobook_id, private_arguments: private_arguments) do
-      {:ok, %{outcome: :available, path: path}} when is_binary(path) -> {:ok, path}
-      {:ok, %{outcome: :not_found}} -> {:error, refusal(:audiobook_id, :not_found)}
-      {:ok, %{outcome: :not_ready}} -> {:error, refusal(:audiobook_id, :not_ready)}
-      {:ok, %{outcome: :unavailable}} -> {:error, refusal(:audiobook_id, :master_unavailable)}
-    end
-  end
-
-  defp probe(path) do
-    case Audio.probe(path) do
-      {:ok, media} -> {:ok, media}
-      {:error, _reason} -> {:error, refusal(:audiobook_id, :invalid_media)}
-    end
-  end
-
-  # The chapter helper exists for chapterless books. Embedded chapters are
-  # also what a successful write looks like, so this refusal is what keeps a
-  # saved book uneditable in this release.
-  defp no_embedded_chapters(media) do
-    case Map.get(media, :chapters) do
-      [] -> :ok
-      nil -> :ok
-      _chapters -> {:error, refusal(:audiobook_id, :embedded_chapters)}
     end
   end
 
@@ -119,26 +84,19 @@ defmodule SoundShelf.Library.ChapterMark.Changes.ValidateMarkablePosition do
 
   defp storage_root(changeset), do: Ash.Changeset.get_argument(changeset, :storage_root)
 
-  defp refusal(:position_ms, code) do
+  defp refusal(field, :out_of_duration) do
     InvalidAttribute.exception(
-      field: :position_ms,
-      message: message(code),
-      vars: [code: code]
+      field: field,
+      message: "must be within the master's probed duration",
+      vars: [code: :out_of_duration]
     )
   end
 
   defp refusal(field, code) do
-    InvalidArgument.exception(
+    InvalidAttribute.exception(
       field: field,
-      message: message(code),
+      message: MasterEligibility.message(code),
       vars: [code: code]
     )
   end
-
-  defp message(:not_found), do: "Audiobook not found"
-  defp message(:not_ready), do: "Audiobook is not ready"
-  defp message(:master_unavailable), do: "The master file is missing or unreadable"
-  defp message(:invalid_media), do: "The master audio could not be validated"
-  defp message(:embedded_chapters), do: "The master already has embedded chapters"
-  defp message(:out_of_duration), do: "must be within the master's probed duration"
 end

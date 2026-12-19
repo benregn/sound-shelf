@@ -84,6 +84,37 @@ defmodule SoundShelfWeb.AudiobookLive.ChaptersTest do
       |> assert_has("#chapter-marks li", text: "0:09", count: 1)
     end
 
+    test "unmarking from a stale page is refused once the master has chapters", %{
+      conn: conn,
+      storage_root: storage_root,
+      input_root: input_root
+    } do
+      %{ready: ready, absolute_master_path: master_path} =
+        chapterless_book(storage_root, input_root)
+
+      session =
+        conn
+        |> visit("/audiobooks/#{ready.id}/chapters")
+        |> mark_at(1_000)
+        |> assert_has("#chapter-marks li", count: 1)
+
+      # The page loaded while the book was chapterless still offers the
+      # Unmark button, but the master has since gained embedded chapters —
+      # what a finished book looks like — and editing it is over.
+      embedded = MediaFixtures.decorated(input_root, "mp3", "libmp3lame", chapters: :multiple)
+      File.cp!(embedded, master_path)
+      File.chmod!(master_path, 0o600)
+
+      [mark] = Library.list_chapter_marks!(ready.id)
+
+      session
+      |> within("#mark-#{mark.id}", &click_button(&1, "Unmark"))
+      |> assert_has("#chapter-write-error", text: "The change could not be saved")
+      |> assert_has("#chapter-marks li", count: 1)
+
+      assert [%{position_ms: 1_000}] = Library.list_chapter_marks!(ready.id)
+    end
+
     test "a reload restores exactly the saved marks", %{
       conn: conn,
       storage_root: storage_root,
@@ -235,6 +266,40 @@ defmodule SoundShelfWeb.AudiobookLive.ChaptersTest do
       |> assert_has("#chapter-suggestions li", count: 1)
     end
 
+    test "the scan reports scanning while it runs", %{
+      conn: conn,
+      storage_root: storage_root,
+      input_root: input_root
+    } do
+      %{ready: ready} = gapped_book(storage_root, input_root)
+
+      session = visit(conn, "/audiobooks/#{ready.id}/chapters")
+
+      # The scanning state is transient, but this assertion is not a race:
+      # the LiveView process handles one message at a time, so the render of
+      # the click event always precedes the scan result, and the scan — an
+      # ffmpeg process that has not even started — cannot complete inside
+      # the event's own round trip.
+      # unwrap/2 keeps the session and drops the render, so the transient
+      # HTML is read from the click on the session's own live view — the
+      # same view PhoenixTest itself drives.
+      scanning_html = render_click(session.view, "scan_gaps")
+
+      assert scanning_html =~ "chapter-scan-scanning"
+
+      scan_button =
+        ~r/<button\b[^>]*>/
+        |> Regex.scan(scanning_html)
+        |> List.flatten()
+        |> Enum.find(&String.contains?(&1, "scan-gaps-button"))
+
+      assert scan_button =~ "disabled"
+
+      session
+      |> assert_has("#chapter-suggestions", timeout: 10_000)
+      |> assert_has("#scan-gaps-button", text: "Scan again")
+    end
+
     test "a scan that cannot be completed is shown as failed", %{
       conn: conn,
       storage_root: storage_root,
@@ -251,6 +316,50 @@ defmodule SoundShelfWeb.AudiobookLive.ChaptersTest do
       |> click_button("Scan for quiet gaps")
       |> assert_has("#chapter-scan-failed", text: "could not be completed", timeout: 10_000)
       |> refute_has("#chapter-suggestions")
+    end
+
+    test "a scan that fails after it started keeps the marks and the page usable", %{
+      conn: conn,
+      storage_root: storage_root,
+      input_root: input_root
+    } do
+      %{ready: ready, absolute_master_path: master_path} =
+        chapterless_book(storage_root, input_root)
+
+      session =
+        conn
+        |> visit("/audiobooks/#{ready.id}/chapters")
+        |> mark_at(1_000)
+        |> assert_has("#chapter-marks li", count: 1)
+
+      # The master itself is corrupted after the page loaded: the file still
+      # resolves — it exists, is private and is not empty — so the scan
+      # starts and only then fails inside the probe, unlike a missing master
+      # that never resolves. The original is kept aside for the restore.
+      backup_path = Path.join(input_root, "master-backup")
+      File.cp!(master_path, backup_path)
+      File.write!(master_path, "these bytes are not a media file at all, not even close")
+
+      session
+      |> click_button("Scan for quiet gaps")
+      |> assert_has("#chapter-scan-failed", text: "could not be completed", timeout: 10_000)
+      |> assert_has("#chapter-marks li", count: 1)
+      |> assert_has("#chapter-marks li", text: "0:01", count: 1)
+
+      assert [%{position_ms: 1_000}] = Library.list_chapter_marks!(ready.id)
+
+      # A failed scan wedges nothing: the master is repaired and manual
+      # marking works on the same page, without a reload.
+      File.cp!(backup_path, master_path)
+      File.chmod!(master_path, 0o600)
+
+      session
+      |> mark_at(2_000)
+      |> assert_has("#chapter-marks li", count: 2)
+      |> refute_has("#chapter-write-error")
+
+      assert [%{position_ms: 1_000}, %{position_ms: 2_000}] =
+               Library.list_chapter_marks!(ready.id)
     end
 
     test "scanning again replaces the suggestions and never touches the marks", %{
