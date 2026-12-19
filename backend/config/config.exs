@@ -68,11 +68,14 @@ config :sound_shelf,
 #
 # The lifeline service rescues jobs that are stuck `executing` after a node dies. The rescue is
 # time-based, not proof that a worker stopped, so 24 hours stays well beyond the worker deadline.
+# The cron service schedules the monthly chapter backup sweep; the deletion itself is bounded
+# to owned book directories inside the storage module.
 config :sound_shelf, Oban,
   repo: SoundShelf.Repo,
   engine: Oban.Engines.Basic,
-  queues: [imports: 1, yoto: 1],
-  lifeline: [rescue_after: {24, :hours}]
+  queues: [imports: 1, yoto: 1, maintenance: 1],
+  lifeline: [rescue_after: {24, :hours}],
+  cron: [crontab: [{"0 0 1 * *", SoundShelf.Storage.ChapterBackupSweepWorker}]]
 
 # Configure the endpoint
 config :sound_shelf, SoundShelfWeb.Endpoint,
