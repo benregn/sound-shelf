@@ -1,0 +1,29 @@
+backend/test/sound_shelf_web/controllers/audiobook_preview_test.exs
+  s_67b8a432e27c86::t_6c24fb3ddfe8a2 93-143
+  s_67b8a432e27c86::t_1919c3ddd6d5cf 1
+  s_67b8a432e27c86::t_7edc4f0ffb2cf3 2-4,90-92
+  s_67b8a432e27c86::t_92a8a85f9610f5 144-146
+  s_67b8a432e27c86::t_56a51d64d82583 5-89,147-276
+backend/lib/sound_shelf_web/controllers/audiobook_download_controller.ex
+  s_67b8a432e27c86::t_f650b85fb54b8a 40-57,61,70,74-129
+  s_67b8a432e27c86::t_511de09686adaa 8-11,14-15
+  s_67b8a432e27c86::t_79c98be80d48de 130
+backend/lib/sound_shelf_web/router.ex
+  s_67b8a432e27c86::t_cbb29252aff57a 29
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "5199a50476eb075c75c0c66c7f0d1668556de02b",
+  "prompts": {},
+  "sessions": {
+    "s_67b8a432e27c86": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a28fa4-d5a2-7098-a363-ee8785779c4e",
+        "model": "swe-2-1"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
