@@ -1,0 +1,22 @@
+scripts/spikes/chapter-helper/gap_scan.py
+  s_f7b73cbbc58264::t_2aa7eb8f61f78e 1-94,96-108
+  s_f7b73cbbc58264::t_f6ba3c59149e4d 95
+tasks/chapter-helper-spike.md
+  s_f7b73cbbc58264::t_cb1354502ecff8 1-18
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "b9d29abdd46ba78187362987875c1b5c88e6d642",
+  "prompts": {},
+  "sessions": {
+    "s_f7b73cbbc58264": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a28f10-23cc-7226-8d15-2162dedcbb7e",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
