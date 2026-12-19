@@ -1,0 +1,27 @@
+tasks/chapter-helper-spike.md
+  s_81dd848fec70ba::t_527d7280b8c4f5 7,9,18,29,37
+scripts/spikes/chapter-helper/gap_scan.py
+  s_81dd848fec70ba::t_c657aea3b22cb4 36-50,53-55,101-110
+scripts/spikes/chapter-helper/seek.exs
+  s_81dd848fec70ba::t_2f1956f36b25f7 2-3
+scripts/spikes/chapter-helper/tagging.py
+  s_81dd848fec70ba::t_12d6368b9c6413 67,69-70,72,74-77
+scripts/spikes/chapter-helper/test_gap_scan.py
+  s_81dd848fec70ba::t_d49469028f299c 1-27
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "48f3ee5e18dbfae2208b9216d6ba83b3644b3e0a",
+  "prompts": {},
+  "sessions": {
+    "s_81dd848fec70ba": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "9060428f-77e2-4f0c-ac0a-60311d653b63",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
