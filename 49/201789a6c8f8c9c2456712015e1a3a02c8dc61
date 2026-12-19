@@ -1,0 +1,51 @@
+backend/test/support/media_fixtures.ex
+  s_67b8a432e27c86::t_1c28598c20d60e 191-197,201-225
+  s_67b8a432e27c86::t_8f32759bc7e4ec 198-200
+backend/test/sound_shelf/library/chapter_mark_test.exs
+  s_67b8a432e27c86::t_56bc291d349922 150,160,162,166-178,182-200,238-241
+  s_67b8a432e27c86::t_9da675ac6be997 179-181
+  s_67b8a432e27c86::t_6bb735131c2860 242
+backend/lib/sound_shelf/audio/gap_scan.ex
+  s_67b8a432e27c86::t_1b7076d01ada73 119-124
+backend/test/sound_shelf_web/live/audiobook_live/chapters_test.exs
+  s_67b8a432e27c86::t_f7374d76f5119f 288-296
+  s_67b8a432e27c86::t_7733be4aedeb45 87-117
+  s_67b8a432e27c86::t_3ac8d17f3a91cd 269-282,287,297-302,321-363
+  s_67b8a432e27c86::t_a2dedeaaf01320 283-286
+  s_f0f462718284bb::t_9988bfac68437a 364
+backend/lib/sound_shelf/library/chapter_mark/changes/master_eligibility.ex
+  s_67b8a432e27c86::t_d86b237c558b98 1-78
+backend/lib/sound_shelf/library/chapter_mark/changes/validate_markable_position.ex
+  s_67b8a432e27c86::t_033598dfc981ee 14-15,21,56-58,87,89-91,96,98
+backend/test/sound_shelf/audio/gap_scan_test.exs
+  s_67b8a432e27c86::t_0434a99ad775a5 19-29
+backend/lib/sound_shelf/library/chapter_mark.ex
+  s_67b8a432e27c86::t_abeb7d2e07d051 127-131
+  s_67b8a432e27c86::t_85370a94e4f2ec 52,109-126
+backend/lib/sound_shelf/library/chapter_mark/changes/validate_unmarkable_book.ex
+  s_67b8a432e27c86::t_efdb8d9e439c0c 1-40
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "49201789a6c8f8c9c2456712015e1a3a02c8dc61",
+  "prompts": {},
+  "sessions": {
+    "s_67b8a432e27c86": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a28fa4-d5a2-7098-a363-ee8785779c4e",
+        "model": "swe-2-1"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_f0f462718284bb": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a28fa4-d680-704c-bfba-ac27b736a4ba",
+        "model": "swe-2-1"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
