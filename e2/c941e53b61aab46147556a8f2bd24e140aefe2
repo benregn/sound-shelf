@@ -1,0 +1,24 @@
+scripts/spikes/chapter-helper/tagging.py
+  s_f7b73cbbc58264::t_5d37a2f2c6b41c 1-36,44-54,77-80
+  s_f7b73cbbc58264::t_88096fe46c5762 37-43,55-76
+tasks/chapter-helper-spike.md
+  s_f7b73cbbc58264::t_aaa1749418f38c 19-33
+scripts/spikes/chapter-helper/player_check.py
+  s_f7b73cbbc58264::t_5e9b60bb60bfb3 1-69
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e2c941e53b61aab46147556a8f2bd24e140aefe2",
+  "prompts": {},
+  "sessions": {
+    "s_f7b73cbbc58264": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a28f10-23cc-7226-8d15-2162dedcbb7e",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
