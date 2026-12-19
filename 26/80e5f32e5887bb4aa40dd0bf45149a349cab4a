@@ -15,6 +15,8 @@ backend/lib/sound_shelf/yoto/client.ex
   s_dd8d831ce15ff6::t_dbf40559b05a6e 412
 SPEC-yoto-delivery.md
   s_dd8d831ce15ff6::t_c66f0457ef17d8 63
+backend/lib/sound_shelf/yoto/delivery_orchestrator.ex
+  s_dd8d831ce15ff6::t_c27c2ea335a8ef 200,209,217,221-227
 ---
 {
   "schema_version": "authorship/3.0.0",
