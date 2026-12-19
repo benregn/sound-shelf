@@ -1,0 +1,19 @@
+backend/test/sound_shelf/yoto/restart_composition_test.exs
+  s_dd8d831ce15ff6::t_aafefafd15473a 362-398,402-403,405-406,409,411,417-421,426
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "1cc0c7f13911b20bce7c4e390327342ec8897791",
+  "prompts": {},
+  "sessions": {
+    "s_dd8d831ce15ff6": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a28b00-3f71-74b7-bc22-8cbcc97db185",
+        "model": "swe-2-1"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
