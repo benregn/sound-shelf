@@ -30,6 +30,7 @@ backend/lib/sound_shelf/yoto/delivery.ex
   s_9180b2c9609ad0::t_240d3b35afe1d6 73-74,288-303
   s_9180b2c9609ad0::t_1ae3ed2082e056 229-255,256-285,286-287,304
   s_9180b2c9609ad0::t_547ee8bae93564 305
+  s_9180b2c9609ad0::t_6906d4f9e9c504 330-334,336,352-353
 backend/lib/sound_shelf/yoto/client.ex
   s_f095daf9648018::t_273242885e54e8 74-75,79,253-254,293,307-314,367,380,535-537,540,542-543
   s_f095daf9648018::t_69b676cf163abd 562,575,583,586-587,607,609-613,616
@@ -90,6 +91,7 @@ backend/docs/yoto.md
   s_f095daf9648018::t_870b8ab43655ff 226-229,237-238
   s_f095daf9648018::t_a2f941e6f99e69 230-236
   s_9180b2c9609ad0::t_3b4acde5fbfa75 192-194,215-217,239-448
+  s_9180b2c9609ad0::t_2775538e10d384 218-223
 backend/test/sound_shelf/yoto/delivery_test.exs
   s_f095daf9648018::t_24b9f84c8f08c0 184-189
   s_f095daf9648018::t_59d5b370fb3b07 183
@@ -127,6 +129,7 @@ backend/lib/sound_shelf_web/live/audiobook_live/show.ex
   s_9180b2c9609ad0::t_61d8bad3355ebc 405
   s_9180b2c9609ad0::t_f72f9792b4483b 153-179,217-219
   s_9180b2c9609ad0::t_2fe762b0dc0889 221
+  s_9180b2c9609ad0::t_545c646ac76293 64,323,332,334,339,346,352,380-383,391,406-409,416,786,792,795,798,806,813,822,825,831,836-841,849,860
 backend/test/sound_shelf_web/live/audiobook_live/show_test.exs
   s_f095daf9648018::t_1188af66273364 2220-2223,2225-2227,2229-2246
   s_f095daf9648018::t_9ae3e537eff1bb 2127-2128
@@ -230,6 +233,7 @@ backend/lib/sound_shelf/yoto/delivery/changes/enqueue_delivery.ex
 backend/lib/sound_shelf/yoto/delivery_job_events.ex
   s_9180b2c9609ad0::t_6f013b5cb244e4 31,195
   s_9180b2c9609ad0::t_76fc556c2074d2 1-14,25-30,33,36-39,41-70,72-93,101-102,116-121,128-136,179-182,186,188,193-194,196-198,208-213,257
+  s_9180b2c9609ad0::t_f9cf13e91d5dd3 15-24,32,34-35,40,71,94-100,103-115,122-127,137-178,183-185,187,189-192,199-207,214-256
 backend/lib/sound_shelf/library/import_job_events.ex
   s_9180b2c9609ad0::t_9b0206cea24c26 43,219
 backend/test/support/yoto_provider_stub.ex
@@ -237,6 +241,12 @@ backend/test/support/yoto_provider_stub.ex
   s_9180b2c9609ad0::t_f4415552b28e25 1-78,86-87,89-91,93-193
 backend/README.md
   s_9180b2c9609ad0::t_186e0c0d12aa11 37-40
+backend/lib/sound_shelf/yoto/delivery_broadcast.ex
+  s_9180b2c9609ad0::t_1f37cb9f3ff9cc 1-31
+backend/lib/sound_shelf/yoto/isolated.ex
+  s_9180b2c9609ad0::t_1f37cb9f3ff9cc 1-35
+backend/lib/sound_shelf/yoto/delivery_orchestrator.ex
+  s_9180b2c9609ad0::t_d38fb5656e1cab 19,40
 ---
 {
   "schema_version": "authorship/3.0.0",
