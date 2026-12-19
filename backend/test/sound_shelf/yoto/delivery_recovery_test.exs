@@ -482,7 +482,7 @@ defmodule SoundShelf.Yoto.DeliveryRecoveryTest do
   end
 
   defp subscribe_delivery(ready) do
-    Phoenix.PubSub.subscribe(SoundShelf.PubSub, Yoto.delivery_topic(ready.id))
+    Phoenix.PubSub.subscribe(SoundShelf.PubSub, Yoto.delivery_topic!(ready.id))
   end
 
   defp attach(delivery, playlist_id, playlist_title) do

@@ -234,16 +234,12 @@ defmodule SoundShelf.Yoto.DeliveryJobEvents do
   end
 
   defp publish(audiobook_id) do
-    case delivery_topic(audiobook_id) do
-      {:ok, topic} ->
-        DeliveryBroadcast.broadcast(
-          SoundShelf.PubSub,
-          topic,
-          {:yoto_delivery_changed, audiobook_id}
-        )
-
-      {:error, reason} ->
-        {:error, reason}
+    with {:ok, topic} <- delivery_topic(audiobook_id) do
+      DeliveryBroadcast.broadcast(
+        SoundShelf.PubSub,
+        topic,
+        {:yoto_delivery_changed, audiobook_id}
+      )
     end
   end
 
