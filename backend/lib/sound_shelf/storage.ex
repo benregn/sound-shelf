@@ -495,20 +495,18 @@ defmodule SoundShelf.Storage do
   # removal is a harmless no-op; a temporary leaked by a hard kill is a
   # private dotfile inside the reserved directory.
   defp replace_produced(master_path, temporary, directory, master, book_path, produce, stat_fun) do
-    try do
-      case produce.(temporary) do
-        :ok ->
-          replace_verified(master_path, temporary, directory, master, book_path, stat_fun)
+    case produce.(temporary) do
+      :ok ->
+        replace_verified(master_path, temporary, directory, master, book_path, stat_fun)
 
-        {:error, reason} when is_atom(reason) ->
-          {:error, reason}
+      {:error, reason} when is_atom(reason) ->
+        {:error, reason}
 
-        _invalid_result ->
-          {:error, :replacement_failed}
-      end
-    after
-      File.rm(temporary)
+      _invalid_result ->
+        {:error, :replacement_failed}
     end
+  after
+    File.rm(temporary)
   end
 
   defp replace_verified(master_path, temporary, directory, master, book_path, stat_fun) do
