@@ -18,13 +18,13 @@ All commands run from `backend/` in the repository-pinned devenv environment wit
 | Focused Yoto suite | `mix test test/sound_shelf/yoto test/sound_shelf_web/controllers/yoto_auth_controller_test.exs test/sound_shelf_web/live/yoto_live/settings_test.exs test/sound_shelf_web/live/audiobook_live test/sound_shelf/library/oban_config_test.exs test/sound_shelf/library/import_worker_test.exs` | **passed** (exit 0) | see §1.1 for final counts |
 | Compile | `mix compile --warnings-as-errors` | **passed** | step of `mix ci` |
 | Assets | `mix assets.build` | **passed** (exit 0) | tailwind + esbuild |
-| Full regression | `mix ci` | **passed** at `81e3510` | 985 tests passed, seed of the hook run; includes `format --check-formatted`, `node --test test/js/*_test.mjs`, `credo --strict`, `ex_dna --max-clones 0`, `reach.check --arch --smells` |
+| Full regression | `mix ci` | **passed** at `81e3510` | 985 tests passed, seed 640606; includes `format --check-formatted`, `node --test test/js/*_test.mjs`, `credo --strict`, `ex_dna --max-clones 0`, `reach.check --arch --smells` |
 
 ### 1.1 Run log, failures and reruns
 
 Recorded honestly per plan; newest runs first.
 
-1. `2025-12-19` — full `mix ci` inside the pre-commit hook of `81e3510` (review-round 2 fixes): **985 passed, 0 failed**, exit 0. This is the authoritative regression result at the traced revision.
+1. `2025-12-19` — full `mix ci` inside the pre-commit hook of `81e3510` (review-round 2 fixes): **985 passed, 0 failed**, seed 640606, exit 0. This is the authoritative regression result at the traced revision.
 2. Same night — focused suite at `81e3510`: 370 passed, 0 failed, seed 514767, exit 0 (§1.2).
 3. Same night — recorded honestly: the round-2 gate runs were repeatedly disturbed by machine load (load average 15–26 from unrelated work on the shared host), failing in pre-existing load-sensitive tests never in the files of this change — `AudiobookDatabaseTest` connection-queue timeouts and sandbox deadlocks, an ffmpeg-heavy `MasterTruePeakToleranceTest` timeout, an `HLSImportWorkerTest` failure. One clean manual pass at 985/985 preceded the green hook run at byte-identical content.
 4. `2025-12-18` — full `mix ci` inside the pre-commit hook of `2c576c2` (review-round 1 fixes): **983 passed, 0 failed**, seed 384408, exit 0.
