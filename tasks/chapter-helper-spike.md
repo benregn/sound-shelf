@@ -31,3 +31,21 @@ Every second start was 13.456 s; first and second ends were 13.456 s and 24.000 
 `player_check.py` opened both formats and both start cases using IINA’s bundled **libmpv 0.35.0-419** (null audio output, no user configuration; no GUI required). It saw both labels in each file, played from the opening, then selected the second chapter and measured playback at 13.431 s for MP3 and 13.456 s for M4A. The MP3 first chapter was visible at 5.098 s in the late case (about one encoder-delay frame from the container time), while playback still started at the opening. The M4A player also reported the late case's first chapter at zero. Reproduce on this Mac with `devenv shell -- env DYLD_FALLBACK_LIBRARY_PATH=/Applications/IINA.app/Contents/Frameworks /opt/homebrew/bin/python3 scripts/spikes/chapter-helper/player_check.py /Applications/IINA.app/Contents/Frameworks/libmpv.2.dylib NEW_DISPOSABLE_DIRECTORY/{late,zero}-jpg.{mp3,m4a}` (expand the braces from the calling shell).
 
 **Decision:** Offer 0:00 as a selectable suggestion, never a forced mark. MP3 passes the tested stream-copy and pre-roll path. **Hold M4A publishing** under the current spec: a selectable zero does not make the nonzero case correct. Find a verified stream-copy path preserving a late first mark, or explicitly narrow supported formats before planning publication. Do not silently add or move a chapter to 0:00.
+
+## T3 — Seek through the owned master
+
+Run the two commands in [`seek.exs`](../scripts/spikes/chapter-helper/seek.exs) from `backend/` inside `devenv shell`, with project Postgres available. The script starts a separate loopback Bandit Plug, not a production route. It stages a private copy of the input into disposable storage, publishes only into that storage, and creates the ready record in a partitioned test transaction. The preview route passes only an audiobook ID and the server-owned scratch root to the existing `Library.master_download`; no browser path is used. It passes the resolved file/offset/length to `Plug.Conn.send_file/5` with inline media headers.
+
+With the 82,361,252-byte MP3, curl observed 206 for bounded, suffix and open-ended single ranges; each 1,024-byte body matched the corresponding bytes of the input. An out-of-bounds offset got 416 with `Content-Range: bytes */82361252`. An unknown ID got 404. HEAD returned 200 and the full length without an attachment disposition. This is a feasibility harness; multipart ranges and conditional validators were not implemented.
+
+On isolated **Chrome 159**, at a **390 px** viewport with **Fast 3G** throttling, native `<audio preload="metadata">` reported **9430.739 s**. The late preview button sought to **9310.739 s** and played through **9311.814 s**; pressing Enter on the focused button repeated the test through **9311.944 s**. DevTools showed a `bytes=0-` metadata request aborted by Chrome, followed by `bytes=80412672-` → **206**, `Content-Range: bytes 80412672-82361251/82361252`, length **1,948,580 bytes** (2.37% of the file, plus the partial metadata fetch). The browser buffered only the late span (9207.616–9430.739 s after the jump), not the whole book. This proves seeking on the MP3/Bandit/Chrome combination, not on all player and format combinations.
+
+**Decision:** Add a separate inline preview through the existing owned-master resolution, with a single byte range handled using `send_file` offset/length and explicit range headers. Leave the existing attachment route untouched. This proves the feasibility of the route, not its behavior under concurrent file replacement; keep that separate from this spike.
+
+## Checkpoint A
+
+- **T1 gap scan — GO.** Use page-bound async scanning at −40 dB / 2.5 s, with a 30 s timeout and 150 suggestions maximum.
+- **T2 chapter tagging — HOLD.** MP3 preserves the nonzero mark and opening audio; pinned FFmpeg's M4A path changes the first mark to 0:00. Resolve that or agree to narrow the supported formats before proceeding.
+- **T3 browser seek — GO.** Chrome played a late preview through the same owned-master resolution using a 206 byte range, without receiving the entire file.
+
+**Overall checkpoint: HOLD.** No Phase 2 implementation was started.
