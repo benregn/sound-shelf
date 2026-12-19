@@ -10,6 +10,16 @@ defmodule SoundShelf.Yoto.DeliveryOrchestrator do
   `creating` remains intact. Neither state can be retried or replayed into
   another create.
 
+  The size check, the checksum and the upload all read one private hard link
+  of the master in the master's own directory. A chapter write replaces the
+  master path atomically, so without the stable view a replacement between
+  the checksum and the upload would hash one version and upload another.
+  The hard link shares the master's inode — private exactly like the master
+  — and keeps that version readable under the extra name even when the
+  master path is replaced or removed mid-delivery. The link is released
+  after the upload; releasing it only removes the extra name, never the
+  master itself.
+
   Media reads, hashing, sleeps and HTTP stay outside database transactions.
   The runner never probes, converts or writes the master, and it stores no
   token, signed URL, path or provider response on the delivery row. It is a
@@ -52,7 +62,21 @@ defmodule SoundShelf.Yoto.DeliveryOrchestrator do
 
   defp prepare_delivery(delivery) do
     with {:ok, master} <- master(delivery.audiobook_id),
-         {:ok, checksum} <- master_checksum(master.path, master.size),
+         {:ok, master} <- stable_master_view(master) do
+      # The link is filesystem state beyond this process, so the release is
+      # an `after` like the cover remux cleanup: a crash must not depend on
+      # the error path being reached. A link leaked by a hard kill is one
+      # extra private name for the master's inode.
+      try do
+        prepare_stable_delivery(delivery, master)
+      after
+        release_stable_view(master.path)
+      end
+    end
+  end
+
+  defp prepare_stable_delivery(delivery, master) do
+    with {:ok, checksum} <- master_checksum(master.path, master.size),
          {:ok, token} <- access_token(),
          {:ok, upload} <- request_upload(token, checksum, master.filename),
          :ok <- put_master(upload, master),
@@ -62,6 +86,38 @@ defmodule SoundShelf.Yoto.DeliveryOrchestrator do
       enriched = cover_enriched_payload(delivery, token, payload)
       {:ok, %{token: token, title: title, payload: enriched}}
     end
+  end
+
+  # The stable view is one private hard link of the master inside the
+  # master's own directory — the same filesystem by construction. The size
+  # check runs on the link, so the checksum and the upload below describe
+  # exactly the version the provider is told about.
+  defp stable_master_view(master) do
+    view =
+      master.path
+      |> Path.dirname()
+      |> Path.join(".send-view-" <> Ecto.UUID.generate())
+
+    with :ok <- link_master_view(master.path, view),
+         {:ok, size} <- master_size(view) do
+      {:ok, master |> Map.put(:path, view) |> Map.put(:size, size)}
+    else
+      {:error, code} ->
+        File.rm(view)
+        {:error, code}
+    end
+  end
+
+  defp link_master_view(master_path, view) do
+    case File.ln(master_path, view) do
+      :ok -> :ok
+      {:error, _reason} -> {:error, :master_unavailable}
+    end
+  end
+
+  defp release_stable_view(view) do
+    File.rm(view)
+    :ok
   end
 
   # The saved cover is best-effort enrichment of the one playlist create.
@@ -117,9 +173,8 @@ defmodule SoundShelf.Yoto.DeliveryOrchestrator do
   defp master(audiobook_id) do
     with {:ok, %{outcome: :available, path: path, filename: filename, media_type: media_type}} <-
            Library.master_download(audiobook_id),
-         {:ok, title} <- audiobook_title(audiobook_id),
-         {:ok, size} <- master_size(path) do
-      {:ok, %{path: path, filename: filename, media_type: media_type, title: title, size: size}}
+         {:ok, title} <- audiobook_title(audiobook_id) do
+      {:ok, %{path: path, filename: filename, media_type: media_type, title: title}}
     else
       {:ok, _unavailable_download} -> {:error, :master_unavailable}
       {:error, code} -> {:error, code}
