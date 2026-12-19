@@ -406,12 +406,66 @@ defmodule SoundShelf.Yoto.DeliveryWorkerTest do
       refute_received {:provider_request, _request}
     end
 
-    test "a master removed before streaming fails without reaching polling or creating", %{
-      root: root
-    } do
+    test "a master replaced between checksum and upload still uploads the checksummed version",
+         %{root: root} do
       {fixture, delivery} = accepted_delivery(root)
       subscribe_delivery(fixture.ready)
       master_file = Path.join(fixture.storage_root, fixture.master_path)
+      original_bytes = File.read!(master_file)
+
+      original_sha_256 =
+        original_bytes |> then(&:crypto.hash(:sha256, &1)) |> Base.encode16(case: :lower)
+
+      # The chapter write replaces the master path atomically. Simulating it
+      # here means writing the replacement aside and renaming it over the
+      # master path, exactly like the safe replace does.
+      upload_response = fn conn ->
+        replacement = master_file <> ".replacement-temp"
+        File.write!(replacement, "chaptered replacement bytes")
+        File.rename!(replacement, master_file)
+
+        send_json(conn, 200, %{
+          "upload" => %{"uploadId" => @upload_id, "uploadUrl" => @signed_url}
+        })
+      end
+
+      stub_provider([
+        {:upload_url, upload_response},
+        {:put, {:empty, 200}},
+        {:poll, {:json, 200, ready_transcode()}},
+        create_response()
+      ])
+
+      assert %{success: 1, failure: 0, discard: 0} = drain_yoto()
+
+      persisted = Yoto.get_delivery!(delivery.id)
+      assert persisted.status == :delivered
+
+      [upload, put, poll, create] = receive_provider_requests(4)
+      assert upload.query["sha256"] == original_sha_256
+      assert put.body == original_bytes
+      assert put.content_length == original_bytes |> byte_size() |> Integer.to_string()
+      assert poll.query == %{"loudnorm" => "false"}
+      assert_create_payload(create, fixture.ready.title)
+
+      # The master path carries the replacement, but the checksum and the
+      # uploaded bytes both describe the replaced version.
+      assert File.read!(master_file) == "chaptered replacement bytes"
+      assert_received {:yoto_delivery_changed, audiobook_id}
+      assert audiobook_id == fixture.ready.id
+
+      # The stable view is released after the upload.
+      book_directory = Path.dirname(master_file)
+      entries = File.ls!(book_directory)
+      refute Enum.any?(entries, &String.starts_with?(&1, ".send-view-"))
+    end
+
+    test "a master removed between checksum and upload still uploads the checksummed version",
+         %{root: root} do
+      {fixture, delivery} = accepted_delivery(root)
+      subscribe_delivery(fixture.ready)
+      master_file = Path.join(fixture.storage_root, fixture.master_path)
+      original_bytes = File.read!(master_file)
 
       upload_response = fn conn ->
         File.rm!(master_file)
@@ -421,26 +475,35 @@ defmodule SoundShelf.Yoto.DeliveryWorkerTest do
         })
       end
 
-      stub_provider([{:upload_url, upload_response}, {:put, {:empty, 200}}])
+      stub_provider([
+        {:upload_url, upload_response},
+        {:put, {:empty, 200}},
+        {:poll, {:json, 200, ready_transcode()}},
+        create_response()
+      ])
 
-      capture_log(fn ->
-        assert %{success: 1, failure: 0, discard: 0} = drain_yoto()
-      end)
+      assert %{success: 1, failure: 0, discard: 0} = drain_yoto()
 
       persisted = Yoto.get_delivery!(delivery.id)
-      assert persisted.status == :failed
-      assert persisted.failure_code == :upload_failed
-      assert_received {:yoto_delivery_changed, audiobook_id}
-      assert audiobook_id == fixture.ready.id
-      assert provider_request_kinds(1) == [:upload_url]
-      refute_received {:provider_request, _request}
+      assert persisted.status == :delivered
+
+      [upload, put | _requests] = receive_provider_requests(4)
+      assert put.body == original_bytes
+
+      assert upload.query["sha256"] ==
+               original_bytes |> then(&:crypto.hash(:sha256, &1)) |> Base.encode16(case: :lower)
+
+      refute File.exists?(master_file)
     end
 
     test "a stream failure on the real Finch transport persists failed", %{root: root} do
       {fixture, delivery} = accepted_delivery(root)
       subscribe_delivery(fixture.ready)
       master_file = Path.join(fixture.storage_root, fixture.master_path)
-      server = TransportServer.start(self(), fn -> File.rm!(master_file) end)
+      # The stable view shares the master's inode, so removing the master
+      # path can no longer break the stream. Revoking the inode's
+      # permissions does, and keeps exercising the lazy stream failure.
+      server = TransportServer.start(self(), fn -> File.chmod!(master_file, 0) end)
       api_path = "/media/transcode/audio/uploadUrl"
       transport_key = FinchRewriteAdapter.install(server.port, server.cacertfile)
 
