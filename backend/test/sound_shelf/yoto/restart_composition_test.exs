@@ -372,6 +372,15 @@ defmodule SoundShelf.Yoto.RestartCompositionTest do
           {job.id, %{state: job.state, args: job.args}}
         end)
 
+      # The persisted jobs are exactly one ID-only job per boundary delivery:
+      # without this, both jobs could point at one row or at nonexistent
+      # deliveries and the inert replay below would prove nothing.
+      for job <- persisted_jobs do
+        assert map_size(job.args) == 1
+        assert Map.has_key?(job.args, "delivery_id")
+      end
+      assert Enum.sort(Enum.map(persisted_jobs, & &1.args["delivery_id"])) == original_ids
+
       # The full durable-state invariant, asserted after every operation
       # group: exactly the original rows with unchanged statuses, book
       # associations and playlist associations, and exactly the original
