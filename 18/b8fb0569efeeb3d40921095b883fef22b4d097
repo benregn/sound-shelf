@@ -1,0 +1,26 @@
+docs/decisions/0001-yoto-authorization-code-flow.md
+  s_fc365e9a1bad6c::t_7ac05d1dd593bb 5
+  s_fc365e9a1bad6c::t_69ca497d7bb6fa 53,65
+backend/lib/sound_shelf/yoto/provider.ex
+  s_fc365e9a1bad6c::t_28ddd8f8af0ce6 3,5-7,13,23,33-38
+  s_fc365e9a1bad6c::t_93047868e8f5c1 15-20,25-30
+backend/test/sound_shelf/yoto/provider_test.exs
+  s_fc365e9a1bad6c::t_fadd1289f24122 26
+  s_fc365e9a1bad6c::t_d0d1272e108324 1-25,27-49
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "18b8fb0569efeeb3d40921095b883fef22b4d097",
+  "prompts": {},
+  "sessions": {
+    "s_fc365e9a1bad6c": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a28b32-1f29-70fa-9faa-678dd619247c",
+        "model": "swe-2-1"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
