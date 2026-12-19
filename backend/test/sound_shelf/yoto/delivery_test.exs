@@ -61,6 +61,7 @@ defmodule SoundShelf.Yoto.DeliveryTest do
   } do
     %{ready: ready, storage_root: storage_root} = ready_audiobook(root)
     connect()
+    subscribe_delivery(ready)
 
     assert {:ok, delivery} = accept(ready, storage_root)
 
@@ -80,6 +81,8 @@ defmodule SoundShelf.Yoto.DeliveryTest do
     assert job.max_attempts == 1
     assert job.attempt == 0
     assert job.state == "available"
+    assert_received {:yoto_delivery_changed, audiobook_id}
+    assert audiobook_id == ready.id
   end
 
   test "acceptance exposes the audiobook ID as its only ordinary input", %{tmp_dir: root} do
@@ -490,6 +493,7 @@ defmodule SoundShelf.Yoto.DeliveryTest do
 
     finish_delivery_job(delivery.id)
     failed = mark_failed(delivery)
+    subscribe_delivery(ready)
 
     assert {:ok, retried} = retry(failed, storage_root)
 
@@ -504,6 +508,8 @@ defmodule SoundShelf.Yoto.DeliveryTest do
     assert job.state == "available"
 
     assert delivery_job_total(delivery.id) == 2
+    assert_received {:yoto_delivery_changed, audiobook_id}
+    assert audiobook_id == ready.id
   end
 
   test "terminal job history and absent job history both permit retry", %{tmp_dir: root} do
@@ -658,6 +664,7 @@ defmodule SoundShelf.Yoto.DeliveryTest do
     assert {:ok, delivery} = accept(ready, storage_root)
     finish_delivery_job(delivery.id)
     failed = mark_failed(delivery)
+    subscribe_delivery(ready)
 
     Repo.query!(
       "ALTER TABLE oban_jobs ADD CONSTRAINT blocked_deliveries CHECK (worker <> 'SoundShelf.Yoto.DeliveryWorker') NOT VALID"
@@ -675,6 +682,7 @@ defmodule SoundShelf.Yoto.DeliveryTest do
 
     assert [%Oban.Job{state: "discarded"}] = all_delivery_jobs(delivery.id)
     assert delivery_jobs(delivery.id) == []
+    refute_received {:yoto_delivery_changed, _audiobook_id}
   end
 
   test "two callers that race one failed delivery create only one retry job", %{tmp_dir: root} do
@@ -872,6 +880,10 @@ defmodule SoundShelf.Yoto.DeliveryTest do
 
   defp master_file(%{storage_root: storage_root, master_path: master_path}) do
     Path.join(storage_root, master_path)
+  end
+
+  defp subscribe_delivery(ready) do
+    Phoenix.PubSub.subscribe(SoundShelf.PubSub, Yoto.delivery_topic!(ready.id))
   end
 
   defp probe_reply(result) do

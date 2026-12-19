@@ -335,15 +335,15 @@ defmodule SoundShelf.Yoto.ClientTest do
       assert_received {:slept, 2_000}
     end
 
-    test "parses obsolete Retry-After dates with the RFC rolling two-digit year" do
+    test "parses obsolete Retry-After date formats" do
       install_fake_clock()
 
-      now = DateTime.new!(~D[2076-06-02], ~T[00:00:05], "Etc/UTC")
+      now = DateTime.new!(~D[2026-06-02], ~T[00:00:05], "Etc/UTC")
       now_ms = DateTime.to_unix(now, :millisecond)
 
       headers = [
-        "Tuesday, 02-Jun-76 00:00:10 GMT",
-        "Tue Jun  2 00:00:10 2076"
+        "Tuesday, 02-Jun-26 00:00:10 GMT",
+        "Tue Jun  2 00:00:10 2026"
       ]
 
       for header <- headers do
@@ -353,6 +353,69 @@ defmodule SoundShelf.Yoto.ClientTest do
         assert {:ok, _media} = Client.await_transcode(@token, @upload_id)
         assert_received {:slept, 5_000}
       end
+    end
+
+    test "accepts an asctime two-digit day with exactly one separator space" do
+      install_fake_clock()
+      now = DateTime.new!(~D[2076-06-11], ~T[23:59:55], "Etc/UTC")
+      header = "Fri Jun 12 00:00:00 2076"
+
+      assert {:ok, _media} = await_after_date(now, header)
+      assert_received {:slept, 5_000}
+    end
+
+    test "strips only space and tab outer whitespace before parsing" do
+      install_fake_clock()
+      now = DateTime.new!(~D[2026-06-01], ~T[23:59:55], "Etc/UTC")
+      header = "\tTuesday, 02-Jun-26 00:00:00 GMT "
+
+      assert {:ok, _media} = await_after_date(now, header)
+      assert_received {:slept, 5_000}
+    end
+
+    test "tolerates an inconsistent weekday while keeping the civil date strict" do
+      install_fake_clock()
+      now = DateTime.new!(~D[2026-06-01], ~T[23:59:55], "Etc/UTC")
+      header = "Monday, 02-Jun-26 00:00:00 GMT"
+
+      assert {:ok, _media} = await_after_date(now, header)
+      assert_received {:slept, 5_000}
+    end
+
+    test "falls back for malformed HTTP-date shapes and impossible civil times" do
+      install_fake_clock()
+      now = DateTime.new!(~D[2026-06-01], ~T[23:59:55], "Etc/UTC")
+
+      malformed = [
+        "Tuesday, 02-Jun-26  00:00:00 GMT",
+        "Tuesday, 2-Jun-26 00:00:00 GMT",
+        "Tuesday, 02-Jun-2026 00:00:00 GMT",
+        "tuesday, 02-Jun-26 00:00:00 GMT",
+        "Tuesday, 02-Jun-26 00:00:00 UTC",
+        "Tuesday, 02-Jun-26 00:00:00 gmt",
+        "Tuesday, +2-Jun-26 00:00:00 GMT",
+        "Tuesday, 02-Jun-26 00:00:00 GMT trailing",
+        "Tuesday, 30-Feb-26 00:00:00 GMT",
+        "Tuesday, 02-Jun-26 24:00:00 GMT",
+        "Tue Jun 2 00:00:00 2026",
+        "Tue Jun  02 00:00:00 2026",
+        "Tue  Jun  2 00:00:00 2026",
+        "\u00A0Tuesday, 02-Jun-26 00:00:00 GMT"
+      ]
+
+      for header <- malformed do
+        assert {:ok, _media} = await_after_date(now, header)
+        assert_received {:slept, 1_000}
+      end
+    end
+
+    test "maps an HTTP leap second to the following POSIX second" do
+      install_fake_clock()
+      now = DateTime.new!(~D[2016-12-31], ~T[23:59:55], "Etc/UTC")
+      header = "Sat, 31 Dec 2016 23:59:60 GMT"
+
+      assert {:ok, _media} = await_after_date(now, header)
+      assert_received {:slept, 5_000}
     end
 
     test "times out without another call when the server wait cannot fit the deadline" do
@@ -611,6 +674,12 @@ defmodule SoundShelf.Yoto.ClientTest do
         }
       }
     }
+  end
+
+  defp await_after_date(now, header) do
+    Process.put({Client, :clock_time}, DateTime.to_unix(now, :millisecond))
+    poll_stub([{429, %{}, [{"retry-after", header}]}, ready_response()])
+    Client.await_transcode(@token, @upload_id)
   end
 
   defp poll_stub(responses) do
