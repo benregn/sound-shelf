@@ -16,6 +16,8 @@ defmodule SoundShelf.Yoto.AccessToken do
   alias SoundShelf.Yoto.TokenClient
   alias SoundShelf.Yoto.Vault
 
+  require Logger
+
   # Refresh slightly early so the token does not expire during the request that uses it.
   @expiry_margin_seconds 60
 
@@ -77,7 +79,15 @@ defmodule SoundShelf.Yoto.AccessToken do
          {:ok, _saved} <- Yoto.save_connection(grant) do
       {:ok, grant.tokens.access_token}
     else
-      {:error, _reason} -> {:error, :reconnect_required}
+      {:error, reason} ->
+        # The stored outcome is always the same reconnect-required mark, so
+        # this bounded failure-class atom is the only evidence a post-hoc
+        # operator investigation has. Never log tokens or response data.
+        bounded = if is_atom(reason), do: reason, else: :save_failed
+
+        Logger.warning("event=yoto_refresh_failed reason=#{bounded}")
+
+        {:error, :reconnect_required}
     end
   end
 end

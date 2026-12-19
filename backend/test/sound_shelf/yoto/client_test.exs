@@ -461,30 +461,55 @@ defmodule SoundShelf.Yoto.ClientTest do
       refute_received {:transcode_request, _request}
     end
 
-    test "missing or malformed transcode fields fail closed instead of polling forever" do
-      bodies = [
+    test "responses without a transcoded hash keep polling whatever their shape" do
+      in_progress_shapes = [
         %{},
         %{"transcode" => nil},
         %{"transcode" => %{}},
         %{"transcode" => %{"unrelated" => true}},
-        %{"transcode" => %{"transcodedSha256" => 42, "transcodedInfo" => nil}},
-        %{"transcode" => %{"transcodedSha256" => @transcoded_hash, "transcodedInfo" => 42}},
-        %{
-          "transcode" => %{
-            "transcodedSha256" => @transcoded_hash,
-            "transcodedInfo" => %{"unrelated" => true}
-          }
-        },
-        %{"error" => %{"code" => "failed"}},
-        %{"transcode" => %{"error" => "failed"}}
+        %{"transcode" => %{"transcodedSha256" => nil, "transcodedInfo" => 42}},
+        %{"transcode" => %{"transcodedInfo" => %{"unrelated" => true}}}
       ]
 
-      for body <- bodies do
-        poll_stub([body])
-
-        assert {:error, reason} = Client.await_transcode(@token, @upload_id)
-        assert reason in [:invalid_response, :transcode_rejected]
+      for body <- in_progress_shapes do
+        poll_stub([body, ready_response()])
+        assert {:ok, _media} = Client.await_transcode(@token, @upload_id)
       end
+    end
+
+    test "a present but malformed or invalid completed result fails fast" do
+      fatal_bodies = [
+        %{"transcode" => %{"transcodedSha256" => 42, "transcodedInfo" => nil}},
+        %{"transcode" => %{"transcodedSha256" => "not-a-hash", "transcodedInfo" => nil}},
+        %{"transcode" => %{"transcodedSha256" => @transcoded_hash, "transcodedInfo" => 42}}
+      ]
+
+      for body <- fatal_bodies do
+        poll_stub([body, ready_response()])
+        assert {:error, :invalid_response} = Client.await_transcode(@token, @upload_id)
+      end
+    end
+
+    test "explicit provider errors are rejected without further polling" do
+      for body <- [
+            %{"error" => %{"code" => "failed"}},
+            %{"transcode" => %{"error" => "failed"}}
+          ] do
+        poll_stub([body])
+        assert {:error, :transcode_rejected} = Client.await_transcode(@token, @upload_id)
+      end
+    end
+
+    test "a completed result whose media information has only unknown keys stays pending" do
+      body = %{
+        "transcode" => %{
+          "transcodedSha256" => @transcoded_hash,
+          "transcodedInfo" => %{"unrelated" => true}
+        }
+      }
+
+      poll_stub([body, ready_response()])
+      assert {:ok, _media} = Client.await_transcode(@token, @upload_id)
     end
 
     test "incomplete but well-formed transcode results keep polling until complete" do
@@ -570,6 +595,10 @@ defmodule SoundShelf.Yoto.ClientTest do
 
       poll_stub([{400, %{}, []}])
       assert {:error, :transcode_rejected} = Client.await_transcode(@token, @upload_id)
+
+      poll_stub([{404, %{}, []}, ready_response()])
+      assert {:ok, _media} = Client.await_transcode(@token, @upload_id)
+      assert_received {:slept, 1_000}
     end
   end
 

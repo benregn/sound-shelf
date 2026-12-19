@@ -8,9 +8,11 @@ defmodule SoundShelf.Yoto.Client do
   Yoto bearer token and are never logged or returned in errors. Transcode
   polling is the one explicit retry loop; playlist creation is single-shot.
 
-  The pending shape and the numeric `1/2` to `"mono"/"stereo"` channel
-  mapping are controlled-contract assumptions to verify with the live
-  provider in #177, not observed provider behavior.
+  Transcode polling assumes no pending shape at all: only a present
+  transcodedSha256 completes a result, per the guide, and everything else
+  stays pending until the finite deadline. The numeric `1/2` to
+  `"mono"/"stereo"` channel mapping remains a controlled-contract assumption
+  to verify with the live provider in #177, not observed provider behavior.
   """
 
   alias SoundShelf.Yoto.Isolated
@@ -45,7 +47,6 @@ defmodule SoundShelf.Yoto.Client do
     "Nov" => 11,
     "Dec" => 12
   }
-  @media_info_keys ~w(duration fileSize channels format)
 
   @type upload :: %{upload_id: String.t(), upload_url: String.t() | nil}
   @type media :: %{
@@ -378,82 +379,86 @@ defmodule SoundShelf.Yoto.Client do
       params: [loudnorm: "false"]
     ]
 
-    case api_request(token, timeout_ms, options) do
-      {:ok, %{status: 200, body: body}} when is_binary(body) ->
-        transcode_response(body)
-
-      {:ok, %{status: 429, headers: headers}} ->
-        {:retry, retry_after(headers) || 0}
-
-      {:ok, %{status: status, headers: headers}} when status in 500..599 ->
-        {:retry, retry_after(headers) || 0}
-
-      {:ok, %{status: status}} when status in 400..499 ->
-        {:error, :transcode_rejected}
-
-      {:ok, _response} ->
-        {:error, :transcode_rejected}
-
-      {:error, _exception} ->
-        {:retry, 0}
-    end
+    token
+    |> api_request(timeout_ms, options)
+    |> transcode_status()
   end
 
+  defp transcode_status({:ok, %{status: 200, body: body}}) when is_binary(body) do
+    transcode_response(body)
+  end
+
+  defp transcode_status({:ok, %{status: 429, headers: headers}}) do
+    {:retry, retry_after(headers) || 0}
+  end
+
+  defp transcode_status({:ok, %{status: status, headers: headers}})
+       when status in 500..599 do
+    {:retry, retry_after(headers) || 0}
+  end
+
+  # A missing transcode record is a not-yet state, not a rejection: the
+  # provider creates it asynchronously after the signed upload completes,
+  # so an immediate poll can precede it. The deadline bounds the wait.
+  defp transcode_status({:ok, %{status: 404}}), do: :pending
+
+  defp transcode_status({:ok, %{status: status}}) when status in 400..499 do
+    {:error, :transcode_rejected}
+  end
+
+  defp transcode_status({:ok, _response}), do: {:error, :transcode_rejected}
+
+  defp transcode_status({:error, _exception}), do: {:retry, 0}
+
+  # The transcode route is not in the cached OpenAPI, and the guide's only
+  # completion criterion is a present transcodedSha256. Anything without one
+  # — whatever its shape — is simply not yet complete and stays pending until
+  # the finite deadline, because an unrecognized in-progress body is not a
+  # failure. Once the hash is present the result is complete and never
+  # changes, so a malformed hash or invalid media values are permanent and
+  # fail fast instead of occupying the serial queue until the deadline.
   defp transcode_response(body) do
-    with {:ok, decoded} when is_map(decoded) <- Jason.decode(body),
-         :ok <- no_explicit_error(decoded),
-         %{"transcode" => transcode} when is_map(transcode) <- decoded do
-      transcode_state(transcode)
-    else
-      {:error, reason} -> {:error, reason}
-      _malformed -> {:error, :invalid_response}
+    case Jason.decode(body) do
+      {:ok, decoded} when is_map(decoded) ->
+        if Map.get(decoded, "error") == nil do
+          decoded_transcode(decoded)
+        else
+          {:error, :transcode_rejected}
+        end
+
+      _undecodable ->
+        :pending
     end
   end
 
-  defp no_explicit_error(decoded) do
-    if Map.get(decoded, "error") == nil do
-      :ok
+  defp decoded_transcode(decoded) do
+    case decoded do
+      %{"transcode" => transcode} when is_map(transcode) -> transcode_state(transcode)
+      _missing_or_non_map -> :pending
+    end
+  end
+
+  defp transcode_state(transcode) do
+    if Map.get(transcode, "error") == nil do
+      transcode_progress(transcode)
     else
       {:error, :transcode_rejected}
     end
   end
 
-  # The transcode route is not in the cached OpenAPI. A response with at
-  # least one expected key is a plausible in-progress result while absent
-  # fields stay pending; unrelated or invalid values are malformed and fail
-  # immediately instead of occupying the serial queue until the deadline.
-  defp transcode_state(transcode) do
-    cond do
-      Map.get(transcode, "error") != nil ->
-        {:error, :transcode_rejected}
-
-      not transcode_key?(transcode) ->
-        {:error, :invalid_response}
-
-      true ->
-        transcode_progress(transcode)
+  defp transcode_progress(transcode) do
+    case transcoded_hash_state(Map.get(transcode, "transcodedSha256")) do
+      :pending -> :pending
+      :invalid -> {:error, :invalid_response}
+      {:ready, hash} -> transcode_info_progress(Map.get(transcode, "transcodedInfo"), hash)
     end
   end
 
-  defp transcode_key?(transcode) do
-    Map.has_key?(transcode, "transcodedSha256") or Map.has_key?(transcode, "transcodedInfo")
-  end
-
-  defp transcode_progress(transcode) do
-    hash = transcoded_hash_state(Map.get(transcode, "transcodedSha256"))
-    info = transcode_info_state(Map.get(transcode, "transcodedInfo"))
-
-    cond do
-      hash == :invalid or info == :invalid ->
-        {:error, :invalid_response}
-
-      match?({:ready, _hash}, hash) and match?({:ready, _media}, info) ->
-        {:ready, hash} = hash
-        {:ready, media} = info
-        {:ready, Map.put(media, :transcoded_sha256, hash)}
-
-      true ->
-        :pending
+  defp transcode_info_progress(info, hash) do
+    case transcode_info_state(info) do
+      :pending -> :pending
+      :invalid -> {:error, :invalid_response}
+      {:ready, media} -> {:ready, Map.put(media, :transcoded_sha256, hash)}
     end
   end
 
@@ -467,26 +472,12 @@ defmodule SoundShelf.Yoto.Client do
 
   defp transcoded_hash_state(_hash), do: :invalid
 
+  # Unknown keys are ignored rather than fatal: only the four documented
+  # fields are read, so an unrecognized but otherwise quiet information map
+  # is an unpopulated one. A non-map value is malformed completion data.
   defp transcode_info_state(nil), do: :pending
-
-  defp transcode_info_state(info) when is_map(info) do
-    cond do
-      map_size(info) == 0 ->
-        :pending
-
-      not media_info_key?(info) ->
-        :invalid
-
-      true ->
-        transcode_media_progress(info)
-    end
-  end
-
+  defp transcode_info_state(info) when is_map(info), do: transcode_media_progress(info)
   defp transcode_info_state(_info), do: :invalid
-
-  defp media_info_key?(info) do
-    Enum.any?(@media_info_keys, &Map.has_key?(info, &1))
-  end
 
   defp transcode_media_progress(info) do
     duration = transcode_field_state(Map.get(info, "duration"), &transcode_duration/1)
