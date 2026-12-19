@@ -19,6 +19,15 @@ defmodule SoundShelfWeb.AudiobookLive.Chapters do
   the owned ready book, its chapterless master and its probed duration —
   through the library action; no position, duration or path of the request
   is ever trusted.
+
+  On request the helper scans the audio for quiet gaps in a background task
+  of the page and offers the end of each gap — and always the start of the
+  book — as a candidate chapter start. Each candidate is previewable from
+  just before its position through the same player, and markable like a
+  manual position. The suggestions live in the page state only: a scan can
+  be rerun on request, and the saved marks are unaffected either way. The
+  scan reports scanning, no gaps and failure instead of ever implying a
+  complete scan it did not finish.
   """
 
   use SoundShelfWeb, :live_view
@@ -37,6 +46,7 @@ defmodule SoundShelfWeb.AudiobookLive.Chapters do
       |> assign(:eligibility, eligibility(audiobook))
       |> assign(:marks, list_marks(audiobook))
       |> assign(:write_error, nil)
+      |> assign(:scan, :idle)
 
     {:ok, socket}
   end
@@ -47,6 +57,22 @@ defmodule SoundShelfWeb.AudiobookLive.Chapters do
       case position(params) do
         {:ok, position_ms} -> mark(socket, position_ms)
         :error -> failed_write(socket)
+      end
+
+    {:noreply, socket}
+  end
+
+  @impl Phoenix.LiveView
+  def handle_event("scan_gaps", _params, socket) do
+    socket =
+      if socket.assigns.eligibility == :eligible and socket.assigns.scan != :scanning do
+        audiobook_id = socket.assigns.audiobook.id
+
+        socket
+        |> assign(:scan, :scanning)
+        |> start_async(:gap_scan, fn -> scan_gaps(audiobook_id) end)
+      else
+        socket
       end
 
     {:noreply, socket}
@@ -69,15 +95,43 @@ defmodule SoundShelfWeb.AudiobookLive.Chapters do
     {:noreply, socket}
   end
 
+  @impl Phoenix.LiveView
+  def handle_async(:gap_scan, {:ok, scan_result}, socket) do
+    {:noreply, assign(socket, :scan, scan_result)}
+  end
+
+  def handle_async(:gap_scan, {:exit, _reason}, socket) do
+    {:noreply, assign(socket, :scan, {:error, :scan_failed})}
+  end
+
+  # The scan resolves the owned master again — the resolution is cheap and
+  # the position validation is the library's either way — and scans it on
+  # the page's own budget. An unavailable master is a failed scan, never a
+  # crash.
+  defp scan_gaps(audiobook_id) do
+    case Library.master_download(audiobook_id) do
+      {:ok, %{outcome: :available, path: path}} -> Audio.scan_gaps(path)
+      _unavailable -> {:error, :unavailable}
+    end
+  end
+
   # The position arrives from the page's own player hook as the current
-  # playback time in milliseconds. Anything that is not a finite positive
-  # position is a failed write, never a crash and never a silent save.
+  # playback time in milliseconds, or from a suggestion's own button as a
+  # string. Anything that is not a finite positive position is a failed
+  # write, never a crash and never a silent save.
   defp position(%{"position_ms" => position_ms})
        when is_integer(position_ms) and position_ms >= 0,
        do: {:ok, position_ms}
 
   defp position(%{"position_ms" => position_ms}) when is_float(position_ms) and position_ms >= 0,
     do: {:ok, trunc(position_ms)}
+
+  defp position(%{"position_ms" => position_ms}) when is_binary(position_ms) do
+    case Integer.parse(position_ms) do
+      {parsed, ""} when parsed >= 0 -> {:ok, parsed}
+      _invalid -> :error
+    end
+  end
 
   defp position(_params), do: :error
 
@@ -190,6 +244,95 @@ defmodule SoundShelfWeb.AudiobookLive.Chapters do
           {@write_error}
         </p>
 
+        <section id="chapter-scan-section" class="mt-4">
+          <h2 class="text-lg font-medium">Quiet gap suggestions</h2>
+          <p class="text-sm text-base-content/70">
+            Scan the audio for quiet gaps; the end of each gap is a candidate chapter start.
+          </p>
+
+          <div class="mt-2 flex flex-wrap items-center gap-2">
+            <button
+              id="scan-gaps-button"
+              type="button"
+              phx-click="scan_gaps"
+              disabled={@scan == :scanning}
+              class="btn btn-sm"
+            >
+              {scan_button_label(@scan)}
+            </button>
+            <span
+              :if={@scan == :scanning}
+              id="chapter-scan-scanning"
+              role="status"
+              class="text-sm text-base-content/70"
+            >
+              Scanning the audio for quiet gaps…
+            </span>
+          </div>
+
+          <p
+            :if={scan_failed?(@scan)}
+            id="chapter-scan-failed"
+            role="alert"
+            class="mt-2 text-sm text-error"
+          >
+            The scan could not be completed. No suggestions are available this time.
+          </p>
+
+          <div :if={scan_done?(@scan)}>
+            <p :if={scan_suggestions(@scan) == []} id="chapter-scan-empty" class="mt-2 text-sm">
+              No quiet gaps found.
+            </p>
+
+            <p :if={scan_truncated?(@scan)} id="chapter-scan-truncated" class="mt-2 text-sm">
+              More quiet gaps were found than can be shown; only the first ones are listed.
+            </p>
+
+            <ol id="chapter-suggestions" class="mt-2 space-y-2">
+              <li id="suggestion-0" class="flex flex-wrap items-center gap-2">
+                <span class="text-sm">0:00 — the start of the book</span>
+                <button
+                  type="button"
+                  data-preview-ms="0"
+                  class="btn btn-sm"
+                >
+                  Preview
+                </button>
+                <button
+                  type="button"
+                  phx-click="mark_start"
+                  phx-value-position_ms="0"
+                  class="btn btn-sm"
+                >
+                  Mark
+                </button>
+              </li>
+              <li
+                :for={position_ms <- scan_suggestions(@scan)}
+                id={"suggestion-#{position_ms}"}
+                class="flex flex-wrap items-center gap-2"
+              >
+                <span class="text-sm">{format_position(position_ms)}</span>
+                <button
+                  type="button"
+                  data-preview-ms={position_ms}
+                  class="btn btn-sm"
+                >
+                  Preview
+                </button>
+                <button
+                  type="button"
+                  phx-click="mark_start"
+                  phx-value-position_ms={position_ms}
+                  class="btn btn-sm"
+                >
+                  Mark
+                </button>
+              </li>
+            </ol>
+          </div>
+        </section>
+
         <section id="chapter-marks-section" class="mt-4">
           <h2 class="text-lg font-medium">Marked starts</h2>
           <p :if={@marks == []} id="chapter-marks-empty" class="text-sm text-base-content/70">
@@ -218,6 +361,28 @@ defmodule SoundShelfWeb.AudiobookLive.Chapters do
     </Layouts.app>
     """
   end
+
+  # The scan states the page distinguishes: scanning, done, failed and not
+  # yet run. A finished scan is the substrate's own result; its suggestions
+  # reach the page in milliseconds, the unit every mark uses.
+  defp scan_button_label(:scanning), do: "Scanning…"
+  defp scan_button_label(:idle), do: "Scan for quiet gaps"
+  defp scan_button_label(_finished), do: "Scan again"
+
+  defp scan_done?({:ok, _result}), do: true
+  defp scan_done?(_scan), do: false
+
+  defp scan_failed?({:error, _reason}), do: true
+  defp scan_failed?(_scan), do: false
+
+  defp scan_truncated?({:ok, %{truncated: truncated}}), do: truncated
+  defp scan_truncated?(_scan), do: false
+
+  defp scan_suggestions({:ok, %{suggestions: suggestions}}) do
+    Enum.map(suggestions, &round(&1 * 1000))
+  end
+
+  defp scan_suggestions(_scan), do: []
 
   # The playback position, rounded to the second and formatted as h:mm:ss.
   defp format_position(position_ms) do

@@ -166,6 +166,149 @@ defmodule SoundShelfWeb.AudiobookLive.ChaptersTest do
     end
   end
 
+  describe "quiet gap suggestions" do
+    test "scanning offers the end of each quiet gap and the start of the book", %{
+      conn: conn,
+      storage_root: storage_root,
+      input_root: input_root
+    } do
+      %{ready: ready} = gapped_book(storage_root, input_root)
+
+      conn
+      |> visit("/audiobooks/#{ready.id}/chapters")
+      |> assert_has("#scan-gaps-button", text: "Scan for quiet gaps")
+      |> refute_has("#chapter-suggestions")
+      |> click_button("Scan for quiet gaps")
+      |> assert_has("#chapter-suggestions", timeout: 10_000)
+      |> assert_has("#suggestion-0", text: "0:00")
+      |> assert_has("#chapter-suggestions li", count: 3)
+      |> assert_has("#chapter-suggestions li", text: "0:06", count: 1)
+      |> assert_has("#chapter-suggestions li", text: "0:11", count: 1)
+      |> assert_has("#scan-gaps-button", text: "Scan again")
+      |> refute_has("#chapter-scan-empty")
+    end
+
+    test "marking a suggestion stores exactly its position", %{
+      conn: conn,
+      storage_root: storage_root,
+      input_root: input_root
+    } do
+      %{ready: ready} = gapped_book(storage_root, input_root)
+
+      session =
+        conn
+        |> visit("/audiobooks/#{ready.id}/chapters")
+        |> click_button("Scan for quiet gaps")
+        |> assert_has("#chapter-suggestions", timeout: 10_000)
+
+      session
+      |> within("#suggestion-0", &click_button(&1, "Mark"))
+      |> assert_has("#chapter-marks li", count: 1)
+      |> assert_has("#chapter-marks li", text: "0:00", count: 1)
+
+      assert [%{position_ms: 0}] = Library.list_chapter_marks!(ready.id)
+
+      session
+      |> within("#chapter-suggestions li:nth-child(2)", &click_button(&1, "Mark"))
+      |> assert_has("#chapter-marks li", count: 2)
+
+      assert [_zero, %{position_ms: position_ms}] = Library.list_chapter_marks!(ready.id)
+      assert_in_delta position_ms, 6_200, 300
+
+      session
+      |> assert_has("#chapter-suggestions li", count: 3)
+      |> refute_has("#chapter-write-error")
+    end
+
+    test "a scan without quiet gaps says so and still offers the start of the book", %{
+      conn: conn,
+      storage_root: storage_root,
+      input_root: input_root
+    } do
+      %{ready: ready} = chapterless_book(storage_root, input_root)
+
+      conn
+      |> visit("/audiobooks/#{ready.id}/chapters")
+      |> click_button("Scan for quiet gaps")
+      |> assert_has("#chapter-scan-empty", text: "No quiet gaps found", timeout: 10_000)
+      |> assert_has("#suggestion-0", text: "0:00")
+      |> assert_has("#chapter-suggestions li", count: 1)
+    end
+
+    test "a scan that cannot be completed is shown as failed", %{
+      conn: conn,
+      storage_root: storage_root,
+      input_root: input_root
+    } do
+      %{ready: ready, absolute_master_path: master_path} =
+        chapterless_book(storage_root, input_root)
+
+      session = visit(conn, "/audiobooks/#{ready.id}/chapters")
+
+      File.rm!(master_path)
+
+      session
+      |> click_button("Scan for quiet gaps")
+      |> assert_has("#chapter-scan-failed", text: "could not be completed", timeout: 10_000)
+      |> refute_has("#chapter-suggestions")
+    end
+
+    test "scanning again replaces the suggestions and never touches the marks", %{
+      conn: conn,
+      storage_root: storage_root,
+      input_root: input_root
+    } do
+      %{ready: ready} = gapped_book(storage_root, input_root)
+
+      conn
+      |> visit("/audiobooks/#{ready.id}/chapters")
+      |> mark_at(1_000)
+      |> click_button("Scan for quiet gaps")
+      |> assert_has("#chapter-suggestions", timeout: 10_000)
+      |> assert_has("#chapter-suggestions li", count: 3)
+      |> click_button("Scan again")
+      |> assert_has("#chapter-suggestions li", count: 3, timeout: 10_000)
+      |> assert_has("#chapter-marks li", count: 1)
+
+      assert [%{position_ms: 1_000}] = Library.list_chapter_marks!(ready.id)
+    end
+  end
+
+  describe "two open tabs" do
+    test "change the stored marks one at a time and never replace each other's work", %{
+      conn: conn,
+      storage_root: storage_root,
+      input_root: input_root
+    } do
+      %{ready: ready} = chapterless_book(storage_root, input_root)
+      path = "/audiobooks/#{ready.id}/chapters"
+
+      tab_a = visit(conn, path)
+      tab_b = visit(conn, path)
+
+      tab_a = mark_at(tab_a, 1_000)
+      tab_b = mark_at(tab_b, 9_000)
+
+      assert [%{position_ms: 1_000}, %{position_ms: 9_000}] =
+               Library.list_chapter_marks!(ready.id)
+
+      tab_a
+      |> assert_has("#chapter-marks li", count: 1)
+
+      tab_b
+      |> assert_has("#chapter-marks li", count: 2)
+
+      [first, _second] = Library.list_chapter_marks!(ready.id)
+
+      tab_a
+      |> within("#mark-#{first.id}", &click_button(&1, "Unmark"))
+      |> assert_has("#chapter-marks li", count: 1)
+      |> assert_has("#chapter-marks li", text: "0:09", count: 1)
+
+      assert [%{position_ms: 9_000}] = Library.list_chapter_marks!(ready.id)
+    end
+  end
+
   describe "an ineligible book" do
     test "a processing audiobook gets an explanation instead of the player", %{
       conn: conn
@@ -243,6 +386,17 @@ defmodule SoundShelfWeb.AudiobookLive.ChaptersTest do
   # embedded chapters, published in the configured test storage root.
   defp chapterless_book(storage_root, input_root) do
     input = MediaFixtures.mono_mp3(input_root, "mono-#{System.unique_integer([:positive])}.mp3")
+    fixture = ready_audiobook(storage_root, input)
+    cleanup_on_exit(fixture.ready, storage_root)
+    fixture
+  end
+
+  # A ready audiobook whose owned master is a real twenty-second MP3 with
+  # two planted quiet gaps ending near 6.2 and 11.3 seconds.
+  defp gapped_book(storage_root, input_root) do
+    input =
+      MediaFixtures.gapped_mp3(input_root, "gapped-#{System.unique_integer([:positive])}.mp3")
+
     fixture = ready_audiobook(storage_root, input)
     cleanup_on_exit(fixture.ready, storage_root)
     fixture

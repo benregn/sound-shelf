@@ -117,6 +117,77 @@ defmodule SoundShelf.MediaFixtures do
     path
   end
 
+  @doc """
+  A real mono MP3 whose tone carries two planted quiet gaps.
+
+  The gaps run 3.0–6.2 and 8.5–11.3 seconds, so a silence scan reports
+  candidate chapter starts at their ends, 6.2 and 11.3 seconds, give or
+  take the encoding's frame quantization.
+  """
+  def gapped_mp3(root, name \\ "gapped.mp3") do
+    path = Path.join(root, name)
+
+    {_output, 0} =
+      System.cmd(
+        "ffmpeg",
+        [
+          "-nostdin",
+          "-v",
+          "error",
+          "-f",
+          "lavfi",
+          "-i",
+          "sine=frequency=440:sample_rate=44100:duration=20",
+          "-af",
+          "volume=0:enable='between(t,3,6.2)+between(t,8.5,11.3)'",
+          "-c:a",
+          "libmp3lame",
+          "-b:a",
+          "128k",
+          path
+        ],
+        stderr_to_stdout: true
+      )
+
+    path
+  end
+
+  @doc """
+  A real mono MP3 whose one quiet gap ends almost exactly at the end of
+  the file.
+
+  The gap runs 17.0–19.97 seconds of a twenty-second file, so its end is
+  inside the margin of audio a scan requires after a gap end. A scan of
+  this file reports no suggestion.
+  """
+  def trailing_gap_mp3(root, name \\ "trailing-gap.mp3") do
+    path = Path.join(root, name)
+
+    {_output, 0} =
+      System.cmd(
+        "ffmpeg",
+        [
+          "-nostdin",
+          "-v",
+          "error",
+          "-f",
+          "lavfi",
+          "-i",
+          "sine=frequency=440:sample_rate=44100:duration=20",
+          "-af",
+          "volume=0:enable='between(t,17,19.97)'",
+          "-c:a",
+          "libmp3lame",
+          "-b:a",
+          "128k",
+          path
+        ],
+        stderr_to_stdout: true
+      )
+
+    path
+  end
+
   @doc "A real MP3 without any audible signal."
   def silent_mp3(root, name \\ "silent.mp3") do
     path = Path.join(root, name)
