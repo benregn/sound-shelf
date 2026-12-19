@@ -12,6 +12,7 @@ defmodule SoundShelf.Yoto.DeliveryJobEventsTest do
 
   alias SoundShelf.Repo
   alias SoundShelf.Yoto
+  alias SoundShelf.Yoto.DeliveryBroadcast
   alias SoundShelf.Yoto.DeliveryFixture
   alias SoundShelf.Yoto.DeliveryJobEvents
 
@@ -94,19 +95,28 @@ defmodule SoundShelf.Yoto.DeliveryJobEventsTest do
     # the same failure shape as a registry in an inconsistent restart state,
     # without stopping the application's own PubSub for other tests.
     start_supervised!({Registry, keys: :duplicate, name: SoundShelf.PubSubWithoutMeta})
-    Process.put({Yoto, :pubsub_name}, SoundShelf.PubSubWithoutMeta)
+
+    raising_publication = fn audiobook_id ->
+      DeliveryBroadcast.broadcast(
+        SoundShelf.PubSubWithoutMeta,
+        Yoto.delivery_topic!(audiobook_id),
+        {:yoto_delivery_changed, audiobook_id}
+      )
+    end
+
+    Process.put({DeliveryJobEvents, :notify_delivery_changed}, raising_publication)
 
     metadata = %{state: :discard, job: job(delivery.id)}
 
     log =
       capture_log(fn ->
-        assert {:error, _reason} = Yoto.notify_delivery_changed(delivery.id)
+        assert {:error, _reason} = raising_publication.(fixture.ready.id)
         :telemetry.execute([:oban, :job, :exception], %{}, metadata)
       end)
 
     assert log =~ "event=delivery_settlement_announcement_refused"
     refute_received {:yoto_delivery_changed, _audiobook_id}
-    Process.delete({Yoto, :pubsub_name})
+    Process.delete({DeliveryJobEvents, :notify_delivery_changed})
 
     # The raising broadcast was isolated from the telemetry handler: the
     # handler remains attached, and the same settlement is announced after
@@ -219,7 +229,7 @@ defmodule SoundShelf.Yoto.DeliveryJobEventsTest do
   end
 
   defp subscribe_delivery(ready) do
-    Phoenix.PubSub.subscribe(SoundShelf.PubSub, Yoto.delivery_topic(ready.id))
+    Phoenix.PubSub.subscribe(SoundShelf.PubSub, Yoto.delivery_topic!(ready.id))
   end
 
   defp job(delivery_id, overrides \\ []) do

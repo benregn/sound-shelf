@@ -1717,7 +1717,7 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
       )
       |> Repo.update!()
 
-      Phoenix.PubSub.subscribe(SoundShelf.PubSub, Yoto.delivery_topic(fixture.ready.id))
+      Phoenix.PubSub.subscribe(SoundShelf.PubSub, Yoto.delivery_topic!(fixture.ready.id))
       rescue_orphaned_jobs!()
 
       assert Repo.get!(Oban.Job, job_record.id).state == "discarded"
