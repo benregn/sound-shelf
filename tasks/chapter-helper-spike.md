@@ -26,11 +26,11 @@ Run `devenv shell -- python3 scripts/spikes/chapter-helper/tagging.py NEW_DISPOS
 | 5.123 s | 5.123 s | **0.000 s**, even with `-movflags +disable_chpl` |
 | 0 s, explicitly marked | 0.000 s | 0.000 s |
 
-Every second start was 13.456 s; first and second ends were 13.456 s and 24.000 s. `Chapter 1` and `Chapter 2` labels were exact. Use **±1 ms** container verification tolerance for this tested writing path; it does not excuse a timestamp moved to zero. MP3 stores ID3 chapters without another stream. M4A stores chapters in both a `chpl` atom and a chapter text track. In the late-start case, `chpl` retains 5.123 s and 13.456 s, but the first sample in the text track starts at 0 and lasts until 13.456 s. FFprobe and libmpv see the text-track timing. Terra independently verified that `-movflags +disable_chpl` removes the atom but still probes at 0.000 s. The harness reports `first_start_preserved` without asserting that the late M4A case must fail; publishing still requires the requested start to be preserved.
+Every second start was 13.456 s; first and second ends were 13.456 s and 24.000 s. `Chapter 1` and `Chapter 2` labels were exact. Use **±1 ms** container verification tolerance against the expected starts for each format. MP3 stores ID3 chapters without another stream. M4A stores chapters in both a `chpl` atom and a chapter text track. In the late-start case, `chpl` retains 5.123 s and 13.456 s, but the first sample in the text track starts at 0 and lasts until 13.456 s. FFprobe and libmpv see the text-track timing. Terra independently verified that `-movflags +disable_chpl` removes the atom but still probes at 0.000 s. The harness reports `first_start_preserved` without asserting that the late M4A case must fail.
 
 `player_check.py` opened both formats and both start cases using IINA’s bundled **libmpv 0.35.0-419** (null audio output, no user configuration; no GUI required). It saw both labels in each file, played from the opening, then selected the second chapter and measured playback at 13.431 s for MP3 and 13.456 s for M4A. The MP3 first chapter was visible at 5.098 s in the late case (about one encoder-delay frame from the container time), while playback still started at the opening. The M4A player also reported the late case's first chapter at zero. Reproduce on this Mac with `devenv shell -- env DYLD_FALLBACK_LIBRARY_PATH=/Applications/IINA.app/Contents/Frameworks /opt/homebrew/bin/python3 scripts/spikes/chapter-helper/player_check.py /Applications/IINA.app/Contents/Frameworks/libmpv.2.dylib NEW_DISPOSABLE_DIRECTORY/{late,zero}-jpg.{mp3,m4a}` (expand the braces from the calling shell).
 
-**Decision:** Offer 0:00 as a selectable suggestion, never a forced mark. MP3 passes the tested stream-copy and pre-roll path. **Hold M4A publishing** under the current spec: a selectable zero does not make the nonzero case correct. Find a verified stream-copy path preserving a late first mark, or explicitly narrow supported formats before planning publication. Do not silently add or move a chapter to 0:00.
+**Owner decision — GO with caveat:** AAC/M4A is usable with chapter 1 at 0:00. The owner accepted that a nonzero first mark cannot be preserved on this path: “in most cases you'd want first chapter to start at 00:00 anyway.” Show the saved start before confirmation; keep later marks and all opening audio intact. Don't insert an extra chapter. MP3 preserves a nonzero first mark.
 
 ## T3 — Seek through the owned master
 
@@ -45,7 +45,7 @@ On isolated **Chrome 159**, at a **390 px** viewport with **Fast 3G** throttling
 ## Checkpoint A
 
 - **T1 gap scan — GO.** Use page-bound async scanning at −40 dB / 2.5 s, with a 30 s timeout and 150 suggestions maximum.
-- **T2 chapter tagging — HOLD.** MP3 preserves the nonzero mark and opening audio; pinned FFmpeg's M4A path changes the first mark to 0:00. Resolve that or agree to narrow the supported formats before proceeding.
+- **T2 chapter tagging — GO with caveat.** MP3 preserves a nonzero first mark; AAC/M4A starts chapter 1 at 0:00 by the owner's decision. Later chapter starts and opening audio are preserved.
 - **T3 browser seek — GO.** Chrome played a late preview through the same owned-master resolution using a 206 byte range, without receiving the entire file.
 
-**Overall checkpoint: HOLD.** No Phase 2 implementation was started.
+**Overall checkpoint: GO with the AAC/M4A caveat above.** No Phase 2 implementation was started.
