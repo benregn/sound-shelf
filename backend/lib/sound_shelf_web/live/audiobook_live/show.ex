@@ -87,47 +87,33 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
       end
     end
 
-    case Library.get_audiobook(id) do
-      {:ok, audiobook} ->
-        # Subscribe before the first delivery read. A commit that happens
-        # before the subscription is still seen by that read, and a later
-        # commit reaches the page through the ID-only announcement.
-        if connected?(socket) do
-          audiobook.id |> Yoto.delivery_topic!() |> Endpoint.subscribe()
-        end
+    audiobook = SoundShelfWeb.AudiobookLive.get_or_not_found!(id)
 
-        socket =
-          socket
-          |> assign(:page_title, audiobook.title)
-          |> assign(:audiobook, audiobook)
-          |> assign(:retrying, false)
-          |> assign(:retry_message, nil)
-          |> assign(:sending, false)
-          |> assign(:send_message, nil)
-          |> assign(:send_availability, :unavailable)
-          |> assign(:send_availability_key, nil)
-          |> assign(:retrying_delivery, false)
-          |> assign(:delivery_retry_message, nil)
-          |> assign(:poll_timer, nil)
-          |> assign(:recovery_reads, 0)
-          |> read_status(audiobook.id)
-          |> read_delivery(audiobook.id)
-
-        {:ok, schedule_poll(socket)}
-
-      {:error, error} ->
-        # Only a missing record or an unparseable id is normalized to 404.
-        # Other read failures keep their own status instead of looking like
-        # a missing record.
-        if lookup_failure?(error) do
-          raise(Ash.Error.Query.NotFound,
-            resource: SoundShelf.Library.Audiobook,
-            primary_key: %{id: id}
-          )
-        else
-          raise(error)
-        end
+    # Subscribe before the first delivery read. A commit that happens
+    # before the subscription is still seen by that read, and a later
+    # commit reaches the page through the ID-only announcement.
+    if connected?(socket) do
+      audiobook.id |> Yoto.delivery_topic!() |> Endpoint.subscribe()
     end
+
+    socket =
+      socket
+      |> assign(:page_title, audiobook.title)
+      |> assign(:audiobook, audiobook)
+      |> assign(:retrying, false)
+      |> assign(:retry_message, nil)
+      |> assign(:sending, false)
+      |> assign(:send_message, nil)
+      |> assign(:send_availability, :unavailable)
+      |> assign(:send_availability_key, nil)
+      |> assign(:retrying_delivery, false)
+      |> assign(:delivery_retry_message, nil)
+      |> assign(:poll_timer, nil)
+      |> assign(:recovery_reads, 0)
+      |> read_status(audiobook.id)
+      |> read_delivery(audiobook.id)
+
+    {:ok, schedule_poll(socket)}
   end
 
   @impl Phoenix.LiveView
@@ -651,21 +637,6 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
     end
   end
 
-  # AshPhoenix maps Ash errors to plug statuses, so a wrapped `NotFound`
-  # already classifies itself as 404; only the malformed-id special case
-  # still needs matching by hand.
-  defp lookup_failure?(error) do
-    Plug.Exception.status(error) == 404 or malformed_id?(error)
-  end
-
-  # An unparsable id arrives wrapped as `InvalidArgument` on the `:id` field,
-  # which AshPhoenix maps to 400; naming no record still answers 404 here.
-  defp malformed_id?(%Ash.Error.Invalid{errors: [_first | _rest] = errors}) do
-    Enum.all?(errors, &match?(%Ash.Error.Query.InvalidArgument{field: :id}, &1))
-  end
-
-  defp malformed_id?(_error), do: false
-
   # The audio error belongs to a failed or a running import. A ready
   # audiobook has no audio error, whatever a caller wrote into its record.
   defp audio_error?(%{state: :ready}, _status), do: false
@@ -884,6 +855,15 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
         >
           Download the audiobook
         </a>
+
+        <.link
+          :if={@audiobook.state == :ready}
+          id="chapter-helper-link"
+          navigate={~p"/audiobooks/#{@audiobook.id}/chapters"}
+          class="btn"
+        >
+          Chapter helper
+        </.link>
 
         <button
           :if={@audiobook.state == :failed}

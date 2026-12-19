@@ -29,6 +29,7 @@ defmodule SoundShelfWeb.Router do
     get "/audiobooks/:id/preview", AudiobookDownloadController, :preview
     get "/audiobooks/:id/cover", AudiobookCoverController, :cover
     live "/audiobooks/:id", AudiobookLive.Show
+    live "/audiobooks/:id/chapters", AudiobookLive.Chapters
     live "/imports/new", ImportLive.New
 
     live "/settings/yoto", YotoLive.Settings
