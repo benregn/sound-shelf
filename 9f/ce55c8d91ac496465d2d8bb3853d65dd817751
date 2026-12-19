@@ -1,0 +1,14 @@
+backend/.credo.exs
+  h_9889e896d9694b 140
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "9fce55c8d91ac496465d2d8bb3853d65dd817751",
+  "prompts": {},
+  "humans": {
+    "h_9889e896d9694b": {
+      "author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
