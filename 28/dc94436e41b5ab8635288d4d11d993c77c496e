@@ -1,0 +1,23 @@
+tasks/chapter-helper-plan.md
+  s_81dd848fec70ba::t_24d7b10de43ac4 10,12,24-25,31
+SPEC-chapter-helper.md
+  s_81dd848fec70ba::t_527c880c608faf 13,19
+tasks/chapter-helper-spike.md
+  s_81dd848fec70ba::t_dc644d62ebca34 29,33,48,51
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "28dc94436e41b5ab8635288d4d11d993c77c496e",
+  "prompts": {},
+  "sessions": {
+    "s_81dd848fec70ba": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "9060428f-77e2-4f0c-ac0a-60311d653b63",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
