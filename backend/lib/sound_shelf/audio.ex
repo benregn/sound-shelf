@@ -24,6 +24,7 @@ defmodule SoundShelf.Audio do
   """
 
   alias SoundShelf.Audio.Formats
+  alias SoundShelf.Audio.GapScan
   alias SoundShelf.Audio.Probe
   alias SoundShelf.Audio.Runner
 
@@ -36,6 +37,13 @@ defmodule SoundShelf.Audio do
   @doc "Probes one trusted local path with the approved demuxer of its format."
   @spec probe(String.t(), keyword()) :: {:ok, probe_result()} | {:error, atom()}
   defdelegate probe(path, opts \\ []), to: Probe
+
+  @doc """
+  Scans one trusted local path for quiet gaps and reports their ends, in
+  seconds, as bounded chapter-start suggestions.
+  """
+  @spec scan_gaps(String.t(), keyword()) :: {:ok, GapScan.Result.t()} | {:error, atom()}
+  defdelegate scan_gaps(path, opts \\ []), to: GapScan, as: :scan
 
   @doc "Returns the supported source formats."
   @spec formats() :: [map()]
