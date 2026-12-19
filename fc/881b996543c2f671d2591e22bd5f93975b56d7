@@ -1,0 +1,37 @@
+backend/priv/repo/migrations/20261219191112_add_chapter_marks.exs
+  s_67b8a432e27c86::t_19584922fee051 1-28,31-55
+  s_67b8a432e27c86::t_487b8a6ee9fa2f 29-30
+backend/test/sound_shelf/library/chapter_mark_test.exs
+  s_67b8a432e27c86::t_5b996d52994de7 150,160
+  s_67b8a432e27c86::t_6e288e26c3a8ec 162
+  s_67b8a432e27c86::t_e6d3a6f391bb94 1-91,93-149,151-159,161,163-181,189-206,208-231
+  s_67b8a432e27c86::t_b85a9d0e6b7902 92,207
+  s_67b8a432e27c86::t_bf1e67492f7c83 182-188
+backend/lib/sound_shelf/library/chapter_mark/changes/validate_markable_position.ex
+  s_67b8a432e27c86::t_cf6997f4710623 1-144
+backend/lib/sound_shelf/library.ex
+  s_67b8a432e27c86::t_fefa6a72948f39 50-55
+backend/lib/sound_shelf/library/chapter_mark.ex
+  s_67b8a432e27c86::t_d10b83dfaaf5bf 1-151
+backend/priv/resource_snapshots/repo/chapter_marks/20261219191113.json
+  s_67b8a432e27c86::t_19584922fee051 1-130
+backend/test/support/ready_book_helpers.ex
+  s_67b8a432e27c86::t_33deac0d29c34b 1-23,27-56
+  s_67b8a432e27c86::t_126b9ea48a9b76 24-26
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "fc881b996543c2f671d2591e22bd5f93975b56d7",
+  "prompts": {},
+  "sessions": {
+    "s_67b8a432e27c86": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a28fa4-d5a2-7098-a363-ee8785779c4e",
+        "model": "swe-2-1"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
