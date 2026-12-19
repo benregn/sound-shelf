@@ -197,7 +197,7 @@ defmodule SoundShelf.Yoto.DeliveryOrchestrator do
   defp request_upload(token, checksum, filename) do
     case Client.request_upload(token, checksum, filename) do
       {:ok, upload} -> {:ok, upload}
-      {:error, _reason} -> {:error, :upload_failed}
+      {:error, reason} -> collapsed(reason, :upload_failed)
     end
   end
 
@@ -206,7 +206,7 @@ defmodule SoundShelf.Yoto.DeliveryOrchestrator do
   defp put_master(%{upload_url: upload_url}, master) when is_binary(upload_url) do
     case Client.put_master(upload_url, master.path, master.media_type, master.size) do
       :ok -> :ok
-      {:error, _reason} -> {:error, :upload_failed}
+      {:error, reason} -> collapsed(reason, :upload_failed)
     end
   end
 
@@ -214,8 +214,17 @@ defmodule SoundShelf.Yoto.DeliveryOrchestrator do
     case Client.await_transcode(token, upload_id) do
       {:ok, media} -> {:ok, media}
       {:error, :transcode_timeout} -> {:error, :transcode_timeout}
-      {:error, _reason} -> {:error, :transcode_failed}
+      {:error, reason} -> collapsed(reason, :transcode_failed)
     end
+  end
+
+  # The stored failure code stays collapsed and safe, but the bounded
+  # fine-grained reason atom is the only evidence a post-hoc operator
+  # investigation has: outbound responses are never logged or stored.
+  defp collapsed(reason, code) do
+    bounded = if is_atom(reason), do: reason, else: :unclassified
+    Logger.warning("event=yoto_delivery_step_failed code=#{code} reason=#{bounded}")
+    {:error, code}
   end
 
   # SQL counts code points, while String operations in Elixir usually count

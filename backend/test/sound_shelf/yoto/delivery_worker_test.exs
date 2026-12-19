@@ -595,11 +595,27 @@ defmodule SoundShelf.Yoto.DeliveryWorkerTest do
       assert provider_request_kinds(5) == [:upload_url, :put, :poll, :poll, :create]
     end
 
+    test "unrecognized in-progress transcode shapes keep polling before one create", %{root: root} do
+      for shape <- [%{}, %{"transcode" => %{}}, %{"transcode" => %{"unrelated" => true}}] do
+        {_fixture, delivery} = accepted_delivery(root)
+
+        stub_provider([
+          upload_url_response(),
+          {:put, {:empty, 200}},
+          {:poll, {:json, 200, shape}},
+          {:poll, {:json, 200, ready_transcode()}},
+          create_response()
+        ])
+
+        assert %{success: 1} = drain_yoto()
+        assert Yoto.get_delivery!(delivery.id).status == :delivered
+        assert provider_request_kinds(5) == [:upload_url, :put, :poll, :poll, :create]
+      end
+    end
+
     test "malformed, rejected and over-limit transcodes fail before create", %{root: root} do
       failure_bodies = [
-        %{},
-        %{"transcode" => %{}},
-        put_in(ready_transcode(), ["transcode", "transcodedInfo"], %{"unrelated" => true}),
+        %{"transcode" => %{"transcodedSha256" => 42}},
         %{"error" => %{"code" => "rejected"}},
         put_in(ready_transcode(), ["transcode", "transcodedInfo", "fileSize"], 100_000_001),
         put_in(ready_transcode(), ["transcode", "transcodedInfo", "duration"], 3_600)
