@@ -358,10 +358,17 @@ defmodule SoundShelf.Yoto.RestartCompositionTest do
       assert length(deliveries) == 2
       assert Enum.sort(Enum.map(deliveries, & &1.status)) == [:creating, :unknown]
       assert Enum.all?(deliveries, &(&1.playlist_id == nil))
-      assert length(SoundShelf.Repo.all(from job in Oban.Job, where: job.queue == "yoto")) == 2
+      original_ids = Enum.sort(Enum.map(deliveries, & &1.id))
+      original_statuses = Map.new(deliveries, &{&1.id, &1.status})
+      original_job_ids =
+        SoundShelf.Repo.all(from job in Oban.Job, where: job.queue == "yoto")
+        |> Enum.map(& &1.id)
+        |> Enum.sort()
+      assert length(original_job_ids) == 2
       """ <>
       provider_step() <>
       """
+      # Replaying either committed job performs no remote work at all.
       Process.put(:restart_stage, 5)
       for delivery <- deliveries do
         assert :ok =
@@ -369,19 +376,34 @@ defmodule SoundShelf.Yoto.RestartCompositionTest do
       end
       assert collect.(collect, []) == []
 
-      # Neither row moved: no association, no status change, no new job, and
-      # blind retry of the unknown row stays refused without the confirmed
+      # Another send is blocked at this boundary for both books, and blind
+      # retry of the unknown row stays refused without the confirmed
       # operator path.
       Process.put(:restart_stage, 6)
       for delivery <- deliveries do
-        reloaded = SoundShelf.Yoto.get_delivery!(delivery.id)
-        assert reloaded.status == delivery.status
-        assert reloaded.playlist_id == nil
+        assert {:error, _} =
+          SoundShelf.Yoto.accept_delivery(delivery.audiobook_id, private_arguments: %{storage_root: root})
       end
-      assert length(SoundShelf.Repo.all(from job in Oban.Job, where: job.queue == "yoto")) == 2
       unknown = Enum.find(deliveries, &(&1.status == :unknown))
       assert {:error, _} =
         SoundShelf.Yoto.retry_delivery(unknown, private_arguments: %{storage_root: root})
+      assert collect.(collect, []) == []
+
+      # After every attempted operation: exactly the original rows — no
+      # extra row, unchanged statuses, no associations — and exactly the
+      # original jobs by identity, none inserted or consumed.
+      Process.put(:restart_stage, 7)
+      final_deliveries = Ash.read!(SoundShelf.Yoto.Delivery)
+      assert Enum.sort(Enum.map(final_deliveries, & &1.id)) == original_ids
+      for delivery <- final_deliveries do
+        assert delivery.status == original_statuses[delivery.id]
+        assert delivery.playlist_id == nil
+      end
+      final_job_ids =
+        SoundShelf.Repo.all(from job in Oban.Job, where: job.queue == "yoto")
+        |> Enum.map(& &1.id)
+        |> Enum.sort()
+      assert final_job_ids == original_job_ids
       assert collect.(collect, []) == []
       IO.write("restart-check-ok")
       """
