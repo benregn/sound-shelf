@@ -1,0 +1,413 @@
+defmodule SoundShelf.Media.ChapterWriteTest do
+  @moduledoc """
+  Fixture coverage of the chapter write: the stream-copy remux, the verified
+  replacement and the byte-identical backup on real MP3 and AAC/M4A masters.
+  """
+
+  use ExUnit.Case, async: true
+
+  import SoundShelf.MasterHelpers
+
+  alias SoundShelf.Media
+  alias SoundShelf.Storage
+
+  setup {SoundShelf.TmpCase, :setup_tmp_dir}
+
+  @supported_tags ~w(title artist album comment date genre composer)
+
+  test "writes chapters into MP3 and AAC/M4A masters, keeping audio, tags, artwork and a byte-identical backup",
+       %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+    title = "The Long Book"
+
+    for {extension, codec, demuxer, first_start} <- [
+          {"mp3", "libmp3lame", "mp3", 5.123},
+          {"m4a", "aac", "mov", 0.0}
+        ] do
+      fixture = chapterless_fixture(root, extension, codec)
+      {master_reference, master_file} = publish_master(storage_root, fixture, extension, title)
+
+      original_bytes = File.read!(master_file)
+      original_audio = audio_digest(master_file, demuxer)
+      original_artwork = artwork_digest(master_file, demuxer)
+      original_tags = format_tags(master_file, demuxer)
+      duration = probe_duration(master_file, demuxer)
+
+      marks = [
+        %{start: first_start, title: "Chapter 1"},
+        %{start: 13.456, title: "Chapter 2"}
+      ]
+
+      assert {:ok, %{backup_path: backup_path}} =
+               Media.write_chapters(master_reference, marks, root: storage_root)
+
+      # The master at the same path carries the requested ordered chapter
+      # times and labels within the millisecond container timebase. The MP3
+      # keeps the late first start; the AAC/M4A write started chapter 1 at
+      # zero in the marks already.
+      written = chapters(master_file, demuxer)
+      assert Enum.map(written, & &1.title) == ["Chapter 1", "Chapter 2"]
+      assert_in_delta hd(written).start, first_start, 0.001
+      assert_in_delta Enum.at(written, 1).start, 13.456, 0.001
+      assert_in_delta hd(written).end, 13.456, 0.001
+      assert_in_delta Enum.at(written, 1).end, round(duration * 1000) / 1000, 0.002
+
+      # The compressed audio, the supported tags and the artwork survived.
+      assert audio_digest(master_file, demuxer) == original_audio
+      assert artwork_digest(master_file, demuxer) == original_artwork
+      assert attached_picture(master_file, demuxer)["disposition"]["attached_pic"] == 1
+
+      written_tags = format_tags(master_file, demuxer)
+
+      for tag <- @supported_tags do
+        assert written_tags[tag] == original_tags[tag]
+      end
+
+      # The backup is the untouched original, byte-identical, beside the
+      # master with the pre-chapters name.
+      backup_file = Path.join(storage_root, backup_path)
+      assert Path.dirname(backup_file) == Path.dirname(master_file)
+
+      assert Path.basename(backup_file) =~
+               ~r/^The Long Book\.pre-chapters-\d{8}T\d{6}Z-\d{6}\.#{extension}$/
+
+      assert File.read!(backup_file) == original_bytes
+      assert File.read!(master_file) != original_bytes
+
+      # Neither the temporary nor the metadata file is left behind.
+      entries = master_file |> Path.dirname() |> File.ls!()
+      refute Enum.any?(entries, &String.starts_with?(&1, ".replace-"))
+    end
+  end
+
+  test "a master without artwork keeps its chapters write artwork-free", %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+
+    fixture =
+      Path.join(root, "bare-#{System.unique_integer([:positive])}.mp3")
+
+    {_output, 0} =
+      System.cmd(
+        "ffmpeg",
+        [
+          "-nostdin",
+          "-v",
+          "error",
+          "-f",
+          "lavfi",
+          "-i",
+          "sine=frequency=440:sample_rate=44100:duration=24",
+          "-c:a",
+          "libmp3lame",
+          "-metadata",
+          "title=Tagged tone",
+          "-metadata",
+          "artist=A. Writer",
+          fixture
+        ],
+        stderr_to_stdout: true
+      )
+
+    {master_reference, master_file} =
+      publish_master(storage_root, fixture, "mp3", "The Long Book")
+
+    original_bytes = File.read!(master_file)
+
+    assert {:ok, %{backup_path: backup_path}} =
+             Media.write_chapters(
+               master_reference,
+               [%{start: 5.123, title: "Chapter 1"}, %{start: 13.456, title: "Chapter 2"}],
+               root: storage_root
+             )
+
+    written = chapters(master_file, "mp3")
+    assert Enum.map(written, & &1.title) == ["Chapter 1", "Chapter 2"]
+    assert attached_picture(master_file, "mp3") == nil
+    assert storage_root |> Path.join(backup_path) |> File.read!() == original_bytes
+  end
+
+  test "an AAC/M4A first start after zero fails the verification and leaves the original byte-identical",
+       %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+    fixture = chapterless_fixture(root, "m4a", "aac")
+
+    {master_reference, master_file} =
+      publish_master(storage_root, fixture, "m4a", "The Long Book")
+
+    original_bytes = File.read!(master_file)
+
+    # The muxer writes the first AAC/M4A chapter at zero no matter which
+    # start the metadata carries, so the requested late start can never
+    # verify. The failure leaves the master untouched.
+    assert {:error, :chapter_mismatch} =
+             Media.write_chapters(
+               master_reference,
+               [%{start: 5.123, title: "Chapter 1"}, %{start: 13.456, title: "Chapter 2"}],
+               root: storage_root
+             )
+
+    assert File.read!(master_file) == original_bytes
+    assert chapters(master_file, "mov") == []
+    book_entries = master_file |> Path.dirname() |> File.ls!()
+    refute Enum.any?(book_entries, &String.starts_with?(&1, ".replace-"))
+    refute Enum.any?(book_entries, &String.contains?(&1, ".pre-chapters-"))
+  end
+
+  test "a failed remux leaves the original byte-identical and the temporary removed", %{
+    tmp_dir: root
+  } do
+    storage_root = Path.join(root, "storage")
+    fixture = chapterless_fixture(root, "mp3", "libmp3lame")
+
+    {master_reference, master_file} =
+      publish_master(storage_root, fixture, "mp3", "The Long Book")
+
+    original_bytes = File.read!(master_file)
+
+    # The control fails every invocation that writes chapter metadata, so
+    # the remux never produces a candidate.
+    executable = chapter_remux_control(root, "fail")
+
+    assert {:error, :command_failed} =
+             Media.write_chapters(
+               master_reference,
+               [%{start: 5.123, title: "Chapter 1"}],
+               root: storage_root,
+               executable: executable
+             )
+
+    assert File.read!(master_file) == original_bytes
+
+    book_entries = master_file |> Path.dirname() |> File.ls!()
+    refute Enum.any?(book_entries, &String.starts_with?(&1, ".replace-"))
+    refute Enum.any?(book_entries, &String.contains?(&1, ".pre-chapters-"))
+  end
+
+  test "a chapterless remux product fails the verification and leaves the original byte-identical",
+       %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+    fixture = chapterless_fixture(root, "mp3", "libmp3lame")
+
+    {master_reference, master_file} =
+      publish_master(storage_root, fixture, "mp3", "The Long Book")
+
+    original_bytes = File.read!(master_file)
+
+    # The control runs the real remux and then drops the chapters of the
+    # product, so the verification reads a candidate without chapters.
+    executable = chapter_remux_control(root, "strip")
+
+    assert {:error, :chapter_mismatch} =
+             Media.write_chapters(
+               master_reference,
+               [%{start: 5.123, title: "Chapter 1"}],
+               root: storage_root,
+               executable: executable
+             )
+
+    assert File.read!(master_file) == original_bytes
+
+    book_entries = master_file |> Path.dirname() |> File.ls!()
+    refute Enum.any?(book_entries, &String.starts_with?(&1, ".replace-"))
+    refute Enum.any?(book_entries, &String.contains?(&1, ".pre-chapters-"))
+  end
+
+  test "invalid chapter marks are refused before anything is written", %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+    fixture = chapterless_fixture(root, "mp3", "libmp3lame")
+
+    {master_reference, master_file} =
+      publish_master(storage_root, fixture, "mp3", "The Long Book")
+
+    original_bytes = File.read!(master_file)
+    duration = probe_duration(master_file, "mp3")
+
+    invalid = [
+      [],
+      [%{start: -1.0, title: "Chapter 1"}],
+      [%{start: 1.0, title: ""}],
+      [%{start: 1.0, title: "   "}],
+      [%{start: 1.0, title: "line\nbreak"}],
+      [%{start: 1.0}],
+      [%{title: "Chapter 1"}],
+      [%{start: 5.0, title: "Chapter 1"}, %{start: 5.0, title: "Chapter 2"}],
+      [%{start: 9.0, title: "Chapter 1"}, %{start: 5.0, title: "Chapter 2"}],
+      [%{start: 5.0, title: "Chapter 1"}, %{start: 5.0004, title: "Chapter 2"}],
+      [%{start: duration + 1.0, title: "Chapter 1"}],
+      [%{start: duration, title: "Chapter 1"}]
+    ]
+
+    for marks <- invalid do
+      assert {:error, :invalid_chapters} =
+               Media.write_chapters(master_reference, marks, root: storage_root)
+    end
+
+    assert File.read!(master_file) == original_bytes
+  end
+
+  test "a foreign or missing master is refused before anything is written", %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+    fixture = chapterless_fixture(root, "mp3", "libmp3lame")
+
+    {master_reference, master_file} =
+      publish_master(storage_root, fixture, "mp3", "The Long Book")
+
+    original_bytes = File.read!(master_file)
+
+    foreign = %{master_reference | audiobook_id: Ash.UUIDv7.generate()}
+
+    assert {:error, :not_owned} =
+             Media.write_chapters(foreign, [%{start: 1.0, title: "Chapter 1"}], root: storage_root)
+
+    assert File.read!(master_file) == original_bytes
+
+    File.rm!(master_file)
+
+    assert {:error, :master_missing} =
+             Media.write_chapters(
+               master_reference,
+               [%{start: 1.0, title: "Chapter 1"}],
+               root: storage_root
+             )
+  end
+
+  # A chapterless master-quality fixture: real audio, the seven supported
+  # tags and one attached picture, generated like the spike fixtures.
+  defp chapterless_fixture(root, extension, codec) do
+    unique = System.unique_integer([:positive])
+    cover = Path.join(root, "cover-#{unique}.jpg")
+
+    {_output, 0} =
+      System.cmd(
+        "ffmpeg",
+        [
+          "-nostdin",
+          "-v",
+          "error",
+          "-f",
+          "lavfi",
+          "-i",
+          "color=c=blue:s=64x64:d=0.04",
+          "-frames:v",
+          "1",
+          "-update",
+          "1",
+          cover
+        ],
+        stderr_to_stdout: true
+      )
+
+    path = Path.join(root, "chapterless-#{unique}.#{extension}")
+
+    tags =
+      [
+        title: "Tagged tone",
+        artist: "A. Writer",
+        album: "Series One",
+        comment: "RIFFdataWAVE",
+        date: "2024-05-06",
+        genre: "Science Fiction",
+        composer: "A. Composer"
+      ]
+
+    {_output, 0} =
+      System.cmd(
+        "ffmpeg",
+        [
+          "-nostdin",
+          "-v",
+          "error",
+          "-f",
+          "lavfi",
+          "-i",
+          "sine=frequency=440:sample_rate=44100:duration=24",
+          "-i",
+          cover,
+          "-map",
+          "0:a:0",
+          "-map",
+          "1:v:0",
+          "-c:a",
+          codec,
+          "-c:v",
+          "copy",
+          "-disposition:v:0",
+          "attached_pic"
+        ] ++
+          Enum.flat_map(tags, fn {key, value} -> ["-metadata", "#{key}=#{value}"] end) ++
+          [path],
+        stderr_to_stdout: true
+      )
+
+    path
+  end
+
+  # Publishes the fixture as the book's master through the real owned
+  # storage and returns the typed master reference with the absolute path.
+  defp publish_master(storage_root, fixture, extension, title) do
+    reference = stage!(storage_root, fixture, "book.#{extension}", title)
+
+    assert {:ok, attempt} = Storage.allocate_candidate_attempt(reference, root: storage_root)
+    File.write!(attempt.candidate_path, File.read!(fixture))
+
+    assert {:ok, %{master_path: master_path}} =
+             Storage.publish_master(attempt, title, root: storage_root)
+
+    master_reference = %Storage.Master{
+      audiobook_id: reference.audiobook_id,
+      storage_directory: reference.storage_directory,
+      master_path: master_path
+    }
+
+    {master_reference, Path.join(storage_root, master_path)}
+  end
+
+  defp probe_duration(path, demuxer) do
+    facts = probe_facts(path, demuxer)
+    String.to_float(facts["format"]["duration"])
+  end
+
+  # A test-owned ffmpeg wrapper controlling only the chapter remux
+  # invocation — the one that reads ffmetadata — and passing every other
+  # invocation through. `fail` exits without a product; `strip` drops the
+  # chapters of the product after the real remux ran.
+  defp chapter_remux_control(root, mode) do
+    path = Path.join(root, "chapter-control-ffmpeg-#{mode}")
+    ffmpeg = System.find_executable("ffmpeg")
+
+    action =
+      case mode do
+        "fail" ->
+          "exit 3"
+
+        "strip" ->
+          """
+          '#{ffmpeg}' "$@" || exit $?
+          for output in "$@"; do :; done
+          stripped="$output.stripped"
+          case "$output" in
+            *.m4a) muxer=ipod ;;
+            *) muxer=mp3 ;;
+          esac
+          '#{ffmpeg}' -nostdin -v error -y -protocol_whitelist file -i "$output" -map 0 -c copy -map_chapters -1 -f "$muxer" "$stripped"
+          mv "$stripped" "$output"
+          """
+      end
+
+    File.write!(path, """
+    #!/bin/sh
+    remux=no
+    for arg in "$@"; do
+      if [ "$arg" = "ffmetadata" ]; then remux=yes; fi
+    done
+    if [ "$remux" = "yes" ]; then
+      #{action}
+      exit 0
+    fi
+    exec '#{ffmpeg}' "$@"
+    """)
+
+    File.chmod!(path, 0o700)
+    path
+  end
+end

@@ -312,6 +312,57 @@ defmodule SoundShelf.Storage do
     end
   end
 
+  @doc """
+  Replaces the book's owned master with a caller-produced replacement, keeping
+  the untouched original as a private sibling backup.
+
+  The reference is the book's owned master reference, revalidated against the
+  owned marker before anything is written. The replacement itself is produced
+  by the trusted per-call callback: the operation allocates one private,
+  absent sibling temporary path inside the reserved directory and passes it to
+  the callback, which produces and verifies its candidate there and returns
+  `:ok` or `{:error, reason}`. The callback is application code supplied per
+  call; it is never a client value.
+
+  A callback error or an invalid callback result removes the temporary and
+  leaves the master byte-identical. After a successful callback the
+  replacement is validated as an owned private regular file, synced, and only
+  then does the replace begin: the master is hard-linked to a private sibling
+  backup named `<stem>.pre-chapters-<timestamp><ext>`, and the temporary is
+  atomically renamed over the master path, so the master path is never
+  missing. The backup shares the original master's inode, so it keeps the
+  untouched original bytes no matter what happens to the master path
+  afterwards. The directory is synced after the rename; a failed directory
+  sync is reported even though the replacement already happened, exactly like
+  the publication keeps a linked master whose sync failed.
+
+  The result carries the backup's owned relative path under `:backup_path`.
+  """
+  @spec replace_master(Master.t(), (String.t() -> :ok | {:error, atom()}), keyword()) ::
+          {:ok, map()} | {:error, atom()}
+  def replace_master(reference, produce, opts \\ [])
+
+  def replace_master(reference, produce, opts) when is_function(produce, 1) do
+    stat_fun = stat_fun(opts)
+
+    with {:ok, root} <- storage_root(opts),
+         {:ok, identity, directory} <- reservation_parts(reference),
+         {:ok, master} <- master_reference_parts(reference, directory),
+         :ok <- validate_root(root, stat_fun),
+         book_path = Path.join(root, directory),
+         :ok <- validate_owned_book(book_path, identity, directory, stat_fun),
+         master_path = Path.join(book_path, master),
+         {:ok, ^master_path} <- resolve_master_file(master_path, stat_fun),
+         {:ok, temporary} <- absent_replacement_path(book_path, master) do
+      replace_produced(master_path, temporary, directory, master, book_path, produce, stat_fun)
+    else
+      {:error, reason} -> {:error, replacement_reason(reason)}
+      _unexpected_result -> {:error, :replacement_failed}
+    end
+  end
+
+  def replace_master(_reference, _produce, _opts), do: {:error, :invalid_reference}
+
   @doc "Stores a validated supplied cover as an exclusive private file beside the book."
   @spec store_cover(map(), binary(), binary(), keyword()) ::
           {:ok, Cover.t()} | {:error, atom()}
@@ -386,6 +437,113 @@ defmodule SoundShelf.Storage do
       _invalid -> {:error, :cover_unavailable}
     end
   end
+
+  # The replacement temporary is one private sibling of the master inside the
+  # reserved directory. It starts absent so the callback's encoder can refuse
+  # to overwrite, and the generated name keeps the master's extension.
+  defp absent_replacement_path(book_path, master) do
+    extension = Path.extname(master)
+    temporary = Path.join(book_path, ".replace-" <> Ash.UUIDv7.generate() <> extension)
+
+    case File.lstat(temporary) do
+      {:error, :enoent} -> {:ok, temporary}
+      _unexpected_stat -> {:error, :replacement_failed}
+    end
+  end
+
+  # The temporary is filesystem state beyond this process, so its removal is
+  # an `after` like the cover remux cleanup. Once the rename consumed it the
+  # removal is a harmless no-op; a temporary leaked by a hard kill is a
+  # private dotfile inside the reserved directory.
+  defp replace_produced(master_path, temporary, directory, master, book_path, produce, stat_fun) do
+    try do
+      case produce.(temporary) do
+        :ok ->
+          replace_verified(master_path, temporary, directory, master, book_path, stat_fun)
+
+        {:error, reason} when is_atom(reason) ->
+          {:error, reason}
+
+        _invalid_result ->
+          {:error, :replacement_failed}
+      end
+    after
+      File.rm(temporary)
+    end
+  end
+
+  defp replace_verified(master_path, temporary, directory, master, book_path, stat_fun) do
+    with :ok <- trusted_regular_file(temporary, stat_fun),
+         :ok <- File.chmod(temporary, 0o600),
+         :ok <- regular_private_file(temporary, stat_fun),
+         :ok <- sync_file(temporary),
+         {:ok, backup} <- link_backup(master_path, master, book_path, 0),
+         :ok <- rename_replacement(temporary, master_path),
+         :ok <- sync_directory(book_path) do
+      {:ok, %{backup_path: directory <> "/" <> backup}}
+    else
+      {:error, reason} -> {:error, replacement_reason(reason)}
+      _unexpected_result -> {:error, :replacement_failed}
+    end
+  end
+
+  # The backup is an exclusive hard link of the master, so it can never
+  # overwrite anything and it keeps the untouched original inode after the
+  # rename. The microsecond suffix makes a repeated replace within one second
+  # generate a fresh name.
+  defp link_backup(_master_path, _master, _book_path, 3), do: {:error, :backup_failed}
+
+  defp link_backup(master_path, master, book_path, attempt) do
+    backup = backup_name(master)
+
+    case File.ln(master_path, Path.join(book_path, backup)) do
+      :ok ->
+        {:ok, backup}
+
+      {:error, :eexist} ->
+        link_backup(master_path, master, book_path, attempt + 1)
+
+      {:error, _reason} ->
+        {:error, :backup_failed}
+    end
+  end
+
+  defp backup_name(master) do
+    extension = Path.extname(master)
+    stem = String.replace_suffix(master, extension, "")
+    now = DateTime.utc_now()
+    {microseconds, _precision} = now.microsecond
+    timestamp = Calendar.strftime(now, "%Y%m%dT%H%M%SZ")
+    suffix = microseconds |> Integer.to_string() |> String.pad_leading(6, "0")
+    stem <> ".pre-chapters-" <> timestamp <> "-" <> suffix <> extension
+  end
+
+  # A rename within one filesystem atomically replaces the master path, so
+  # the master path is never missing. The temporary and the master are
+  # siblings by construction.
+  defp rename_replacement(temporary, master_path) do
+    case File.rename(temporary, master_path) do
+      :ok -> :ok
+      {:error, _reason} -> {:error, :replace_failed}
+    end
+  end
+
+  defp replacement_reason(reason)
+       when reason in [
+              :invalid_reference,
+              :not_owned,
+              :unsafe_directory,
+              :unsafe_file,
+              :unsafe_storage_root,
+              :master_missing,
+              :storage_not_configured,
+              :sync_failed,
+              :backup_failed,
+              :replace_failed
+            ],
+       do: reason
+
+  defp replacement_reason(_reason), do: :replacement_failed
 
   defp cover_reference_parts(%Cover{cover_path: path}, directory)
        when path == directory <> "/cover.jpg" or path == directory <> "/cover.png",
