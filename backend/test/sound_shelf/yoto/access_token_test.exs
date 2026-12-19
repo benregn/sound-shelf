@@ -192,6 +192,44 @@ defmodule SoundShelf.Yoto.AccessTokenTest do
   end
 
   describe "privacy" do
+    test "a failed refresh logs its bounded reason without tokens or response bodies" do
+      {:ok, _row} = save(@expired)
+
+      stub_refresh(400, %{
+        "error" => "invalid_grant",
+        "error_description" => "refresh-response-body-canary-x9z"
+      })
+
+      log =
+        capture_log(fn ->
+          assert {:error, :reconnect_required} = AccessToken.fetch()
+        end)
+
+      assert log =~ "event=yoto_refresh_failed"
+      assert log =~ "reason=upstream_rejected"
+
+      for canary <- [
+            "old-access-canary",
+            "old-refresh-canary",
+            "refresh-response-body-canary-x9z",
+            "login.yotoplay.com"
+          ] do
+        refute log =~ canary
+      end
+
+      {:ok, _row} = save(@expired)
+      stub_refresh(&Req.Test.transport_error(&1, :timeout))
+
+      log =
+        capture_log(fn ->
+          assert {:error, :reconnect_required} = AccessToken.fetch()
+        end)
+
+      assert log =~ "event=yoto_refresh_failed"
+      assert log =~ "reason=request_failed"
+      refute log =~ "old-refresh-canary"
+    end
+
     test "a refresh never logs plaintext token material" do
       {:ok, _row} = save(@expired)
       stub_refresh(200, token_response())

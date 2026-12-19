@@ -640,6 +640,60 @@ defmodule SoundShelf.Yoto.DeliveryWorkerTest do
       end
     end
 
+    test "a step failure logs its bounded reason without tokens, URLs or response bodies", %{
+      root: root
+    } do
+      {_fixture, delivery} = accepted_delivery(root)
+
+      rejected = %{
+        "error" => %{"code" => "rejected", "detail" => "poll-response-body-canary-x9z"}
+      }
+
+      stub_provider([
+        upload_url_response(),
+        {:put, {:empty, 200}},
+        {:poll, {:json, 200, rejected}},
+        create_response()
+      ])
+
+      log =
+        capture_log(fn ->
+          assert %{success: 1} = drain_yoto()
+        end)
+
+      assert Yoto.get_delivery!(delivery.id).failure_code == :transcode_failed
+      assert log =~ "event=yoto_delivery_step_failed"
+      assert log =~ "code=transcode_failed"
+      assert log =~ "reason=transcode_rejected"
+
+      for canary <- [
+            "synthetic-access-token",
+            "synthetic-refresh-token",
+            "signed-query-canary",
+            "poll-response-body-canary-x9z"
+          ] do
+        refute log =~ canary
+      end
+
+      {_fixture, malformed_delivery} = accepted_delivery(root)
+
+      stub_provider([
+        upload_url_response(),
+        {:put, {:empty, 200}},
+        {:poll, {:json, 200, %{"transcode" => %{"transcodedSha256" => 42}}}},
+        create_response()
+      ])
+
+      log =
+        capture_log(fn ->
+          assert %{success: 1} = drain_yoto()
+        end)
+
+      assert Yoto.get_delivery!(malformed_delivery.id).failure_code == :transcode_failed
+      assert log =~ "reason=invalid_response"
+      refute log =~ "signed-query-canary"
+    end
+
     test "checksum reuse applies the same transcode validation", %{root: root} do
       {_fixture, delivery} = accepted_delivery(root)
       body = put_in(ready_transcode(), ["transcode", "transcodedInfo", "duration"], 3_600)
