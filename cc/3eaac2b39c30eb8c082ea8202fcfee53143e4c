@@ -1,0 +1,22 @@
+backend/test/sound_shelf/yoto/credentials_test.exs
+  s_f0f462718284bb::t_779ea1eddbbdbb 327,527
+backend/test/sound_shelf/library/oban_config_test.exs
+  s_f0f462718284bb::t_23dbaa8b9e773a 4,7,14
+  s_f0f462718284bb::t_d105a661e8cfe6 10-12,15
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "cc3eaac2b39c30eb8c082ea8202fcfee53143e4c",
+  "prompts": {},
+  "sessions": {
+    "s_f0f462718284bb": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a28fa4-d680-704c-bfba-ac27b736a4ba",
+        "model": "swe-2-1"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
