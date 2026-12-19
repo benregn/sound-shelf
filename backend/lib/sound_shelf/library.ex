@@ -47,5 +47,11 @@ defmodule SoundShelf.Library do
       define :audiobook_topic, action: :audiobook_topic, args: [:audiobook_id]
       define :library_topic, action: :library_topic
     end
+
+    resource SoundShelf.Library.ChapterMark do
+      define :mark_chapter, action: :mark, args: [:audiobook_id]
+      define :unmark_chapter, action: :unmark
+      define :list_chapter_marks, action: :list_for_book, args: [:audiobook_id]
+    end
   end
 end
