@@ -359,52 +359,71 @@ defmodule SoundShelf.Yoto.RestartCompositionTest do
       assert Enum.sort(Enum.map(deliveries, & &1.status)) == [:creating, :unknown]
       assert Enum.all?(deliveries, &(&1.playlist_id == nil))
       original_ids = Enum.sort(Enum.map(deliveries, & &1.id))
-      original_statuses = Map.new(deliveries, &{&1.id, &1.status})
-      original_job_ids =
-        SoundShelf.Repo.all(from job in Oban.Job, where: job.queue == "yoto")
-        |> Enum.map(& &1.id)
-        |> Enum.sort()
-      assert length(original_job_ids) == 2
+      row_snapshots =
+        Map.new(deliveries, fn delivery ->
+          {delivery.id,
+            %{status: delivery.status, audiobook_id: delivery.audiobook_id, playlist_id: delivery.playlist_id}}
+        end)
+      persisted_jobs = SoundShelf.Repo.all(from job in Oban.Job, where: job.queue == "yoto")
+      assert length(persisted_jobs) == 2
+      original_job_ids = Enum.sort(Enum.map(persisted_jobs, & &1.id))
+      job_snapshots =
+        Map.new(persisted_jobs, fn job ->
+          {job.id, %{state: job.state, args: job.args}}
+        end)
+
+      # The full durable-state invariant, asserted after every operation
+      # group: exactly the original rows with unchanged statuses, book
+      # associations and playlist associations, and exactly the original
+      # jobs with unchanged states and arguments — nothing duplicated,
+      # consumed or reassigned.
+      assert_unchanged = fn ->
+        rows = Ash.read!(SoundShelf.Yoto.Delivery)
+        assert Enum.sort(Enum.map(rows, & &1.id)) == original_ids
+        for row <- rows do
+          snapshot = row_snapshots[row.id]
+          assert snapshot != nil
+          assert row.status == snapshot.status
+          assert row.audiobook_id == snapshot.audiobook_id
+          assert row.playlist_id == snapshot.playlist_id
+        end
+        jobs = SoundShelf.Repo.all(from job in Oban.Job, where: job.queue == "yoto")
+        assert Enum.sort(Enum.map(jobs, & &1.id)) == original_job_ids
+        for job <- jobs do
+          snapshot = job_snapshots[job.id]
+          assert snapshot != nil
+          assert job.state == snapshot.state
+          assert job.args == snapshot.args
+        end
+      end
       """ <>
       provider_step() <>
       """
-      # Replaying either committed job performs no remote work at all.
+      # Replaying the exact persisted jobs — their own rows, states and
+      # arguments, not reconstructed equivalents — performs no remote work.
       Process.put(:restart_stage, 5)
-      for delivery <- deliveries do
-        assert :ok =
-          SoundShelf.Yoto.DeliveryWorker.perform(%Oban.Job{args: %{"delivery_id" => delivery.id}})
+      for job <- persisted_jobs do
+        assert :ok = SoundShelf.Yoto.DeliveryWorker.perform(job)
       end
       assert collect.(collect, []) == []
+      assert_unchanged.()
 
-      # Another send is blocked at this boundary for both books, and blind
-      # retry of the unknown row stays refused without the confirmed
-      # operator path.
+      # Another send is blocked at this boundary for both books.
       Process.put(:restart_stage, 6)
       for delivery <- deliveries do
         assert {:error, _} =
           SoundShelf.Yoto.accept_delivery(delivery.audiobook_id, private_arguments: %{storage_root: root})
       end
+      assert_unchanged.()
+
+      # Blind retry of the unknown row stays refused without the confirmed
+      # operator path, and nothing has moved after it either.
+      Process.put(:restart_stage, 7)
       unknown = Enum.find(deliveries, &(&1.status == :unknown))
       assert {:error, _} =
         SoundShelf.Yoto.retry_delivery(unknown, private_arguments: %{storage_root: root})
       assert collect.(collect, []) == []
-
-      # After every attempted operation: exactly the original rows — no
-      # extra row, unchanged statuses, no associations — and exactly the
-      # original jobs by identity, none inserted or consumed.
-      Process.put(:restart_stage, 7)
-      final_deliveries = Ash.read!(SoundShelf.Yoto.Delivery)
-      assert Enum.sort(Enum.map(final_deliveries, & &1.id)) == original_ids
-      for delivery <- final_deliveries do
-        assert delivery.status == original_statuses[delivery.id]
-        assert delivery.playlist_id == nil
-      end
-      final_job_ids =
-        SoundShelf.Repo.all(from job in Oban.Job, where: job.queue == "yoto")
-        |> Enum.map(& &1.id)
-        |> Enum.sort()
-      assert final_job_ids == original_job_ids
-      assert collect.(collect, []) == []
+      assert_unchanged.()
       IO.write("restart-check-ok")
       """
   end
