@@ -13,6 +13,7 @@ defmodule SoundShelf.Yoto.DeliveryWorkerTest do
   alias SoundShelf.Yoto
   alias SoundShelf.Yoto.Client
   alias SoundShelf.Yoto.DeliveryFixture
+  alias SoundShelf.Yoto.DeliveryOrchestrator
   alias SoundShelf.Yoto.DeliveryWorker
   alias SoundShelf.Yoto.FinchRewriteAdapter
   alias SoundShelf.Yoto.TokenClient
@@ -63,6 +64,18 @@ defmodule SoundShelf.Yoto.DeliveryWorkerTest do
       assert poll.query == %{"loudnorm" => "false"}
       assert_create_payload(create, ready.title)
       assert import_job_count(ready.id) == import_jobs_before
+    end
+
+    test "the orchestrator runs without Oban perform mechanics", %{root: root} do
+      {_fixture, delivery} = accepted_delivery(root)
+      stub_provider(put_success_responses())
+
+      assert :ok = DeliveryOrchestrator.run(delivery.id)
+
+      persisted = Yoto.get_delivery!(delivery.id)
+      assert persisted.status == :delivered
+      assert persisted.playlist_id == @card_id
+      assert provider_request_kinds(4) == [:upload_url, :put, :poll, :create]
     end
 
     test "checksum reuse skips PUT but still validates the transcode and creates once", %{
@@ -610,7 +623,7 @@ defmodule SoundShelf.Yoto.DeliveryWorkerTest do
   end
 
   defp subscribe_delivery(ready) do
-    Phoenix.PubSub.subscribe(SoundShelf.PubSub, Yoto.delivery_topic(ready.id))
+    Phoenix.PubSub.subscribe(SoundShelf.PubSub, Yoto.delivery_topic!(ready.id))
   end
 
   defp stop_vault do

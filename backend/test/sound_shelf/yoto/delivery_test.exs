@@ -48,6 +48,14 @@ defmodule SoundShelf.Yoto.DeliveryTest do
     :master_path
   ]
 
+  test "delivery_topic is an Ash action that names one audiobook delivery topic", %{tmp_dir: root} do
+    %{ready: ready} = ready_audiobook(root)
+
+    assert Yoto.delivery_topic(ready.id) == {:ok, "yoto:delivery:" <> ready.id}
+    assert Yoto.delivery_topic!(ready.id) == "yoto:delivery:" <> ready.id
+    assert {:error, %Ash.Error.Invalid{}} = Yoto.delivery_topic("not-an-id")
+  end
+
   test "accepts one eligible ready audiobook and enqueues its ID-only delivery job", %{
     tmp_dir: root
   } do

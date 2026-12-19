@@ -3,8 +3,8 @@ defmodule SoundShelf.Yoto do
   Ash domain interface for the installation's Yoto connection.
 
   Exposes guarded credential replacement, reconnection marking, metadata-only
-  status reads and the trusted current-row read through the connection
-  resource's actions.
+  status reads, delivery actions and the trusted current-row read through the
+  resources' actions. Delivery announcements use the resource's Ash notifier.
   """
 
   use Ash.Domain
@@ -32,22 +32,7 @@ defmodule SoundShelf.Yoto do
         not_found_error?: false
 
       define :delivery_eligibility, action: :delivery_eligibility, args: [:audiobook_id]
+      define :delivery_topic, action: :delivery_topic, args: [:audiobook_id]
     end
-  end
-
-  @doc "Names the ID-only delivery-change topic of one audiobook."
-  @spec delivery_topic(String.t()) :: String.t()
-  def delivery_topic(audiobook_id) when is_binary(audiobook_id) do
-    "yoto:delivery:" <> audiobook_id
-  end
-
-  @doc "Publishes an ID-only delivery-change notification for one audiobook."
-  @spec notify_delivery_changed(String.t()) :: :ok | {:error, term()}
-  def notify_delivery_changed(audiobook_id) when is_binary(audiobook_id) do
-    Phoenix.PubSub.broadcast(
-      SoundShelf.PubSub,
-      delivery_topic(audiobook_id),
-      {:yoto_delivery_changed, audiobook_id}
-    )
   end
 end

@@ -93,7 +93,7 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
         # before the subscription is still seen by that read, and a later
         # commit reaches the page through the ID-only announcement.
         if connected?(socket) do
-          audiobook.id |> Yoto.delivery_topic() |> Endpoint.subscribe()
+          audiobook.id |> Yoto.delivery_topic!() |> Endpoint.subscribe()
         end
 
         socket =
@@ -296,8 +296,6 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
   defp accept_send(socket, audiobook_id) do
     case Yoto.accept_delivery(audiobook_id) do
       {:ok, delivery} ->
-        :ok = Yoto.notify_delivery_changed(audiobook_id)
-
         socket
         |> assign(:delivery, delivery)
         |> assign(:delivery_unavailable, false)
