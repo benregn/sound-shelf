@@ -1,6 +1,6 @@
 # Spec: Chapter helper
 
-Status: Reviewed v0.3 scope; implementation complete and phase-4 verification in progress. This is a local library capability; it depends on the ready master, not the Yoto connection. See the [phased plan](tasks/chapter-helper-plan.md).
+Status: Reviewed v0.3 scope; phase-4 verification passed. This is a local library capability; it depends on the ready master, not the Yoto connection. See the [phased plan](tasks/chapter-helper-plan.md) and the [verification record](docs/chapter-helper-verification.md).
 
 ## Objective
 

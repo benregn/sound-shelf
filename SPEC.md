@@ -18,11 +18,12 @@ These are specification boundaries inside one application, not services or a gen
 
 - `audiobook-backend`: Import acceptance, HLS/upload acquisition, durable execution, preparation, verification, storage, and master access. Depends on no other capability. Spec: [SPEC-audiobook-backend.md](SPEC-audiobook-backend.md).
 - `web-library`: Import forms, library, activity, errors, retries, and downloads. Depends on `audiobook-backend`. Spec: [SPEC-web-library.md](SPEC-web-library.md).
+- `chapter-helper`: Find quiet gaps, manually mark resumable chapter starts in a ready chapterless master, write verified chapters into that master, and restore the retained original while its backup remains. Depends on `audiobook-backend`. Spec: [SPEC-chapter-helper.md](SPEC-chapter-helper.md).
 - `extension-import`: Review/edit extracted metadata, including an optional extracted cover URL, inside the popup. Explicitly approve submission through the primary Import action and confirm acceptance without automatic navigation. Keep Copy URL as a small secondary action; show no filename or playlist URL. Depends on `audiobook-backend`. Spec: [SPEC-extension-import.md](SPEC-extension-import.md).
 - `yoto-connection`: Connect one personal Yoto account, retain encrypted credentials, refresh them safely, and expose safe connection status through a small settings page. Depends on no other capability. Spec: [SPEC-yoto-connection.md](SPEC-yoto-connection.md).
 - `yoto-delivery`: Explicitly deliver a ready audiobook shorter than 60 minutes to one new MYO playlist, remember its association, and prevent duplicate sends without progress UI. Depends on `audiobook-backend` and `yoto-connection`. Spec: [SPEC-yoto-delivery.md](SPEC-yoto-delivery.md).
 
-Import build order: `audiobook-backend` → `web-library` → `extension-import`. The two clients may be developed independently after the backend contract exists.
+Import build order: `audiobook-backend` → `web-library` → `extension-import`. The two clients may be developed independently after the backend contract exists. The local `chapter-helper` follows the web library and is independent of the Yoto connection and delivery.
 
 Yoto build order: `yoto-connection` → `yoto-delivery`, with the existing `audiobook-backend` as delivery's other prerequisite. These are specification boundaries in the same application, not services or separate runtime frameworks. The connection spec owns its consumer contract; it does not depend on the delivery resource. Follow the [Yoto implementation plan](tasks/plan.md) for its reviewed vertical slices and GitHub issue order.
 
@@ -37,7 +38,7 @@ Later work, not deliverables of this initiative:
 - Deployment and access remain for a later effort, backup operation stays outside the application.
 - Additional audiobook sources, with source-specific acquisition only when demonstrated necessary.
 - Music, with a separate preservation/preparation policy rather than audiobook defaults.
-- Yoto delivery to existing playlists and broader playlist management; v0.5 silence-based automatic splitting; v1.0 split selection with five-second audio previews on either side. These are roadmap milestones, not v0.1 deliverables.
+- Chapter-aware Yoto delivery of longer books, consuming confirmed chapter boundaries from the master rather than silence-based automatic splitting; delivery to existing playlists and broader playlist management. These are roadmap milestones, not v0.1 deliverables.
 - Post-import metadata editing using the existing master, without acquiring/uploading again. No reimport-and-delete workaround or deletion behavior has been agreed.
 - Advanced collection management. Audiobookshelf is a possible integration, not planned.
 
