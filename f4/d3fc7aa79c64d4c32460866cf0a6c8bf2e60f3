@@ -1,0 +1,33 @@
+docs/chapter-helper-verification.md
+  s_c6c05693117c78::t_4018b362bd2ae6 10-11,21-22,24,26,28,34,36,41,54,63,69,85,93,95,101,103,109-110,115
+  s_c6c05693117c78::t_04e14db4297959 73,105
+  s_c6c05693117c78::t_ba8b434b4abcf7 106,108
+  s_c6c05693117c78::t_33ce31910f3148 5,9,23,25,27,29-33,35
+backend/test/sound_shelf/media/chapter_write_test.exs
+  s_c6c05693117c78::t_55f2aa09949677 111-112
+  s_c6c05693117c78::t_e8a7eae4aa6733 85-110,113-121,418,420
+docs/chapter-helper-verification-evidence.md
+  s_c6c05693117c78::t_87e7796f25416e 43
+  s_c6c05693117c78::t_5187a0233d6d6c 93,97,99,191
+  s_c6c05693117c78::t_a52e4d5d1216c2 101,103,106-113,116,119,121-122,139,141,153
+  s_c6c05693117c78::t_3c41edac7878a3 100
+  s_c6c05693117c78::t_def10be9589423 190
+  s_c6c05693117c78::t_c84daa2df0472c 7,10,13,76,80,88
+  s_c6c05693117c78::t_b3907c1adfab3d 1-6,8-9,11-12,14-42,44-75,77-79,81-87,89-92,94-96,98,102,104-105,114-115,117-118,120,123-138,140,142-152,154-189,192-195
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "f4d3fc7aa79c64d4c32460866cf0a6c8bf2e60f3",
+  "prompts": {},
+  "sessions": {
+    "s_c6c05693117c78": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a2940b-d8c0-7112-967a-942d2b652ede",
+        "model": "swe-2-1"
+      },
+      "human_author": null
+    }
+  }
+}
