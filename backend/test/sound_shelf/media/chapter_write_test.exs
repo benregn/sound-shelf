@@ -82,6 +82,43 @@ defmodule SoundShelf.Media.ChapterWriteTest do
     end
   end
 
+  test "writes chapters into PNG-artwork MP3 and AAC/M4A masters without changing the artwork payload",
+       %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+    title = "The Long Book"
+
+    for {extension, codec, demuxer, first_start} <- [
+          {"mp3", "libmp3lame", "mp3", 5.123},
+          {"m4a", "aac", "mov", 0.0}
+        ] do
+      fixture = chapterless_fixture(root, extension, codec, "png")
+
+      {master_reference, master_file} =
+        publish_fixture_master!(storage_root, fixture, extension, title)
+
+      original_audio = audio_digest(master_file, demuxer)
+      original_artwork = artwork_digest(master_file, demuxer)
+      assert attached_picture(master_file, demuxer)["codec_name"] == "png"
+
+      marks = [
+        %{start: first_start, title: "Chapter 1"},
+        %{start: 13.456, title: "Chapter 2"}
+      ]
+
+      assert {:ok, %{backup_path: _backup_path}} =
+               Media.write_chapters(master_reference, marks, root: storage_root)
+
+      written_titles = master_file |> chapters(demuxer) |> Enum.map(& &1.title)
+      assert written_titles == ["Chapter 1", "Chapter 2"]
+      assert audio_digest(master_file, demuxer) == original_audio
+      assert artwork_digest(master_file, demuxer) == original_artwork
+
+      written_artwork = attached_picture(master_file, demuxer)
+      assert written_artwork["codec_name"] == "png"
+      assert written_artwork["disposition"]["attached_pic"] == 1
+    end
+  end
+
   test "a master without artwork keeps its chapters write artwork-free", %{tmp_dir: root} do
     storage_root = Path.join(root, "storage")
 
@@ -378,9 +415,9 @@ defmodule SoundShelf.Media.ChapterWriteTest do
 
   # A chapterless master-quality fixture: real audio, the seven supported
   # tags and one attached picture, generated like the spike fixtures.
-  defp chapterless_fixture(root, extension, codec) do
+  defp chapterless_fixture(root, extension, codec, artwork_extension \\ "jpg") do
     unique = System.unique_integer([:positive])
-    cover = Path.join(root, "cover-#{unique}.jpg")
+    cover = Path.join(root, "cover-#{unique}.#{artwork_extension}")
 
     {_output, 0} =
       System.cmd(
