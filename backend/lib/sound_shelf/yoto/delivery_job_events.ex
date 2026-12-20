@@ -28,113 +28,21 @@ defmodule SoundShelf.Yoto.DeliveryJobEvents do
   rebuilds from it. There is no scan, no timer and no extra process.
   """
 
+  use SoundShelf.ObanJobSettlement,
+    handler_id: "sound-shelf-yoto-delivery-job-events",
+    events: [[:oban, :job, :stop], [:oban, :job, :exception], [:oban, :plugin, :stop]],
+    worker: "SoundShelf.Yoto.DeliveryWorker",
+    queue: "yoto",
+    args_key: "delivery_id"
+
   alias SoundShelf.AshError
+  alias SoundShelf.Isolated
   alias SoundShelf.ObanJobActivity
+  alias SoundShelf.ObanJobSettlement
+  alias SoundShelf.PubSubBroadcast
   alias SoundShelf.Yoto
-  alias SoundShelf.Yoto.DeliveryBroadcast
-  alias SoundShelf.Yoto.Isolated
 
   require Logger
-
-  @handler_id "sound-shelf-yoto-delivery-job-events"
-  @events [[:oban, :job, :stop], [:oban, :job, :exception], [:oban, :plugin, :stop]]
-  @worker "SoundShelf.Yoto.DeliveryWorker"
-  @queue "yoto"
-
-  @doc """
-  Attaches the one handler that announces delivery job settlements.
-
-  The handler is attached before the queue starts, so the first settled
-  job already has its announcement. Attaching it twice is not an error.
-  """
-  @spec attach() :: :ok
-  def attach do
-    case :telemetry.attach_many(@handler_id, @events, &__MODULE__.handle_event/4, nil) do
-      :ok -> :ok
-      {:error, :already_exists} -> :ok
-    end
-  end
-
-  @doc """
-  Handles one recorded job event.
-
-  The projector is total: a settlement of the delivery worker on the
-  delivery queue with a valid delivery ID yields the announcement, and
-  every other input is ignored. A completion or cancellation arrives on
-  the stop event, a discard on the exception event; a retryable failure
-  leaves the job active and settles nothing.
-  """
-  @spec handle_event(list(), map(), map(), term()) :: :ok
-  def handle_event(event, _measure, metadata, _config) when event in @events do
-    case project(event, metadata) do
-      {:announce, delivery_id} -> announce(delivery_id)
-      {:settled_jobs, job_ids} -> announce_jobs(job_ids)
-      :ignore -> :ok
-    end
-
-    :ok
-  end
-
-  def handle_event(_event, _measure, _metadata, _config), do: :ok
-
-  defp project([:oban, :job, :stop], metadata) do
-    case metadata do
-      %{state: state, job: job} when state in [:success, :cancelled] -> identity(job)
-      _other -> :ignore
-    end
-  end
-
-  defp project([:oban, :job, :exception], metadata) do
-    case metadata do
-      %{state: :discard, job: job} -> identity(job)
-      _other -> :ignore
-    end
-  end
-
-  defp project([:oban, :plugin, :stop], metadata) do
-    case metadata do
-      %{plugin: Oban.Lifeline} -> {:settled_jobs, lifeline_discards(metadata)}
-      _other_plugin -> :ignore
-    end
-  end
-
-  defp project(_event, _metadata), do: :ignore
-
-  # The plugin event carries only the job ID, queue and state of each
-  # rescued or discarded job. A discarded job on the delivery queue is a
-  # settlement; a rescued job is active again and never settles anything.
-  defp lifeline_discards(metadata) do
-    metadata
-    |> Map.get(:discarded_jobs, [])
-    |> List.wrap()
-    |> Enum.flat_map(fn
-      %{id: id, queue: @queue} when is_integer(id) -> [id]
-      _other -> []
-    end)
-  end
-
-  # The delivery of the recorded job. Only the delivery worker of the
-  # delivery queue is handled, and only a generated UUIDv7 identity is
-  # accepted — canonicalized, so the value that reaches the read is always
-  # the canonical form.
-  defp identity(%{args: %{"delivery_id" => id}, worker: @worker, queue: @queue})
-       when is_binary(id) do
-    canonical_delivery_id(id)
-  end
-
-  defp identity(_job), do: :ignore
-
-  defp canonical_delivery_id(id) when is_binary(id) do
-    with {:ok, raw} <- Ecto.UUID.dump(id),
-         {:ok, canonical} <- Ecto.UUID.load(raw),
-         true <- String.at(canonical, 14) == "7" do
-      {:announce, canonical}
-    else
-      _unmatched -> :ignore
-    end
-  end
-
-  defp canonical_delivery_id(_id), do: :ignore
 
   # Lifeline metadata names jobs, not deliveries. One query resolves the
   # delivery IDs of the settled delivery-worker jobs; malformed or foreign
@@ -161,9 +69,9 @@ defmodule SoundShelf.Yoto.DeliveryJobEvents do
   end
 
   defp announce_delivery_id(delivery_id) do
-    case canonical_delivery_id(delivery_id) do
-      {:announce, canonical} -> announce(canonical)
-      :ignore -> :ok
+    case ObanJobSettlement.canonical_uuid_v7(delivery_id) do
+      {:ok, canonical} -> announce(canonical)
+      :error -> :ok
     end
   end
 
@@ -173,7 +81,7 @@ defmodule SoundShelf.Yoto.DeliveryJobEvents do
   defp lookup_fun do
     case Process.get({__MODULE__, :lookup_delivery_ids}) do
       fun when is_function(fun, 1) -> fun
-      _none -> &ObanJobActivity.args_values(&1, @queue, @worker, "delivery_id")
+      _none -> &ObanJobActivity.args_values(&1, @queue, @worker, @args_key)
     end
   end
 
@@ -235,7 +143,7 @@ defmodule SoundShelf.Yoto.DeliveryJobEvents do
 
   defp publish(audiobook_id) do
     with {:ok, topic} <- delivery_topic(audiobook_id) do
-      DeliveryBroadcast.broadcast(
+      PubSubBroadcast.broadcast(
         SoundShelf.PubSub,
         topic,
         {:yoto_delivery_changed, audiobook_id}

@@ -1,17 +1,17 @@
-defmodule SoundShelf.Yoto.DeliveryBroadcast do
+defmodule SoundShelf.PubSubBroadcast do
   @moduledoc """
-  The non-raising broadcast boundary of Yoto delivery notifications.
+  The non-raising broadcast boundary of application notifications.
 
-  Ash's notifier and the settlement listener both use this boundary. A
-  missing registry returns a bounded error tuple, and the broadcast itself
-  runs in a supervised unlinked task so a registry restart or inconsistent
-  registry state after the check cannot raise through a post-commit caller or
+  Ash notifiers and settlement listeners use this boundary. A missing
+  registry returns a bounded error tuple, and the broadcast itself runs in a
+  supervised unlinked task so a registry restart or inconsistent registry
+  state after the check cannot raise through a post-commit caller or
   telemetry handler.
   """
 
-  alias SoundShelf.Yoto.Isolated
+  alias SoundShelf.Isolated
 
-  @doc "Broadcasts one delivery notification without raising at the caller."
+  @doc "Broadcasts one notification without raising at the caller."
   @spec broadcast(atom(), String.t(), term()) :: :ok | {:error, term()}
   def broadcast(pubsub, topic, message)
       when is_atom(pubsub) and is_binary(topic) do

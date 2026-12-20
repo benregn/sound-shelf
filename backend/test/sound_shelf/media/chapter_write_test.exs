@@ -9,7 +9,6 @@ defmodule SoundShelf.Media.ChapterWriteTest do
   import SoundShelf.MasterHelpers
 
   alias SoundShelf.Media
-  alias SoundShelf.Storage
 
   setup {SoundShelf.TmpCase, :setup_tmp_dir}
 
@@ -297,6 +296,84 @@ defmodule SoundShelf.Media.ChapterWriteTest do
                [%{start: 1.0, title: "Chapter 1"}],
                root: storage_root
              )
+  end
+
+  test "restoring the original consumes the backup and returns the master byte-identical", %{
+    tmp_dir: root
+  } do
+    storage_root = Path.join(root, "storage")
+    fixture = chapterless_fixture(root, "mp3", "libmp3lame")
+
+    {master_reference, master_file} =
+      publish_fixture_master!(storage_root, fixture, "mp3", "The Long Book")
+
+    original_bytes = File.read!(master_file)
+
+    assert {:ok, %{backup_path: backup_path}} =
+             Media.write_chapters(
+               master_reference,
+               [%{start: 5.123, title: "Chapter 1"}, %{start: 13.456, title: "Chapter 2"}],
+               root: storage_root
+             )
+
+    chaptered_bytes = File.read!(master_file)
+    backup_file = Path.join(storage_root, backup_path)
+    refute chaptered_bytes == original_bytes
+
+    assert {:ok, %{restored_backup_path: ^backup_path}} =
+             Media.restore_original_master(master_reference, root: storage_root)
+
+    assert File.read!(master_file) == original_bytes
+    assert chapters(master_file, "mp3") == []
+    refute File.exists?(backup_file)
+  end
+
+  test "restoring an AAC/M4A original returns the master byte-identical", %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+    fixture = chapterless_fixture(root, "m4a", "aac")
+
+    {master_reference, master_file} =
+      publish_fixture_master!(storage_root, fixture, "m4a", "The Long Book")
+
+    original_bytes = File.read!(master_file)
+
+    assert {:ok, %{backup_path: backup_path}} =
+             Media.write_chapters(
+               master_reference,
+               [%{start: 0.0, title: "Chapter 1"}, %{start: 13.456, title: "Chapter 2"}],
+               root: storage_root
+             )
+
+    assert {:ok, %{restored_backup_path: ^backup_path}} =
+             Media.restore_original_master(master_reference, root: storage_root)
+
+    assert File.read!(master_file) == original_bytes
+    assert chapters(master_file, "mov") == []
+  end
+
+  test "a corrupt backup is refused and the chaptered master stays untouched", %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+    fixture = chapterless_fixture(root, "mp3", "libmp3lame")
+
+    {master_reference, master_file} =
+      publish_fixture_master!(storage_root, fixture, "mp3", "The Long Book")
+
+    assert {:ok, %{backup_path: backup_path}} =
+             Media.write_chapters(
+               master_reference,
+               [%{start: 5.123, title: "Chapter 1"}],
+               root: storage_root
+             )
+
+    chaptered_bytes = File.read!(master_file)
+    backup_file = Path.join(storage_root, backup_path)
+    File.write!(backup_file, "these bytes are not a media file at all")
+
+    assert {:error, :invalid_candidate_media} =
+             Media.restore_original_master(master_reference, root: storage_root)
+
+    assert File.read!(master_file) == chaptered_bytes
+    assert File.exists?(backup_file)
   end
 
   # A chapterless master-quality fixture: real audio, the seven supported

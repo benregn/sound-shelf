@@ -42,6 +42,7 @@ defmodule SoundShelf.Library.ImportJobEvents do
 
   alias SoundShelf.AshError
   alias SoundShelf.Library
+  alias SoundShelf.ObanJobSettlement
 
   require Logger
 
@@ -149,13 +150,7 @@ defmodule SoundShelf.Library.ImportJobEvents do
          job: %{args: %{"audiobook_id" => id}, worker: @worker, queue: @queue}
        })
        when is_binary(id) do
-    with {:ok, raw} <- Ecto.UUID.dump(id),
-         {:ok, canonical} <- Ecto.UUID.load(raw),
-         true <- String.at(canonical, 14) == "7" do
-      {:ok, canonical}
-    else
-      _unmatched -> :error
-    end
+    ObanJobSettlement.canonical_uuid_v7(id)
   end
 
   defp identity(_metadata), do: :error

@@ -116,6 +116,8 @@ defmodule SoundShelf.Library.Audiobook do
   alias SoundShelf.Library.Audiobook.Actions.CoverRead
   alias SoundShelf.Library.Audiobook.Actions.ExecutionStatus
   alias SoundShelf.Library.Audiobook.Actions.MasterDownload
+  alias SoundShelf.Library.Audiobook.Actions.RestoreOriginal
+  alias SoundShelf.Library.Audiobook.Actions.RestoreOriginalStatus
   alias SoundShelf.Library.Audiobook.Actions.SaveChapters
   alias SoundShelf.Library.Audiobook.Calculations.AudioError
   alias SoundShelf.Library.Audiobook.Calculations.CoverWarning
@@ -747,6 +749,64 @@ defmodule SoundShelf.Library.Audiobook do
 
       run fn input, _context ->
         SaveChapters.run(input.arguments.audiobook_id, input.arguments[:storage_root])
+      end
+    end
+
+    action :restore_original, RestoreOriginal do
+      description "Starts the restore of one audiobook's pre-chapters original master."
+
+      argument :audiobook_id, :string do
+        allow_nil? false
+
+        description """
+        The ID of the audiobook whose original master is restored. It is the
+        only ordinary input: no caller chooses a path, a backup, a file or
+        a job.
+        """
+      end
+
+      argument :storage_root, :string do
+        allow_nil? true
+        public? false
+
+        description """
+        The storage root of this call. Production leaves it unset and uses the
+        configured root.
+        """
+      end
+
+      run fn input, _context ->
+        RestoreOriginal.run(input.arguments.audiobook_id, input.arguments[:storage_root])
+      end
+    end
+
+    action :restore_original_status, RestoreOriginalStatus do
+      description "Reads whether one audiobook's pre-chapters original backup is still available."
+
+      argument :audiobook_id, :string do
+        allow_nil? false
+
+        description """
+        The ID of the audiobook whose backup availability is read. It is the
+        only ordinary input: no caller chooses a path, a backup or a root.
+        """
+      end
+
+      argument :storage_root, :string do
+        allow_nil? true
+        public? false
+
+        description """
+        The storage root of this call. Production leaves it unset and uses the
+        configured root.
+        """
+      end
+
+      run fn input, _context ->
+        RestoreOriginalStatus.resolve(
+          input.arguments.audiobook_id,
+          input.arguments[:storage_root]
+        )
       end
     end
 

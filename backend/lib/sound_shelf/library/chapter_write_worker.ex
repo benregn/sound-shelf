@@ -1,14 +1,17 @@
 defmodule SoundShelf.Library.ChapterWriteWorker do
   @moduledoc """
-  Writes one audiobook's draft chapter marks into its owned master.
+  Runs the mutually exclusive chapter-file operation of one audiobook.
 
-  The worker is a plain Oban worker on the `chapters` queue. Its job
-  arguments carry nothing but the audiobook ID. The storage root and every
-  technical setting come from the server's own configuration, never from
-  the job.
+  The worker is a plain Oban worker on the `chapters` queue. A chapter-write
+  job carries only the audiobook ID — including every job written before the
+  restore existed — while a restore job carries the same ID and the validated
+  `"restore"` operation. Both shapes are unique on the audiobook ID alone, so
+  a save and a restore can never interleave. The storage root and every
+  technical setting come from the server's own configuration, never from the
+  job.
 
-  Every attempt answers the same question from the file itself before it
-  writes anything: what are the master's chapters against the pending
+  Every write attempt answers the same question from the file itself before
+  it writes anything: what are the master's chapters against the pending
   write. The pending write is derived from the book's current draft marks,
   which are frozen for as long as the queue owns the job, so they are the
   write the listener confirmed.
@@ -24,23 +27,29 @@ defmodule SoundShelf.Library.ChapterWriteWorker do
     would silently replace chapters the write never produced, so the job
     is discarded instead of retried.
 
-  A failure before the replacement — a failed probe, a failed remux, a
-  failed verification, a failed sync — is an ordinary error and the job
-  retries. When the attempts are spent the draft is editable again,
-  because the original master is untouched. A failure after the
-  replacement is indistinguishable from success at the queue, so the next
-  attempt's probe finishes the job without rewriting.
+  A restore attempt also probes the file itself. A chaptered master is
+  replaced by its verified pre-chapters backup. A chapterless master on a
+  first attempt means no restore was owed and is refused; on a later attempt
+  it means an earlier attempt was interrupted after the atomic replacement,
+  so the job finishes without renaming anything again.
 
-  The write is announced on the audiobook's own topic after every
+  A failure before either replacement — a failed probe, remux, verification
+  or sync — is an ordinary error and the job retries. A failure after the
+  replacement is indistinguishable from success at the queue, so the next
+  attempt's probe finishes the job without rewriting or restoring again.
+
+  The operation is announced on the audiobook's own topic after every
   attempt, so a listening page rereads the book instead of trusting the
-  outcome it is told. The announcement is best-effort: the write is
-  already decided when it runs, and its failure never changes the job's
-  answer.
+  outcome it is told. That early announcement is only a hint while the queue
+  still owns the job; `ChapterWriteJobEvents` announces once more after Oban
+  records a terminal state. Both announcements are best-effort: the
+  operation is already decided when they run, and their failure never
+  changes the job's answer.
   """
 
   # An active job is one the queue still owns: available, scheduled,
   # executing, retryable or suspended. The period is infinite, so an active
-  # job blocks a second write for as long as it is active.
+  # job blocks the book's other chapter operation for as long as it is active.
   use Oban.Worker,
     queue: :chapters,
     max_attempts: 3,
@@ -55,6 +64,7 @@ defmodule SoundShelf.Library.ChapterWriteWorker do
   alias SoundShelf.Library
   alias SoundShelf.Library.ChapterWrite
   alias SoundShelf.Media
+  alias SoundShelf.PubSubBroadcast
   alias SoundShelf.Storage
 
   require Logger
@@ -65,14 +75,22 @@ defmodule SoundShelf.Library.ChapterWriteWorker do
   @doc """
   Runs the job with trusted per-call options.
 
-  The job arguments carry nothing but the audiobook ID. The options are
-  application code for this call, never job arguments: the `:root` is the
-  storage root and the rest are the media preparation's own technical
-  options.
+  A write job carries nothing but the audiobook ID; a restore job adds only
+  the validated `"restore"` operation. The options are application code for
+  this call, never job arguments: the `:root` is the storage root and the
+  rest are the media preparation's own technical options.
   """
   def perform(%Oban.Job{args: %{"audiobook_id" => audiobook_id} = args}, opts)
       when is_binary(audiobook_id) and map_size(args) == 1 do
     write_audiobook(audiobook_id, opts)
+  end
+
+  def perform(
+        %Oban.Job{args: %{"audiobook_id" => audiobook_id, "operation" => "restore"} = args} = job,
+        opts
+      )
+      when is_binary(audiobook_id) and map_size(args) == 2 do
+    restore_audiobook(audiobook_id, Map.get(job, :attempt) || 1, opts)
   end
 
   def perform(%Oban.Job{}, _opts), do: {:error, :invalid_arguments}
@@ -96,6 +114,57 @@ defmodule SoundShelf.Library.ChapterWriteWorker do
          {:ok, media} <- probe(record, reference, opts),
          {:ok, chapters} <- pending_chapters(record, media) do
       write_decision(record, reference, chapters, opts)
+    end
+  end
+
+  # A restore attempt is announced exactly like a write attempt. The page
+  # still reads the file and the queue again; the announcement is only the
+  # hint that they may have changed.
+  defp restore_audiobook(audiobook_id, attempt, opts) do
+    result = restore(audiobook_id, attempt, opts)
+    announce(audiobook_id)
+    result
+  end
+
+  defp restore(audiobook_id, attempt, opts) do
+    with {:ok, record} <- audiobook(audiobook_id),
+         {:ok, reference} <- master_reference(record),
+         {:ok, media} <- probe(record, reference, opts) do
+      restore_decision(record, reference, media, attempt, opts)
+    end
+  end
+
+  # The file itself decides the retry shape. A chapterless master on a first
+  # attempt means the restore was started for a book that did not need it,
+  # so it is refused. On a later attempt the same file means an earlier
+  # attempt was interrupted after the atomic replacement: the restore is
+  # already finished and must not be performed again. Only a chaptered
+  # master is restored.
+  defp restore_decision(record, reference, media, attempt, opts) do
+    case Map.get(media, :chapters) do
+      chapters when chapters in [[], nil] ->
+        if attempt > 1 do
+          :ok
+        else
+          {:discard, :not_saved}
+        end
+
+      _chaptered ->
+        restore_master(record, reference, opts)
+    end
+  end
+
+  defp restore_master(record, reference, opts) do
+    case Media.restore_original_master(reference, media_options(opts)) do
+      {:ok, _restored} ->
+        :ok
+
+      {:error, :backup_missing} ->
+        {:discard, :no_backup}
+
+      {:error, reason} ->
+        warning("restore_failed", record.id, reason)
+        {:error, reason}
     end
   end
 
@@ -159,7 +228,7 @@ defmodule SoundShelf.Library.ChapterWriteWorker do
   # write, the pending chapters are already finished, and any other chapters
   # are never rewritten.
   defp write_decision(record, reference, chapters, opts) do
-    case Media.chapters_state(reference, chapters, write_options(opts)) do
+    case Media.chapters_state(reference, chapters, media_options(opts)) do
       {:ok, :absent} -> write_chapters(record, reference, chapters, opts)
       {:ok, :match} -> :ok
       {:ok, :mismatch} -> {:discard, :chapters_mismatch}
@@ -168,7 +237,7 @@ defmodule SoundShelf.Library.ChapterWriteWorker do
   end
 
   defp write_chapters(record, reference, chapters, opts) do
-    case Media.write_chapters(reference, chapters, write_options(opts)) do
+    case Media.write_chapters(reference, chapters, media_options(opts)) do
       {:ok, _written} ->
         :ok
 
@@ -191,9 +260,8 @@ defmodule SoundShelf.Library.ChapterWriteWorker do
   # announces nothing — the write is already decided, and the next read
   # shows it either way.
   defp announce(audiobook_id) do
-    with true <- Process.whereis(SoundShelf.PubSub) != nil,
-         {:ok, topic} <- Library.audiobook_topic(audiobook_id) do
-      Phoenix.PubSub.broadcast(SoundShelf.PubSub, topic, {:chapters_changed, audiobook_id})
+    with {:ok, topic} <- Library.audiobook_topic(audiobook_id) do
+      PubSubBroadcast.broadcast(SoundShelf.PubSub, topic, {:chapters_changed, audiobook_id})
     end
 
     :ok
@@ -201,7 +269,7 @@ defmodule SoundShelf.Library.ChapterWriteWorker do
 
   # The media options carry the worker's own storage root, so a technical
   # option can never redirect the write to another tree.
-  defp write_options(opts) do
+  defp media_options(opts) do
     opts
     |> Keyword.delete(:root)
     |> Keyword.merge(storage_options(opts))

@@ -333,7 +333,7 @@ defmodule SoundShelf.Yoto.Delivery do
   # broadcast boundary is non-raising, so notification failure cannot turn a
   # committed write into a caller failure.
   pub_sub do
-    module SoundShelf.Yoto.DeliveryBroadcast
+    module SoundShelf.PubSubBroadcast
     name SoundShelf.PubSub
     prefix "yoto"
 

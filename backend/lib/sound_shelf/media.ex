@@ -443,6 +443,60 @@ defmodule SoundShelf.Media do
   end
 
   @doc """
+  Restores the verified pre-chapters original of a book's published master.
+
+  The reference is the book's owned master reference. The backup is chosen
+  and consumed by `SoundShelf.Storage.restore_master_backup/3`; this media
+  operation supplies the verification that decides whether that backup really
+  is the original media the chapter write preserved. The backup must probe as
+  the same supported codec, container, sample rate and channel layout as the
+  current master, carry no embedded chapters, keep the compressed audio
+  stream byte-identical and preserve the same supported tags and attached
+  artwork. A failed verification leaves the chaptered master untouched.
+
+  No remux or copy is needed: the backup already is the original file. Once
+  verified, the backup itself is atomically renamed over the master path, so
+  the master path is never missing. The result carries the consumed backup's
+  owned relative path under `:restored_backup_path`.
+  """
+  @spec restore_original_master(Storage.Master.t(), keyword()) ::
+          {:ok, map()} | {:error, atom()}
+  def restore_original_master(reference, opts \\ []) do
+    with {:ok, master_path} <- Storage.resolve_master(reference, storage_options(opts)),
+         {:ok, master_media} <- Audio.probe(master_path, probe_options(opts)),
+         {:ok, format} <- supported_format(master_media) do
+      Storage.restore_master_backup(
+        reference,
+        &verify_original_backup(&1, master_path, master_media, format, opts),
+        storage_options(opts)
+      )
+    end
+  end
+
+  # The backup must be the original media the chapter write preserved: the
+  # same supported format and layout, no chapters, byte-identical compressed
+  # audio and the same supported tags and artwork. These are the write's own
+  # comparisons, with the backup as the candidate and chapter absence as the
+  # restored shape.
+  defp verify_original_backup(backup_path, master_path, master_media, format, opts) do
+    with {:ok, media} <- probe_candidate(backup_path, opts),
+         :ok <- check_candidate_codec(media, format),
+         :ok <- check_candidate_layout(media, format),
+         :ok <- check_no_embedded_chapters(media),
+         :ok <- check_identical_audio(master_path, backup_path, format.demuxer, opts),
+         :ok <- check_remuxed_tags(media.tags, master_media.tags) do
+      check_remuxed_artwork(
+        media,
+        master_path,
+        backup_path,
+        master_media,
+        format.demuxer,
+        opts
+      )
+    end
+  end
+
+  @doc """
   Compares the master's embedded chapters against a write the caller intends.
 
   The chapters are the same write-shaped list `write_chapters/3` accepts —
@@ -1874,9 +1928,6 @@ defmodule SoundShelf.Media do
   defp probe_options(opts), do: Keyword.get(opts, :probe, [])
 
   defp storage_options(opts) do
-    case Keyword.fetch(opts, :root) do
-      {:ok, root} -> [root: root]
-      :error -> []
-    end
+    Keyword.take(opts, [:root, :sync_directory_fun])
   end
 end

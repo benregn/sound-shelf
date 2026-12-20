@@ -80,4 +80,32 @@ defmodule SoundShelf.Library.ChapterWrite do
 
     Repo.exists?(query)
   end
+
+  @doc """
+  The operation the queue still owns for the audiobook.
+
+  Jobs written before the restore existed carry only the audiobook ID; their
+  missing operation is the original chapter write. The answer is `:restore`
+  only for the validated restore operation. With no active job there is no
+  operation. The queue is the same truth `saving?/1` reads, so a crashed
+  writer or restorer keeps its operation visible until the job finishes or
+  fails.
+  """
+  @spec active_operation(String.t()) :: :write | :restore | nil
+  def active_operation(audiobook_id) when is_binary(audiobook_id) do
+    query =
+      from(job in Oban.Job,
+        where: job.worker == @worker and job.queue == @queue,
+        where: job.args["audiobook_id"] == ^audiobook_id,
+        where: job.state in ^@active_states,
+        select: job.args,
+        limit: 1
+      )
+
+    case Repo.one(query) do
+      nil -> nil
+      %{"operation" => "restore"} -> :restore
+      _write_args -> :write
+    end
+  end
 end

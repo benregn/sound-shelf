@@ -1,4 +1,4 @@
-defmodule SoundShelf.Yoto.Isolated do
+defmodule SoundShelf.Isolated do
   @moduledoc """
   Runs a small fallible operation in a supervised, unlinked task.
 
@@ -20,8 +20,8 @@ defmodule SoundShelf.Yoto.Isolated do
   @spec call((-> result)) :: {:ok, result} | {:error, :isolated_exit | :supervisor_unavailable}
         when result: var
   def call(fun) when is_function(fun, 0) do
-    if Process.whereis(SoundShelf.Yoto.TaskSupervisor) do
-      task = Task.Supervisor.async_nolink(SoundShelf.Yoto.TaskSupervisor, fun)
+    if Process.whereis(SoundShelf.TaskSupervisor) do
+      task = Task.Supervisor.async_nolink(SoundShelf.TaskSupervisor, fun)
 
       case Task.yield(task, :infinity) do
         {:ok, result} -> {:ok, result}

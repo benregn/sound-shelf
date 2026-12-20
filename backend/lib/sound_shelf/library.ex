@@ -35,6 +35,8 @@ defmodule SoundShelf.Library do
       define :execution_status, action: :execution_status, args: [:audiobook_id]
       define :master_download, action: :master_download, args: [:audiobook_id]
       define :save_chapters, action: :save_chapters, args: [:audiobook_id]
+      define :restore_original, action: :restore_original, args: [:audiobook_id]
+      define :restore_original_status, action: :restore_original_status, args: [:audiobook_id]
       define :cover_read, action: :cover_read, args: [:audiobook_id]
       define :record_activity, action: :record_activity
       define :mark_ready, action: :mark_ready

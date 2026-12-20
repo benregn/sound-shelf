@@ -104,6 +104,25 @@ defmodule SoundShelfWeb.AudiobookLive.Chapters do
   end
 
   @impl Phoenix.LiveView
+  def handle_event("restore_original", _params, socket) do
+    socket =
+      case Library.restore_original(socket.assigns.audiobook.id) do
+        {:ok, %{outcome: :started}} ->
+          socket
+          |> assign(:write_error, nil)
+          |> derive_write_state()
+
+        {:ok, %{outcome: outcome}} ->
+          failed_restore(socket, outcome)
+
+        {:error, _error} ->
+          failed_restore(socket, nil)
+      end
+
+    {:noreply, socket}
+  end
+
+  @impl Phoenix.LiveView
   def handle_event("unmark", %{"id" => mark_id}, socket) do
     socket =
       case Enum.find(socket.assigns.marks, &(&1.id == mark_id)) do
@@ -214,21 +233,40 @@ defmodule SoundShelfWeb.AudiobookLive.Chapters do
   defp save_error_message(:embedded_chapters), do: "The master already has embedded chapters."
   defp save_error_message(_outcome), do: "The chapters could not be saved. Nothing was written."
 
+  # The restore refusal is one fixed outcome. The write state is derived
+  # again either way: a no-backup refusal also hides the restore control.
+  defp failed_restore(socket, outcome) do
+    socket
+    |> assign(:write_error, restore_error_message(outcome))
+    |> derive_write_state()
+  end
+
+  defp restore_error_message(:saving), do: "A chapter operation is already in progress."
+
+  defp restore_error_message(:no_backup),
+    do: "The original backup is no longer available for this audiobook."
+
+  defp restore_error_message(:not_saved), do: "This audiobook already has no embedded chapters."
+
+  defp restore_error_message(_outcome), do: "The original file could not be restored."
+
   # The saved starts of the book, sorted by position. A read failure is a
   # failure of the page itself, never an empty list that looks like truth.
   defp list_marks(audiobook), do: Library.list_chapter_marks!(audiobook.id)
 
   # The write state of the book is derived, never stored: saving while the
-  # queue owns the write job, saved when the master carries embedded
-  # chapters, a draft otherwise. Every derivation reads the master itself
-  # again, so the page never shows a remembered intention as truth. The
-  # derive keeps exactly what the rendering needs: the codec of a draft —
-  # the written preview starts depend on it — and the file's own chapters
-  # of a saved book.
+  # queue owns a write job, restoring while a restore still has a chaptered
+  # master to replace, saved when the master carries embedded chapters, and
+  # a draft otherwise. Every derivation reads the master itself again, so
+  # the page never shows a remembered intention as truth. The derive keeps
+  # exactly what the rendering needs: the codec of a draft — the written
+  # preview starts depend on it — the file's own chapters of a saved book
+  # and the backup availability of the restore control.
   defp derive_write_state(socket) do
     socket
     |> assign(:write_state, :unavailable)
     |> assign(:codec, nil)
+    |> assign(:restore_state, :unavailable)
     # The file chapters are a small list written once per derive and read
     # again after every write event; a stream or temporary assigns, which
     # reset between renders, would drop them.
@@ -240,8 +278,10 @@ defmodule SoundShelfWeb.AudiobookLive.Chapters do
   # The file decides before the queue: chapters already embedded are the
   # finished write, even while the job's own bookkeeping is still settling
   # — the replacement is atomic, so embedded chapters are never a partial
-  # state. Only a chapterless master is asked whether the queue still owns
-  # its write: saving while it does, a draft otherwise.
+  # state. Any active restore is restoring, whether the file is still
+  # chaptered or the atomic replacement already happened: the job's ownership
+  # still freezes the draft until settlement. Only a chapter write asks
+  # whether the chapterless file still owes the write.
   defp assign_write_state(%{assigns: %{audiobook: audiobook}} = socket) do
     if audiobook.state == :ready do
       probe_write_state(socket)
@@ -266,21 +306,52 @@ defmodule SoundShelfWeb.AudiobookLive.Chapters do
   end
 
   defp media_state(%{assigns: %{audiobook: audiobook}} = socket, media) do
+    operation = ChapterWrite.active_operation(audiobook.id)
+
     case Map.get(media, :chapters) do
       chapters when chapters in [[], nil] ->
         socket
-        |> assign(:write_state, chapterless_state(audiobook.id))
+        |> assign(:write_state, chapterless_state(operation))
         |> assign(:codec, media.codec)
 
       embedded ->
-        socket
-        |> assign(:write_state, :saved)
-        |> assign(:file_chapters, normalize_chapters(embedded))
+        if operation == :restore do
+          socket
+          |> assign(:write_state, :restoring)
+          |> assign(:file_chapters, normalize_chapters(embedded))
+        else
+          socket
+          |> assign(:write_state, :saved)
+          |> assign(:file_chapters, normalize_chapters(embedded))
+          |> assign_restore_state(operation)
+        end
     end
   end
 
-  defp chapterless_state(audiobook_id) do
-    if ChapterWrite.saving?(audiobook_id), do: :saving, else: :draft
+  # A chapterless file with an active restore may already be restored, but
+  # the queue still owns the draft until the job settles. A retrying restore
+  # therefore stays restoring; only settlement may reveal the editable draft.
+  defp chapterless_state(:write), do: :saving
+  defp chapterless_state(:restore), do: :restoring
+  defp chapterless_state(_operation), do: :draft
+
+  # The restore control is available only when no chapter operation is
+  # active and the book's own backup still exists. A missing backup is
+  # distinct in the page; every other failure only makes restore unavailable.
+  defp assign_restore_state(socket, operation) do
+    state =
+      if operation != nil do
+        :unavailable
+      else
+        case Library.restore_original_status(socket.assigns.audiobook.id) do
+          {:ok, %{outcome: :available}} -> :available
+          {:ok, %{outcome: :no_backup}} -> :gone
+          {:ok, _unavailable} -> :unavailable
+          {:error, _error} -> :unavailable
+        end
+      end
+
+    assign(socket, :restore_state, state)
   end
 
   # The file's own chapters for the read-only saved view: title and start,
@@ -329,8 +400,49 @@ defmodule SoundShelfWeb.AudiobookLive.Chapters do
       <div :if={@write_state == :saved} id="chapters-saved" class="mt-4 text-sm">
         <p class="font-medium">The chapters are saved in the audio file.</p>
         <p class="text-base-content/70">
-          In this release they cannot be edited here. The original file is kept as a backup for 30 days.
+          The marked starts are read-only while these chapters are in the file.
         </p>
+
+        <div :if={@restore_state == :available} id="chapter-restore-available" class="mt-2">
+          <p class="text-base-content/70">
+            The original file is kept as a backup for 30 days after saving. Restoring it replaces the chaptered file and makes the saved marks editable again.
+          </p>
+          <button
+            id="restore-original-button"
+            type="button"
+            phx-click="restore_original"
+            data-confirm="Restore the original file? This replaces the chaptered file. The saved chapter marks stay stored and become editable again."
+            class="btn btn-sm mt-2"
+          >
+            Restore original file
+          </button>
+        </div>
+
+        <p
+          :if={@restore_state == :gone}
+          id="chapter-restore-gone"
+          class="mt-2 text-base-content/70"
+        >
+          No original backup is available for this audiobook, so these chapters cannot be changed here.
+        </p>
+
+        <p
+          :if={@restore_state == :unavailable}
+          id="chapter-restore-unavailable"
+          class="mt-2 text-base-content/70"
+        >
+          Restoring the original file is not available right now.
+        </p>
+
+        <p
+          :if={@write_error}
+          id="chapter-restore-error"
+          role="alert"
+          class="mt-2 text-sm text-error"
+        >
+          {@write_error}
+        </p>
+
         <ol id="file-chapters" class="mt-2 space-y-1">
           <li
             :for={chapter <- @file_chapters}
@@ -343,6 +455,13 @@ defmodule SoundShelfWeb.AudiobookLive.Chapters do
             </span>
           </li>
         </ol>
+      </div>
+
+      <div :if={@write_state == :restoring} id="chapters-restoring" class="mt-4 text-sm">
+        <p class="font-medium">Restoring the original audio file…</p>
+        <p class="text-base-content/70">
+          The marked starts are frozen while the restore runs. This takes a few seconds.
+        </p>
       </div>
 
       <div :if={@write_state == :saving} id="chapters-saving" class="mt-4 text-sm">
@@ -511,9 +630,8 @@ defmodule SoundShelfWeb.AudiobookLive.Chapters do
           <h2 class="text-lg font-medium">Save chapters to the file</h2>
           <p class="text-sm text-base-content/70">
             This writes the chapters into the audio file itself, in place. The audio, the tags and
-            the artwork stay exactly as they are — nothing is re-encoded. In this release the saved
-            chapters cannot be edited here afterwards. The original file is kept as a backup for
-            30 days.
+            the artwork stay exactly as they are — nothing is re-encoded. The original file is
+            kept as a backup for 30 days; restoring it makes the saved marks editable again.
           </p>
           <ol id="save-preview" class="mt-2 space-y-1">
             <li

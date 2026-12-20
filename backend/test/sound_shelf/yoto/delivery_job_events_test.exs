@@ -10,9 +10,9 @@ defmodule SoundShelf.Yoto.DeliveryJobEventsTest do
   import ExUnit.CaptureLog
   import SoundShelf.Yoto.VaultFixture, only: [install_synthetic_vault: 1]
 
+  alias SoundShelf.PubSubBroadcast
   alias SoundShelf.Repo
   alias SoundShelf.Yoto
-  alias SoundShelf.Yoto.DeliveryBroadcast
   alias SoundShelf.Yoto.DeliveryFixture
   alias SoundShelf.Yoto.DeliveryJobEvents
 
@@ -38,7 +38,7 @@ defmodule SoundShelf.Yoto.DeliveryJobEventsTest do
     ]
 
     for {event, metadata} <- ignored do
-      assert :ok = DeliveryJobEvents.handle_event(event, %{}, metadata, nil)
+      assert :ok = handle_event(event, %{}, metadata, nil)
     end
 
     refute_received {:yoto_delivery_changed, _audiobook_id}
@@ -49,7 +49,7 @@ defmodule SoundShelf.Yoto.DeliveryJobEventsTest do
     subscribe_delivery(fixture.ready)
 
     assert :ok =
-             DeliveryJobEvents.handle_event(
+             handle_event(
                [:oban, :job, :stop],
                %{},
                %{state: :cancelled, job: job(delivery.id)},
@@ -97,7 +97,7 @@ defmodule SoundShelf.Yoto.DeliveryJobEventsTest do
     start_supervised!({Registry, keys: :duplicate, name: SoundShelf.PubSubWithoutMeta})
 
     raising_publication = fn audiobook_id ->
-      DeliveryBroadcast.broadcast(
+      PubSubBroadcast.broadcast(
         SoundShelf.PubSubWithoutMeta,
         Yoto.delivery_topic!(audiobook_id),
         {:yoto_delivery_changed, audiobook_id}
@@ -172,7 +172,7 @@ defmodule SoundShelf.Yoto.DeliveryJobEventsTest do
       rescued_jobs: []
     }
 
-    assert :ok = DeliveryJobEvents.handle_event([:oban, :plugin, :stop], %{}, metadata, nil)
+    assert :ok = handle_event([:oban, :plugin, :stop], %{}, metadata, nil)
 
     assert_received {:yoto_delivery_changed, audiobook_id}
     assert audiobook_id == fixture.ready.id
@@ -207,10 +207,14 @@ defmodule SoundShelf.Yoto.DeliveryJobEventsTest do
     ]
 
     for metadata <- ignored do
-      assert :ok = DeliveryJobEvents.handle_event([:oban, :plugin, :stop], %{}, metadata, nil)
+      assert :ok = handle_event([:oban, :plugin, :stop], %{}, metadata, nil)
     end
 
     refute_received {:yoto_delivery_changed, _audiobook_id}
+  end
+
+  defp handle_event(event, measurements, metadata, _config) do
+    :telemetry.execute(event, measurements, metadata)
   end
 
   defp accepted_delivery(root) do

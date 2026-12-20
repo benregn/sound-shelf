@@ -34,8 +34,7 @@ defmodule SoundShelf.Library.Audiobook.Actions.MasterDownload do
   use Ash.TypedStruct
 
   alias SoundShelf.Audio
-  alias SoundShelf.Library.Audiobook
-  alias SoundShelf.Storage
+  alias SoundShelf.Library.Audiobook.Actions.ReadyMaster
 
   typed_struct do
     field :outcome, :atom,
@@ -73,33 +72,14 @@ defmodule SoundShelf.Library.Audiobook.Actions.MasterDownload do
   """
   @spec resolve(String.t(), String.t() | nil) :: {:ok, struct()}
   def resolve(audiobook_id, storage_root \\ nil) when is_binary(audiobook_id) do
-    {:ok, of(fetch(audiobook_id), storage_root)}
+    {:ok, of(ReadyMaster.resolve(audiobook_id, storage_root))}
   end
 
-  # The record of the audiobook, reloaded from the database. An ID that names
-  # no audiobook has no master.
-  defp fetch(audiobook_id) do
-    case Ash.get(Audiobook, audiobook_id) do
-      {:ok, record} -> record
-      {:error, _error} -> nil
-    end
-  end
-
-  # Only a ready audiobook owns a master that can be served.
-  defp of(nil, _storage_root), do: %__MODULE__{outcome: :not_found}
-
-  defp of(record, storage_root) do
-    case record.state do
-      :ready -> ready(record, storage_root)
-      _not_ready -> %__MODULE__{outcome: :not_ready}
-    end
-  end
-
-  # The owned master of a ready audiobook.
-  defp ready(record, storage_root) do
-    with {:ok, master_path} <- master_path(record),
-         {:ok, path} <- resolve_owned_master(record, master_path, storage_root),
-         {:ok, filename} <- safe_filename(master_path),
+  # Only a ready audiobook owns a master that can be served. The shared
+  # resolution has already revalidated the owned file; this action adds the
+  # download's own filename, media-type and readability contract.
+  defp of({:ok, _reference, master_path, path}) do
+    with {:ok, filename} <- safe_filename(master_path),
          {:ok, media_type} <- media_type(master_path),
          :ok <- readable(path) do
       %__MODULE__{
@@ -113,31 +93,12 @@ defmodule SoundShelf.Library.Audiobook.Actions.MasterDownload do
     end
   end
 
-  # The published master of the record. A ready record always names one.
-  defp master_path(%{master_path: master_path}) when is_binary(master_path),
-    do: {:ok, master_path}
+  defp of({:error, :not_found}), do: %__MODULE__{outcome: :not_found}
 
-  defp master_path(_record), do: {:error, :invalid_master}
+  defp of({:error, :not_ready}), do: %__MODULE__{outcome: :not_ready}
 
-  # The checked owned-master resolution of the storage module. The reference
-  # carries the record's own identity and its own published master.
-  defp resolve_owned_master(record, master_path, storage_root) do
-    reference = %Storage.Master{
-      audiobook_id: record.id,
-      storage_directory: record.storage_directory,
-      master_path: master_path
-    }
-
-    case Storage.resolve_master(reference, storage_options(storage_root)) do
-      {:ok, path} -> {:ok, path}
-      {:error, reason} -> {:error, storage_reason(reason)}
-    end
-  end
-
-  # The storage root comes from the trusted per-call input. Without it the
-  # storage module uses the configured root.
-  defp storage_options(storage_root) when is_binary(storage_root), do: [root: storage_root]
-  defp storage_options(_storage_root), do: []
+  defp of({:error, reason}),
+    do: %__MODULE__{outcome: :unavailable, reason: storage_reason(reason)}
 
   # The bounded reasons of the storage module. A raw reason never leaves this
   # module.

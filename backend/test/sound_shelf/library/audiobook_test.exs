@@ -1880,15 +1880,17 @@ defmodule SoundShelf.Library.AudiobookTest do
                :execution_status,
                :master_download,
                :save_chapters,
+               :restore_original,
+               :restore_original_status,
                :cover_read,
                :audiobook_topic,
                :library_topic
              ]
 
       # The generic actions read the transient execution status, the owned
-      # ready master or saved cover by ID, name the announcement topics, and
-      # clean up a rejected acceptance through its private reference or
-      # reservation.
+      # ready master or saved cover by ID, start or read chapter-file
+      # operations, name the announcement topics, and clean up a rejected
+      # acceptance through its private reference or reservation.
       generic = Enum.filter(actions, &(&1.type == :action))
 
       assert Enum.map(generic, & &1.name) == [
@@ -1897,6 +1899,8 @@ defmodule SoundShelf.Library.AudiobookTest do
                :execution_status,
                :master_download,
                :save_chapters,
+               :restore_original,
+               :restore_original_status,
                :cover_read,
                :audiobook_topic,
                :library_topic
@@ -1914,6 +1918,8 @@ defmodule SoundShelf.Library.AudiobookTest do
                {:execution_status, [{:audiobook_id, true}]},
                {:master_download, [{:audiobook_id, true}, {:storage_root, false}]},
                {:save_chapters, [{:audiobook_id, true}, {:storage_root, false}]},
+               {:restore_original, [{:audiobook_id, true}, {:storage_root, false}]},
+               {:restore_original_status, [{:audiobook_id, true}, {:storage_root, false}]},
                {:cover_read, [{:audiobook_id, true}, {:storage_root, false}]},
                {:audiobook_topic, [{:audiobook_id, true}]},
                {:library_topic, []}
