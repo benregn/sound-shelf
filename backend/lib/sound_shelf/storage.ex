@@ -47,6 +47,7 @@ defmodule SoundShelf.Storage do
   @backup_directory ".pre-chapters"
   @backup_max_age_seconds 30 * 86_400
   @temp_max_age_seconds 86_400
+  @replacement_in_progress ".replace-in-progress"
 
   @doc "Reserves a private audiobook directory before a source format is known."
   def reserve_audiobook(metadata, opts \\ [])
@@ -479,10 +480,16 @@ defmodule SoundShelf.Storage do
   and carries its modification time. Abandoned replacement temporaries and
   send views are removed once they are a full day old — temporaries by
   their own modification time, send views by the creation time in their
-  name, since they are hard links too. No legitimate remux or upload runs
-  a full day, so an active attempt is never touched. Masters, recent
-  artifacts, foreign files and everything outside an owned book directory
-  stay exactly as they are. The result is the number of removed files.
+  name, since they are hard links too.
+
+  Temporaries are additionally protected by the replacement attempt's own
+  liveness: while a fresh `.replace-in-progress` marker exists in the book
+  directory, no temporary is touched no matter how aged it looks, because
+  the attempt may be suspended rather than dead. A stale marker is removed
+  itself — its attempt is long dead — so a leak can never jam the sweep.
+  Masters, recent artifacts, foreign files and everything outside an owned
+  book directory stay exactly as they are. The result is the number of
+  removed files.
   """
   @spec sweep_chapter_backups(keyword()) :: {:ok, non_neg_integer()} | {:error, atom()}
   def sweep_chapter_backups(opts \\ []) do
@@ -535,18 +542,47 @@ defmodule SoundShelf.Storage do
          stat_fun,
          sync_fun
        ) do
-    case produce.(temporary) do
+    case write_in_progress_marker(book_path) do
       :ok ->
-        replace_verified(master_path, temporary, directory, master, book_path, stat_fun, sync_fun)
+        case produce.(temporary) do
+          :ok ->
+            replace_verified(
+              master_path,
+              temporary,
+              directory,
+              master,
+              book_path,
+              stat_fun,
+              sync_fun
+            )
 
-      {:error, reason} when is_atom(reason) ->
-        {:error, reason}
+          {:error, reason} when is_atom(reason) ->
+            {:error, reason}
 
-      _invalid_result ->
+          _invalid_result ->
+            {:error, :replacement_failed}
+        end
+
+      {:error, _reason} ->
         {:error, :replacement_failed}
     end
   after
     File.rm(temporary)
+    book_path |> Path.join(@replacement_in_progress) |> File.rm()
+  end
+
+  # The in-progress marker is the attempt's liveness the monthly sweep
+  # respects: it is written before the callback creates anything and removed
+  # last, so a sweep that finds it fresh knows an attempt is running or only
+  # just died and leaves every temporary of the book alone. A plain
+  # overwrite is right: a marker leaked by a hard kill is refreshed by the
+  # next attempt instead of failing it.
+  defp write_in_progress_marker(book_path) do
+    path = Path.join(book_path, @replacement_in_progress)
+
+    with :ok <- File.write(path, "") do
+      File.chmod(path, 0o600)
+    end
   end
 
   defp replace_verified(master_path, temporary, directory, master, book_path, stat_fun, sync_fun) do
@@ -1375,7 +1411,38 @@ defmodule SoundShelf.Storage do
   # and the owned validation passes. Anything else stays untouched.
   defp sweep_owned_book(book_path, directory, backup_cutoff, temp_cutoff, stat_fun) do
     case sweep_ownership(book_path, directory, stat_fun) do
-      :ok -> sweep_backups(book_path, backup_cutoff) + sweep_stale_temps(book_path, temp_cutoff)
+      :ok -> sweep_backups(book_path, backup_cutoff) + sweep_guarded_temps(book_path, temp_cutoff)
+      {:error, _reason} -> 0
+    end
+  end
+
+  # An in-progress marker is the replacement attempt's liveness. A fresh one
+  # means an attempt is running or only just died — possibly suspended, not
+  # gone — so no temporary of the book is a removal candidate, no matter how
+  # aged it looks. A stale one means the attempt is long dead: the marker
+  # itself is removed so sweeping can never jam on a leak, and the
+  # temporaries are aged normally. An attempt unlucky enough to be suspended
+  # past a full day can still lose its temporary, but the write then fails
+  # and its job retries with a fresh one. The lstat never follows a symlink,
+  # so only the regular marker the replacement itself writes counts.
+  defp sweep_guarded_temps(book_path, temp_cutoff) do
+    marker_path = Path.join(book_path, @replacement_in_progress)
+
+    case File.lstat(marker_path, time: :posix) do
+      {:ok, %File.Stat{type: :regular, mtime: mtime}} when mtime < temp_cutoff ->
+        remove_stale_marker(marker_path) + sweep_stale_temps(book_path, temp_cutoff)
+
+      {:ok, %File.Stat{type: :regular}} ->
+        0
+
+      _absent_or_foreign ->
+        sweep_stale_temps(book_path, temp_cutoff)
+    end
+  end
+
+  defp remove_stale_marker(marker_path) do
+    case File.rm(marker_path) do
+      :ok -> 1
       {:error, _reason} -> 0
     end
   end

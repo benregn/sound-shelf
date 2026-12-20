@@ -160,6 +160,63 @@ defmodule SoundShelf.Storage.ChapterBackupSweepTest do
     assert File.exists?(recent_view)
   end
 
+  test "an aged temporary of a live attempt survives the sweep", %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+    {reference, master_file} = publish_master(storage_root, root, "mp3", "The Long Book")
+    book = Path.dirname(master_file)
+    test_pid = self()
+
+    # The callback writes the temporary, reports and then blocks until the
+    # test releases it — a live attempt whose temporary ages underneath it,
+    # the laptop-sleep shape the review reproduced.
+    produce = fn temporary ->
+      File.write!(temporary, "chaptered audio")
+      send(test_pid, {:attempt_live, temporary})
+
+      receive do
+        :release -> :ok
+      end
+    end
+
+    task = Task.async(fn -> Storage.replace_master(reference, produce, root: storage_root) end)
+    assert_receive {:attempt_live, temporary}, 1_000
+
+    File.touch!(temporary, {{2020, 1, 1}, {0, 0, 0}})
+
+    # The temporary is two days old by its inode, but the fresh in-progress
+    # marker proves the attempt live, so the sweep touches nothing.
+    marker = Path.join(book, ".replace-in-progress")
+    assert {:ok, 0} = Storage.sweep_chapter_backups(root: storage_root)
+    assert File.exists?(temporary)
+    assert File.exists?(marker)
+
+    # Released, the attempt completes the replacement normally and both the
+    # temporary and the marker are gone.
+    send(task.pid, :release)
+    assert {:ok, %{backup_path: _backup}} = Task.await(task)
+    refute File.exists?(temporary)
+    refute File.exists?(marker)
+  end
+
+  test "a stale in-progress marker is removed so a leak cannot jam the sweep", %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+    book = reserve_book(storage_root)
+    uuid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+
+    stale_temp = write_file(book, ".replace-#{uuid}.mp3")
+    marker = write_file(book, ".replace-in-progress")
+
+    for path <- [stale_temp, marker] do
+      File.touch!(path, {{2020, 1, 1}, {0, 0, 0}})
+    end
+
+    # Both are days old, so the attempt is long dead: the marker is removed
+    # with the temporary instead of protecting the leak forever.
+    assert {:ok, 2} = Storage.sweep_chapter_backups(root: storage_root)
+    refute File.exists?(marker)
+    refute File.exists?(stale_temp)
+  end
+
   test "a directory without a valid owner marker is never swept", %{tmp_dir: root} do
     storage_root = Path.join(root, "storage")
 
