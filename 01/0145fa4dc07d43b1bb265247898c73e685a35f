@@ -1,0 +1,21 @@
+SPEC-yoto-append.md
+  s_656821d1a7a5ff::t_41495a6e04c6d9 1-32
+tasks/yoto-append-plan.md
+  s_656821d1a7a5ff::t_f74f4ed3c652ac 1-48
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "010145fa4dc07d43b1bb265247898c73e685a35f",
+  "prompts": {},
+  "sessions": {
+    "s_656821d1a7a5ff": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "9c180515-ce8c-463c-bcd9-588a2947c3c9",
+        "model": "swe-2"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
