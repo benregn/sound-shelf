@@ -171,7 +171,7 @@ defmodule SoundShelf.Storage.ReplaceMasterTest do
                reference,
                fn path ->
                  assert Path.basename(path) =~
-                          ~r/^\.restore-\d{8}T\d{6}Z-\d{8}T\d{6}Z-\d{6}\.mp3$/
+                          ~r/^\.restore-\d{8}T\d{6}Z-\d{6}-\d{8}T\d{6}Z-\d{6}\.mp3$/
 
                  assert File.stat!(path).inode == File.stat!(backup_file).inode
                  assert File.read!(path) == original_bytes
@@ -235,13 +235,139 @@ defmodule SoundShelf.Storage.ReplaceMasterTest do
     assert {:ok, 1} = Storage.sweep_chapter_backups(root: storage_root)
     refute File.exists?(expired_backup)
     assert [claim] = File.ls!(backups)
-    assert claim =~ ~r/^\.restore-\d{8}T\d{6}Z-\d{8}T\d{6}Z-\d{6}\.mp3$/
+    assert claim =~ ~r/^\.restore-\d{8}T\d{6}Z-\d{6}-\d{8}T\d{6}Z-\d{6}\.mp3$/
 
     send(restorer, :finish_verification)
 
     assert_receive {:restore_result, result}, 5_000
     assert {:ok, _restored} = result
     assert File.read!(master_file) == original_bytes
+    assert File.ls!(backups) == []
+  end
+
+  test "a retry never reuses a stale claim as its live protection", %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+    {reference, master_file} = publish(storage_root, root)
+    original_bytes = File.read!(master_file)
+    backups = backup_directory(master_file)
+
+    assert {:ok, %{backup_path: backup_path}} =
+             Storage.replace_master(
+               reference,
+               &File.write!(&1, "chaptered audio"),
+               root: storage_root
+             )
+
+    backup_file = Path.join(storage_root, backup_path)
+    expired_backup = age_backup(backup_file, 31)
+    File.rename!(backup_file, expired_backup)
+
+    assert {:error, :probe_interrupted} =
+             Storage.restore_master_backup(
+               reference,
+               fn _path -> {:error, :probe_interrupted} end,
+               root: storage_root
+             )
+
+    assert [abandoned] =
+             backups |> File.ls!() |> Enum.filter(&String.starts_with?(&1, ".restore-"))
+
+    abandoned_path = Path.join(backups, abandoned)
+    aged_claim = age_claim(abandoned_path, 2)
+    File.rename!(abandoned_path, aged_claim)
+
+    assert {:ok, _restored} =
+             Storage.restore_master_backup(
+               reference,
+               fn fresh_claim ->
+                 assert File.read!(fresh_claim) == original_bytes
+                 refute fresh_claim == aged_claim
+
+                 # The stale claim was already dropped when the fresh claim
+                 # linked. The real sweep removes the expired backup and
+                 # leaves the fresh claim this attempt is actually using, so
+                 # the original survives.
+                 assert {:ok, 1} = Storage.sweep_chapter_backups(root: storage_root)
+                 assert File.exists?(fresh_claim)
+                 :ok
+               end,
+               root: storage_root
+             )
+
+    refute File.exists?(aged_claim)
+    assert File.read!(master_file) == original_bytes
+    assert File.ls!(backups) == []
+  end
+
+  test "a live claim closes the selection-to-link sweep race", %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+    {reference, master_file} = publish(storage_root, root)
+    original_bytes = File.read!(master_file)
+    backups = backup_directory(master_file)
+
+    assert {:ok, %{backup_path: backup_path}} =
+             Storage.replace_master(
+               reference,
+               &File.write!(&1, "chaptered audio"),
+               root: storage_root
+             )
+
+    backup_file = Path.join(storage_root, backup_path)
+    expired_backup = age_backup(backup_file, 31)
+    File.rename!(backup_file, expired_backup)
+
+    assert {:ok, %{claim_path: accepted_claim}} =
+             Storage.claim_chapter_backup(reference, root: storage_root)
+
+    sweep_between_selection_and_link = fn _source, _claim ->
+      assert {:ok, _removed} = Storage.sweep_chapter_backups(root: storage_root)
+      :ok
+    end
+
+    assert {:ok, %{claim_path: fresh_claim}} =
+             Storage.claim_chapter_backup(
+               reference,
+               root: storage_root,
+               before_claim_link: sweep_between_selection_and_link
+             )
+
+    refute File.exists?(expired_backup)
+    refute File.exists?(accepted_claim)
+    assert File.read!(fresh_claim) == original_bytes
+    assert File.ls!(backups) == [Path.basename(fresh_claim)]
+  end
+
+  test "a backup swept between selection and link before acceptance is never claimed", %{
+    tmp_dir: root
+  } do
+    storage_root = Path.join(root, "storage")
+    {reference, master_file} = publish(storage_root, root)
+    backups = backup_directory(master_file)
+
+    assert {:ok, %{backup_path: backup_path}} =
+             Storage.replace_master(
+               reference,
+               &File.write!(&1, "chaptered audio"),
+               root: storage_root
+             )
+
+    backup_file = Path.join(storage_root, backup_path)
+    expired_backup = age_backup(backup_file, 31)
+    File.rename!(backup_file, expired_backup)
+
+    sweep_between_selection_and_link = fn _source, _claim ->
+      assert {:ok, 1} = Storage.sweep_chapter_backups(root: storage_root)
+      :ok
+    end
+
+    assert {:error, :backup_missing} =
+             Storage.claim_chapter_backup(
+               reference,
+               root: storage_root,
+               before_claim_link: sweep_between_selection_and_link
+             )
+
+    refute File.exists?(expired_backup)
     assert File.ls!(backups) == []
   end
 
@@ -278,10 +404,18 @@ defmodule SoundShelf.Storage.ReplaceMasterTest do
     assert [claim] = File.ls!(backups)
     assert backups |> Path.join(claim) |> File.read!() == original_bytes
 
-    # The retry finds the claim even though the backup name is gone: the
-    # accepted restore still has the original it claimed.
+    # The retry finds the claim even though the backup name is gone, but it
+    # does not reuse that older claim as live protection: verification sees a
+    # fresh hard link the sweep cannot treat as the abandoned one.
     assert {:ok, _restored} =
-             Storage.restore_master_backup(reference, fn _path -> :ok end, root: storage_root)
+             Storage.restore_master_backup(
+               reference,
+               fn fresh_path ->
+                 refute fresh_path == Path.join(backups, claim)
+                 :ok
+               end,
+               root: storage_root
+             )
 
     assert File.read!(master_file) == original_bytes
     assert File.ls!(backups) == []

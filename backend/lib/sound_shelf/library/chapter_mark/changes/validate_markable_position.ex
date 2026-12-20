@@ -26,22 +26,38 @@ defmodule SoundShelf.Library.ChapterMark.Changes.ValidateMarkablePosition do
   def change(changeset, _opts, _context) do
     changeset
     |> cast_audiobook_id()
-    |> Ash.Changeset.before_transaction(fn changeset ->
-      case validate_position(changeset) do
-        :ok ->
-          after_probe_hook()
-          changeset
-
-        {:error, error} ->
-          Ash.Changeset.add_error(changeset, error)
-      end
-    end)
+    |> Ash.Changeset.before_transaction(&validate_before_transaction/1)
     |> Ash.Changeset.before_action(fn changeset ->
       case validate_still_editable(changeset) do
         :ok -> changeset
         {:error, error} -> Ash.Changeset.add_error(changeset, error)
       end
     end)
+  end
+
+  defp validate_before_transaction(changeset) do
+    case validate_position(changeset) do
+      :ok ->
+        after_probe_hook()
+        revalidate_terminal_change(changeset)
+
+      {:error, error} ->
+        Ash.Changeset.add_error(changeset, error)
+    end
+  end
+
+  defp revalidate_terminal_change(changeset) do
+    case revalidate_terminal_write(changeset) do
+      {:ok, terminal_write_id} ->
+        Ash.Changeset.put_context(
+          changeset,
+          :chapter_write_terminal_write_id,
+          terminal_write_id
+        )
+
+      {:error, error} ->
+        Ash.Changeset.add_error(changeset, error)
+    end
   end
 
   # The ID arrives as a string so malformed input receives the same bounded
@@ -72,6 +88,23 @@ defmodule SoundShelf.Library.ChapterMark.Changes.ValidateMarkablePosition do
     end
   end
 
+  # A terminal write may already have replaced the file before it failed.
+  # When one is present the actual master is probed again here, still outside
+  # the transaction, and the terminal job identity is carried into the locked
+  # recheck. A different terminal write there means this probe is obsolete.
+  defp revalidate_terminal_write(changeset) do
+    case Ash.Changeset.get_attribute(changeset, :audiobook_id) do
+      nil ->
+        {:error, refusal(:audiobook_id, :not_found)}
+
+      audiobook_id ->
+        case MasterEligibility.revalidate_terminal_write(audiobook_id, storage_root(changeset)) do
+          {:ok, terminal_write_id} -> {:ok, terminal_write_id}
+          {:error, code} -> {:error, refusal(:audiobook_id, code)}
+        end
+    end
+  end
+
   # Test seam only: a controlled race can pause after the outside-transaction
   # probe and before the transaction begins. Production never installs it.
   defp after_probe_hook do
@@ -90,7 +123,10 @@ defmodule SoundShelf.Library.ChapterMark.Changes.ValidateMarkablePosition do
         {:error, refusal(:audiobook_id, :not_found)}
 
       audiobook_id ->
-        case MasterEligibility.verify_still_editable(audiobook_id) do
+        case MasterEligibility.verify_still_editable(
+               audiobook_id,
+               changeset.context[:chapter_write_terminal_write_id]
+             ) do
           :ok -> :ok
           {:error, code} -> {:error, refusal(:audiobook_id, code)}
         end

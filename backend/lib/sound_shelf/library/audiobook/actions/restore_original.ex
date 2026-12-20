@@ -12,8 +12,11 @@ defmodule SoundShelf.Library.Audiobook.Actions.RestoreOriginal do
   - neither a chapter write nor a restore may still be owned by the queue;
   - the master must resolve and probe, and it must carry embedded chapters —
     a chapterless master is already a draft, so there is nothing to restore;
-  - the book's `.pre-chapters` backup must still exist. Once the monthly
-    sweep has removed it, the original is permanently unavailable.
+  - the book's `.pre-chapters` backup must still exist, and the action
+    claims it with a fresh private hard link before accepting the restore.
+    Once acceptance succeeds the monthly sweep can remove the expired backup
+    name without destroying the original the worker will use. Once no backup
+    or claim remains, the original is permanently unavailable.
 
   The restore itself runs in the same per-book worker as the chapter write.
   The job is unique on the book for as long as the queue owns it, so a save
@@ -28,8 +31,8 @@ defmodule SoundShelf.Library.Audiobook.Actions.RestoreOriginal do
   use Ash.TypedStruct
 
   alias SoundShelf.Audio
+  alias SoundShelf.Library
   alias SoundShelf.Library.Audiobook.Actions.ReadyMaster
-  alias SoundShelf.Library.ChapterWrite
   alias SoundShelf.Library.ChapterWriteWorker
   alias SoundShelf.Storage
 
@@ -70,7 +73,7 @@ defmodule SoundShelf.Library.Audiobook.Actions.RestoreOriginal do
          {:ok, reference, _master_path, path} <- ready_master(audiobook_id, storage_root),
          {:ok, media} <- probe(path),
          :ok <- chaptered(media),
-         :ok <- backup_available(reference, storage_root) do
+         :ok <- claim_backup(reference, storage_root) do
       enqueue(audiobook_id)
     end
   end
@@ -95,7 +98,9 @@ defmodule SoundShelf.Library.Audiobook.Actions.RestoreOriginal do
   # key. While either is active the other is refused; the unique insert below
   # is the backstop that closes the race.
   defp not_saving(audiobook_id) do
-    if ChapterWrite.saving?(audiobook_id) do
+    {:ok, state} = Library.chapter_write_state(audiobook_id)
+
+    if state.saving do
       {:refused, :saving}
     else
       :ok
@@ -122,12 +127,15 @@ defmodule SoundShelf.Library.Audiobook.Actions.RestoreOriginal do
     end
   end
 
-  # The backup must exist before a restore is started. A missing backup is a
+  # The backup must exist and be claimed before a restore is started. The
+  # fresh hard-link claim is the protection of the accepted restore: once it
+  # exists, the monthly sweep can remove the expired backup name without
+  # destroying the original the worker will verify. A missing backup is a
   # permanent refusal: the sweep never removes only some of the bytes and it
   # never creates a backup, so retrying cannot bring it back.
-  defp backup_available(reference, storage_root) do
-    case Storage.resolve_chapter_backup(reference, storage_options(storage_root)) do
-      {:ok, _backup_path} -> :ok
+  defp claim_backup(reference, storage_root) do
+    case Storage.claim_chapter_backup(reference, storage_options(storage_root)) do
+      {:ok, _claim} -> :ok
       {:error, :backup_missing} -> {:refused, :no_backup}
       {:error, reason} -> {:error, reason}
     end

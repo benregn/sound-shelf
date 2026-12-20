@@ -62,7 +62,6 @@ defmodule SoundShelf.Library.ChapterWriteWorker do
 
   alias SoundShelf.Audio
   alias SoundShelf.Library
-  alias SoundShelf.Library.ChapterWrite
   alias SoundShelf.Media
   alias SoundShelf.PubSubBroadcast
   alias SoundShelf.Storage
@@ -217,7 +216,9 @@ defmodule SoundShelf.Library.ChapterWriteWorker do
         {:discard, :no_marks}
 
       {:ok, marks} ->
-        {:ok, ChapterWrite.chapters_for_marks(marks, media.codec)}
+        positions_ms = Enum.map(marks, & &1.position_ms)
+        {:ok, chapters} = Library.chapter_write_plan(positions_ms, media.codec)
+        {:ok, chapters}
 
       {:error, _error} ->
         {:error, :marks_unavailable}

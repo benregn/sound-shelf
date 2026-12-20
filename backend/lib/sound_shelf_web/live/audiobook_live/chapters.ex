@@ -34,8 +34,6 @@ defmodule SoundShelfWeb.AudiobookLive.Chapters do
 
   alias SoundShelf.Audio
   alias SoundShelf.Library
-  alias SoundShelf.Library.ChapterWrite
-  alias SoundShelf.Storage
   alias SoundShelfWeb.Endpoint
 
   @impl Phoenix.LiveView
@@ -44,7 +42,7 @@ defmodule SoundShelfWeb.AudiobookLive.Chapters do
 
     if connected?(socket) do
       audiobook.id |> Library.audiobook_topic!() |> Endpoint.subscribe()
-      Endpoint.subscribe(Storage.chapter_backup_sweep_topic())
+      Endpoint.subscribe(Library.chapter_backup_sweep_topic!())
     end
 
     socket =
@@ -276,7 +274,10 @@ defmodule SoundShelfWeb.AudiobookLive.Chapters do
     |> assign(:write_state, :unavailable)
     |> assign(:codec, nil)
     |> assign(:restore_state, :unavailable)
-    |> assign(:terminal_failure, ChapterWrite.terminal_failure(socket.assigns.audiobook.id))
+    |> assign(
+      :terminal_failure,
+      chapter_write_state(socket.assigns.audiobook.id).terminal_failure
+    )
     # The file chapters are a small list written once per derive and read
     # again after every write event; a stream or temporary assigns, which
     # reset between renders, would drop them.
@@ -316,7 +317,7 @@ defmodule SoundShelfWeb.AudiobookLive.Chapters do
   end
 
   defp media_state(%{assigns: %{audiobook: audiobook}} = socket, media) do
-    operation = ChapterWrite.active_operation(audiobook.id)
+    operation = chapter_write_state(audiobook.id).active_operation
 
     case Map.get(media, :chapters) do
       chapters when chapters in [[], nil] ->
@@ -383,7 +384,14 @@ defmodule SoundShelfWeb.AudiobookLive.Chapters do
   # The chapters the write would carry for the current draft marks: what
   # the review lists and what the file will carry, one derivation for both.
   defp preview_chapters(marks, codec) do
-    ChapterWrite.chapters_for_marks(marks, codec)
+    positions_ms = Enum.map(marks, & &1.position_ms)
+    {:ok, chapters} = Library.chapter_write_plan(positions_ms, codec)
+    chapters
+  end
+
+  defp chapter_write_state(audiobook_id) do
+    {:ok, state} = Library.chapter_write_state(audiobook_id)
+    state
   end
 
   @impl Phoenix.LiveView

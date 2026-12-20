@@ -12,7 +12,7 @@ defmodule SoundShelf.Library.ObanConfigTest do
 
     assert {Oban.Lifeline, [rescue_after: {24, :hours}]} in normalized.plugins
 
-    assert {Oban.Cron, [crontab: [{"0 0 1 * *", SoundShelf.Storage.ChapterBackupSweepWorker}]]} in normalized.plugins
+    assert {Oban.Cron, [crontab: [{"0 0 1 * *", SoundShelf.Library.ChapterBackupSweepWorker}]]} in normalized.plugins
   end
 
   test "boots the application queue in manual mode against the application repo" do

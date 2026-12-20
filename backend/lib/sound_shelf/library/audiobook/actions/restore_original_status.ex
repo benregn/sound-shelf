@@ -4,7 +4,7 @@ defmodule SoundShelf.Library.Audiobook.Actions.RestoreOriginalStatus do
 
   This is the read-only availability signal behind the restore control. It
   answers only whether the owned ready book still has a strictly named,
-  private `.pre-chapters` backup for its master. It does not probe the
+  private `.pre-chapters` backup or live restore claim for its master. It does not probe the
   master's chapters and it does not predict that a later restore will still
   find the backup: the monthly sweep or a restore that already started can
   remove it between the read and the click. The mutating action checks

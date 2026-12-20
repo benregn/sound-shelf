@@ -18,7 +18,6 @@ defmodule SoundShelf.Library.ChapterSaveTest do
 
   alias SoundShelf.Audio
   alias SoundShelf.Library
-  alias SoundShelf.Library.ChapterWrite
   alias SoundShelf.Library.ChapterWriteWorker
   alias SoundShelf.Media
   alias SoundShelf.MediaFixtures
@@ -29,7 +28,9 @@ defmodule SoundShelf.Library.ChapterSaveTest do
     test "mp3 keeps the marked starts, numbered in playback order" do
       marks = [%{position_ms: 9_000}, %{position_ms: 1_500}, %{position_ms: 5_000}]
 
-      assert ChapterWrite.chapters_for_marks(marks, "mp3") == [
+      positions_ms = Enum.map(marks, & &1.position_ms)
+
+      assert Library.chapter_write_plan!(positions_ms, "mp3") == [
                %{start: 1.5, title: "Chapter 1"},
                %{start: 5.0, title: "Chapter 2"},
                %{start: 9.0, title: "Chapter 3"}
@@ -39,7 +40,9 @@ defmodule SoundShelf.Library.ChapterSaveTest do
     test "aac writes the first chapter at zero and keeps the rest" do
       marks = [%{position_ms: 9_000}, %{position_ms: 1_500}]
 
-      assert ChapterWrite.chapters_for_marks(marks, "aac") == [
+      positions_ms = Enum.map(marks, & &1.position_ms)
+
+      assert Library.chapter_write_plan!(positions_ms, "aac") == [
                %{start: 0.0, title: "Chapter 1"},
                %{start: 9.0, title: "Chapter 2"}
              ]
@@ -189,6 +192,128 @@ defmodule SoundShelf.Library.ChapterSaveTest do
       wait_for_exit(marker)
     end
 
+    test "a paused mark re-probes the chaptered master of a terminally failed write", %{
+      tmp_dir: root
+    } do
+      %{ready: ready, storage_root: storage_root, absolute_master_path: master_file} =
+        ready_book(root)
+
+      {:ok, _mark} = mark(ready, storage_root, 5_000)
+      parent = self()
+
+      marker =
+        spawn_allowed(fn ->
+          Process.put(
+            {SoundShelf.Library.ChapterMark.Changes.ValidateMarkablePosition, :after_probe},
+            fn ->
+              send(parent, :mark_probe_paused)
+
+              receive do
+                :continue_mark -> :ok
+              after
+                5_000 -> :ok
+              end
+            end
+          )
+
+          send(parent, {:mark_result, mark(ready, storage_root, 7_000)})
+        end)
+
+      assert_receive :mark_probe_paused, 5_000
+      assert {:ok, %{outcome: :started}} = save(ready, storage_root)
+
+      Process.put(:sync_count, 0)
+
+      sync_fun = fn _path ->
+        count = Process.get(:sync_count, 0) + 1
+        Process.put(:sync_count, count)
+        if count == 3, do: {:error, :sync_failed}, else: :ok
+      end
+
+      assert {:error, :post_replace_sync_failed} =
+               ChapterWriteWorker.perform(
+                 %Oban.Job{args: %{"audiobook_id" => ready.id}},
+                 root: storage_root,
+                 sync_directory_fun: sync_fun
+               )
+
+      assert [_one_chapter] = probe_chapters(master_file)
+      discard_write_job(ready)
+
+      send(marker, :continue_mark)
+
+      assert_receive {:mark_result, mark_result}, 5_000
+      assert {:error, error} = mark_result
+      assert error_message(error) =~ "embedded chapters"
+      assert [%{position_ms: 5_000}] = Library.list_chapter_marks!(ready.id)
+
+      wait_for_exit(marker)
+    end
+
+    test "a paused unmark re-probes the chaptered master of a terminally failed write", %{
+      tmp_dir: root
+    } do
+      %{ready: ready, storage_root: storage_root, absolute_master_path: master_file} =
+        ready_book(root)
+
+      {:ok, first} = mark(ready, storage_root, 5_000)
+      {:ok, _second} = mark(ready, storage_root, 7_000)
+      parent = self()
+
+      unmarker =
+        spawn_allowed(fn ->
+          Process.put(
+            {SoundShelf.Library.ChapterMark.Changes.ValidateUnmarkableBook, :after_probe},
+            fn ->
+              send(parent, :unmark_probe_paused)
+
+              receive do
+                :continue_unmark -> :ok
+              after
+                5_000 -> :ok
+              end
+            end
+          )
+
+          send(
+            parent,
+            {:unmark_result, Library.unmark_chapter(first, private_arguments: %{storage_root: storage_root})}
+          )
+        end)
+
+      assert_receive :unmark_probe_paused, 5_000
+      assert {:ok, %{outcome: :started}} = save(ready, storage_root)
+
+      Process.put(:sync_count, 0)
+
+      sync_fun = fn _path ->
+        count = Process.get(:sync_count, 0) + 1
+        Process.put(:sync_count, count)
+        if count == 3, do: {:error, :sync_failed}, else: :ok
+      end
+
+      assert {:error, :post_replace_sync_failed} =
+               ChapterWriteWorker.perform(
+                 %Oban.Job{args: %{"audiobook_id" => ready.id}},
+                 root: storage_root,
+                 sync_directory_fun: sync_fun
+               )
+
+      assert [_first, _second] = probe_chapters(master_file)
+      discard_write_job(ready)
+
+      send(unmarker, :continue_unmark)
+
+      assert_receive {:unmark_result, unmark_result}, 5_000
+      assert {:error, error} = unmark_result
+      assert error_message(error) =~ "embedded chapters"
+
+      assert [%{position_ms: 5_000}, %{position_ms: 7_000}] =
+               Library.list_chapter_marks!(ready.id)
+
+      wait_for_exit(unmarker)
+    end
+
     test "a concurrent unmark cannot commit after the save froze its draft", %{tmp_dir: root} do
       %{ready: ready, storage_root: storage_root, absolute_master_path: master_file} =
         ready_book(root)
@@ -283,6 +408,20 @@ defmodule SoundShelf.Library.ChapterSaveTest do
       %{ready: ready, storage_root: storage_root} = ready_book(root)
 
       assert {:ok, _mark} = mark(ready, storage_root, 5_000)
+    end
+
+    test "a terminally failed pre-replacement write leaves the chapterless draft editable", %{
+      tmp_dir: root
+    } do
+      %{ready: ready, storage_root: storage_root} = ready_book(root)
+      {:ok, _mark} = mark(ready, storage_root, 5_000)
+      assert {:ok, %{outcome: :started}} = save(ready, storage_root)
+      discard_write_job(ready)
+
+      assert {:ok, _new_mark} = mark(ready, storage_root, 7_000)
+
+      assert [%{position_ms: 5_000}, %{position_ms: 7_000}] =
+               Library.list_chapter_marks!(ready.id)
     end
   end
 
@@ -451,6 +590,17 @@ defmodule SoundShelf.Library.ChapterSaveTest do
       )
 
     SoundShelf.Repo.all(query)
+  end
+
+  # Manual performs do not run Oban's retry engine. Writing the terminal
+  # state directly stands in for the attempts being exhausted after the
+  # replacement.
+  defp discard_write_job(audiobook) do
+    for job <- write_jobs(audiobook) do
+      job
+      |> Ecto.Changeset.change(state: "discarded")
+      |> SoundShelf.Repo.update!()
+    end
   end
 
   # The active job is completed, so its uniqueness no longer blocks the

@@ -11,9 +11,9 @@ defmodule SoundShelf.Storage.ChapterBackupSweepTest do
 
   import SoundShelf.MasterHelpers
 
+  alias SoundShelf.Library.ChapterBackupSweepWorker
   alias SoundShelf.MediaFixtures
   alias SoundShelf.Storage
-  alias SoundShelf.Storage.ChapterBackupSweepWorker
 
   setup {SoundShelf.TmpCase, :setup_tmp_dir}
 

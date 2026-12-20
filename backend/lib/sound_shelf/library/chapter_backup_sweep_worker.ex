@@ -1,4 +1,4 @@
-defmodule SoundShelf.Storage.ChapterBackupSweepWorker do
+defmodule SoundShelf.Library.ChapterBackupSweepWorker do
   @moduledoc """
   Deletes aged chapter-write artifacts inside owned library folders.
 
@@ -14,6 +14,7 @@ defmodule SoundShelf.Storage.ChapterBackupSweepWorker do
     queue: :maintenance,
     max_attempts: 3
 
+  alias SoundShelf.Library
   alias SoundShelf.PubSubBroadcast
   alias SoundShelf.Storage
 
@@ -42,7 +43,7 @@ defmodule SoundShelf.Storage.ChapterBackupSweepWorker do
   defp announce_sweep(removed) when removed > 0 do
     PubSubBroadcast.broadcast(
       SoundShelf.PubSub,
-      Storage.chapter_backup_sweep_topic(),
+      Library.chapter_backup_sweep_topic!(),
       {:chapter_backups_swept}
     )
 
