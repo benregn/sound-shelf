@@ -25,7 +25,9 @@ defmodule SoundShelf.Media.ChapterWriteTest do
           {"m4a", "aac", "mov", 0.0}
         ] do
       fixture = chapterless_fixture(root, extension, codec)
-      {master_reference, master_file} = publish_master(storage_root, fixture, extension, title)
+
+      {master_reference, master_file} =
+        publish_fixture_master!(storage_root, fixture, extension, title)
 
       original_bytes = File.read!(master_file)
       original_audio = audio_digest(master_file, demuxer)
@@ -63,10 +65,11 @@ defmodule SoundShelf.Media.ChapterWriteTest do
         assert written_tags[tag] == original_tags[tag]
       end
 
-      # The backup is the untouched original, byte-identical, beside the
-      # master with the pre-chapters name.
+      # The backup is the untouched original, byte-identical, inside the
+      # book's own unambiguous pre-chapters namespace.
       backup_file = Path.join(storage_root, backup_path)
-      assert Path.dirname(backup_file) == Path.dirname(master_file)
+      book_directory = Path.dirname(master_file)
+      assert Path.dirname(backup_file) == Path.join(book_directory, ".pre-chapters")
 
       assert Path.basename(backup_file) =~
                ~r/^The Long Book\.pre-chapters-\d{8}T\d{6}Z-\d{6}\.#{extension}$/
@@ -109,7 +112,7 @@ defmodule SoundShelf.Media.ChapterWriteTest do
       )
 
     {master_reference, master_file} =
-      publish_master(storage_root, fixture, "mp3", "The Long Book")
+      publish_fixture_master!(storage_root, fixture, "mp3", "The Long Book")
 
     original_bytes = File.read!(master_file)
 
@@ -126,20 +129,20 @@ defmodule SoundShelf.Media.ChapterWriteTest do
     assert storage_root |> Path.join(backup_path) |> File.read!() == original_bytes
   end
 
-  test "an AAC/M4A first start after zero fails the verification and leaves the original byte-identical",
+  test "an AAC/M4A first start after zero is refused before the remux and leaves the original byte-identical",
        %{tmp_dir: root} do
     storage_root = Path.join(root, "storage")
     fixture = chapterless_fixture(root, "m4a", "aac")
 
     {master_reference, master_file} =
-      publish_master(storage_root, fixture, "m4a", "The Long Book")
+      publish_fixture_master!(storage_root, fixture, "m4a", "The Long Book")
 
     original_bytes = File.read!(master_file)
 
     # The muxer writes the first AAC/M4A chapter at zero no matter which
     # start the metadata carries, so the requested late start can never
-    # verify. The failure leaves the master untouched.
-    assert {:error, :chapter_mismatch} =
+    # verify. The refusal comes before the remux with its own reason.
+    assert {:error, :first_chapter_not_at_zero} =
              Media.write_chapters(
                master_reference,
                [%{start: 5.123, title: "Chapter 1"}, %{start: 13.456, title: "Chapter 2"}],
@@ -153,6 +156,31 @@ defmodule SoundShelf.Media.ChapterWriteTest do
     refute Enum.any?(book_entries, &String.contains?(&1, ".pre-chapters-"))
   end
 
+  test "a master that already carries chapters is refused before anything is written", %{
+    tmp_dir: root
+  } do
+    storage_root = Path.join(root, "storage")
+    fixture = chapterless_fixture(root, "mp3", "libmp3lame")
+
+    {master_reference, master_file} =
+      publish_fixture_master!(storage_root, fixture, "mp3", "The Long Book")
+
+    marks = [%{start: 5.123, title: "Chapter 1"}, %{start: 13.456, title: "Chapter 2"}]
+
+    assert {:ok, %{backup_path: _backup}} =
+             Media.write_chapters(master_reference, marks, root: storage_root)
+
+    chaptered_bytes = File.read!(master_file)
+
+    # The successful write embedded chapters, and the mutating operation
+    # never silently replaces embedded chapters — no matter which caller
+    # reaches it.
+    assert {:error, :chapters_exist} =
+             Media.write_chapters(master_reference, marks, root: storage_root)
+
+    assert File.read!(master_file) == chaptered_bytes
+  end
+
   test "a failed remux leaves the original byte-identical and the temporary removed", %{
     tmp_dir: root
   } do
@@ -160,7 +188,7 @@ defmodule SoundShelf.Media.ChapterWriteTest do
     fixture = chapterless_fixture(root, "mp3", "libmp3lame")
 
     {master_reference, master_file} =
-      publish_master(storage_root, fixture, "mp3", "The Long Book")
+      publish_fixture_master!(storage_root, fixture, "mp3", "The Long Book")
 
     original_bytes = File.read!(master_file)
 
@@ -189,7 +217,7 @@ defmodule SoundShelf.Media.ChapterWriteTest do
     fixture = chapterless_fixture(root, "mp3", "libmp3lame")
 
     {master_reference, master_file} =
-      publish_master(storage_root, fixture, "mp3", "The Long Book")
+      publish_fixture_master!(storage_root, fixture, "mp3", "The Long Book")
 
     original_bytes = File.read!(master_file)
 
@@ -217,7 +245,7 @@ defmodule SoundShelf.Media.ChapterWriteTest do
     fixture = chapterless_fixture(root, "mp3", "libmp3lame")
 
     {master_reference, master_file} =
-      publish_master(storage_root, fixture, "mp3", "The Long Book")
+      publish_fixture_master!(storage_root, fixture, "mp3", "The Long Book")
 
     original_bytes = File.read!(master_file)
     duration = probe_duration(master_file, "mp3")
@@ -250,7 +278,7 @@ defmodule SoundShelf.Media.ChapterWriteTest do
     fixture = chapterless_fixture(root, "mp3", "libmp3lame")
 
     {master_reference, master_file} =
-      publish_master(storage_root, fixture, "mp3", "The Long Book")
+      publish_fixture_master!(storage_root, fixture, "mp3", "The Long Book")
 
     original_bytes = File.read!(master_file)
 
@@ -340,26 +368,6 @@ defmodule SoundShelf.Media.ChapterWriteTest do
       )
 
     path
-  end
-
-  # Publishes the fixture as the book's master through the real owned
-  # storage and returns the typed master reference with the absolute path.
-  defp publish_master(storage_root, fixture, extension, title) do
-    reference = stage!(storage_root, fixture, "book.#{extension}", title)
-
-    assert {:ok, attempt} = Storage.allocate_candidate_attempt(reference, root: storage_root)
-    File.write!(attempt.candidate_path, File.read!(fixture))
-
-    assert {:ok, %{master_path: master_path}} =
-             Storage.publish_master(attempt, title, root: storage_root)
-
-    master_reference = %Storage.Master{
-      audiobook_id: reference.audiobook_id,
-      storage_directory: reference.storage_directory,
-      master_path: master_path
-    }
-
-    {master_reference, Path.join(storage_root, master_path)}
   end
 
   defp probe_duration(path, demuxer) do

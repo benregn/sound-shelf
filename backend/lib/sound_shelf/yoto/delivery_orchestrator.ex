@@ -91,12 +91,17 @@ defmodule SoundShelf.Yoto.DeliveryOrchestrator do
   # The stable view is one private hard link of the master inside the
   # master's own directory — the same filesystem by construction. The size
   # check runs on the link, so the checksum and the upload below describe
-  # exactly the version the provider is told about.
+  # exactly the version the provider is told about. The name carries its
+  # creation time because the link shares the master's inode: the inode's
+  # modification time is the master's age, never the view's, so the name is
+  # the only durable record of when the view was created.
   defp stable_master_view(master) do
+    timestamp = Calendar.strftime(DateTime.utc_now(), "%Y%m%dT%H%M%SZ")
+
     view =
       master.path
       |> Path.dirname()
-      |> Path.join(".send-view-" <> Ecto.UUID.generate())
+      |> Path.join(".send-view-" <> timestamp <> "-" <> Ecto.UUID.generate())
 
     with :ok <- link_master_view(master.path, view),
          {:ok, size} <- master_size(view) do
