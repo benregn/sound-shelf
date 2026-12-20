@@ -42,17 +42,13 @@ defmodule SoundShelf.Storage do
   @attempt_name ~r/^\.attempt-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
   @source_name ~r/^\.source-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
   @backup_file_name ~r/^.+\.pre-chapters-(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z-\d{6}\.(?:mp3|m4a)$/
-  @restore_claim_name ~r/^\.restore-(\d{8}T\d{6}Z)-(\d{8}T\d{6}Z-\d{6})\.(mp3|m4a)$/
+  @restore_claim_name ~r/^\.restore-(\d{8}T\d{6}Z)(?:-\d{6})?-(\d{8}T\d{6}Z-\d{6})\.(mp3|m4a)$/
   @send_view_name ~r/^\.send-view-(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
   @replacement_temp_name ~r/^\.replace-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(mp3|m4a)(\.ffmeta)?$/
   @backup_directory ".pre-chapters"
   @backup_max_age_seconds 30 * 86_400
   @temp_max_age_seconds 86_400
   @replacement_in_progress ".replace-in-progress"
-
-  @doc "The PubSub topic on which completed backup sweeps are announced."
-  @spec chapter_backup_sweep_topic() :: String.t()
-  def chapter_backup_sweep_topic, do: "storage:chapter-backup-sweep"
 
   @doc "Reserves a private audiobook directory before a source format is known."
   def reserve_audiobook(metadata, opts \\ [])
@@ -393,6 +389,31 @@ defmodule SoundShelf.Storage do
   def replace_master(_reference, _produce, _opts), do: {:error, :invalid_reference}
 
   @doc """
+  Claims the newest chapter backup of one owned master for an accepted restore.
+
+  The claim is a fresh private hard link inside the book's `.pre-chapters`
+  namespace. It shares the original inode, so once this call succeeds the
+  monthly sweep can remove an expired backup name without destroying the
+  original the accepted restore is using. The claim is created before the
+  restore job is reported as started; no path, backup or claim of the caller
+  is accepted.
+
+  The result carries the absolute claim path for trusted internal callers.
+  It is not a durable reference: the worker makes its own fresh claim for
+  every restore attempt and the sweep removes abandoned claims once their
+  own creation is a full day old.
+  """
+  @spec claim_chapter_backup(Master.t(), keyword()) :: {:ok, map()} | {:error, atom()}
+  def claim_chapter_backup(reference, opts \\ []) do
+    stat_fun = stat_fun(opts)
+
+    case fresh_restore_claim(reference, opts, stat_fun) do
+      {:ok, _parts, claim_path} -> {:ok, %{claim_path: claim_path}}
+      {:error, reason} -> {:error, restore_reason(reason)}
+    end
+  end
+
+  @doc """
   Restores the newest chapter backup of one owned master.
 
   The backup is chosen inside the book's `.pre-chapters` namespace by the
@@ -404,12 +425,14 @@ defmodule SoundShelf.Storage do
   chaptered file is kept; its chapters can always be written again from the
   marks that produced them.
 
-  Before verification the backup is claimed by a private hard link in the
-  same namespace. The claim is what verification and the rename use, so an
-  expired backup name can be swept during the longest verification without
-  destroying the original the accepted restore is using. A crashed attempt
-  leaves only that private hard link; a retry can restore through it, and
-  the sweep removes it once its own creation is a full day old.
+  Before verification the restore links its own freshly dated private hard
+  link in the same namespace. That fresh claim is what verification and the
+  rename use, so an expired backup name can be swept during the longest
+  verification without destroying the original the accepted restore is
+  using. An older claim is never reused as the live claim; it is only a
+  source for the fresh link. A crashed attempt leaves its private hard link
+  behind, a retry links a fresh claim through it, and the sweep removes an
+  abandoned claim once its own creation is a full day old.
 
   The replacement uses the same ownership validation, file sync, directory
   sync and atomic rename discipline as `replace_master/3`. A failure before
@@ -428,10 +451,11 @@ defmodule SoundShelf.Storage do
   def restore_master_backup(reference, verify, opts) when is_function(verify, 1) do
     stat_fun = stat_fun(opts)
 
-    case restore_parts(reference, opts, stat_fun) do
-      {:ok, parts} ->
+    case fresh_restore_claim(reference, opts, stat_fun) do
+      {:ok, parts, claim_path} ->
         restore_verified(
           parts,
+          claim_path,
           verify,
           stat_fun,
           Keyword.get(opts, :sync_directory_fun, &sync_directory/1)
@@ -445,18 +469,19 @@ defmodule SoundShelf.Storage do
   def restore_master_backup(_reference, _verify, _opts), do: {:error, :invalid_reference}
 
   @doc """
-  Resolves the newest chapter backup of one owned master without changing it.
+  Resolves the newest chapter-backup source of one owned master without changing it.
 
-  The resolution applies the same ownership, strict-name and private-file
-  checks as the restore. It is the availability signal of the restore action,
+  The source is the strict backup when one remains, or the newest valid
+  restore claim preserving that backup's inode. The resolution applies the
+  same ownership, strict-name and private-file checks as the restore. It is
+  the availability signal of the restore action,
   never proof that a later restore will still find the backup: the sweep or a
   concurrent restore can remove it between the two calls.
   """
   @spec resolve_chapter_backup(Master.t(), keyword()) :: {:ok, String.t()} | {:error, atom()}
   def resolve_chapter_backup(reference, opts \\ []) do
     case restore_parts(reference, opts, stat_fun(opts)) do
-      {:ok, %{backup_path: backup_path}} when is_binary(backup_path) -> {:ok, backup_path}
-      {:ok, %{claim_path: claim_path}} when is_binary(claim_path) -> {:ok, claim_path}
+      {:ok, %{source_path: source_path}} when is_binary(source_path) -> {:ok, source_path}
       {:error, reason} -> {:error, restore_reason(reason)}
     end
   end
@@ -554,7 +579,9 @@ defmodule SoundShelf.Storage do
   and carries its modification time. Restore claims in the same namespace
   are removed once their own creation time is a full day old; until then
   they are the stable hard links that let an in-flight or retrying restore
-  survive the backup name's expiry. Abandoned replacement temporaries and
+  survive the backup name's expiry. Every live attempt refreshes its claim
+  first, so a claim old enough for this sweep is cleanup rather than active
+  protection. Abandoned replacement temporaries and
   send views are removed once they are a full day old — temporaries by
   their own modification time, send views by the creation time in their
   name, since they are hard links too.
@@ -815,7 +842,7 @@ defmodule SoundShelf.Storage do
          master_path: master_path,
          backup_path: source.backup_path,
          backup_name: source.backup_name,
-         claim_path: source.claim_path
+         source_path: source.source_path
        }}
     end
   end
@@ -824,6 +851,8 @@ defmodule SoundShelf.Storage do
   # hard-link continuation of a backup whose name the sweep may already have
   # consumed while an earlier restore attempt was still verifying it. Both
   # are validated as private owned regular files before either is used.
+  # Claims are never reused as the live claim of a new attempt: they are only
+  # sources from which that attempt links its own freshly dated claim.
   defp newest_restore_source(book_path, master, stat_fun) do
     backup_directory = Path.join(book_path, @backup_directory)
 
@@ -839,14 +868,11 @@ defmodule SoundShelf.Storage do
     end
   end
 
-  defp strict_restore_source(backup_directory, entries, master, backup, stat_fun) do
+  defp strict_restore_source(backup_directory, _entries, _master, backup, stat_fun) do
     backup_path = Path.join(backup_directory, backup)
 
-    with :ok <- regular_private_file(backup_path, stat_fun),
-         {:ok, claim_path} <- matching_claim(backup_directory, entries, master, backup),
-         :ok <- optional_private_file(claim_path, stat_fun) do
-      {:ok, %{backup_path: backup_path, backup_name: backup, claim_path: claim_path}}
-    else
+    case regular_private_file(backup_path, stat_fun) do
+      :ok -> {:ok, %{backup_path: backup_path, backup_name: backup, source_path: backup_path}}
       {:error, _reason} -> {:error, :backup_failed}
     end
   end
@@ -863,23 +889,11 @@ defmodule SoundShelf.Storage do
 
         case regular_private_file(claim_path, stat_fun) do
           :ok ->
-            {:ok, %{backup_path: nil, backup_name: claim.backup_name, claim_path: claim_path}}
+            {:ok, %{backup_path: nil, backup_name: claim.backup_name, source_path: claim_path}}
 
           {:error, _reason} ->
             {:error, :backup_failed}
         end
-    end
-  end
-
-  defp matching_claim(backup_directory, entries, master, backup_name) do
-    claim =
-      entries
-      |> restore_claims(master)
-      |> Enum.find(&(&1.backup_name == backup_name))
-
-    case claim do
-      nil -> {:ok, nil}
-      %{name: name} -> {:ok, Path.join(backup_directory, name)}
     end
   end
 
@@ -893,9 +907,6 @@ defmodule SoundShelf.Storage do
     end)
     |> Enum.sort_by(& &1.sort_key, :desc)
   end
-
-  defp optional_private_file(nil, _stat_fun), do: :ok
-  defp optional_private_file(path, stat_fun), do: regular_private_file(path, stat_fun)
 
   defp existing_backup_directory(path, stat_fun) do
     case stat_fun.(path) do
@@ -959,14 +970,14 @@ defmodule SoundShelf.Storage do
     stem = String.replace_suffix(master, extension, "")
 
     case Regex.run(@restore_claim_name, name) do
-      [_match, _claim_timestamp, backup_timestamp, claim_extension] ->
+      [_match, claim_timestamp, backup_timestamp, claim_extension] ->
         suffix = backup_timestamp <> "." <> claim_extension
         backup_name = stem <> ".pre-chapters-" <> suffix
 
         if "." <> claim_extension == extension and backup_suffix?(suffix, extension) and
              is_integer(backup_creation_posix(backup_name)) and
              is_integer(claim_creation_posix(name)) do
-          %{backup_name: backup_name, sort_key: backup_timestamp}
+          %{backup_name: backup_name, sort_key: claim_timestamp <> "-" <> backup_timestamp}
         else
           nil
         end
@@ -981,17 +992,165 @@ defmodule SoundShelf.Storage do
       String.ends_with?(suffix, extension)
   end
 
-  # The backup is claimed by a private hard link before verification begins.
-  # The link shares the original inode, so the monthly sweep can unlink the
-  # expired backup name during even the longest probe without destroying the
-  # original the accepted restore is using. Verification and the atomic
-  # rename both use the claim; the backup name itself is consumed after the
-  # rename. No copy and no backup of the chaptered file is made.
-  defp restore_verified(parts, verify, stat_fun, sync_fun) do
+  # Every live restore attempt links its own freshly dated claim before
+  # verification begins. The link shares the original inode, so the monthly
+  # sweep can unlink the expired backup name during even the longest probe
+  # without destroying the original the accepted restore is using. An older
+  # claim is only a source for this fresh link, never the live claim itself:
+  # its creation time may already be old enough for the sweep. Verification
+  # and the atomic rename both use the fresh claim; the backup name itself is
+  # consumed after the rename. No copy and no backup of the chaptered file is
+  # made.
+  defp fresh_restore_claim(reference, opts, stat_fun) do
+    do_fresh_restore_claim(reference, opts, stat_fun, 2)
+  end
+
+  defp do_fresh_restore_claim(reference, opts, stat_fun, attempts_left) do
+    with {:ok, parts} <- restore_parts(reference, opts, stat_fun) do
+      claim_from_parts(reference, parts, opts, stat_fun, attempts_left)
+    end
+  end
+
+  defp claim_from_parts(reference, parts, opts, stat_fun, attempts_left) do
+    case link_fresh_claim(parts, opts, stat_fun, 0) do
+      {:ok, claim_path} ->
+        {:ok, parts, claim_path}
+
+      {:error, :source_missing} when attempts_left > 0 ->
+        do_fresh_restore_claim(reference, opts, stat_fun, attempts_left - 1)
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  defp link_fresh_claim(_parts, _opts, _stat_fun, 3), do: {:error, :restore_failed}
+
+  defp link_fresh_claim(%{source_path: source_path} = parts, opts, stat_fun, attempt)
+       when is_binary(source_path) do
+    claim_path = new_claim_path(parts)
+    before_claim_link(opts, source_path, claim_path)
+
+    case File.ln(source_path, claim_path) do
+      :ok ->
+        drop_superseded_claims(parts, claim_path, stat_fun)
+        {:ok, claim_path}
+
+      {:error, :eexist} ->
+        link_fresh_claim(parts, opts, stat_fun, attempt + 1)
+
+      {:error, :enoent} ->
+        {:error, :source_missing}
+
+      {:error, _reason} ->
+        {:error, :restore_failed}
+    end
+  end
+
+  defp link_fresh_claim(_parts, _opts, _stat_fun, _attempt), do: {:error, :backup_missing}
+
+  # The hook is an internal test seam for the unavoidable selection-to-link
+  # filesystem race. Production never supplies it. When the sweep wins that
+  # race the link answers `:enoent`, the source is resolved again, and only a
+  # source that still exists can be claimed.
+  defp before_claim_link(opts, source_path, claim_path) do
+    case Keyword.get(opts, :before_claim_link) do
+      fun when is_function(fun, 2) -> fun.(source_path, claim_path)
+      _none -> :ok
+    end
+  end
+
+  # Once the fresh link exists it is the live protection. Older claims for
+  # the same backup inode are abandoned duplicates, so they are removed when
+  # they really are the same file. Foreign or different files are never
+  # deleted here; the sweep owns their eventual cleanup.
+  defp drop_superseded_claims(parts, fresh_claim_path, stat_fun) do
     backup_directory = Path.join(parts.book_path, @backup_directory)
 
-    with {:ok, claim_path} <- restore_claim(parts, stat_fun),
-         :ok <- verify_backup(verify, claim_path),
+    with {:ok, entries} <- File.ls(backup_directory),
+         {:ok, fresh_stat} <- stat_fun.(fresh_claim_path) do
+      entries
+      |> restore_claims(parts.master)
+      |> Enum.each(
+        &drop_superseded_claim(
+          parts,
+          &1,
+          backup_directory,
+          fresh_claim_path,
+          fresh_stat,
+          stat_fun
+        )
+      )
+    end
+
+    :ok
+  end
+
+  defp drop_superseded_claim(
+         %{backup_name: backup_name},
+         %{backup_name: backup_name, name: name},
+         backup_directory,
+         fresh_claim_path,
+         fresh_stat,
+         stat_fun
+       ) do
+    backup_directory
+    |> Path.join(name)
+    |> remove_superseded_claim(fresh_claim_path, fresh_stat, stat_fun)
+  end
+
+  defp drop_superseded_claim(
+         _parts,
+         _claim,
+         _backup_directory,
+         _fresh_path,
+         _fresh_stat,
+         _stat_fun
+       ) do
+    :ok
+  end
+
+  defp remove_superseded_claim(fresh_claim_path, fresh_claim_path, _fresh_stat, _stat_fun),
+    do: :ok
+
+  defp remove_superseded_claim(path, _fresh_claim_path, fresh_stat, stat_fun) do
+    with {:ok, claim_stat} <- stat_fun.(path),
+         true <- same_file_stat?(claim_stat, fresh_stat) do
+      File.rm(path)
+    end
+
+    :ok
+  end
+
+  defp same_file_stat?(left, right) do
+    left.type == :regular and right.type == :regular and left.inode == right.inode and
+      left.major_device == right.major_device and left.minor_device == right.minor_device
+  end
+
+  defp new_claim_path(parts) do
+    suffix = backup_suffix(parts.backup_name, parts.master)
+
+    [_match, backup_timestamp, claim_extension] =
+      Regex.run(~r/^(\d{8}T\d{6}Z-\d{6})\.(mp3|m4a)$/, suffix)
+
+    now = DateTime.utc_now()
+    {microseconds, _precision} = now.microsecond
+    microsecond = microseconds |> Integer.to_string() |> String.pad_leading(6, "0")
+    claim_timestamp = Calendar.strftime(now, "%Y%m%dT%H%M%SZ")
+
+    name =
+      ".restore-" <>
+        claim_timestamp <> "-" <> microsecond <> "-" <> backup_timestamp <> "." <> claim_extension
+
+    Path.join([parts.book_path, @backup_directory, name])
+  end
+
+  # The claim passed here is already fresh. Verification and the rename use
+  # exactly that link; no older claim is reused underneath it.
+  defp restore_verified(parts, claim_path, verify, stat_fun, sync_fun) do
+    backup_directory = Path.join(parts.book_path, @backup_directory)
+
+    with :ok <- verify_backup(verify, claim_path),
          :ok <- regular_private_file(claim_path, stat_fun),
          :ok <- sync_file(claim_path),
          :ok <- sync_directory_check(sync_fun, backup_directory),
@@ -1014,67 +1173,6 @@ defmodule SoundShelf.Storage do
     else
       {:error, reason} when is_atom(reason) -> {:error, reason}
     end
-  end
-
-  # An existing claim is reused when it is the same inode as the backup it
-  # claims. Without one the backup is hard-linked to the private claim name
-  # before verification starts. A foreign or mismatched claim is never
-  # overwritten: it is a storage failure, not original media to trust.
-  defp restore_claim(%{claim_path: claim_path} = parts, stat_fun) when is_binary(claim_path) do
-    with :ok <- regular_private_file(claim_path, stat_fun),
-         :ok <- same_restore_inode(parts.backup_path, claim_path, stat_fun) do
-      {:ok, claim_path}
-    else
-      {:error, _reason} -> {:error, :restore_failed}
-    end
-  end
-
-  defp restore_claim(%{claim_path: nil, backup_path: backup_path} = parts, stat_fun)
-       when is_binary(backup_path) do
-    claim_path = new_claim_path(parts)
-
-    case File.ln(backup_path, claim_path) do
-      :ok ->
-        {:ok, claim_path}
-
-      {:error, :eexist} ->
-        with :ok <- regular_private_file(claim_path, stat_fun),
-             :ok <- same_restore_inode(backup_path, claim_path, stat_fun) do
-          {:ok, claim_path}
-        else
-          {:error, _reason} -> {:error, :restore_failed}
-        end
-
-      {:error, _reason} ->
-        {:error, :restore_failed}
-    end
-  end
-
-  defp restore_claim(_parts, _stat_fun), do: {:error, :backup_missing}
-
-  defp same_restore_inode(nil, _claim_path, _stat_fun), do: :ok
-
-  defp same_restore_inode(backup_path, claim_path, stat_fun) do
-    with {:ok, backup_stat} <- stat_fun.(backup_path),
-         {:ok, claim_stat} <- stat_fun.(claim_path),
-         true <- backup_stat.inode == claim_stat.inode,
-         true <- backup_stat.major_device == claim_stat.major_device,
-         true <- backup_stat.minor_device == claim_stat.minor_device do
-      :ok
-    else
-      _mismatch_or_error -> {:error, :restore_failed}
-    end
-  end
-
-  defp new_claim_path(parts) do
-    suffix = backup_suffix(parts.backup_name, parts.master)
-
-    [_match, backup_timestamp, claim_extension] =
-      Regex.run(~r/^(\d{8}T\d{6}Z-\d{6})\.(mp3|m4a)$/, suffix)
-
-    claim_timestamp = Calendar.strftime(DateTime.utc_now(), "%Y%m%dT%H%M%SZ")
-    name = ".restore-" <> claim_timestamp <> "-" <> backup_timestamp <> "." <> claim_extension
-    Path.join([parts.book_path, @backup_directory, name])
   end
 
   # Consumption is deliberately after the atomic rename. If removal itself
@@ -1126,9 +1224,12 @@ defmodule SoundShelf.Storage do
               :master_missing,
               :storage_not_configured,
               :backup_missing,
-              :backup_failed
+              :backup_failed,
+              :restore_failed
             ],
        do: reason
+
+  defp restore_reason(_reason), do: :restore_failed
 
   # A rename within one filesystem atomically replaces the master path, so
   # the master path is never missing. The temporary and the master are

@@ -683,7 +683,7 @@ defmodule SoundShelfWeb.AudiobookLive.ChaptersTest do
         |> assert_has("#chapters-restoring")
 
       job = chapter_job(ready)
-      master_file |> sole_backup() |> File.rm!()
+      remove_backup_files(master_file)
 
       assert {:discard, :no_backup} =
                ChapterWriteWorker.perform(
@@ -830,7 +830,7 @@ defmodule SoundShelfWeb.AudiobookLive.ChaptersTest do
       File.rename!(backup_file, aged_backup)
 
       assert :ok =
-               SoundShelf.Storage.ChapterBackupSweepWorker.perform(
+               SoundShelf.Library.ChapterBackupSweepWorker.perform(
                  %Oban.Job{args: %{}},
                  root: storage_root
                )
@@ -980,6 +980,14 @@ defmodule SoundShelfWeb.AudiobookLive.ChaptersTest do
     backup_directory = master_file |> Path.dirname() |> Path.join(".pre-chapters")
     assert [backup] = File.ls!(backup_directory)
     Path.join(backup_directory, backup)
+  end
+
+  defp remove_backup_files(master_file) do
+    backup_directory = master_file |> Path.dirname() |> Path.join(".pre-chapters")
+
+    backup_directory
+    |> File.ls!()
+    |> Enum.each(&(backup_directory |> Path.join(&1) |> File.rm!()))
   end
 
   defp age_backup_name(path, days) do

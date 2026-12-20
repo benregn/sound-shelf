@@ -23,25 +23,44 @@ defmodule SoundShelf.Library.ChapterMark.Changes.ValidateUnmarkableBook do
   @impl Ash.Resource.Change
   def change(changeset, _opts, _context) do
     changeset
-    |> Ash.Changeset.before_transaction(fn changeset ->
-      audiobook_id = changeset.data.audiobook_id
-      storage_root = Ash.Changeset.get_argument(changeset, :storage_root)
-
-      case MasterEligibility.verify(audiobook_id, storage_root) do
-        {:ok, _media} ->
-          after_probe_hook()
-          changeset
-
-        {:error, code} ->
-          Ash.Changeset.add_error(changeset, refusal(code))
-      end
-    end)
+    |> Ash.Changeset.before_transaction(&validate_before_transaction/1)
     |> Ash.Changeset.before_action(fn changeset ->
-      case MasterEligibility.verify_still_editable(changeset.data.audiobook_id) do
+      case MasterEligibility.verify_still_editable(
+             changeset.data.audiobook_id,
+             changeset.context[:chapter_write_terminal_write_id]
+           ) do
         :ok -> changeset
         {:error, code} -> Ash.Changeset.add_error(changeset, refusal(code))
       end
     end)
+  end
+
+  defp validate_before_transaction(changeset) do
+    audiobook_id = changeset.data.audiobook_id
+    storage_root = Ash.Changeset.get_argument(changeset, :storage_root)
+
+    case MasterEligibility.verify(audiobook_id, storage_root) do
+      {:ok, _media} ->
+        after_probe_hook()
+        revalidate_terminal_change(changeset, audiobook_id, storage_root)
+
+      {:error, code} ->
+        Ash.Changeset.add_error(changeset, refusal(code))
+    end
+  end
+
+  defp revalidate_terminal_change(changeset, audiobook_id, storage_root) do
+    case MasterEligibility.revalidate_terminal_write(audiobook_id, storage_root) do
+      {:ok, terminal_write_id} ->
+        Ash.Changeset.put_context(
+          changeset,
+          :chapter_write_terminal_write_id,
+          terminal_write_id
+        )
+
+      {:error, code} ->
+        Ash.Changeset.add_error(changeset, refusal(code))
+    end
   end
 
   # Test seam only: a controlled race can pause after the outside-transaction

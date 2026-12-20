@@ -154,6 +154,40 @@ defmodule SoundShelf.Library.ChapterRestoreTest do
     assert probe_chapters(master_file) == []
   end
 
+  test "a sweep after acceptance cannot delete the original before the restore worker runs", %{
+    tmp_dir: root
+  } do
+    %{ready: ready, storage_root: storage_root, absolute_master_path: master_file} =
+      ready_book(root)
+
+    original_bytes = File.read!(master_file)
+    {:ok, _mark} = mark(ready, storage_root, 5_000)
+    assert {:ok, %{outcome: :started}} = save(ready, storage_root)
+    assert :ok = perform_write(ready, storage_root)
+    finish_jobs(ready)
+
+    backup_file = sole_backup(master_file)
+    backups = Path.dirname(backup_file)
+    expired_backup = age_backup_name(backup_file, 31)
+    File.rename!(backup_file, expired_backup)
+
+    # Acceptance itself claims the original. The real monthly sweep may now
+    # remove the expired backup name before the worker starts, but the fresh
+    # claim keeps the inode the worker restores through.
+    assert {:ok, %{outcome: :started}} = restore(ready, storage_root)
+    assert {:ok, 1} = Storage.sweep_chapter_backups(root: storage_root)
+    refute File.exists?(expired_backup)
+    assert [accepted_claim] = File.ls!(backups)
+    assert String.starts_with?(accepted_claim, ".restore-")
+
+    assert :ok = perform_restore(ready, storage_root)
+    finish_jobs(ready)
+
+    assert File.read!(master_file) == original_bytes
+    assert probe_chapters(master_file) == []
+    assert File.ls!(backups) == []
+  end
+
   test "a backup swept before the restore job runs discards the job without touching the master",
        %{tmp_dir: root} do
     %{ready: ready, storage_root: storage_root, absolute_master_path: master_file} =

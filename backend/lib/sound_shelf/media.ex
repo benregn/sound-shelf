@@ -454,10 +454,11 @@ defmodule SoundShelf.Media do
   stream byte-identical and preserve the same supported tags and attached
   artwork. A failed verification leaves the chaptered master untouched.
 
-  No remux or copy is needed: the backup already is the original file. Once
-  verified, the backup itself is atomically renamed over the master path, so
-  the master path is never missing. The result carries the consumed backup's
-  owned relative path under `:restored_backup_path`.
+  No remux or copy is needed: the backup already is the original file. The
+  storage operation protects it with a fresh hard-link claim for the live
+  attempt. Once verified, that claim is atomically renamed over the master
+  path, so the master path is never missing. The result carries the consumed
+  backup's owned relative path under `:restored_backup_path`.
   """
   @spec restore_original_master(Storage.Master.t(), keyword()) ::
           {:ok, map()} | {:error, atom()}
@@ -1928,6 +1929,6 @@ defmodule SoundShelf.Media do
   defp probe_options(opts), do: Keyword.get(opts, :probe, [])
 
   defp storage_options(opts) do
-    Keyword.take(opts, [:root, :sync_directory_fun])
+    Keyword.take(opts, [:root, :sync_directory_fun, :before_claim_link])
   end
 end

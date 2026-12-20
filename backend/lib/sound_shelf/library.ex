@@ -56,5 +56,12 @@ defmodule SoundShelf.Library do
       define :unmark_chapter, action: :unmark
       define :list_chapter_marks, action: :list_for_book, args: [:audiobook_id]
     end
+
+    resource SoundShelf.Library.ChapterWrite do
+      define :chapter_write_plan, action: :write_plan, args: [:positions_ms, :codec]
+      define :chapter_write_state, action: :state, args: [:audiobook_id]
+      define :lock_chapter_write, action: :lock, args: [:audiobook_id]
+      define :chapter_backup_sweep_topic, action: :backup_sweep_topic
+    end
   end
 end

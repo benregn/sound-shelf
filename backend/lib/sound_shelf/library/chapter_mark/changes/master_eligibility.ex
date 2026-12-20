@@ -17,7 +17,6 @@ defmodule SoundShelf.Library.ChapterMark.Changes.MasterEligibility do
 
   alias SoundShelf.Audio
   alias SoundShelf.Library
-  alias SoundShelf.Library.ChapterWrite
 
   @doc """
   Verifies the master of one audiobook is eligible for review edits.
@@ -44,6 +43,31 @@ defmodule SoundShelf.Library.ChapterMark.Changes.MasterEligibility do
   end
 
   @doc """
+  Re-probes the master when the latest write is already terminal.
+
+  A discarded or cancelled write is not proof that replacement did not
+  happen: the job may have atomically replaced the master and then exhausted
+  its attempts in the post-replacement sync or probe. A review edit whose
+  first probe began before that job therefore cannot trust the old probe.
+  When such a terminal write is present this check verifies the actual
+  master again, still outside the database transaction, and returns the
+  terminal job identity the in-transaction recheck must still see.
+  """
+  @spec revalidate_terminal_write(String.t(), String.t() | nil) ::
+          {:ok, integer() | nil} | {:error, atom()}
+  def revalidate_terminal_write(audiobook_id, storage_root) do
+    state = write_state(audiobook_id)
+
+    if is_integer(state.terminal_write_id) do
+      with {:ok, _media} <- verify(audiobook_id, storage_root) do
+        {:ok, state.terminal_write_id}
+      end
+    else
+      {:ok, nil}
+    end
+  end
+
+  @doc """
   Rechecks inside the mark transaction that the draft is still editable.
 
   The probe belongs outside the transaction, but the queue ordering does not:
@@ -51,12 +75,25 @@ defmodule SoundShelf.Library.ChapterMark.Changes.MasterEligibility do
   then reads the latest operation inside that serialization point. A mark or
   unmark serialized before the save is included in the draft the save reads;
   one serialized after it is refused instead of committing underneath the
-  frozen write.
+  frozen write. The terminal write identity must also be the one the
+  outside-transaction revalidation probed; a different terminal write means
+  the probe is obsolete and the edit is refused rather than trusted.
   """
-  @spec verify_still_editable(String.t()) :: :ok | {:error, atom()}
-  def verify_still_editable(audiobook_id) do
-    with :ok <- ChapterWrite.lock_for_update(audiobook_id) do
-      not_frozen(audiobook_id)
+  @spec verify_still_editable(String.t(), integer() | nil) :: :ok | {:error, atom()}
+  def verify_still_editable(audiobook_id, terminal_write_id) do
+    with :ok <- lock_for_update(audiobook_id) do
+      state = write_state(audiobook_id)
+
+      cond do
+        state.draft_frozen ->
+          {:error, :saving}
+
+        state.terminal_write_id == terminal_write_id ->
+          :ok
+
+        true ->
+          {:error, :saving}
+      end
     end
   end
 
@@ -68,14 +105,6 @@ defmodule SoundShelf.Library.ChapterMark.Changes.MasterEligibility do
   def message(:invalid_media), do: "The master audio could not be validated"
   def message(:embedded_chapters), do: "The master already has embedded chapters"
   def message(:saving), do: "The chapters of this audiobook are being saved"
-
-  defp not_frozen(audiobook_id) do
-    if ChapterWrite.draft_frozen?(audiobook_id) do
-      {:error, :saving}
-    else
-      :ok
-    end
-  end
 
   # The owned ready master, resolved by the library's own action. The
   # resolution reads the record's own state, so a processing or failed book
@@ -99,12 +128,12 @@ defmodule SoundShelf.Library.ChapterMark.Changes.MasterEligibility do
     end
   end
 
-  # While the queue owns the book's write job the draft is frozen: the
-  # write belongs to the marks it was started from, and an edit underneath
-  # it would never reach the file. The state is read from the queue itself,
-  # so a crashed writer is rescuable instead of wedged.
+  # While the queue owns the book's chapter operation the draft is frozen:
+  # the operation belongs to the marks it was started from, and an edit
+  # underneath it would never reach the file. The state is read from the
+  # queue itself, so a crashed writer is rescuable instead of wedged.
   defp not_saving(audiobook_id) do
-    if ChapterWrite.saving?(audiobook_id) do
+    if write_state(audiobook_id).saving do
       {:error, :saving}
     else
       :ok
@@ -120,5 +149,17 @@ defmodule SoundShelf.Library.ChapterMark.Changes.MasterEligibility do
       nil -> :ok
       _chapters -> {:error, :embedded_chapters}
     end
+  end
+
+  defp lock_for_update(audiobook_id) do
+    case Library.lock_chapter_write(audiobook_id) do
+      {:ok, %{outcome: :locked}} -> :ok
+      {:ok, %{outcome: :not_found}} -> {:error, :not_found}
+    end
+  end
+
+  defp write_state(audiobook_id) do
+    {:ok, state} = Library.chapter_write_state(audiobook_id)
+    state
   end
 end

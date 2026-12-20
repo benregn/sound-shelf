@@ -32,7 +32,6 @@ defmodule SoundShelf.Library.Audiobook.Actions.SaveChapters do
 
   alias SoundShelf.Library
   alias SoundShelf.Library.ChapterMark.Changes.MasterEligibility
-  alias SoundShelf.Library.ChapterWrite
   alias SoundShelf.Library.ChapterWriteWorker
   alias SoundShelf.Repo
 
@@ -87,7 +86,7 @@ defmodule SoundShelf.Library.Audiobook.Actions.SaveChapters do
   end
 
   defp save_inside_lock(audiobook_id) do
-    with :ok <- ChapterWrite.lock_for_update(audiobook_id),
+    with :ok <- lock_for_update(audiobook_id),
          :ok <- unfrozen(audiobook_id),
          :ok <- locked_save_hook(),
          :ok <- marked(audiobook_id) do
@@ -95,8 +94,17 @@ defmodule SoundShelf.Library.Audiobook.Actions.SaveChapters do
     end
   end
 
+  defp lock_for_update(audiobook_id) do
+    case Library.lock_chapter_write(audiobook_id) do
+      {:ok, %{outcome: :locked}} -> :ok
+      {:ok, %{outcome: :not_found}} -> {:error, :not_found}
+    end
+  end
+
   defp unfrozen(audiobook_id) do
-    if ChapterWrite.draft_frozen?(audiobook_id) do
+    {:ok, state} = Library.chapter_write_state(audiobook_id)
+
+    if state.draft_frozen do
       {:refused, :saving}
     else
       :ok
