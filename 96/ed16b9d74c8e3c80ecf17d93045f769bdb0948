@@ -1,0 +1,14 @@
+.agents/skills/improve-codebase-architecture/SKILL.md
+  h_9889e896d9694b 1-71
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "96ed16b9d74c8e3c80ecf17d93045f769bdb0948",
+  "prompts": {},
+  "humans": {
+    "h_9889e896d9694b": {
+      "author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
