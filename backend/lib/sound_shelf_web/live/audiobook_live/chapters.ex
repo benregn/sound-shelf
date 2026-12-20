@@ -35,6 +35,7 @@ defmodule SoundShelfWeb.AudiobookLive.Chapters do
   alias SoundShelf.Audio
   alias SoundShelf.Library
   alias SoundShelf.Library.ChapterWrite
+  alias SoundShelf.Storage
   alias SoundShelfWeb.Endpoint
 
   @impl Phoenix.LiveView
@@ -43,6 +44,7 @@ defmodule SoundShelfWeb.AudiobookLive.Chapters do
 
     if connected?(socket) do
       audiobook.id |> Library.audiobook_topic!() |> Endpoint.subscribe()
+      Endpoint.subscribe(Storage.chapter_backup_sweep_topic())
     end
 
     socket =
@@ -153,6 +155,13 @@ defmodule SoundShelfWeb.AudiobookLive.Chapters do
       end
 
     {:noreply, socket}
+  end
+
+  def handle_info({:chapter_backups_swept}, socket) do
+    # The sweep does not know which open page owns the backup it removed.
+    # Re-deriving is cheap at monthly cadence, and the restore availability
+    # is read from storage again rather than remembered.
+    {:noreply, derive_write_state(socket)}
   end
 
   def handle_info(_other, socket), do: {:noreply, socket}
@@ -267,6 +276,7 @@ defmodule SoundShelfWeb.AudiobookLive.Chapters do
     |> assign(:write_state, :unavailable)
     |> assign(:codec, nil)
     |> assign(:restore_state, :unavailable)
+    |> assign(:terminal_failure, ChapterWrite.terminal_failure(socket.assigns.audiobook.id))
     # The file chapters are a small list written once per derive and read
     # again after every write event; a stream or temporary assigns, which
     # reset between renders, would drop them.
@@ -395,6 +405,15 @@ defmodule SoundShelfWeb.AudiobookLive.Chapters do
       <div :if={@write_state == :unavailable} id="chapters-unavailable" class="mt-4 text-sm">
         <p class="font-medium">This audiobook's audio file is not available right now.</p>
         <p class="text-base-content/70">Please try again later.</p>
+      </div>
+
+      <div
+        :if={@terminal_failure}
+        id="chapter-operation-failed"
+        role="alert"
+        class="mt-4 text-sm text-error"
+      >
+        {terminal_failure_message(@terminal_failure)}
       </div>
 
       <div :if={@write_state == :saved} id="chapters-saved" class="mt-4 text-sm">
@@ -659,6 +678,14 @@ defmodule SoundShelfWeb.AudiobookLive.Chapters do
       </div>
     </Layouts.app>
     """
+  end
+
+  defp terminal_failure_message(:write) do
+    "The chapters could not be saved. The save failed before completion; the file state shown here is the actual file."
+  end
+
+  defp terminal_failure_message(:restore) do
+    "The original file could not be restored. The restore failed before completion; the file state shown here is the actual file."
   end
 
   # The scan states the page distinguishes: scanning, done, failed and not

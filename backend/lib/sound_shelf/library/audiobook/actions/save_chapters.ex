@@ -32,7 +32,9 @@ defmodule SoundShelf.Library.Audiobook.Actions.SaveChapters do
 
   alias SoundShelf.Library
   alias SoundShelf.Library.ChapterMark.Changes.MasterEligibility
+  alias SoundShelf.Library.ChapterWrite
   alias SoundShelf.Library.ChapterWriteWorker
+  alias SoundShelf.Repo
 
   require Logger
 
@@ -67,9 +69,46 @@ defmodule SoundShelf.Library.Audiobook.Actions.SaveChapters do
   end
 
   defp save(audiobook_id, storage_root) do
-    with :ok <- eligible(audiobook_id, storage_root),
+    with :ok <- eligible(audiobook_id, storage_root) do
+      locked_save(audiobook_id)
+    end
+  end
+
+  # The per-book row lock serializes the save with every mark transaction
+  # that takes the same lock. The queue is rechecked inside it, the draft is
+  # read there, and the job is inserted in the same transaction: a mark that
+  # commits first is included in that draft, and a mark serialized after the
+  # save sees the queued write in its own locked recheck and is refused.
+  defp locked_save(audiobook_id) do
+    case Repo.transaction(fn -> save_inside_lock(audiobook_id) end) do
+      {:ok, result} -> result
+      {:error, _rollback} -> {:error, :save_failed}
+    end
+  end
+
+  defp save_inside_lock(audiobook_id) do
+    with :ok <- ChapterWrite.lock_for_update(audiobook_id),
+         :ok <- unfrozen(audiobook_id),
+         :ok <- locked_save_hook(),
          :ok <- marked(audiobook_id) do
       enqueue(audiobook_id)
+    end
+  end
+
+  defp unfrozen(audiobook_id) do
+    if ChapterWrite.draft_frozen?(audiobook_id) do
+      {:refused, :saving}
+    else
+      :ok
+    end
+  end
+
+  # Test seam only: a controlled race can pause inside the serialization
+  # point. Production never installs the hook.
+  defp locked_save_hook do
+    case Process.get({__MODULE__, :locked_save}) do
+      fun when is_function(fun, 0) -> fun.()
+      _none -> :ok
     end
   end
 

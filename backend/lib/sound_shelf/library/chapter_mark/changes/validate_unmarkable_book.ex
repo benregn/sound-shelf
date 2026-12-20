@@ -9,7 +9,10 @@ defmodule SoundShelf.Library.ChapterMark.Changes.ValidateUnmarkableBook do
   because embedded chapters are what a finished book looks like. The
   validation runs in a `before_transaction` hook, so the probe stays
   outside the short database transaction, and it reads the audiobook of
-  the mark being destroyed — never input of the caller.
+  the mark being destroyed — never input of the caller. Inside the
+  transaction the same per-book lock and queue recheck as marking keeps an
+  unmark from committing underneath a write that has already frozen the
+  draft.
   """
 
   use Ash.Resource.Change
@@ -19,15 +22,35 @@ defmodule SoundShelf.Library.ChapterMark.Changes.ValidateUnmarkableBook do
 
   @impl Ash.Resource.Change
   def change(changeset, _opts, _context) do
-    Ash.Changeset.before_transaction(changeset, fn changeset ->
+    changeset
+    |> Ash.Changeset.before_transaction(fn changeset ->
       audiobook_id = changeset.data.audiobook_id
       storage_root = Ash.Changeset.get_argument(changeset, :storage_root)
 
       case MasterEligibility.verify(audiobook_id, storage_root) do
-        {:ok, _media} -> changeset
+        {:ok, _media} ->
+          after_probe_hook()
+          changeset
+
+        {:error, code} ->
+          Ash.Changeset.add_error(changeset, refusal(code))
+      end
+    end)
+    |> Ash.Changeset.before_action(fn changeset ->
+      case MasterEligibility.verify_still_editable(changeset.data.audiobook_id) do
+        :ok -> changeset
         {:error, code} -> Ash.Changeset.add_error(changeset, refusal(code))
       end
     end)
+  end
+
+  # Test seam only: a controlled race can pause after the outside-transaction
+  # probe and before the transaction begins. Production never installs it.
+  defp after_probe_hook do
+    case Process.get({__MODULE__, :after_probe}) do
+      fun when is_function(fun, 0) -> fun.()
+      _none -> :ok
+    end
   end
 
   defp refusal(code) do

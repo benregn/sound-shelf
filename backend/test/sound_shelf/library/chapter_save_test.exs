@@ -109,6 +109,153 @@ defmodule SoundShelf.Library.ChapterSaveTest do
 
       assert [_one] = write_jobs(ready)
     end
+
+    test "a concurrent mark cannot commit after the save froze its draft", %{tmp_dir: root} do
+      %{ready: ready, storage_root: storage_root, absolute_master_path: master_file} =
+        ready_book(root)
+
+      {:ok, _mark} = mark(ready, storage_root, 5_000)
+      parent = self()
+
+      marker =
+        spawn_allowed(fn ->
+          Process.put(
+            {SoundShelf.Library.ChapterMark.Changes.ValidateMarkablePosition, :after_probe},
+            fn ->
+              send(parent, :mark_ready)
+
+              receive do
+                :continue_mark -> :ok
+              after
+                5_000 -> :ok
+              end
+            end
+          )
+
+          send(parent, {:mark_result, mark(ready, storage_root, 7_000)})
+        end)
+
+      assert_receive :mark_ready, 5_000
+
+      saver =
+        spawn_allowed(fn ->
+          Process.put({SoundShelf.Library.Audiobook.Actions.SaveChapters, :locked_save}, fn ->
+            send(parent, :save_locked)
+
+            receive do
+              :release_save -> :ok
+            after
+              5_000 -> :ok
+            end
+          end)
+
+          send(parent, {:save_result, save(ready, storage_root)})
+        end)
+
+      assert_receive :save_locked, 5_000
+      send(marker, :continue_mark)
+      send(saver, :release_save)
+
+      assert_receive {:save_result, save_result}, 5_000
+      assert {:ok, %{outcome: :started}} = save_result
+      assert_receive {:mark_result, mark_result}, 5_000
+      assert {:error, error} = mark_result
+      assert error_message(error) =~ "being saved"
+      assert [%{position_ms: 5_000}] = Library.list_chapter_marks!(ready.id)
+
+      # The race is closed for the interrupted replacement too: the retry
+      # compares the file with the same draft the save read inside the lock,
+      # not with a mark that slipped in afterwards.
+      Process.put(:sync_count, 0)
+
+      sync_fun = fn _path ->
+        count = Process.get(:sync_count, 0) + 1
+        Process.put(:sync_count, count)
+        if count == 3, do: {:error, :sync_failed}, else: :ok
+      end
+
+      assert {:error, :post_replace_sync_failed} =
+               ChapterWriteWorker.perform(
+                 %Oban.Job{args: %{"audiobook_id" => ready.id}},
+                 root: storage_root,
+                 sync_directory_fun: sync_fun
+               )
+
+      assert :ok = perform(ready, storage_root)
+      assert [%{start: start, title: "Chapter 1"}] = probe_chapters(master_file)
+      assert_in_delta start, 5.0, 0.001
+
+      wait_for_exit(saver)
+      wait_for_exit(marker)
+    end
+
+    test "a concurrent unmark cannot commit after the save froze its draft", %{tmp_dir: root} do
+      %{ready: ready, storage_root: storage_root, absolute_master_path: master_file} =
+        ready_book(root)
+
+      {:ok, first} = mark(ready, storage_root, 5_000)
+      {:ok, _second} = mark(ready, storage_root, 7_000)
+      parent = self()
+
+      unmarker =
+        spawn_allowed(fn ->
+          Process.put(
+            {SoundShelf.Library.ChapterMark.Changes.ValidateUnmarkableBook, :after_probe},
+            fn ->
+              send(parent, :unmark_ready)
+
+              receive do
+                :continue_unmark -> :ok
+              after
+                5_000 -> :ok
+              end
+            end
+          )
+
+          send(
+            parent,
+            {:unmark_result, Library.unmark_chapter(first, private_arguments: %{storage_root: storage_root})}
+          )
+        end)
+
+      assert_receive :unmark_ready, 5_000
+
+      saver =
+        spawn_allowed(fn ->
+          Process.put({SoundShelf.Library.Audiobook.Actions.SaveChapters, :locked_save}, fn ->
+            send(parent, :save_locked)
+
+            receive do
+              :release_save -> :ok
+            after
+              5_000 -> :ok
+            end
+          end)
+
+          send(parent, {:save_result, save(ready, storage_root)})
+        end)
+
+      assert_receive :save_locked, 5_000
+      send(unmarker, :continue_unmark)
+      send(saver, :release_save)
+
+      assert_receive {:save_result, save_result}, 5_000
+      assert {:ok, %{outcome: :started}} = save_result
+      assert_receive {:unmark_result, unmark_result}, 5_000
+      assert {:error, error} = unmark_result
+      assert error_message(error) =~ "being saved"
+
+      assert [%{position_ms: 5_000}, %{position_ms: 7_000}] =
+               Library.list_chapter_marks!(ready.id)
+
+      assert :ok = perform(ready, storage_root)
+      assert [first_chapter, second_chapter] = probe_chapters(master_file)
+      assert_in_delta first_chapter.start, 5.0, 0.001
+      assert_in_delta second_chapter.start, 7.0, 0.001
+
+      wait_for_exit(saver)
+      wait_for_exit(unmarker)
+    end
   end
 
   describe "the freeze" do
@@ -241,6 +388,32 @@ defmodule SoundShelf.Library.ChapterSaveTest do
       assert Enum.map(chapters, & &1.title) == ["Chapter 1", "Chapter 2"]
       assert_in_delta Enum.at(chapters, 0).start, 0.0, 0.001
       assert_in_delta Enum.at(chapters, 1).start, 8.0, 0.001
+    end
+  end
+
+  # Concurrent callers share the test transaction explicitly. Each caller
+  # waits for its admission first, so the test never starts the action before
+  # the sandbox allowance exists.
+  defp spawn_allowed(fun) do
+    pid =
+      spawn(fn ->
+        receive do
+          :go -> fun.()
+        end
+      end)
+
+    Ecto.Adapters.SQL.Sandbox.allow(SoundShelf.Repo, self(), pid)
+    send(pid, :go)
+    pid
+  end
+
+  defp wait_for_exit(pid) do
+    reference = Process.monitor(pid)
+
+    receive do
+      {:DOWN, ^reference, :process, ^pid, _reason} -> :ok
+    after
+      1_000 -> flunk("a concurrent caller did not finish")
     end
   end
 

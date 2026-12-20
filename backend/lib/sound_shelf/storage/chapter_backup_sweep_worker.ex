@@ -14,6 +14,7 @@ defmodule SoundShelf.Storage.ChapterBackupSweepWorker do
     queue: :maintenance,
     max_attempts: 3
 
+  alias SoundShelf.PubSubBroadcast
   alias SoundShelf.Storage
 
   @impl Oban.Worker
@@ -27,10 +28,26 @@ defmodule SoundShelf.Storage.ChapterBackupSweepWorker do
   module's own technical options.
   """
   def perform(%Oban.Job{args: args}, opts) when map_size(args) == 0 do
-    with {:ok, _removed} <- Storage.sweep_chapter_backups(opts) do
+    with {:ok, removed} <- Storage.sweep_chapter_backups(opts) do
+      announce_sweep(removed)
       :ok
     end
   end
 
   def perform(%Oban.Job{}, _opts), do: {:error, :invalid_arguments}
+
+  # The sweep is monthly and the application is single-user, so one small
+  # topic is enough. The announcement is best-effort invalidation only: the
+  # files are already swept, and a missed publication never changes them.
+  defp announce_sweep(removed) when removed > 0 do
+    PubSubBroadcast.broadcast(
+      SoundShelf.PubSub,
+      Storage.chapter_backup_sweep_topic(),
+      {:chapter_backups_swept}
+    )
+
+    :ok
+  end
+
+  defp announce_sweep(_removed), do: :ok
 end

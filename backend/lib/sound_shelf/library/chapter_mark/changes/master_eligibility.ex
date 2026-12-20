@@ -43,6 +43,23 @@ defmodule SoundShelf.Library.ChapterMark.Changes.MasterEligibility do
     end
   end
 
+  @doc """
+  Rechecks inside the mark transaction that the draft is still editable.
+
+  The probe belongs outside the transaction, but the queue ordering does not:
+  this check first takes the same per-book row lock the save enqueue takes,
+  then reads the latest operation inside that serialization point. A mark or
+  unmark serialized before the save is included in the draft the save reads;
+  one serialized after it is refused instead of committing underneath the
+  frozen write.
+  """
+  @spec verify_still_editable(String.t()) :: :ok | {:error, atom()}
+  def verify_still_editable(audiobook_id) do
+    with :ok <- ChapterWrite.lock_for_update(audiobook_id) do
+      not_frozen(audiobook_id)
+    end
+  end
+
   @doc "The fixed message of one refusal code."
   @spec message(atom()) :: String.t()
   def message(:not_found), do: "Audiobook not found"
@@ -51,6 +68,14 @@ defmodule SoundShelf.Library.ChapterMark.Changes.MasterEligibility do
   def message(:invalid_media), do: "The master audio could not be validated"
   def message(:embedded_chapters), do: "The master already has embedded chapters"
   def message(:saving), do: "The chapters of this audiobook are being saved"
+
+  defp not_frozen(audiobook_id) do
+    if ChapterWrite.draft_frozen?(audiobook_id) do
+      {:error, :saving}
+    else
+      :ok
+    end
+  end
 
   # The owned ready master, resolved by the library's own action. The
   # resolution reads the record's own state, so a processing or failed book

@@ -39,7 +39,7 @@
       jobs: [:data],
       infrastructure: [],
       media: [:storage, :audio],
-      storage: [:audio],
+      storage: [:audio, :infrastructure],
       audio: [],
       shared: []
     ]
