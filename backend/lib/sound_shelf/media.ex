@@ -410,15 +410,20 @@ defmodule SoundShelf.Media do
   millisecond — the container timebase the generated fixtures proved. A
   failed verification leaves the master byte-identical.
 
+  A master that already carries embedded chapters is refused with
+  `:chapters_exist` before anything is written: the chapter helper exists
+  for chapterless books, and rewriting would silently replace them.
+
   AAC/M4A muxers write the first chapter at 0:00 no matter which start the
   metadata carries, so an AAC/M4A caller passes its format-specific starts
-  with chapter 1 at 0.0 — anything else fails the verification and leaves
-  the master untouched. MP3 preserves a nonzero first start.
+  with chapter 1 at 0.0 — anything else is refused with
+  `:first_chapter_not_at_zero` before the remux is even attempted. MP3
+  preserves a nonzero first start.
 
   The replacement itself is `SoundShelf.Storage.replace_master/3`: the
-  original is kept as a private sibling backup and the master path is never
-  missing. The result carries the backup's owned relative path under
-  `:backup_path`.
+  original is kept as a private backup inside the book's `.pre-chapters`
+  directory and the master path is never missing. The result carries the
+  backup's owned relative path under `:backup_path`.
   """
   @spec write_chapters(Storage.Master.t(), [map()], keyword()) ::
           {:ok, map()} | {:error, atom()}
@@ -426,7 +431,9 @@ defmodule SoundShelf.Media do
     with {:ok, master_path} <- Storage.resolve_master(reference, storage_options(opts)),
          {:ok, media} <- Audio.probe(master_path, probe_options(opts)),
          {:ok, format} <- supported_format(media),
-         {:ok, plan} <- chapter_plan(chapters, media.duration) do
+         :ok <- check_no_embedded_chapters(media),
+         {:ok, plan} <- chapter_plan(chapters, media.duration),
+         :ok <- check_first_chapter_start(format, plan) do
       Storage.replace_master(
         reference,
         &remux_chapters(master_path, &1, media, format, plan, opts),
@@ -434,6 +441,24 @@ defmodule SoundShelf.Media do
       )
     end
   end
+
+  # The chapter helper exists for chapterless books: a master that already
+  # carries embedded chapters is never rewritten by this operation, because
+  # the write would silently replace them. The job layer probes the file
+  # itself for its retry decision; this guard keeps the mutating operation
+  # honest no matter which caller reaches it.
+  defp check_no_embedded_chapters(%{chapters: []}), do: :ok
+  defp check_no_embedded_chapters(_media), do: {:error, :chapters_exist}
+
+  # The AAC/M4A muxer writes the first chapter at zero no matter which start
+  # the metadata carries, so a nonzero first start can never verify. It is
+  # refused before the remux with its own reason instead of spending the
+  # remux to discover the same fact as a generic chapter mismatch.
+  defp check_first_chapter_start(%{codec: "aac"}, [%{start_ms: start_ms} | _rest])
+       when start_ms != 0,
+       do: {:error, :first_chapter_not_at_zero}
+
+  defp check_first_chapter_start(_format, _plan), do: :ok
 
   @doc """
   Verifies an already published master against the retained owned source.

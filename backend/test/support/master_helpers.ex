@@ -57,6 +57,28 @@ defmodule SoundShelf.MasterHelpers do
     reference
   end
 
+  # Publishes a fixture file directly as the book's master through the real
+  # owned storage, bypassing the media preparation, and returns the typed
+  # master reference with the absolute master path. Storage-level tests use
+  # it when the candidate's bytes matter less than the publication itself.
+  def publish_fixture_master!(storage_root, fixture, extension, title \\ "The Long Book") do
+    reference = stage!(storage_root, fixture, "book.#{extension}", title)
+
+    assert {:ok, attempt} = Storage.allocate_candidate_attempt(reference, root: storage_root)
+    File.write!(attempt.candidate_path, File.read!(fixture))
+
+    assert {:ok, %{master_path: master_path}} =
+             Storage.publish_master(attempt, title, root: storage_root)
+
+    master_reference = %Storage.Master{
+      audiobook_id: reference.audiobook_id,
+      storage_directory: reference.storage_directory,
+      master_path: master_path
+    }
+
+    {master_reference, Path.join(storage_root, master_path)}
+  end
+
   # A test-owned wrapper that records every argument array FFmpeg receives.
   def capture_executable(root, log), do: capture_tool(root, log, "ffmpeg")
 

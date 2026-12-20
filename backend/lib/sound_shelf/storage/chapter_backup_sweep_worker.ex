@@ -1,7 +1,6 @@
 defmodule SoundShelf.Storage.ChapterBackupSweepWorker do
   @moduledoc """
-  Deletes chapter backups older than thirty days inside owned library
-  folders.
+  Deletes aged chapter-write artifacts inside owned library folders.
 
   The worker is a plain Oban worker on the `maintenance` queue, scheduled
   monthly through the cron service. Its job arguments carry nothing: the

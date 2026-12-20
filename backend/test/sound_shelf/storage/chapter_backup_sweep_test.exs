@@ -1,69 +1,177 @@
 defmodule SoundShelf.Storage.ChapterBackupSweepTest do
   @moduledoc """
-  The monthly backup sweep deletes only old pre-chapters backups inside
-  owned book directories: recent backups, masters, foreign files and
-  foreign directories stay exactly as they are.
+  The monthly backup sweep deletes only aged chapter-write artifacts inside
+  owned book directories: backups age by the creation time in their name —
+  never by the shared inode — temporaries by their own modification time,
+  and masters, recent artifacts, foreign files and foreign directories stay
+  exactly as they are.
   """
 
   use ExUnit.Case, async: true
 
+  import SoundShelf.MasterHelpers
+
+  alias SoundShelf.MediaFixtures
   alias SoundShelf.Storage
   alias SoundShelf.Storage.ChapterBackupSweepWorker
 
   setup {SoundShelf.TmpCase, :setup_tmp_dir}
 
-  test "old backups are removed while recent backups, masters and other files are kept", %{
+  test "backups age by the creation time in their name, never by the inode", %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+    book = reserve_book(storage_root)
+    backups = Path.join(book, ".pre-chapters")
+    File.mkdir!(backups)
+
+    old_backup = write_file(backups, backup_name("The Long Book", 31, "mp3"))
+    recent_backup = write_file(backups, backup_name("The Long Book", 1, "mp3"))
+
+    # The proof that the inode plays no role: the old-named backup is fresh
+    # on disk yet swept, and the recent-named backup carries an ancient
+    # modification time yet is kept — a hard link shares the original
+    # master's inode, so aging by the inode would invert both outcomes.
+    File.touch!(recent_backup, {{2020, 1, 1}, {0, 0, 0}})
+
+    assert {:ok, 1} = Storage.sweep_chapter_backups(root: storage_root)
+    refute File.exists?(old_backup)
+    assert File.exists?(recent_backup)
+  end
+
+  test "a backup created today on an old master survives the sweep", %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+
+    {master_reference, master_file} =
+      publish_master(storage_root, root, "mp3", "The Long Book")
+
+    original_bytes = File.read!(master_file)
+
+    # The master was imported long ago, so the backup hard link shares an
+    # inode whose modification time is ancient. The backup was nevertheless
+    # created today, and the creation time in its name is what counts.
+    File.touch!(master_file, {{2020, 1, 1}, {0, 0, 0}})
+
+    assert {:ok, %{backup_path: backup_path}} =
+             Storage.replace_master(
+               master_reference,
+               &File.write!(&1, "chaptered audio"),
+               root: storage_root
+             )
+
+    backup_file = Path.join(storage_root, backup_path)
+    assert File.read!(backup_file) == original_bytes
+
+    assert {:ok, 0} = Storage.sweep_chapter_backups(root: storage_root)
+    assert File.exists?(backup_file)
+  end
+
+  test "a master whose title carries the backup shape is never swept", %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+
+    # The backup shape is legal inside a book title, so the master of such
+    # a book matches the backup pattern exactly. It still sits at the book
+    # root — never inside the backup namespace — so it is never a
+    # candidate, however old it is.
+    title = "Story.pre-chapters-20240101T000000Z-123456"
+    book = reserve_book(storage_root, title)
+    master = write_file(book, title <> ".mp3")
+    File.touch!(master, {{2020, 1, 1}, {0, 0, 0}})
+
+    backups = Path.join(book, ".pre-chapters")
+    File.mkdir!(backups)
+    real_backup = write_file(backups, backup_name(title, 31, "mp3"))
+
+    assert {:ok, 1} = Storage.sweep_chapter_backups(root: storage_root)
+    assert File.exists?(master)
+    refute File.exists?(real_backup)
+  end
+
+  test "masters, malformed names and foreign files inside the backup namespace are kept", %{
     tmp_dir: root
   } do
     storage_root = Path.join(root, "storage")
     book = reserve_book(storage_root)
+    backups = Path.join(book, ".pre-chapters")
+    File.mkdir!(backups)
 
-    old_backup = write_file(book, "The Long Book.pre-chapters-20240101T000000Z-123456.mp3")
-    recent_backup = write_file(book, "The Long Book.pre-chapters-20250101T000000Z-654321.mp3")
+    malformed = write_file(backups, "The Long Book.pre-chapters-not-a-timestamp.mp3")
+    wrong_extension = write_file(backups, backup_name("The Long Book", 31, "txt"))
+    short_suffix = write_file(backups, "The Long Book.pre-chapters-20240101T000000Z-123.mp3")
     master = write_file(book, "The Long Book.mp3")
-    cover = write_file(book, "cover.jpg")
-    malformed = write_file(book, "The Long Book.pre-chapters-not-a-timestamp.mp3")
-    wrong_extension = write_file(book, "The Long Book.pre-chapters-20240101T000000Z-123456.txt")
-    short_suffix = write_file(book, "The Long Book.pre-chapters-20240101T000000Z-123.mp3")
 
-    for path <- [old_backup, master, cover, malformed, wrong_extension, short_suffix] do
+    for path <- [malformed, wrong_extension, short_suffix, master] do
       File.touch!(path, {{2020, 1, 1}, {0, 0, 0}})
     end
 
     # A matching symlink is never a regular file, so it is never removed
-    # even inside an owned directory.
-    symlink = Path.join(book, "The Long Book.pre-chapters-20240101T000000Z-999999.mp3")
+    # even inside the backup namespace.
+    symlink_name = backup_name("The Long Book", 31, "mp3")
+    symlink = Path.join(backups, symlink_name)
     File.ln_s!(master, symlink)
 
-    # A second owned book contributes its own old backup to the count.
-    other = reserve_book(storage_root, "Another Book")
-    other_old = write_file(other, "Another Book.pre-chapters-20240101T000000Z-123456.m4a")
-    File.touch!(other_old, {{2020, 1, 1}, {0, 0, 0}})
+    # A symlinked backup directory is never followed into foreign files.
+    foreign = Path.join(root, "foreign")
+    File.mkdir!(foreign)
+    foreign_backup = write_file(foreign, backup_name("The Long Book", 31, "mp3"))
 
-    assert {:ok, 2} = Storage.sweep_chapter_backups(root: storage_root)
+    linked_book = reserve_book(storage_root, "Linked Book")
+    File.ln_s!(foreign, Path.join(linked_book, ".pre-chapters"))
 
-    refute File.exists?(old_backup)
-    refute File.exists?(other_old)
+    assert {:ok, 0} = Storage.sweep_chapter_backups(root: storage_root)
 
-    for kept <- [recent_backup, master, cover, malformed, wrong_extension, short_suffix] do
+    for kept <- [malformed, wrong_extension, short_suffix, master, symlink] do
       assert File.exists?(kept)
     end
 
-    assert File.exists?(symlink)
+    # The foreign file behind the symlinked directory is untouched, and the
+    # second owned book contributes nothing.
+    assert File.exists?(foreign_backup)
+  end
+
+  test "stale replacement temporaries and send views are swept by their own age", %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+    book = reserve_book(storage_root)
+    uuid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+
+    stale_temp = write_file(book, ".replace-#{uuid}.mp3")
+    stale_metadata = write_file(book, ".replace-#{uuid}.mp3.ffmeta")
+    fresh_temp = write_file(book, ".replace-eeeeeeee-bbbb-cccc-dddd-eeeeeeeeeeee.m4a")
+
+    for path <- [stale_temp, stale_metadata] do
+      File.touch!(path, {{2020, 1, 1}, {0, 0, 0}})
+    end
+
+    # The send view is a hard link of the master, so its inode age is the
+    # master's age — useless like the backup's. Its name carries the
+    # creation time instead: an old-named view on a fresh inode is swept,
+    # a recent-named view on an ancient inode is kept.
+    old_view = write_file(book, ".send-view-#{timestamp_days_ago(2)}-#{uuid}")
+    recent_view = write_file(book, ".send-view-#{timestamp_days_ago(0)}-#{uuid}")
+    File.touch!(old_view, {{2038, 1, 1}, {0, 0, 0}})
+    File.touch!(recent_view, {{2020, 1, 1}, {0, 0, 0}})
+
+    # The fresh replacement temporary is recent by modification time and
+    # stays, exactly like an active attempt.
+    assert {:ok, 3} = Storage.sweep_chapter_backups(root: storage_root)
+
+    refute File.exists?(stale_temp)
+    refute File.exists?(stale_metadata)
+    refute File.exists?(old_view)
+    assert File.exists?(fresh_temp)
+    assert File.exists?(recent_view)
   end
 
   test "a directory without a valid owner marker is never swept", %{tmp_dir: root} do
     storage_root = Path.join(root, "storage")
 
     # The owned reservation creates the valid private root. Beside it a
-    # foreign directory mimics a book directory, marker included, but its
-    # marker names another storage directory.
+    # foreign directory mimics a book directory, backup namespace included,
+    # but its marker names another storage directory.
     _book = reserve_book(storage_root)
 
     foreign = storage_root |> Path.join("A. Writer") |> Path.join("Foreign")
-    File.mkdir_p!(foreign)
-    foreign_backup = write_file(foreign, "Foreign.pre-chapters-20240101T000000Z-123456.mp3")
-    File.touch!(foreign_backup, {{2020, 1, 1}, {0, 0, 0}})
+    foreign_backups = Path.join(foreign, ".pre-chapters")
+    File.mkdir_p!(foreign_backups)
+    foreign_backup = write_file(foreign_backups, backup_name("Foreign", 31, "mp3"))
 
     assert {:ok, 0} = Storage.sweep_chapter_backups(root: storage_root)
     assert File.exists?(foreign_backup)
@@ -87,8 +195,9 @@ defmodule SoundShelf.Storage.ChapterBackupSweepTest do
   test "the worker runs the sweep and refuses job arguments", %{tmp_dir: root} do
     storage_root = Path.join(root, "storage")
     book = reserve_book(storage_root)
-    old_backup = write_file(book, "The Long Book.pre-chapters-20240101T000000Z-123456.mp3")
-    File.touch!(old_backup, {{2020, 1, 1}, {0, 0, 0}})
+    backups = Path.join(book, ".pre-chapters")
+    File.mkdir!(backups)
+    old_backup = write_file(backups, backup_name("The Long Book", 31, "mp3"))
 
     job = %Oban.Job{args: %{}}
     assert :ok = ChapterBackupSweepWorker.perform(job, root: storage_root)
@@ -110,8 +219,31 @@ defmodule SoundShelf.Storage.ChapterBackupSweepTest do
     Path.join(storage_root, reference.storage_directory)
   end
 
-  defp write_file(book_path, name) do
-    path = Path.join(book_path, name)
+  # Publishes one real master through the owned storage and returns the
+  # typed master reference with the absolute path.
+  # Publishes one real master through the owned storage.
+  defp publish_master(storage_root, root, extension, title) do
+    fixture = MediaFixtures.audio(root, extension, codec_for(extension))
+    publish_fixture_master!(storage_root, fixture, extension, title)
+  end
+
+  defp codec_for("mp3"), do: "libmp3lame"
+  defp codec_for("m4a"), do: "aac"
+
+  # A strict backup name whose creation timestamp is the given number of
+  # days in the past.
+  defp backup_name(stem, days_ago, extension) do
+    stem <> ".pre-chapters-" <> timestamp_days_ago(days_ago) <> "-123456." <> extension
+  end
+
+  defp timestamp_days_ago(days) do
+    DateTime.utc_now()
+    |> DateTime.shift(day: -days)
+    |> Calendar.strftime("%Y%m%dT%H%M%SZ")
+  end
+
+  defp write_file(directory, name) do
+    path = Path.join(directory, name)
     File.write!(path, "backup")
     path
   end

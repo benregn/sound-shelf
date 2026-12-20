@@ -41,8 +41,12 @@ defmodule SoundShelf.Storage do
   @attempt_attempts 5
   @attempt_name ~r/^\.attempt-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
   @source_name ~r/^\.source-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
-  @backup_name ~r/\.pre-chapters-\d{8}T\d{6}Z-\d{6}\.(mp3|m4a)$/
+  @backup_file_name ~r/^.+\.pre-chapters-(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z-\d{6}\.(?:mp3|m4a)$/
+  @send_view_name ~r/^\.send-view-(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+  @replacement_temp_name ~r/^\.replace-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(mp3|m4a)(\.ffmeta)?$/
+  @backup_directory ".pre-chapters"
   @backup_max_age_seconds 30 * 86_400
+  @temp_max_age_seconds 86_400
 
   @doc "Reserves a private audiobook directory before a source format is known."
   def reserve_audiobook(metadata, opts \\ [])
@@ -316,7 +320,8 @@ defmodule SoundShelf.Storage do
 
   @doc """
   Replaces the book's owned master with a caller-produced replacement, keeping
-  the untouched original as a private sibling backup.
+  the untouched original as a private backup inside the book's `.pre-chapters`
+  directory.
 
   The reference is the book's owned master reference, revalidated against the
   owned marker before anything is written. The replacement itself is produced
@@ -329,14 +334,21 @@ defmodule SoundShelf.Storage do
   A callback error or an invalid callback result removes the temporary and
   leaves the master byte-identical. After a successful callback the
   replacement is validated as an owned private regular file, synced, and only
-  then does the replace begin: the master is hard-linked to a private sibling
-  backup named `<stem>.pre-chapters-<timestamp><ext>`, and the temporary is
-  atomically renamed over the master path, so the master path is never
-  missing. The backup shares the original master's inode, so it keeps the
-  untouched original bytes no matter what happens to the master path
-  afterwards. The directory is synced after the rename; a failed directory
-  sync is reported even though the replacement already happened, exactly like
-  the publication keeps a linked master whose sync failed.
+  then does the replace begin: the master is hard-linked to a private backup
+  named `<stem>.pre-chapters-<timestamp><ext>` inside the book's own
+  `.pre-chapters` directory — an unambiguous namespace no book title can
+  collide with — the backup's directory and the book directory are synced so
+  the backup name is durable, and only then is the temporary atomically
+  renamed over the master path, so the master path is never missing. The
+  backup shares the original master's inode, so it keeps the untouched
+  original bytes no matter what happens to the master path afterwards.
+
+  A failure before the rename removes the backup link again, so a
+  never-replaced master keeps no orphan backup. The book directory is synced
+  once more after the rename; a failure of that final sync is the distinct
+  `:post_replace_sync_failed` error, because the replacement already
+  happened — the caller must probe the master instead of treating the book
+  as unchanged.
 
   The result carries the backup's owned relative path under `:backup_path`.
   """
@@ -356,7 +368,16 @@ defmodule SoundShelf.Storage do
          master_path = Path.join(book_path, master),
          {:ok, ^master_path} <- resolve_master_file(master_path, stat_fun),
          {:ok, temporary} <- absent_replacement_path(book_path, master) do
-      replace_produced(master_path, temporary, directory, master, book_path, produce, stat_fun)
+      replace_produced(
+        master_path,
+        temporary,
+        directory,
+        master,
+        book_path,
+        produce,
+        stat_fun,
+        Keyword.get(opts, :sync_directory_fun, &sync_directory/1)
+      )
     else
       {:error, reason} -> {:error, replacement_reason(reason)}
       _unexpected_result -> {:error, :replacement_failed}
@@ -441,17 +462,27 @@ defmodule SoundShelf.Storage do
   end
 
   @doc """
-  Removes chapter backups older than thirty days inside owned book directories.
+  Removes aged chapter-write artifacts inside owned book directories.
 
   The sweep walks the storage root exactly two levels deep: author
   directories hold book directories, and anything else — deeper nesting,
   foreign files, symlinks — is never descended into. A book directory is
   swept only when its private owner marker validates against the directory
-  itself; every other directory and file stays untouched. Inside a swept
-  directory only regular files with the pre-chapters backup name and a
-  modification time older than thirty days are removed. Masters, recent
-  backups, foreign files and everything outside an owned book directory
-  stay exactly as they are. The result is the number of removed backups.
+  itself; every other directory and file stays untouched.
+
+  Inside a swept directory two kinds of artifacts are removed. Chapter
+  backups inside the book's `.pre-chapters` namespace — an unambiguous
+  location no book title can collide with, so a master is never even a
+  candidate — are removed once the creation time in their strict backup
+  name is older than thirty days: the age comes from the filename, never
+  from the inode, because a hard link shares the original master's inode
+  and carries its modification time. Abandoned replacement temporaries and
+  send views are removed once they are a full day old — temporaries by
+  their own modification time, send views by the creation time in their
+  name, since they are hard links too. No legitimate remux or upload runs
+  a full day, so an active attempt is never touched. Masters, recent
+  artifacts, foreign files and everything outside an owned book directory
+  stay exactly as they are. The result is the number of removed files.
   """
   @spec sweep_chapter_backups(keyword()) :: {:ok, non_neg_integer()} | {:error, atom()}
   def sweep_chapter_backups(opts \\ []) do
@@ -494,10 +525,19 @@ defmodule SoundShelf.Storage do
   # an `after` like the cover remux cleanup. Once the rename consumed it the
   # removal is a harmless no-op; a temporary leaked by a hard kill is a
   # private dotfile inside the reserved directory.
-  defp replace_produced(master_path, temporary, directory, master, book_path, produce, stat_fun) do
+  defp replace_produced(
+         master_path,
+         temporary,
+         directory,
+         master,
+         book_path,
+         produce,
+         stat_fun,
+         sync_fun
+       ) do
     case produce.(temporary) do
       :ok ->
-        replace_verified(master_path, temporary, directory, master, book_path, stat_fun)
+        replace_verified(master_path, temporary, directory, master, book_path, stat_fun, sync_fun)
 
       {:error, reason} when is_atom(reason) ->
         {:error, reason}
@@ -509,18 +549,75 @@ defmodule SoundShelf.Storage do
     File.rm(temporary)
   end
 
-  defp replace_verified(master_path, temporary, directory, master, book_path, stat_fun) do
+  defp replace_verified(master_path, temporary, directory, master, book_path, stat_fun, sync_fun) do
     with :ok <- trusted_regular_file(temporary, stat_fun),
          :ok <- File.chmod(temporary, 0o600),
          :ok <- regular_private_file(temporary, stat_fun),
          :ok <- sync_file(temporary),
-         {:ok, backup} <- link_backup(master_path, master, book_path, 0),
-         :ok <- rename_replacement(temporary, master_path),
-         :ok <- sync_directory(book_path) do
-      {:ok, %{backup_path: directory <> "/" <> backup}}
+         :ok <- ensure_backup_directory(book_path, stat_fun),
+         {:ok, backup} <- link_backup(master_path, master, book_path, 0) do
+      replace_linked(master_path, temporary, directory, book_path, backup, sync_fun)
     else
       {:error, reason} -> {:error, replacement_reason(reason)}
       _unexpected_result -> {:error, :replacement_failed}
+    end
+  end
+
+  # Once the backup link exists, every failure before the rename removes it
+  # again: the master path still names the same inode, so only the extra name
+  # disappears and a never-replaced master keeps no orphan backup. The
+  # backup's own directory and the book directory are both synced before the
+  # rename, so the backup name is durable before the master is replaced. A
+  # failed sync after the rename is a distinct outcome: the replacement
+  # already happened, and the caller must probe the master instead of
+  # treating it as a pre-replacement failure.
+  defp replace_linked(master_path, temporary, directory, book_path, backup, sync_fun) do
+    backup_directory = Path.join(book_path, @backup_directory)
+    backup_path = Path.join(backup_directory, backup)
+
+    with :ok <- sync_directory_check(sync_fun, backup_directory),
+         :ok <- sync_directory_check(sync_fun, book_path),
+         :ok <- rename_replacement(temporary, master_path) do
+      case sync_directory_check(sync_fun, book_path) do
+        :ok -> {:ok, %{backup_path: directory <> "/" <> @backup_directory <> "/" <> backup}}
+        {:error, _reason} -> {:error, :post_replace_sync_failed}
+      end
+    else
+      {:error, reason} ->
+        File.rm(backup_path)
+        {:error, replacement_reason(reason)}
+    end
+  end
+
+  # Backups live in their own private dot directory inside the book
+  # directory, never beside the master: the namespace is unambiguous, so no
+  # book title can ever make a master look like a backup.
+  defp ensure_backup_directory(book_path, stat_fun) do
+    path = Path.join(book_path, @backup_directory)
+
+    case File.mkdir(path) do
+      :ok ->
+        with :ok <- File.chmod(path, 0o700), do: validate_backup_directory(path, stat_fun)
+
+      {:error, :eexist} ->
+        validate_backup_directory(path, stat_fun)
+
+      {:error, _reason} ->
+        {:error, :backup_failed}
+    end
+  end
+
+  defp validate_backup_directory(path, stat_fun) do
+    case stat_fun.(path) do
+      {:ok, %File.Stat{type: :directory, mode: mode, uid: uid}} ->
+        if uid == current_uid() and private_mode?(mode) do
+          :ok
+        else
+          {:error, :backup_failed}
+        end
+
+      _invalid_stat ->
+        {:error, :backup_failed}
     end
   end
 
@@ -533,7 +630,7 @@ defmodule SoundShelf.Storage do
   defp link_backup(master_path, master, book_path, attempt) do
     backup = backup_name(master)
 
-    case File.ln(master_path, Path.join(book_path, backup)) do
+    case File.ln(master_path, Path.join([book_path, @backup_directory, backup])) do
       :ok ->
         {:ok, backup}
 
@@ -1240,7 +1337,9 @@ defmodule SoundShelf.Storage do
   # directories. A symlink or a foreign file is never a directory by lstat,
   # so it is never descended into.
   defp sweep_root(root, stat_fun) do
-    cutoff = System.system_time(:second) - @backup_max_age_seconds
+    now = System.system_time(:second)
+    backup_cutoff = now - @backup_max_age_seconds
+    temp_cutoff = now - @temp_max_age_seconds
 
     root
     |> child_directories(stat_fun)
@@ -1250,7 +1349,7 @@ defmodule SoundShelf.Storage do
       |> Enum.map(fn {book_path, book} -> {book_path, Path.join(author, book)} end)
     end)
     |> Enum.reduce(0, fn {book_path, directory}, removed ->
-      removed + sweep_owned_book(book_path, directory, cutoff, stat_fun)
+      removed + sweep_owned_book(book_path, directory, backup_cutoff, temp_cutoff, stat_fun)
     end)
   end
 
@@ -1274,9 +1373,9 @@ defmodule SoundShelf.Storage do
   # A book directory is swept only when its owner marker is a valid version
   # two marker whose storage directory is the directory's own relative path
   # and the owned validation passes. Anything else stays untouched.
-  defp sweep_owned_book(book_path, directory, cutoff, stat_fun) do
+  defp sweep_owned_book(book_path, directory, backup_cutoff, temp_cutoff, stat_fun) do
     case sweep_ownership(book_path, directory, stat_fun) do
-      :ok -> sweep_backups(book_path, cutoff)
+      :ok -> sweep_backups(book_path, backup_cutoff) + sweep_stale_temps(book_path, temp_cutoff)
       {:error, _reason} -> 0
     end
   end
@@ -1295,16 +1394,33 @@ defmodule SoundShelf.Storage do
     end
   end
 
-  # Inside an owned book directory only regular files with the strict
-  # pre-chapters backup name and a modification time older than the cutoff
-  # are removed. The lstat never follows a symlink, so a matching symlink
-  # stays exactly as it is.
-  defp sweep_backups(book_path, cutoff) do
-    case File.ls(book_path) do
+  # Backups live only inside the book's own `.pre-chapters` directory — an
+  # unambiguous namespace no title can collide with — so a master at the
+  # book root is never even a candidate. The directory itself is validated
+  # by lstat first, so a symlinked name is never followed into foreign
+  # files. Inside, only regular files whose strict backup name carries a
+  # creation timestamp older than the cutoff are removed. The age comes
+  # from the filename, never the inode: a hard link shares the original
+  # master's inode, so its modification time is the master's own age, not
+  # the backup's.
+  defp sweep_backups(book_path, backup_cutoff) do
+    backup_directory = Path.join(book_path, @backup_directory)
+
+    case File.lstat(backup_directory) do
+      {:ok, %File.Stat{type: :directory}} ->
+        sweep_backup_directory(backup_directory, backup_cutoff)
+
+      _other_stat ->
+        0
+    end
+  end
+
+  defp sweep_backup_directory(backup_directory, backup_cutoff) do
+    case File.ls(backup_directory) do
       {:ok, entries} ->
         entries
-        |> Enum.filter(&Regex.match?(@backup_name, &1))
-        |> Enum.count(&remove_old_backup(Path.join(book_path, &1), cutoff))
+        |> Enum.filter(&Regex.match?(@backup_file_name, &1))
+        |> Enum.count(&remove_old_backup(Path.join(backup_directory, &1), backup_cutoff))
 
       {:error, _reason} ->
         0
@@ -1312,8 +1428,89 @@ defmodule SoundShelf.Storage do
   end
 
   defp remove_old_backup(path, cutoff) do
+    with created when is_integer(created) <- backup_creation_posix(Path.basename(path)),
+         true <- created < cutoff,
+         {:ok, %File.Stat{type: :regular}} <- File.lstat(path),
+         :ok <- File.rm(path) do
+      true
+    else
+      _kept_result -> false
+    end
+  end
+
+  # The backup name carries its creation time in UTC; an unparseable or
+  # invalid date is never a removal candidate.
+  defp backup_creation_posix(name), do: creation_posix(@backup_file_name, name)
+
+  defp view_creation_posix(name), do: creation_posix(@send_view_name, name)
+
+  defp creation_posix(pattern, name) do
+    case Regex.run(pattern, name) do
+      [_match, year, month, day, hour, minute, second] ->
+        [year, month, day, hour, minute, second]
+        |> Enum.map(&String.to_integer/1)
+        |> valid_backup_datetime()
+
+      _no_match ->
+        nil
+    end
+  end
+
+  defp valid_backup_datetime([year, month, day, hour, minute, second]) do
+    with {:ok, date} <- Date.new(year, month, day),
+         {:ok, time} <- Time.new(hour, minute, second),
+         {:ok, naive} <- NaiveDateTime.new(date, time) do
+      NaiveDateTime.diff(naive, ~N[1970-01-01 00:00:00])
+    else
+      _invalid_datetime -> nil
+    end
+  end
+
+  # Abandoned replacement temporaries are freshly created files, so their
+  # modification time is their age; an abandoned send view is a hard link
+  # and carries its creation time in its name for the same reason the
+  # backup does. Only files older than a full day are removed: no
+  # legitimate remux or upload runs that long, so an active attempt is
+  # never touched. The lstat never follows a symlink.
+  defp sweep_stale_temps(book_path, temp_cutoff) do
+    case File.ls(book_path) do
+      {:ok, entries} ->
+        Enum.count(entries, &remove_stale_temp(Path.join(book_path, &1), temp_cutoff))
+
+      {:error, _reason} ->
+        0
+    end
+  end
+
+  defp remove_stale_temp(path, cutoff) do
+    name = Path.basename(path)
+
+    cond do
+      Regex.match?(@replacement_temp_name, name) ->
+        remove_stale_file(path, cutoff)
+
+      Regex.match?(@send_view_name, name) ->
+        remove_stale_view(path, name, cutoff)
+
+      true ->
+        false
+    end
+  end
+
+  defp remove_stale_file(path, cutoff) do
     with {:ok, %File.Stat{type: :regular, mtime: mtime}} <- File.lstat(path, time: :posix),
          true <- mtime < cutoff,
+         :ok <- File.rm(path) do
+      true
+    else
+      _kept_result -> false
+    end
+  end
+
+  defp remove_stale_view(path, name, cutoff) do
+    with created when is_integer(created) <- view_creation_posix(name),
+         true <- created < cutoff,
+         {:ok, %File.Stat{type: :regular}} <- File.lstat(path),
          :ok <- File.rm(path) do
       true
     else
