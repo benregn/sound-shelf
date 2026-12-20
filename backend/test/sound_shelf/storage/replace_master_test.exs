@@ -283,11 +283,10 @@ defmodule SoundShelf.Storage.ReplaceMasterTest do
                  assert File.read!(fresh_claim) == original_bytes
                  refute fresh_claim == aged_claim
 
-                 # The stale claim was already dropped when the fresh claim
-                 # linked. The real sweep removes the expired backup and
-                 # leaves the fresh claim this attempt is actually using, so
-                 # the original survives.
-                 assert {:ok, 1} = Storage.sweep_chapter_backups(root: storage_root)
+                 # The real sweep removes the expired backup and the
+                 # abandoned stale claim, while the fresh claim this attempt
+                 # is actually using protects the original.
+                 assert {:ok, 2} = Storage.sweep_chapter_backups(root: storage_root)
                  assert File.exists?(fresh_claim)
                  :ok
                end,
@@ -320,8 +319,13 @@ defmodule SoundShelf.Storage.ReplaceMasterTest do
              Storage.claim_chapter_backup(reference, root: storage_root)
 
     sweep_between_selection_and_link = fn _source, _claim ->
-      assert {:ok, _removed} = Storage.sweep_chapter_backups(root: storage_root)
-      :ok
+      if Process.get(:selection_link_swept) do
+        :ok
+      else
+        Process.put(:selection_link_swept, true)
+        assert {:ok, 1} = Storage.sweep_chapter_backups(root: storage_root)
+        :ok
+      end
     end
 
     assert {:ok, %{claim_path: fresh_claim}} =
@@ -332,9 +336,11 @@ defmodule SoundShelf.Storage.ReplaceMasterTest do
              )
 
     refute File.exists?(expired_backup)
-    refute File.exists?(accepted_claim)
+    assert File.exists?(accepted_claim)
     assert File.read!(fresh_claim) == original_bytes
-    assert File.ls!(backups) == [Path.basename(fresh_claim)]
+
+    assert backups |> File.ls!() |> Enum.sort() ==
+             Enum.sort([Path.basename(accepted_claim), Path.basename(fresh_claim)])
   end
 
   test "a backup swept between selection and link before acceptance is never claimed", %{
