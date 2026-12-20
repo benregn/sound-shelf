@@ -194,7 +194,7 @@ defmodule SoundShelf.Media.ChapterWriteTest do
 
     # The control fails every invocation that writes chapter metadata, so
     # the remux never produces a candidate.
-    executable = chapter_remux_control(root, "fail")
+    executable = SoundShelf.ChapterRemuxControl.write(root, "fail")
 
     assert {:error, :command_failed} =
              Media.write_chapters(
@@ -223,7 +223,7 @@ defmodule SoundShelf.Media.ChapterWriteTest do
 
     # The control runs the real remux and then drops the chapters of the
     # product, so the verification reads a candidate without chapters.
-    executable = chapter_remux_control(root, "strip")
+    executable = SoundShelf.ChapterRemuxControl.write(root, "strip")
 
     assert {:error, :chapter_mismatch} =
              Media.write_chapters(
@@ -373,49 +373,5 @@ defmodule SoundShelf.Media.ChapterWriteTest do
   defp probe_duration(path, demuxer) do
     facts = probe_facts(path, demuxer)
     String.to_float(facts["format"]["duration"])
-  end
-
-  # A test-owned ffmpeg wrapper controlling only the chapter remux
-  # invocation — the one that reads ffmetadata — and passing every other
-  # invocation through. `fail` exits without a product; `strip` drops the
-  # chapters of the product after the real remux ran.
-  defp chapter_remux_control(root, mode) do
-    path = Path.join(root, "chapter-control-ffmpeg-#{mode}")
-    ffmpeg = System.find_executable("ffmpeg")
-
-    action =
-      case mode do
-        "fail" ->
-          "exit 3"
-
-        "strip" ->
-          """
-          '#{ffmpeg}' "$@" || exit $?
-          for output in "$@"; do :; done
-          stripped="$output.stripped"
-          case "$output" in
-            *.m4a) muxer=ipod ;;
-            *) muxer=mp3 ;;
-          esac
-          '#{ffmpeg}' -nostdin -v error -y -protocol_whitelist file -i "$output" -map 0 -c copy -map_chapters -1 -f "$muxer" "$stripped"
-          mv "$stripped" "$output"
-          """
-      end
-
-    File.write!(path, """
-    #!/bin/sh
-    remux=no
-    for arg in "$@"; do
-      if [ "$arg" = "ffmetadata" ]; then remux=yes; fi
-    done
-    if [ "$remux" = "yes" ]; then
-      #{action}
-      exit 0
-    fi
-    exec '#{ffmpeg}' "$@"
-    """)
-
-    File.chmod!(path, 0o700)
-    path
   end
 end

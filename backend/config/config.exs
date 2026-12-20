@@ -73,7 +73,7 @@ config :sound_shelf,
 config :sound_shelf, Oban,
   repo: SoundShelf.Repo,
   engine: Oban.Engines.Basic,
-  queues: [imports: 1, yoto: 1, maintenance: 1],
+  queues: [imports: 1, chapters: 1, yoto: 1, maintenance: 1],
   lifeline: [rescue_after: {24, :hours}],
   cron: [crontab: [{"0 0 1 * *", SoundShelf.Storage.ChapterBackupSweepWorker}]]
 

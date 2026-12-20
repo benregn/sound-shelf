@@ -430,7 +430,7 @@ defmodule SoundShelfWeb.AudiobookLive.ChaptersTest do
       |> refute_has("#chapter-audio")
     end
 
-    test "a book with embedded chapters gets an explanation instead of the player", %{
+    test "a book with embedded chapters shows them read-only instead of the player", %{
       conn: conn,
       storage_root: storage_root,
       input_root: input_root
@@ -442,7 +442,8 @@ defmodule SoundShelfWeb.AudiobookLive.ChaptersTest do
 
       conn
       |> visit("/audiobooks/#{ready.id}/chapters")
-      |> assert_has("#chapters-embedded", text: "already has chapters")
+      |> assert_has("#chapters-saved", text: "saved in the audio file")
+      |> assert_has("#file-chapters")
       |> refute_has("#chapter-audio")
     end
 
@@ -467,6 +468,98 @@ defmodule SoundShelfWeb.AudiobookLive.ChaptersTest do
         assert_error_sent(404, fn ->
           visit(conn, "/audiobooks/#{Ash.UUIDv7.generate()}/chapters")
         end)
+    end
+  end
+
+  describe "saving chapters" do
+    test "a draft book with marks reviews the write before saving it", %{
+      conn: conn,
+      storage_root: storage_root,
+      input_root: input_root
+    } do
+      %{ready: ready} = chapterless_book(storage_root, input_root)
+
+      conn
+      |> visit("/audiobooks/#{ready.id}/chapters")
+      |> refute_has("#chapter-save-section")
+      |> mark_at(1_000)
+      |> mark_at(9_000)
+      |> assert_has("#save-preview li", text: "Chapter 1", count: 1)
+      |> assert_has("#save-preview li", text: "starts at 0:01", count: 1)
+      |> assert_has("#save-preview li", text: "starts at 0:09", count: 1)
+      |> assert_has("#chapter-save-section", text: "cannot be edited")
+      |> assert_has("#save-chapters-button")
+    end
+
+    test "saving freezes the marks while the write runs", %{
+      conn: conn,
+      storage_root: storage_root,
+      input_root: input_root
+    } do
+      %{ready: ready} = chapterless_book(storage_root, input_root)
+
+      # Manual Oban never picks the job up, so the write stays in flight:
+      # the page shows the frozen draft and no editing at all.
+      conn
+      |> visit("/audiobooks/#{ready.id}/chapters")
+      |> mark_at(1_000)
+      |> click_button("#save-chapters-button", "Save chapters to file")
+      |> assert_has("#chapters-saving", text: "frozen while the write runs")
+      |> assert_has("#saving-marks li", text: "Chapter 1", count: 1)
+      |> refute_has("#save-chapters-button")
+      |> refute_has("#mark-start-button")
+    end
+
+    test "the finished write turns the page to the read-only chapters of the file", %{
+      conn: conn,
+      storage_root: storage_root,
+      input_root: input_root
+    } do
+      %{ready: ready} = chapterless_book(storage_root, input_root)
+
+      session =
+        conn
+        |> visit("/audiobooks/#{ready.id}/chapters")
+        |> mark_at(1_000)
+        |> mark_at(9_000)
+        |> click_button("#save-chapters-button", "Save chapters to file")
+        |> assert_has("#chapters-saving")
+
+      assert :ok =
+               SoundShelf.Library.ChapterWriteWorker.perform(
+                 %Oban.Job{args: %{"audiobook_id" => ready.id}},
+                 root: storage_root
+               )
+
+      # The worker announced the write on the audiobook's topic. The render
+      # flush makes the page process the announcement; it reads the derived
+      # state again and shows the file's own chapters.
+      session
+      |> unwrap(&Phoenix.LiveViewTest.render/1)
+      |> assert_has("#chapters-saved", text: "saved in the audio file")
+      |> assert_has("#file-chapters li", text: "Chapter 1", count: 1)
+      |> assert_has("#file-chapters li", text: "Chapter 2", count: 1)
+      |> refute_has("#save-chapters-button")
+    end
+
+    test "an aac book reviews the first chapter at zero", %{
+      conn: conn,
+      storage_root: storage_root,
+      input_root: input_root
+    } do
+      input = MediaFixtures.mono_m4a(input_root, "mono-#{System.unique_integer([:positive])}.m4a")
+      %{ready: ready} = ready_audiobook(storage_root, input)
+      cleanup_on_exit(ready, storage_root)
+
+      # The first mark sits after zero; the container cannot carry it there,
+      # so the review shows the start the file will actually carry.
+      conn
+      |> visit("/audiobooks/#{ready.id}/chapters")
+      |> mark_at(3_000)
+      |> mark_at(8_000)
+      |> assert_has("#save-preview li", text: "Chapter 1", count: 1)
+      |> assert_has("#save-preview li", text: "starts at 0:00", count: 1)
+      |> assert_has("#save-preview li", text: "starts at 0:08", count: 1)
     end
   end
 

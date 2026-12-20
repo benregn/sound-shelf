@@ -442,6 +442,43 @@ defmodule SoundShelf.Media do
     end
   end
 
+  @doc """
+  Compares the master's embedded chapters against a write the caller intends.
+
+  The chapters are the same write-shaped list `write_chapters/3` accepts —
+  starts in seconds, format-adjusted by the caller — and the comparison is
+  the write's own verification: the same plan against the probed duration,
+  the same one-millisecond tolerance. The answer is one of three states:
+
+  - `:absent` — the master carries no chapters, so the write is still owed;
+  - `:match` — the master's chapters are the intended write, so an
+    interrupted attempt has nothing left to do;
+  - `:mismatch` — the master carries other chapters, so the intended write
+    must not be attempted: rewriting would silently replace them.
+
+  The job layer asks this question on every attempt, so a retry after an
+  interruption past the replacement finishes without rewriting and a book
+  that drifted away from its draft is refused instead of clobbered.
+  """
+  @spec chapters_state(Storage.Master.t(), [map()], keyword()) ::
+          {:ok, :absent | :match | :mismatch} | {:error, atom()}
+  def chapters_state(reference, chapters, opts \\ []) do
+    with {:ok, master_path} <- Storage.resolve_master(reference, storage_options(opts)),
+         {:ok, media} <- Audio.probe(master_path, probe_options(opts)),
+         {:ok, plan} <- chapter_plan(chapters, media.duration) do
+      {:ok, state_of(media.chapters, plan)}
+    end
+  end
+
+  defp state_of(chapters, _plan) when chapters in [[], nil], do: :absent
+
+  defp state_of(chapters, plan) do
+    case check_remuxed_chapters(chapters, plan) do
+      :ok -> :match
+      {:error, _reason} -> :mismatch
+    end
+  end
+
   # The chapter helper exists for chapterless books: a master that already
   # carries embedded chapters is never rewritten by this operation, because
   # the write would silently replace them. The job layer probes the file

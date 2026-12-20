@@ -4,7 +4,7 @@ defmodule SoundShelf.Library.ObanConfigTest do
   test "configures one consumer per queue, rescues stuck jobs and sweeps backups monthly" do
     config = Application.fetch_env!(:sound_shelf, Oban)
 
-    assert config[:queues] == [imports: 1, yoto: 1, maintenance: 1]
+    assert config[:queues] == [imports: 1, chapters: 1, yoto: 1, maintenance: 1]
     assert config[:lifeline] == [rescue_after: {24, :hours}]
 
     normalized =

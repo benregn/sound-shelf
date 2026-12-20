@@ -42,6 +42,11 @@
       "SoundShelf.Audio",
       "SoundShelf.Library",
       "SoundShelf.Library.Audiobook",
+      # The write policy the chapter page and the write worker must agree
+      # on: the chapters the marks become, and whether the queue owns a
+      # write. Sharing one derivation keeps the reviewed preview identical
+      # to what lands in the file.
+      "SoundShelf.Library.ChapterWrite",
       "SoundShelf.Yoto"
     ],
     internal: [

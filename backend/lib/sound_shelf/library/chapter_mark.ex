@@ -33,10 +33,11 @@ defmodule SoundShelf.Library.ChapterMark do
   itself when the write is validated, never from browser input. The
   validation resolves the master through the library's own owned-master
   resolution and probes it through the audio substrate, outside the short
-  database transaction. No write job exists in this release, so there is no
-  saving-in-progress state to check yet; the embedded-chapters check covers
-  the terminal saved state, because chapters written to the file are
-  embedded chapters.
+  database transaction. A book the queue is still saving is refused before
+  anything is probed: the write in flight belongs to the marks it was
+  started from, so the draft stays frozen until the job finishes or fails.
+  The embedded-chapters check after it covers the terminal saved state,
+  because chapters written to the file are embedded chapters.
 
   The resource stores no path, no probe result and no derived ordering. It
   never touches the filesystem itself: the master resolution and the probe

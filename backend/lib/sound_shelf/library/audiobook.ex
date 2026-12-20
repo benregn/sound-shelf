@@ -116,6 +116,7 @@ defmodule SoundShelf.Library.Audiobook do
   alias SoundShelf.Library.Audiobook.Actions.CoverRead
   alias SoundShelf.Library.Audiobook.Actions.ExecutionStatus
   alias SoundShelf.Library.Audiobook.Actions.MasterDownload
+  alias SoundShelf.Library.Audiobook.Actions.SaveChapters
   alias SoundShelf.Library.Audiobook.Calculations.AudioError
   alias SoundShelf.Library.Audiobook.Calculations.CoverWarning
   alias SoundShelf.Library.Audiobook.Calculations.LibraryExecutionStatus
@@ -718,6 +719,34 @@ defmodule SoundShelf.Library.Audiobook do
 
       run fn input, _context ->
         MasterDownload.resolve(input.arguments.audiobook_id, input.arguments[:storage_root])
+      end
+    end
+
+    action :save_chapters, SaveChapters do
+      description "Starts the write of one audiobook's draft chapter marks into its master."
+
+      argument :audiobook_id, :string do
+        allow_nil? false
+
+        description """
+        The ID of the audiobook whose chapters are written. It is the only
+        ordinary input: no caller chooses a path, a file, a chapter list or
+        a job.
+        """
+      end
+
+      argument :storage_root, :string do
+        allow_nil? true
+        public? false
+
+        description """
+        The storage root of this call. Production leaves it unset and uses the
+        configured root.
+        """
+      end
+
+      run fn input, _context ->
+        SaveChapters.run(input.arguments.audiobook_id, input.arguments[:storage_root])
       end
     end
 
