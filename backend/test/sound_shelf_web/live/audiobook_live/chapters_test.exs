@@ -713,6 +713,134 @@ defmodule SoundShelfWeb.AudiobookLive.ChaptersTest do
       |> refute_has("#restore-original-button")
     end
 
+    test "a terminal pre-replace save failure is shown on the editable draft", %{
+      conn: conn,
+      storage_root: storage_root,
+      input_root: input_root,
+      tmp_dir: tmp_dir
+    } do
+      %{ready: ready} = chapterless_book(storage_root, input_root)
+
+      session =
+        conn
+        |> visit("/audiobooks/#{ready.id}/chapters")
+        |> mark_at(1_000)
+        |> click_button("#save-chapters-button", "Save chapters to file")
+        |> assert_has("#chapters-saving")
+
+      executable = SoundShelf.ChapterRemuxControl.write(tmp_dir, "fail")
+
+      assert {:error, _reason} =
+               ChapterWriteWorker.perform(
+                 %Oban.Job{args: %{"audiobook_id" => ready.id}},
+                 root: storage_root,
+                 executable: executable
+               )
+
+      job = discard_chapter_job(ready)
+      :telemetry.execute([:oban, :job, :exception], %{}, %{state: :discard, job: job})
+
+      session
+      |> unwrap(&Phoenix.LiveViewTest.render/1)
+      |> assert_has("#chapter-helper")
+      |> assert_has("#chapter-operation-failed", text: "chapters could not be saved")
+      |> assert_has("#mark-start-button")
+      |> refute_has("#chapters-saving")
+    end
+
+    test "a terminal restore failure is shown while the backup remains available", %{
+      conn: conn,
+      storage_root: storage_root,
+      input_root: input_root
+    } do
+      %{ready: ready} = chapterless_book(storage_root, input_root)
+
+      session =
+        conn
+        |> visit("/audiobooks/#{ready.id}/chapters")
+        |> mark_at(1_000)
+        |> click_button("#save-chapters-button", "Save chapters to file")
+        |> assert_has("#chapters-saving")
+
+      assert :ok =
+               ChapterWriteWorker.perform(
+                 %Oban.Job{args: %{"audiobook_id" => ready.id}},
+                 root: storage_root
+               )
+
+      finish_chapter_jobs(ready)
+
+      session =
+        session
+        |> unwrap(&Phoenix.LiveViewTest.render/1)
+        |> assert_has("#chapters-saved")
+        |> click_button("#restore-original-button", "Restore original file")
+        |> assert_has("#chapters-restoring")
+
+      sync_fun = fn _path -> {:error, :sync_failed} end
+
+      assert {:error, :sync_failed} =
+               ChapterWriteWorker.perform(
+                 %Oban.Job{args: %{"audiobook_id" => ready.id, "operation" => "restore"}},
+                 root: storage_root,
+                 sync_directory_fun: sync_fun
+               )
+
+      job = discard_chapter_job(ready)
+      :telemetry.execute([:oban, :job, :exception], %{}, %{state: :discard, job: job})
+
+      session
+      |> unwrap(&Phoenix.LiveViewTest.render/1)
+      |> assert_has("#chapters-saved")
+      |> assert_has("#chapter-operation-failed", text: "original file could not be restored")
+      |> assert_has("#restore-original-button")
+      |> refute_has("#chapters-restoring")
+    end
+
+    test "an open page across the sweep stops offering the removed backup", %{
+      conn: conn,
+      storage_root: storage_root,
+      input_root: input_root
+    } do
+      %{ready: ready, absolute_master_path: master_file} =
+        chapterless_book(storage_root, input_root)
+
+      session =
+        conn
+        |> visit("/audiobooks/#{ready.id}/chapters")
+        |> mark_at(1_000)
+        |> click_button("#save-chapters-button", "Save chapters to file")
+        |> assert_has("#chapters-saving")
+
+      assert :ok =
+               ChapterWriteWorker.perform(
+                 %Oban.Job{args: %{"audiobook_id" => ready.id}},
+                 root: storage_root
+               )
+
+      finish_chapter_jobs(ready)
+
+      session =
+        session
+        |> unwrap(&Phoenix.LiveViewTest.render/1)
+        |> assert_has("#restore-original-button")
+
+      backup_file = sole_backup(master_file)
+      aged_backup = age_backup_name(backup_file, 31)
+      File.rename!(backup_file, aged_backup)
+
+      assert :ok =
+               SoundShelf.Storage.ChapterBackupSweepWorker.perform(
+                 %Oban.Job{args: %{}},
+                 root: storage_root
+               )
+
+      session
+      |> unwrap(&Phoenix.LiveViewTest.render/1)
+      |> assert_has("#chapter-restore-gone", text: "No original backup is available")
+      |> refute_has("#restore-original-button")
+    end
+
     test "a swept backup leaves the saved chapters read-only without a restore control", %{
       conn: conn,
       storage_root: storage_root,
@@ -826,6 +954,16 @@ defmodule SoundShelfWeb.AudiobookLive.ChaptersTest do
       )
 
     SoundShelf.Repo.one!(query)
+  end
+
+  # Oban records the terminal row before it emits the job event. Manual
+  # testing performs the worker outside the engine, so the test writes that
+  # terminal state directly before executing the same telemetry event.
+  defp discard_chapter_job(audiobook) do
+    job = chapter_job(audiobook)
+    query = from(oban_job in Oban.Job, where: oban_job.id == ^job.id)
+    assert {1, nil} = SoundShelf.Repo.update_all(query, set: [state: "discarded"])
+    job
   end
 
   defp finish_chapter_jobs(audiobook) do

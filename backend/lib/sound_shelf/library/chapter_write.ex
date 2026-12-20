@@ -82,6 +82,88 @@ defmodule SoundShelf.Library.ChapterWrite do
   end
 
   @doc """
+  Locks the audiobook row for the duration of the caller's transaction.
+
+  Mark commits and save enqueues both take this one per-book row lock before
+  they commit. The lock is the serialization point that makes their ordering
+  total: either a mark is already committed when the save reads the draft, or
+  the save is already queued when the mark rechecks the draft inside the same
+  lock. The lock itself is only the audiobook row; no filesystem work belongs
+  inside either transaction.
+  """
+  @spec lock_for_update(String.t()) :: :ok | {:error, :not_found}
+  def lock_for_update(audiobook_id) when is_binary(audiobook_id) do
+    query =
+      from(audiobook in SoundShelf.Library.Audiobook,
+        where: audiobook.id == ^audiobook_id,
+        select: audiobook.id,
+        lock: "FOR UPDATE"
+      )
+
+    case Repo.one(query) do
+      nil -> {:error, :not_found}
+      _id -> :ok
+    end
+  end
+
+  @doc """
+  Whether the latest chapter operation still freezes draft edits.
+
+  An active write or restore freezes the draft. A completed write also freezes
+  it even after the queue releases the job, because the file now carries the
+  embedded chapters that make it read-only; this closes the narrow race where
+  a fast worker settles before an edit that was serialized behind the save
+  rechecks the queue. A completed restore is editable again, and a discarded
+  or cancelled job freezes nothing.
+  """
+  @spec draft_frozen?(String.t()) :: boolean()
+  def draft_frozen?(audiobook_id) when is_binary(audiobook_id) do
+    case latest_job(audiobook_id) do
+      %{state: state} when state in @active_states ->
+        true
+
+      %{state: "completed", args: args} ->
+        operation(args) == :write
+
+      _settled_or_missing ->
+        false
+    end
+  end
+
+  @doc """
+  The operation whose latest job ended in a terminal failure.
+
+  The file remains the authoritative state of the book; this answer is only
+  the bounded failure signal of the last background operation. A discarded
+  write or restore means every attempt ended without the operation finishing.
+  A later active, completed, cancelled or missing job replaces the signal, so
+  a stale failure never hides the newer truth.
+  """
+  @spec terminal_failure(String.t()) :: :write | :restore | nil
+  def terminal_failure(audiobook_id) when is_binary(audiobook_id) do
+    case latest_job(audiobook_id) do
+      %{state: "discarded", args: args} -> operation(args)
+      _latest -> nil
+    end
+  end
+
+  defp latest_job(audiobook_id) do
+    query =
+      from(job in Oban.Job,
+        where: job.worker == @worker and job.queue == @queue,
+        where: job.args["audiobook_id"] == ^audiobook_id,
+        order_by: [desc: job.id],
+        select: %{state: job.state, args: job.args},
+        limit: 1
+      )
+
+    Repo.one(query)
+  end
+
+  defp operation(%{"operation" => "restore"}), do: :restore
+  defp operation(_args), do: :write
+
+  @doc """
   The operation the queue still owns for the audiobook.
 
   Jobs written before the restore existed carry only the audiobook ID; their

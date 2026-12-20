@@ -170,7 +170,10 @@ defmodule SoundShelf.Storage.ReplaceMasterTest do
              Storage.restore_master_backup(
                reference,
                fn path ->
-                 assert path == backup_file
+                 assert Path.basename(path) =~
+                          ~r/^\.restore-\d{8}T\d{6}Z-\d{8}T\d{6}Z-\d{6}\.mp3$/
+
+                 assert File.stat!(path).inode == File.stat!(backup_file).inode
                  assert File.read!(path) == original_bytes
                  :ok
                end,
@@ -185,6 +188,130 @@ defmodule SoundShelf.Storage.ReplaceMasterTest do
     assert File.read!(master_file) == original_bytes
     refute File.exists?(backup_file)
     assert File.ls!(backups) == []
+  end
+
+  test "a sweep during restore verification cannot delete the claimed original", %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+    {reference, master_file} = publish(storage_root, root)
+    original_bytes = File.read!(master_file)
+    backups = backup_directory(master_file)
+
+    assert {:ok, %{backup_path: backup_path}} =
+             Storage.replace_master(
+               reference,
+               &File.write!(&1, "chaptered audio"),
+               root: storage_root
+             )
+
+    backup_file = Path.join(storage_root, backup_path)
+    expired_backup = age_backup(backup_file, 31)
+    File.rename!(backup_file, expired_backup)
+    parent = self()
+
+    restorer =
+      spawn(fn ->
+        result =
+          Storage.restore_master_backup(
+            reference,
+            fn path ->
+              send(parent, :verification_started)
+
+              receive do
+                :finish_verification -> :ok
+              after
+                5_000 -> :ok
+              end
+
+              assert File.read!(path) == original_bytes
+              :ok
+            end,
+            root: storage_root
+          )
+
+        send(parent, {:restore_result, result})
+      end)
+
+    assert_receive :verification_started, 5_000
+    assert {:ok, 1} = Storage.sweep_chapter_backups(root: storage_root)
+    refute File.exists?(expired_backup)
+    assert [claim] = File.ls!(backups)
+    assert claim =~ ~r/^\.restore-\d{8}T\d{6}Z-\d{8}T\d{6}Z-\d{6}\.mp3$/
+
+    send(restorer, :finish_verification)
+
+    assert_receive {:restore_result, result}, 5_000
+    assert {:ok, _restored} = result
+    assert File.read!(master_file) == original_bytes
+    assert File.ls!(backups) == []
+  end
+
+  test "a retry restores through the claim after the backup is swept, and stale claims sweep clean",
+       %{
+         tmp_dir: root
+       } do
+    storage_root = Path.join(root, "storage")
+    {reference, master_file} = publish(storage_root, root)
+    original_bytes = File.read!(master_file)
+    backups = backup_directory(master_file)
+
+    assert {:ok, %{backup_path: backup_path}} =
+             Storage.replace_master(
+               reference,
+               &File.write!(&1, "chaptered audio"),
+               root: storage_root
+             )
+
+    backup_file = Path.join(storage_root, backup_path)
+    expired_backup = age_backup(backup_file, 31)
+    File.rename!(backup_file, expired_backup)
+
+    interrupted_verify = fn path ->
+      assert {:ok, 1} = Storage.sweep_chapter_backups(root: storage_root)
+      assert File.exists?(path)
+      {:error, :probe_interrupted}
+    end
+
+    assert {:error, :probe_interrupted} =
+             Storage.restore_master_backup(reference, interrupted_verify, root: storage_root)
+
+    refute File.exists?(expired_backup)
+    assert [claim] = File.ls!(backups)
+    assert backups |> Path.join(claim) |> File.read!() == original_bytes
+
+    # The retry finds the claim even though the backup name is gone: the
+    # accepted restore still has the original it claimed.
+    assert {:ok, _restored} =
+             Storage.restore_master_backup(reference, fn _path -> :ok end, root: storage_root)
+
+    assert File.read!(master_file) == original_bytes
+    assert File.ls!(backups) == []
+
+    # A claim abandoned instead of completed is not a permanent leak: once
+    # its own creation is a full day old the same sweep removes it.
+    assert {:ok, %{backup_path: second_backup_path}} =
+             Storage.replace_master(
+               reference,
+               &File.write!(&1, "chaptered again"),
+               root: storage_root
+             )
+
+    assert {:error, :probe_interrupted} =
+             Storage.restore_master_backup(
+               reference,
+               fn _path -> {:error, :probe_interrupted} end,
+               root: storage_root
+             )
+
+    assert [abandoned] =
+             backups |> File.ls!() |> Enum.filter(&String.starts_with?(&1, ".restore-"))
+
+    abandoned_path = Path.join(backups, abandoned)
+    aged_claim = age_claim(abandoned_path, 2)
+    File.rename!(abandoned_path, aged_claim)
+
+    assert {:ok, 1} = Storage.sweep_chapter_backups(root: storage_root)
+    refute File.exists?(aged_claim)
+    assert storage_root |> Path.join(second_backup_path) |> File.exists?()
   end
 
   test "a failed restore verification keeps the chaptered master and the backup", %{tmp_dir: root} do
@@ -294,6 +421,36 @@ defmodule SoundShelf.Storage.ReplaceMasterTest do
 
   defp backup_directory(master_file) do
     master_file |> Path.dirname() |> Path.join(".pre-chapters")
+  end
+
+  # The same strict backup name with its creation timestamp aged in place.
+  defp age_backup(path, days) do
+    timestamp =
+      DateTime.utc_now()
+      |> DateTime.shift(day: -days)
+      |> Calendar.strftime("%Y%m%dT%H%M%SZ")
+
+    aged_name =
+      path
+      |> Path.basename()
+      |> String.replace(~r/\.pre-chapters-\d{8}T\d{6}Z/, ".pre-chapters-#{timestamp}")
+
+    path |> Path.dirname() |> Path.join(aged_name)
+  end
+
+  # The same strict claim name with its own creation timestamp aged in place.
+  defp age_claim(path, days) do
+    timestamp =
+      DateTime.utc_now()
+      |> DateTime.shift(day: -days)
+      |> Calendar.strftime("%Y%m%dT%H%M%SZ")
+
+    aged_name =
+      path
+      |> Path.basename()
+      |> String.replace(~r/^\.restore-\d{8}T\d{6}Z/, ".restore-#{timestamp}")
+
+    path |> Path.dirname() |> Path.join(aged_name)
   end
 
   # A counting injected directory sync. The replacement runs synchronously
