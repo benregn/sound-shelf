@@ -999,8 +999,11 @@ defmodule SoundShelf.Storage do
   # claim is only a source for this fresh link, never the live claim itself:
   # its creation time may already be old enough for the sweep. Verification
   # and the atomic rename both use the fresh claim; the backup name itself is
-  # consumed after the rename. No copy and no backup of the chaptered file is
-  # made.
+  # consumed after the rename. Claims of interrupted attempts are never
+  # unlinked by another live restore — there is no filesystem coordination
+  # that could prove one is not in use — so the sweep remains their safe
+  # cleanup once their own creation time passes the temporary-file cutoff. No
+  # copy and no backup of the chaptered file is made.
   defp fresh_restore_claim(reference, opts, stat_fun) do
     do_fresh_restore_claim(reference, opts, stat_fun, 2)
   end
@@ -1012,7 +1015,7 @@ defmodule SoundShelf.Storage do
   end
 
   defp claim_from_parts(reference, parts, opts, stat_fun, attempts_left) do
-    case link_fresh_claim(parts, opts, stat_fun, 0) do
+    case link_fresh_claim(parts, opts, 0) do
       {:ok, claim_path} ->
         {:ok, parts, claim_path}
 
@@ -1024,20 +1027,19 @@ defmodule SoundShelf.Storage do
     end
   end
 
-  defp link_fresh_claim(_parts, _opts, _stat_fun, 3), do: {:error, :restore_failed}
+  defp link_fresh_claim(_parts, _opts, 3), do: {:error, :restore_failed}
 
-  defp link_fresh_claim(%{source_path: source_path} = parts, opts, stat_fun, attempt)
+  defp link_fresh_claim(%{source_path: source_path} = parts, opts, attempt)
        when is_binary(source_path) do
     claim_path = new_claim_path(parts)
     before_claim_link(opts, source_path, claim_path)
 
     case File.ln(source_path, claim_path) do
       :ok ->
-        drop_superseded_claims(parts, claim_path, stat_fun)
         {:ok, claim_path}
 
       {:error, :eexist} ->
-        link_fresh_claim(parts, opts, stat_fun, attempt + 1)
+        link_fresh_claim(parts, opts, attempt + 1)
 
       {:error, :enoent} ->
         {:error, :source_missing}
@@ -1047,7 +1049,7 @@ defmodule SoundShelf.Storage do
     end
   end
 
-  defp link_fresh_claim(_parts, _opts, _stat_fun, _attempt), do: {:error, :backup_missing}
+  defp link_fresh_claim(_parts, _opts, _attempt), do: {:error, :backup_missing}
 
   # The hook is an internal test seam for the unavoidable selection-to-link
   # filesystem race. Production never supplies it. When the sweep wins that
@@ -1058,73 +1060,6 @@ defmodule SoundShelf.Storage do
       fun when is_function(fun, 2) -> fun.(source_path, claim_path)
       _none -> :ok
     end
-  end
-
-  # Once the fresh link exists it is the live protection. Older claims for
-  # the same backup inode are abandoned duplicates, so they are removed when
-  # they really are the same file. Foreign or different files are never
-  # deleted here; the sweep owns their eventual cleanup.
-  defp drop_superseded_claims(parts, fresh_claim_path, stat_fun) do
-    backup_directory = Path.join(parts.book_path, @backup_directory)
-
-    with {:ok, entries} <- File.ls(backup_directory),
-         {:ok, fresh_stat} <- stat_fun.(fresh_claim_path) do
-      entries
-      |> restore_claims(parts.master)
-      |> Enum.each(
-        &drop_superseded_claim(
-          parts,
-          &1,
-          backup_directory,
-          fresh_claim_path,
-          fresh_stat,
-          stat_fun
-        )
-      )
-    end
-
-    :ok
-  end
-
-  defp drop_superseded_claim(
-         %{backup_name: backup_name},
-         %{backup_name: backup_name, name: name},
-         backup_directory,
-         fresh_claim_path,
-         fresh_stat,
-         stat_fun
-       ) do
-    backup_directory
-    |> Path.join(name)
-    |> remove_superseded_claim(fresh_claim_path, fresh_stat, stat_fun)
-  end
-
-  defp drop_superseded_claim(
-         _parts,
-         _claim,
-         _backup_directory,
-         _fresh_path,
-         _fresh_stat,
-         _stat_fun
-       ) do
-    :ok
-  end
-
-  defp remove_superseded_claim(fresh_claim_path, fresh_claim_path, _fresh_stat, _stat_fun),
-    do: :ok
-
-  defp remove_superseded_claim(path, _fresh_claim_path, fresh_stat, stat_fun) do
-    with {:ok, claim_stat} <- stat_fun.(path),
-         true <- same_file_stat?(claim_stat, fresh_stat) do
-      File.rm(path)
-    end
-
-    :ok
-  end
-
-  defp same_file_stat?(left, right) do
-    left.type == :regular and right.type == :regular and left.inode == right.inode and
-      left.major_device == right.major_device and left.minor_device == right.minor_device
   end
 
   defp new_claim_path(parts) do
@@ -1158,6 +1093,7 @@ defmodule SoundShelf.Storage do
       case rename_replacement(claim_path, parts.master_path) do
         :ok ->
           consume_backup(parts.backup_path)
+          consume_restore_claims(parts, backup_directory)
 
           sync_restored_directories(
             sync_fun,
@@ -1175,13 +1111,29 @@ defmodule SoundShelf.Storage do
     end
   end
 
-  # Consumption is deliberately after the atomic rename. If removal itself
-  # fails the duplicate backup name is inert expiry state, not a partially
-  # restored master; the sweep can remove it later.
+  # Consumption is deliberately after the atomic rename. Only then are the
+  # strict backup name and every claim of that backup inert duplicate names:
+  # the queue permits one restore job for the book, and a racing acceptance
+  # that linked a claim before seeing that job can never enqueue another one.
+  # If removal itself fails the duplicate name is inert expiry state, not a
+  # partially restored master; the sweep can remove it later.
   defp consume_backup(nil), do: :ok
 
   defp consume_backup(backup_path) when is_binary(backup_path) do
     File.rm(backup_path)
+    :ok
+  end
+
+  defp consume_restore_claims(parts, backup_directory) do
+    with {:ok, entries} <- File.ls(backup_directory) do
+      entries
+      |> restore_claims(parts.master)
+      |> Enum.filter(&(&1.backup_name == parts.backup_name))
+      |> Enum.each(fn claim ->
+        backup_directory |> Path.join(claim.name) |> File.rm()
+      end)
+    end
+
     :ok
   end
 
