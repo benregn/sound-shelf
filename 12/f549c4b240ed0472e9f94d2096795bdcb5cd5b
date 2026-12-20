@@ -1,0 +1,79 @@
+backend/lib/sound_shelf/library/audiobook.ex
+  s_f0f462718284bb::t_c49a763d675c98 119,722-749
+backend/test/sound_shelf/yoto/credentials_test.exs
+  s_f0f462718284bb::t_6d9fea164ac056 327,527
+backend/test/sound_shelf_web/live/audiobook_live/chapters_test.exs
+  s_f0f462718284bb::t_64a3752e096785 534-536
+  s_f0f462718284bb::t_63afe1ce6838fc 474-533,537,539-565
+  s_f0f462718284bb::t_7e8f857f215166 538
+  s_f0f462718284bb::t_db510775a67815 433,445-446
+backend/lib/sound_shelf/library/chapter_write.ex
+  s_f0f462718284bb::t_2b4beb70a26036 1-83
+backend/.reach.exs
+  s_f0f462718284bb::t_82c86e4b15f4e9 45-49
+backend/lib/sound_shelf/library/chapter_mark.ex
+  s_f0f462718284bb::t_715e43f32feb6e 36-40
+backend/lib/sound_shelf/library.ex
+  s_f0f462718284bb::t_58748dcfcdd745 37
+backend/test/sound_shelf/library/chapter_save_test.exs
+  s_f0f462718284bb::t_146e38e71a40fc 15,208,230,240,324-326,329-332
+  s_f0f462718284bb::t_7869b9984a1fdd 262
+  s_f0f462718284bb::t_98334d8c5fca6f 100,147-149,172,186,205,235-236
+  s_f0f462718284bb::t_78d988d6347a9b 247-255
+  s_f0f462718284bb::t_0b9d8391a3f8c2 156-160
+  s_f0f462718284bb::t_46d9d3ab28203b 1-14,16-99,101-146,150-155,161-164,166,168-171,173-185,187-204,206-207,209-229,231-234,237-239,241-246,256-261,263-272,274-278,281-323,327-328,333
+  s_f0f462718284bb::t_26a0e1afd39111 165,167,273,279-280
+backend/lib/sound_shelf_web/live/audiobook_live/chapters.ex
+  s_f0f462718284bb::t_798e1e7be2d061 37,44-47,55
+  s_f0f462718284bb::t_b5098667d75b13 232-235
+  s_f0f462718284bb::t_88e217f72e47c0 240-244,246-249,268,272,282-283
+  s_f0f462718284bb::t_bf1c4fe721061a 221-231,236-239,245,250-251,253,255-257,261,263-266,269-271,273,275-278,284-304,306
+  s_f0f462718284bb::t_18578e94be376b 319,324,329-340,344-345,348-365
+  s_f0f462718284bb::t_7f3b77ebb0a382 509-540
+  s_f0f462718284bb::t_95855af48771e0 87-105,123-140,203-215
+  s_f0f462718284bb::t_16e62de1c3d947 38
+  s_f0f462718284bb::t_7fb76afde0d6cd 341-343
+  s_f0f462718284bb::t_d63b0cbae4a6ff 74
+  s_f0f462718284bb::t_58578cd8bb361e 305
+  s_f0f462718284bb::t_af673ed3e00b24 216
+  s_f0f462718284bb::t_b34b73c3b6990f 267
+  s_f0f462718284bb::t_be3c57f5e8f229 307
+backend/lib/sound_shelf/library/audiobook/actions/save_chapters.ex
+  s_f0f462718284bb::t_b995564f7f5c8a 1-19,21-25,29-36,39-59,61,70,73-81,83-86,89-90,92,94-99,102-105,116-118
+  s_f0f462718284bb::t_7869b9984a1fdd 113
+  s_f0f462718284bb::t_759b12c5455222 20,26-28,37-38,60,62-69,71-72,82,87-88,91,93,100-101,106-112,114-115
+backend/lib/sound_shelf/library/chapter_mark/changes/master_eligibility.ex
+  s_f0f462718284bb::t_04d73c3df6c7bb 20,29-34,38-39,53,77-85
+  s_f0f462718284bb::t_42f7bdb2d5592a 86-88
+backend/lib/sound_shelf/library/chapter_write_worker.ex
+  s_f0f462718284bb::t_5c6886c5034e1f 190-192,194-196,198-199
+  s_f0f462718284bb::t_6c9c88b9fcd038 1-189,193,197,200-222
+backend/test/sound_shelf/library/oban_config_test.exs
+  s_f0f462718284bb::t_6d9fea164ac056 7
+backend/config/config.exs
+  s_f0f462718284bb::t_6d9fea164ac056 76
+backend/test/support/chapter_remux_control.ex
+  s_f0f462718284bb::t_b578d76ad94f65 1-53
+backend/test/sound_shelf/media/chapter_write_test.exs
+  s_f0f462718284bb::t_0b782b146272b1 197,226
+backend/test/sound_shelf/library/audiobook_test.exs
+  s_f0f462718284bb::t_7c802b6304e153 1882,1899,1916
+backend/lib/sound_shelf/media.ex
+  s_f0f462718284bb::t_c4aca10c1f29f0 445-481
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "12f549c4b240ed0472e9f94d2096795bdcb5cd5b",
+  "prompts": {},
+  "sessions": {
+    "s_f0f462718284bb": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a28fa4-d680-704c-bfba-ac27b736a4ba",
+        "model": "swe-2-1"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
