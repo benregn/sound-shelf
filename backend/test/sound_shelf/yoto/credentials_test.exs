@@ -522,7 +522,7 @@ defmodule SoundShelf.Yoto.CredentialsTest do
     children = Supervisor.which_children(SoundShelf.Supervisor)
     assert Enum.sort(Enum.map(children, &elem(&1, 0))) ==
       Enum.sort([SoundShelfWeb.Telemetry, Repo, Oban, DNSCluster, Vault,
-        SoundShelf.Yoto.OAuthAttempts, SoundShelf.Yoto.TaskSupervisor,
+        SoundShelf.Yoto.OAuthAttempts, SoundShelf.TaskSupervisor,
         SoundShelf.TestTmp, Phoenix.PubSub.Supervisor, SoundShelfWeb.Endpoint])
     assert Application.fetch_env!(:sound_shelf, Oban)[:queues] == [imports: 1, chapters: 1, yoto: 1, maintenance: 1]
     assert Oban.config().testing == :manual

@@ -15,7 +15,7 @@ defmodule SoundShelf.Yoto.Client do
   to verify with the live provider in #177, not observed provider behavior.
   """
 
-  alias SoundShelf.Yoto.Isolated
+  alias SoundShelf.Isolated
 
   @api_base_url "https://api.yotoplay.com"
   @api_timeout_ms 30_000

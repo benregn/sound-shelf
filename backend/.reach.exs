@@ -3,8 +3,9 @@
 # `audio` is the FFmpeg/FFprobe substrate: bounded process execution, probing
 # and the supported-format allowlist. `SoundShelf.Audio` is its only entry
 # point, `media` is the audiobook preparation policy on top of it, `storage`
-# owns the local files, `jobs` owns the low-level Oban table shape, and
-# `shared` holds the pure rules the domain, Yoto and HLS use.
+# owns the local files, `jobs` owns the low-level Oban table shape,
+# `infrastructure` owns non-raising process, publication and settlement
+# boundaries, and `shared` holds the pure rules the domain, Yoto and HLS use.
 [
   layers: [
     app: ["SoundShelf", "SoundShelf.Application", "SoundShelf.Mailer", "SoundShelf.Release"],
@@ -14,6 +15,11 @@
     hls: ["SoundShelf.HLS", "SoundShelf.HLS.*"],
     data: ["SoundShelf.Repo"],
     jobs: ["SoundShelf.ObanJobActivity"],
+    infrastructure: [
+      "SoundShelf.Isolated",
+      "SoundShelf.PubSubBroadcast",
+      "SoundShelf.ObanJobSettlement"
+    ],
     media: ["SoundShelf.Media", "SoundShelf.Media.*"],
     storage: ["SoundShelf.Storage", "SoundShelf.Storage.*", "SoundShelf.UploadTempDir"],
     audio: ["SoundShelf.Audio", "SoundShelf.Audio.*"],
@@ -24,13 +30,14 @@
     allowed: [
       app: [:web, :domain, :yoto, :data, :storage],
       web: [:domain, :yoto, :storage, :audio],
-      domain: [:hls, :shared, :data, :media, :storage, :audio],
+      domain: [:hls, :shared, :data, :jobs, :infrastructure, :media, :storage, :audio],
       # Delivery acceptance reuses the library's trusted master resolution and
       # the bounded audio probe; it never reconstructs either policy in Yoto.
-      yoto: [:domain, :audio, :jobs, :shared],
+      yoto: [:domain, :audio, :jobs, :infrastructure, :shared],
       hls: [:shared, :storage, :audio],
       data: [],
       jobs: [:data],
+      infrastructure: [],
       media: [:storage, :audio],
       storage: [:audio],
       audio: [],
@@ -53,7 +60,8 @@
       "SoundShelf.Audio.*",
       "SoundShelf.Yoto.*",
       "SoundShelf.Library.Audiobook.*",
-      "SoundShelf.Library.ImportJobEvents"
+      "SoundShelf.Library.ImportJobEvents",
+      "SoundShelf.Library.ChapterWriteJobEvents"
     ],
     internal_callers: [
       {"SoundShelf.Yoto.*", ["SoundShelf.Yoto", "SoundShelf.Yoto.*", "SoundShelf.Application", "SoundShelfWeb.*"]},
@@ -68,7 +76,8 @@
          "SoundShelf.Application",
          "SoundShelf.Library",
          "SoundShelf.Library.Audiobook.*"
-       ]}
+       ]},
+      {"SoundShelf.Library.ChapterWriteJobEvents", ["SoundShelf.Application"]}
     ]
   ],
   checks: [

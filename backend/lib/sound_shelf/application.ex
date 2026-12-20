@@ -21,10 +21,11 @@ defmodule SoundShelf.Application do
     :ok = SoundShelf.UploadTempDir.provision!()
 
     # The import job adapter is attached before the queue starts, so the first
-    # recorded failure already has its persisted outcome. The delivery job
-    # listener is attached with it, so the first settled delivery job already
-    # has its announcement.
+    # recorded failure already has its persisted outcome. The settlement
+    # listeners are attached with it, so the first settled chapter or delivery
+    # job already has its post-settlement announcement.
     :ok = SoundShelf.Library.ImportJobEvents.attach()
+    :ok = SoundShelf.Library.ChapterWriteJobEvents.attach()
     :ok = SoundShelf.Yoto.DeliveryJobEvents.attach()
 
     test_children =
@@ -40,7 +41,7 @@ defmodule SoundShelf.Application do
           SoundShelfWeb.Telemetry,
           SoundShelf.Yoto.Vault,
           SoundShelf.Yoto.OAuthAttempts,
-          {Task.Supervisor, name: SoundShelf.Yoto.TaskSupervisor},
+          {Task.Supervisor, name: SoundShelf.TaskSupervisor},
           SoundShelf.Repo,
           # PubSub starts before the queue: a job may settle as soon as Oban
           # starts, and its settlement announcement needs the registry.

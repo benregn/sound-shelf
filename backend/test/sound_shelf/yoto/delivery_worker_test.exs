@@ -9,6 +9,7 @@ defmodule SoundShelf.Yoto.DeliveryWorkerTest do
   import SoundShelf.Yoto.VaultFixture, only: [install_synthetic_vault: 1]
 
   alias SoundShelf.Library
+  alias SoundShelf.Library.ChapterWriteWorker
   alias SoundShelf.Repo
   alias SoundShelf.Yoto
   alias SoundShelf.Yoto.Client
@@ -301,7 +302,7 @@ defmodule SoundShelf.Yoto.DeliveryWorkerTest do
     end
 
     test "an unexpected cover read shape degrades to audio-only instead of raising", %{root: root} do
-      {fixture, delivery} = accepted_delivery(root, :saved)
+      {_fixture, delivery} = accepted_delivery(root, :saved)
       stub_provider(put_success_responses())
 
       # No natural state produces this shape — the trusted read always sets
@@ -458,6 +459,59 @@ defmodule SoundShelf.Yoto.DeliveryWorkerTest do
       book_directory = Path.dirname(master_file)
       entries = File.ls!(book_directory)
       refute Enum.any?(entries, &String.starts_with?(&1, ".send-view-"))
+    end
+
+    test "a restore overlapping checksum and upload still uploads the checksummed version",
+         %{root: root} do
+      {fixture, delivery} = accepted_delivery(root)
+      subscribe_delivery(fixture.ready)
+      master_file = Path.join(fixture.storage_root, fixture.master_path)
+      original_bytes = File.read!(master_file)
+
+      write_and_finish_chapters(fixture)
+      chaptered_bytes = File.read!(master_file)
+      refute chaptered_bytes == original_bytes
+
+      chaptered_sha_256 =
+        chaptered_bytes |> then(&:crypto.hash(:sha256, &1)) |> Base.encode16(case: :lower)
+
+      upload_response = fn conn ->
+        # The restore replaces the master path atomically between the checksum
+        # and the upload. The stable view still proves both reads belong to
+        # the chaptered version the delivery started from.
+        assert :ok =
+                 ChapterWriteWorker.perform(
+                   %Oban.Job{
+                     args: %{"audiobook_id" => fixture.ready.id, "operation" => "restore"}
+                   },
+                   root: fixture.storage_root
+                 )
+
+        send_json(conn, 200, %{
+          "upload" => %{"uploadId" => @upload_id, "uploadUrl" => @signed_url}
+        })
+      end
+
+      stub_provider([
+        {:upload_url, upload_response},
+        {:put, {:empty, 200}},
+        {:poll, {:json, 200, ready_transcode()}},
+        create_response()
+      ])
+
+      assert %{success: 1, failure: 0, discard: 0} = drain_yoto()
+      assert Yoto.get_delivery!(delivery.id).status == :delivered
+
+      [upload, put | _requests] = receive_provider_requests(4)
+      assert upload.query["sha256"] == chaptered_sha_256
+      assert put.body == chaptered_bytes
+      assert put.content_length == chaptered_bytes |> byte_size() |> Integer.to_string()
+
+      # The library file really was restored underneath the send; neither its
+      # checksum nor its uploaded bytes mixed the two versions.
+      assert File.read!(master_file) == original_bytes
+      assert_received {:yoto_delivery_changed, audiobook_id}
+      assert audiobook_id == fixture.ready.id
     end
 
     test "a master removed between checksum and upload still uploads the checksummed version",
@@ -925,6 +979,35 @@ defmodule SoundShelf.Yoto.DeliveryWorkerTest do
       assert Yoto.get_delivery!(delivery.id).status == :creating
       refute_received {:provider_request, _request}
     end
+  end
+
+  # Writes one chapter into the fixture's real master through the chapter
+  # job, then writes the job completion manual performs do not write. The
+  # restore overlap itself is exercised by the test that uses the fixture.
+  defp write_and_finish_chapters(fixture) do
+    audiobook = fixture.ready
+    storage_root = fixture.storage_root
+
+    assert {:ok, _mark} =
+             Library.mark_chapter(audiobook.id, %{position_ms: 100}, private_arguments: %{storage_root: storage_root})
+
+    assert {:ok, %{outcome: :started}} =
+             Library.save_chapters(audiobook.id,
+               private_arguments: %{storage_root: storage_root}
+             )
+
+    assert :ok =
+             ChapterWriteWorker.perform(%Oban.Job{args: %{"audiobook_id" => audiobook.id}},
+               root: storage_root
+             )
+
+    query =
+      from(job in Oban.Job,
+        where: job.worker == "SoundShelf.Library.ChapterWriteWorker",
+        where: job.args["audiobook_id"] == ^audiobook.id
+      )
+
+    Repo.delete_all(query)
   end
 
   defp accepted_delivery(root, cover \\ nil) do

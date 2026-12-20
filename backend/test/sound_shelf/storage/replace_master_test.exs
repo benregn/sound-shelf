@@ -147,6 +147,145 @@ defmodule SoundShelf.Storage.ReplaceMasterTest do
     assert File.read!(master_file) == "chaptered audio"
   end
 
+  test "a successful restore consumes the backup and syncs both changed directories", %{
+    tmp_dir: root
+  } do
+    storage_root = Path.join(root, "storage")
+    {reference, master_file} = publish(storage_root, root)
+    original_bytes = File.read!(master_file)
+    backups = backup_directory(master_file)
+
+    assert {:ok, %{backup_path: backup_path}} =
+             Storage.replace_master(
+               reference,
+               &File.write!(&1, "chaptered audio"),
+               root: storage_root
+             )
+
+    backup_file = Path.join(storage_root, backup_path)
+    Process.put(:sync_count, 0)
+    sync_fun = counting_sync_fun()
+
+    assert {:ok, %{restored_backup_path: restored_path}} =
+             Storage.restore_master_backup(
+               reference,
+               fn path ->
+                 assert path == backup_file
+                 assert File.read!(path) == original_bytes
+                 :ok
+               end,
+               root: storage_root,
+               sync_directory_fun: sync_fun
+             )
+
+    # The backup namespace and the book directory are synced before the
+    # rename, and both are synced after it because the rename changes both.
+    assert Process.get(:sync_count) == 4
+    assert restored_path == backup_path
+    assert File.read!(master_file) == original_bytes
+    refute File.exists?(backup_file)
+    assert File.ls!(backups) == []
+  end
+
+  test "a failed restore verification keeps the chaptered master and the backup", %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+    {reference, master_file} = publish(storage_root, root)
+
+    assert {:ok, %{backup_path: backup_path}} =
+             Storage.replace_master(
+               reference,
+               &File.write!(&1, "chaptered audio"),
+               root: storage_root
+             )
+
+    assert {:error, :backup_rejected} =
+             Storage.restore_master_backup(
+               reference,
+               fn _path -> {:error, :backup_rejected} end,
+               root: storage_root
+             )
+
+    assert File.read!(master_file) == "chaptered audio"
+    assert storage_root |> Path.join(backup_path) |> File.exists?()
+  end
+
+  test "a restore without a backup is missing before anything is renamed", %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+    {reference, master_file} = publish(storage_root, root)
+    original_bytes = File.read!(master_file)
+
+    assert {:error, :backup_missing} =
+             Storage.restore_master_backup(reference, fn _path -> :ok end, root: storage_root)
+
+    assert File.read!(master_file) == original_bytes
+  end
+
+  test "a failed book sync after the restore rename is the distinct post-replacement outcome", %{
+    tmp_dir: root
+  } do
+    storage_root = Path.join(root, "storage")
+    {reference, master_file} = publish(storage_root, root)
+    original_bytes = File.read!(master_file)
+
+    assert {:ok, %{backup_path: backup_path}} =
+             Storage.replace_master(
+               reference,
+               &File.write!(&1, "chaptered audio"),
+               root: storage_root
+             )
+
+    backup_file = Path.join(storage_root, backup_path)
+    Process.put(:sync_count, 0)
+
+    # The third directory sync is the book directory after the rename, so
+    # the restore already happened and the backup name is already consumed.
+    sync_fun = counting_sync_fun(fail_at: 3)
+
+    assert {:error, :post_replace_sync_failed} =
+             Storage.restore_master_backup(
+               reference,
+               fn _path -> :ok end,
+               root: storage_root,
+               sync_directory_fun: sync_fun
+             )
+
+    assert File.read!(master_file) == original_bytes
+    refute File.exists?(backup_file)
+  end
+
+  test "resolving the newest backup chooses the exact master stem and reports absence", %{
+    tmp_dir: root
+  } do
+    storage_root = Path.join(root, "storage")
+    {reference, master_file} = publish(storage_root, root)
+    backups = backup_directory(master_file)
+    File.mkdir!(backups)
+    File.chmod!(backups, 0o700)
+
+    wrong_stem = Path.join(backups, "Other Book.pre-chapters-29990101T000000Z-123456.mp3")
+    malformed = Path.join(backups, "The Long Book.pre-chapters-not-a-date.mp3")
+
+    overlapping =
+      Path.join(
+        backups,
+        "The Long Book.pre-chapters-extra.pre-chapters-29990101T000000Z-123456.mp3"
+      )
+
+    File.write!(wrong_stem, "wrong")
+    File.write!(malformed, "malformed")
+    File.write!(overlapping, "overlapping")
+    File.chmod!(overlapping, 0o600)
+
+    assert {:error, :backup_missing} =
+             Storage.resolve_chapter_backup(reference, root: storage_root)
+
+    correct = Path.join(backups, "The Long Book.pre-chapters-29990101T000000Z-123456.mp3")
+    File.write!(correct, "backup")
+    File.chmod!(correct, 0o600)
+
+    assert {:ok, ^correct} = Storage.resolve_chapter_backup(reference, root: storage_root)
+  end
+
   # Publishes one real master through the owned storage.
   defp publish(storage_root, root) do
     fixture = MediaFixtures.audio(root, "mp3", "libmp3lame")

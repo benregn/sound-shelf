@@ -387,6 +387,71 @@ defmodule SoundShelf.Storage do
 
   def replace_master(_reference, _produce, _opts), do: {:error, :invalid_reference}
 
+  @doc """
+  Restores the newest chapter backup of one owned master.
+
+  The backup is chosen inside the book's `.pre-chapters` namespace by the
+  strict backup name of the master itself. It must be a private owned regular
+  file, and the caller's verification callback must accept it before anything
+  is replaced. The backup is then atomically renamed over the master path:
+  before the rename the chaptered master stays intact, after it the restored
+  master is in place and the backup name is consumed. No backup of the
+  chaptered file is kept; its chapters can always be written again from the
+  marks that produced them.
+
+  The replacement uses the same ownership validation, in-progress marker,
+  file sync, directory sync and atomic rename discipline as `replace_master/3`.
+  A failure before the rename leaves the chaptered master untouched. A failed
+  sync after the rename is the distinct `:post_replace_sync_failed` error,
+  because the restore already happened and the caller must probe the master
+  instead of treating the book as unchanged.
+
+  The result carries the consumed backup's owned relative path under
+  `:restored_backup_path`.
+  """
+  @spec restore_master_backup(Master.t(), (String.t() -> :ok | {:error, atom()}), keyword()) ::
+          {:ok, map()} | {:error, atom()}
+  def restore_master_backup(reference, verify, opts \\ [])
+
+  def restore_master_backup(reference, verify, opts) when is_function(verify, 1) do
+    stat_fun = stat_fun(opts)
+
+    case restore_parts(reference, opts, stat_fun) do
+      {:ok, parts} ->
+        restore_verified(
+          parts.master_path,
+          parts.backup_path,
+          parts.backup_name,
+          parts.directory,
+          parts.book_path,
+          verify,
+          stat_fun,
+          Keyword.get(opts, :sync_directory_fun, &sync_directory/1)
+        )
+
+      {:error, reason} ->
+        {:error, restore_reason(reason)}
+    end
+  end
+
+  def restore_master_backup(_reference, _verify, _opts), do: {:error, :invalid_reference}
+
+  @doc """
+  Resolves the newest chapter backup of one owned master without changing it.
+
+  The resolution applies the same ownership, strict-name and private-file
+  checks as the restore. It is the availability signal of the restore action,
+  never proof that a later restore will still find the backup: the sweep or a
+  concurrent restore can remove it between the two calls.
+  """
+  @spec resolve_chapter_backup(Master.t(), keyword()) :: {:ok, String.t()} | {:error, atom()}
+  def resolve_chapter_backup(reference, opts \\ []) do
+    case restore_parts(reference, opts, stat_fun(opts)) do
+      {:ok, parts} -> {:ok, parts.backup_path}
+      {:error, reason} -> {:error, restore_reason(reason)}
+    end
+  end
+
   @doc "Stores a validated supplied cover as an exclusive private file beside the book."
   @spec store_cover(map(), binary(), binary(), keyword()) ::
           {:ok, Cover.t()} | {:error, atom()}
@@ -528,10 +593,10 @@ defmodule SoundShelf.Storage do
     end
   end
 
-  # The temporary is filesystem state beyond this process, so its removal is
-  # an `after` like the cover remux cleanup. Once the rename consumed it the
-  # removal is a harmless no-op; a temporary leaked by a hard kill is a
-  # private dotfile inside the reserved directory.
+  # The temporary and marker are removed on every ordinary tuple return.
+  # Once the rename consumed the temporary the removal is a harmless no-op;
+  # a temporary or marker leaked by a hard kill is private filesystem state
+  # the guarded sweep removes after the attempt is long dead.
   defp replace_produced(
          master_path,
          temporary,
@@ -544,31 +609,55 @@ defmodule SoundShelf.Storage do
        ) do
     case write_in_progress_marker(book_path) do
       :ok ->
-        case produce.(temporary) do
-          :ok ->
-            replace_verified(
-              master_path,
-              temporary,
-              directory,
-              master,
-              book_path,
-              stat_fun,
-              sync_fun
-            )
+        result =
+          produce_replacement(
+            master_path,
+            temporary,
+            directory,
+            master,
+            book_path,
+            produce,
+            stat_fun,
+            sync_fun
+          )
 
-          {:error, reason} when is_atom(reason) ->
-            {:error, reason}
-
-          _invalid_result ->
-            {:error, :replacement_failed}
-        end
+        File.rm(temporary)
+        remove_in_progress_marker(book_path)
+        result
 
       {:error, _reason} ->
         {:error, :replacement_failed}
     end
-  after
-    File.rm(temporary)
-    book_path |> Path.join(@replacement_in_progress) |> File.rm()
+  end
+
+  defp produce_replacement(
+         master_path,
+         temporary,
+         directory,
+         master,
+         book_path,
+         produce,
+         stat_fun,
+         sync_fun
+       ) do
+    case produce.(temporary) do
+      :ok ->
+        replace_verified(
+          master_path,
+          temporary,
+          directory,
+          master,
+          book_path,
+          stat_fun,
+          sync_fun
+        )
+
+      {:error, reason} when is_atom(reason) ->
+        {:error, reason}
+
+      _invalid_result ->
+        {:error, :replacement_failed}
+    end
   end
 
   # The in-progress marker is the attempt's liveness the monthly sweep
@@ -583,6 +672,10 @@ defmodule SoundShelf.Storage do
     with :ok <- File.write(path, "") do
       File.chmod(path, 0o600)
     end
+  end
+
+  defp remove_in_progress_marker(book_path) do
+    book_path |> Path.join(@replacement_in_progress) |> File.rm()
   end
 
   defp replace_verified(master_path, temporary, directory, master, book_path, stat_fun, sync_fun) do
@@ -687,6 +780,184 @@ defmodule SoundShelf.Storage do
     suffix = microseconds |> Integer.to_string() |> String.pad_leading(6, "0")
     stem <> ".pre-chapters-" <> timestamp <> "-" <> suffix <> extension
   end
+
+  # The owned master and its newest valid chapter backup, resolved together
+  # for the restore and for the availability check. Both resolutions validate
+  # the whole chain again: the storage root, the owner marker, the master and
+  # the backup namespace. Nothing the caller supplies is a path.
+  defp restore_parts(reference, opts, stat_fun) do
+    with {:ok, root} <- storage_root(opts),
+         {:ok, identity, directory} <- reservation_parts(reference),
+         {:ok, master} <- master_reference_parts(reference, directory),
+         :ok <- validate_root(root, stat_fun),
+         book_path = Path.join(root, directory),
+         :ok <- validate_owned_book(book_path, identity, directory, stat_fun),
+         master_path = Path.join(book_path, master),
+         {:ok, ^master_path} <- resolve_master_file(master_path, stat_fun),
+         {:ok, backup_path, backup_name} <- newest_backup(book_path, master, stat_fun) do
+      {:ok,
+       %{
+         directory: directory,
+         book_path: book_path,
+         master_path: master_path,
+         backup_path: backup_path,
+         backup_name: backup_name
+       }}
+    end
+  end
+
+  # The newest strict backup name of this exact master. The fixed-width UTC
+  # timestamp and microsecond suffix sort lexicographically, so the binary
+  # ordering is the creation ordering. A missing namespace is simply a missing
+  # backup; an unsafe namespace is a failure, never a backup to use anyway.
+  defp newest_backup(book_path, master, stat_fun) do
+    backup_directory = Path.join(book_path, @backup_directory)
+
+    with :ok <- existing_backup_directory(backup_directory, stat_fun),
+         {:ok, entries} <- backup_entries(backup_directory),
+         [backup | _newer_first] <- backup_candidates(entries, master),
+         backup_path = Path.join(backup_directory, backup),
+         :ok <- regular_private_file(backup_path, stat_fun) do
+      {:ok, backup_path, backup}
+    else
+      [] -> {:error, :backup_missing}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  defp existing_backup_directory(path, stat_fun) do
+    case stat_fun.(path) do
+      {:error, :enoent} ->
+        {:error, :backup_missing}
+
+      {:ok, %File.Stat{type: :directory}} ->
+        validate_backup_directory(path, stat_fun)
+
+      _invalid_stat ->
+        {:error, :backup_failed}
+    end
+  end
+
+  defp backup_entries(path) do
+    case File.ls(path) do
+      {:ok, entries} -> {:ok, entries}
+      {:error, _reason} -> {:error, :backup_failed}
+    end
+  end
+
+  defp backup_candidates(entries, master) do
+    entries
+    |> Enum.filter(&backup_candidate?(&1, master))
+    |> Enum.sort(:desc)
+  end
+
+  # A candidate belongs to the exact master stem and extension, carries the
+  # strict creation timestamp the sweeper understands and has a valid date.
+  # Everything after the exact stem prefix must be one backup suffix: the
+  # pattern itself is deliberately legal inside a book title, so a longer
+  # overlapping stem is never this master's backup.
+  defp backup_candidate?(name, master) do
+    extension = Path.extname(master)
+    stem = String.replace_suffix(master, extension, "")
+    prefix = stem <> ".pre-chapters-"
+
+    if String.starts_with?(name, prefix) do
+      suffix = String.replace_prefix(name, prefix, "")
+
+      backup_suffix?(suffix, extension) and
+        is_integer(backup_creation_posix(name))
+    else
+      false
+    end
+  end
+
+  defp backup_suffix?(suffix, extension) do
+    Regex.match?(~r/^\d{8}T\d{6}Z-\d{6}\.(?:mp3|m4a)$/, suffix) and
+      String.ends_with?(suffix, extension)
+  end
+
+  # The verified backup is renamed itself: no copy and no backup of the
+  # chaptered file. The file and both directory entries are durable before the
+  # rename, and both directories are synced after it, because the rename
+  # changes the master name in the book directory and removes the backup name
+  # in the backup directory. The backup is never protected from its own
+  # expiry sweep: a backup that disappears first is the permanent no-backup
+  # answer.
+  defp restore_verified(
+         master_path,
+         backup_path,
+         backup_name,
+         directory,
+         book_path,
+         verify,
+         stat_fun,
+         sync_fun
+       ) do
+    backup_directory = Path.dirname(backup_path)
+
+    with :ok <- verify_backup(verify, backup_path),
+         :ok <- regular_private_file(backup_path, stat_fun),
+         :ok <- sync_file(backup_path),
+         :ok <- sync_directory_check(sync_fun, backup_directory),
+         :ok <- sync_directory_check(sync_fun, book_path),
+         :ok <- rename_replacement(backup_path, master_path) do
+      sync_restored_directories(
+        sync_fun,
+        book_path,
+        backup_directory,
+        directory,
+        backup_name
+      )
+    else
+      {:error, :replace_failed} -> restore_replace_failure(backup_path)
+      {:error, reason} when is_atom(reason) -> {:error, reason}
+    end
+  end
+
+  # The sweep can win the narrow race after the backup resolution. That is
+  # the permanent no-backup truth, not a replace failure worth retrying.
+  defp restore_replace_failure(backup_path) do
+    case File.lstat(backup_path) do
+      {:error, :enoent} -> {:error, :backup_missing}
+      _present_or_other_error -> {:error, :replace_failed}
+    end
+  end
+
+  defp verify_backup(verify, backup_path) do
+    case verify.(backup_path) do
+      :ok -> :ok
+      {:error, reason} when is_atom(reason) -> {:error, reason}
+      _invalid_result -> {:error, :restore_failed}
+    end
+  end
+
+  # Either post-rename sync failure means the restore already happened. The
+  # caller must probe the master instead of treating the book as unchanged,
+  # exactly like the post-replacement failure of a chapter write.
+  defp sync_restored_directories(sync_fun, book_path, backup_directory, directory, backup_name) do
+    with :ok <- sync_directory_check(sync_fun, book_path),
+         :ok <- sync_directory_check(sync_fun, backup_directory) do
+      {:ok, %{restored_backup_path: directory <> "/" <> @backup_directory <> "/" <> backup_name}}
+    else
+      {:error, _reason} -> {:error, :post_replace_sync_failed}
+    end
+  end
+
+  defp restore_reason(reason)
+       when reason in [
+              :invalid_reference,
+              :not_owned,
+              :unsafe_directory,
+              :unsafe_file,
+              :unsafe_storage_root,
+              :master_missing,
+              :storage_not_configured,
+              :backup_missing,
+              :backup_failed
+            ],
+       do: reason
+
+  defp restore_reason(_reason), do: :restore_failed
 
   # A rename within one filesystem atomically replaces the master path, so
   # the master path is never missing. The temporary and the master are
