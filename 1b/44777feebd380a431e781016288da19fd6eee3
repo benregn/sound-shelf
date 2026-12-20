@@ -1,0 +1,27 @@
+docs/chapter-helper-verification.md
+  s_c6c05693117c78::t_575d193fcc09da 1-97,99-103
+  s_c6c05693117c78::t_1bfaa153d6c041 98
+SPEC-chapter-helper.md
+  s_c6c05693117c78::t_383828dcd6b9b0 3
+SPEC.md
+  s_c6c05693117c78::t_080f45c64d5c16 21,26,41
+tasks/chapter-helper-plan.md
+  s_c6c05693117c78::t_d7a36052a08611 24
+  s_c6c05693117c78::t_6ad883b317b4e3 25
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "1b44777feebd380a431e781016288da19fd6eee3",
+  "prompts": {},
+  "sessions": {
+    "s_c6c05693117c78": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a2940b-d8c0-7112-967a-942d2b652ede",
+        "model": "swe-2-1"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
