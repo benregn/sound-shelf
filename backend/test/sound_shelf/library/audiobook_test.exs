@@ -1879,6 +1879,7 @@ defmodule SoundShelf.Library.AudiobookTest do
                :record_hls_source,
                :execution_status,
                :master_download,
+               :save_chapters,
                :cover_read,
                :audiobook_topic,
                :library_topic
@@ -1895,6 +1896,7 @@ defmodule SoundShelf.Library.AudiobookTest do
                :cleanup_rejected_hls,
                :execution_status,
                :master_download,
+               :save_chapters,
                :cover_read,
                :audiobook_topic,
                :library_topic
@@ -1911,6 +1913,7 @@ defmodule SoundShelf.Library.AudiobookTest do
                {:cleanup_rejected_hls, [{:reservation, false}, {:storage_root, false}]},
                {:execution_status, [{:audiobook_id, true}]},
                {:master_download, [{:audiobook_id, true}, {:storage_root, false}]},
+               {:save_chapters, [{:audiobook_id, true}, {:storage_root, false}]},
                {:cover_read, [{:audiobook_id, true}, {:storage_root, false}]},
                {:audiobook_topic, [{:audiobook_id, true}]},
                {:library_topic, []}

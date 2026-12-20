@@ -17,6 +17,7 @@ defmodule SoundShelf.Library.ChapterMark.Changes.MasterEligibility do
 
   alias SoundShelf.Audio
   alias SoundShelf.Library
+  alias SoundShelf.Library.ChapterWrite
 
   @doc """
   Verifies the master of one audiobook is eligible for review edits.
@@ -25,10 +26,17 @@ defmodule SoundShelf.Library.ChapterMark.Changes.MasterEligibility do
   its own bounds against it, or the fixed refusal code. The storage root is
   the trusted per-call root of the tests; production passes nil and the
   resolution uses the configured root.
+
+  A book the queue is still saving is refused before anything is probed:
+  the write in flight belongs to the marks it was started from, so the
+  draft stays frozen until the job finishes or fails. This check is what
+  makes the saving state uneditable; the embedded-chapters check after it
+  keeps the saved state uneditable.
   """
   @spec verify(String.t(), String.t() | nil) :: {:ok, map()} | {:error, atom()}
   def verify(audiobook_id, storage_root) do
-    with {:ok, path} <- master(audiobook_id, storage_root),
+    with :ok <- not_saving(audiobook_id),
+         {:ok, path} <- master(audiobook_id, storage_root),
          {:ok, media} <- probe(path),
          :ok <- no_embedded_chapters(media) do
       {:ok, media}
@@ -42,6 +50,7 @@ defmodule SoundShelf.Library.ChapterMark.Changes.MasterEligibility do
   def message(:master_unavailable), do: "The master file is missing or unreadable"
   def message(:invalid_media), do: "The master audio could not be validated"
   def message(:embedded_chapters), do: "The master already has embedded chapters"
+  def message(:saving), do: "The chapters of this audiobook are being saved"
 
   # The owned ready master, resolved by the library's own action. The
   # resolution reads the record's own state, so a processing or failed book
@@ -62,6 +71,18 @@ defmodule SoundShelf.Library.ChapterMark.Changes.MasterEligibility do
     case Audio.probe(path) do
       {:ok, media} -> {:ok, media}
       {:error, _reason} -> {:error, :invalid_media}
+    end
+  end
+
+  # While the queue owns the book's write job the draft is frozen: the
+  # write belongs to the marks it was started from, and an edit underneath
+  # it would never reach the file. The state is read from the queue itself,
+  # so a crashed writer is rescuable instead of wedged.
+  defp not_saving(audiobook_id) do
+    if ChapterWrite.saving?(audiobook_id) do
+      {:error, :saving}
+    else
+      :ok
     end
   end
 
