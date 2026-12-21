@@ -1,0 +1,66 @@
+backend/lib/sound_shelf/storage/private_tree.ex
+  s_6e77640d9696c0::t_dcb512f5665aaf 168,178
+  s_6e77640d9696c0::t_0add672dac4a19 270
+  s_6e77640d9696c0::t_9130b58134883d 1,10-167,169-177,179-269,271-402
+  s_6e77640d9696c0::t_8512ec94f88cde 2-3,8-9
+backend/lib/sound_shelf/storage/sources.ex
+  s_6e77640d9696c0::t_1d6cd4c0b1c807 1-2,8-9,12-15,18-19,22,510-613
+  s_6e77640d9696c0::t_02316c1fb1e68c 10-11,16-17,23-509
+  s_6e77640d9696c0::t_7e118955c20cad 3
+  s_6e77640d9696c0::t_9123ca32826ea5 20-21
+backend/lib/sound_shelf/storage/replacement.ex
+  s_6e77640d9696c0::t_1d6cd4c0b1c807 1-3,8-909
+backend/lib/sound_shelf/storage/publication.ex
+  s_6e77640d9696c0::t_1d6cd4c0b1c807 1-3,8-16,19-21,114-340
+  s_6e77640d9696c0::t_02316c1fb1e68c 22-113
+  s_6e77640d9696c0::t_bb3803401f42a2 17-18
+backend/lib/sound_shelf/storage.ex
+  s_6e77640d9696c0::t_7a7adf2ba232c5 264-265,331-332
+  s_6e77640d9696c0::t_1b27b0f3978eec 163,211,229,278,373
+  s_6e77640d9696c0::t_02316c1fb1e68c 31,34,39,44,48,59-61,89,100,125,295,336
+  s_6e77640d9696c0::t_c3cd948a3dd8fc 75-76,283-284
+backend/lib/sound_shelf/storage/sweeper.ex
+  s_6e77640d9696c0::t_1d6cd4c0b1c807 1-3,8-199,201-261
+  s_6e77640d9696c0::t_2a944f544ae288 200
+backend/.reach.exs
+  s_6e77640d9696c0::t_a28dd1cb3c9748 57-58
+  s_6e77640d9696c0::t_85a7b57b468506 59,61,124-125
+  s_6e77640d9696c0::t_c01ec673bdee2d 60
+GLOSSARY.md
+  s_6e77640d9696c0::t_3582650ddfc072 37-41,71
+  s_6e77640d9696c0::t_36e7b613e4aef8 76
+  s_6e77640d9696c0::t_237fb4b638b194 72-75
+backend/lib/sound_shelf/media.ex
+  s_5c9844d6c67201::t_1bc27c7de77113 119-121,326-329,335,347,399-401,408,434-436,440,451-453,456-457,489-490,559,562-566,573,588,596-601,740,752,756-757,776-778,780,782,810,813-814,856,875,887,896-897,900,947-949,951,954,1016,1022,1026-1027,1029-1033,1043,1185,1190,1219,1235,1241-1242
+  s_5c9844d6c67201::t_6db246c2539575 859-860
+backend/lib/sound_shelf/media/ffmpeg.ex
+  s_5c9844d6c67201::t_e69be7dde58f1f 1-405
+backend/lib/sound_shelf/media/artwork.ex
+  s_5c9844d6c67201::t_e69be7dde58f1f 1-184
+backend/lib/sound_shelf/media/metadata.ex
+  s_5c9844d6c67201::t_e69be7dde58f1f 1-116
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "ef40a07fe7a5c5c2c01d9d4b6c1f1c582788131e",
+  "prompts": {},
+  "sessions": {
+    "s_5c9844d6c67201": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a299de-998f-7746-a961-2567392b18b4",
+        "model": "swe-2-1"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_6e77640d9696c0": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a298f5-699e-70d0-9ab3-1ab493bb5548",
+        "model": "swe-2-1"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
