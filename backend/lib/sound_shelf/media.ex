@@ -369,24 +369,28 @@ defmodule SoundShelf.Media do
          {:ok, source_media} <- Audio.probe(source, probe_options(opts)),
          {:ok, format} <- supported_format(source_media),
          {:ok, cover_art} <- supplied_artwork(cover_path, opts),
-         {:ok, candidate, temporary} <- candidate_remux_paths(reference, prepared, opts),
-         {:ok, candidate_media} <- Audio.probe(candidate, probe_options(opts)) do
-      try do
-        with :ok <- remux_cover(candidate, temporary, format, cover_path, opts),
-             context =
-               verification_context(
-                 format,
-                 prepared.duration,
-                 candidate_media.tags,
-                 supported_chapters(candidate_media.chapters),
-                 cover_art
-               ),
-             {:ok, _observations} <- verify_media(temporary, context, opts),
-             :ok <- File.rename(temporary, candidate) do
-          {:ok, %{prepared | artwork_warning: nil}}
-        end
-      after
-        File.rm(temporary)
+         {:ok, attempt} <- candidate_attempt(reference, prepared) do
+      case Storage.replace_candidate(
+             attempt,
+             fn candidate, temporary ->
+               with {:ok, candidate_media} <- probe_candidate(candidate, opts),
+                    :ok <- remux_cover(candidate, temporary, format, cover_path, opts),
+                    context =
+                      verification_context(
+                        format,
+                        prepared.duration,
+                        candidate_media.tags,
+                        supported_chapters(candidate_media.chapters),
+                        cover_art
+                      ),
+                    {:ok, _observations} <- verify_media(temporary, context, opts) do
+                 :ok
+               end
+             end,
+             storage_options(opts)
+           ) do
+        :ok -> {:ok, %{prepared | artwork_warning: nil}}
+        {:error, reason} -> {:error, reason}
       end
     end
   end
@@ -1680,32 +1684,17 @@ defmodule SoundShelf.Media do
       ]
   end
 
-  defp candidate_remux_paths(reference, prepared, opts) do
-    relative = prepared.candidate_reference
-
-    storage_config = Application.get_env(:sound_shelf, Storage, [])
-    configured_root = Keyword.get(storage_config, :root)
-    root = Keyword.get(opts, :root, configured_root)
-
-    expected_prefix = reference.storage_directory <> "/.attempt-"
-
-    if is_binary(root) and String.starts_with?(relative, expected_prefix) and
-         Path.basename(relative) in ["candidate.mp3", "candidate.m4a"] do
-      candidate = Path.join(root, relative)
-      extension = Path.extname(candidate)
-
-      temporary =
-        candidate
-        |> Path.dirname()
-        |> Path.join(".cover-remux-#{Ecto.UUID.generate()}#{extension}")
-
-      case File.lstat(candidate) do
-        {:ok, %File.Stat{type: :regular}} -> {:ok, candidate, temporary}
-        _missing -> {:error, :candidate_missing}
-      end
-    else
-      {:error, :invalid_reference}
-    end
+  # The attempt descriptor is reconstructed from the values the caller
+  # already owns: the validated source reference and the relative candidate
+  # reference the preparation returned. Storage strictly revalidates the
+  # reconstruction before anything is written.
+  defp candidate_attempt(reference, prepared) do
+    {:ok,
+     %CandidateAttempt{
+       source: reference,
+       attempt_directory: Path.dirname(prepared.candidate_reference),
+       candidate_reference: prepared.candidate_reference
+     }}
   end
 
   defp remux_cover(candidate, temporary, format, cover_path, opts) do
@@ -1731,10 +1720,10 @@ defmodule SoundShelf.Media do
           temporary
         ]
 
+    # The produced temporary is validated, hardened and renamed by the
+    # storage operation: media only produces the remuxed stream here.
     with {:ok, executable} <- executable(opts),
-         {:ok, _output} <- Audio.run(executable, arguments, runner_options(opts)),
-         {:ok, %File.Stat{type: :regular}} <- File.lstat(temporary),
-         :ok <- File.chmod(temporary, 0o600) do
+         {:ok, _output} <- Audio.run(executable, arguments, runner_options(opts)) do
       :ok
     else
       {:error, reason} -> {:error, reason}
