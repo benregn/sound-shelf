@@ -13,6 +13,98 @@ defmodule SoundShelf.Storage.Publication do
   @attempt_attempts 5
   @attempt_name ~r/^\.attempt-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
+  def allocate_candidate_attempt(reference, opts \\ []) do
+    stat_fun = PrivateTree.stat_fun(opts)
+
+    with {:ok, root} <- PrivateTree.storage_root(opts),
+         {:ok, identity, directory, _name, extension} <- Sources.source_reference_parts(reference),
+         :ok <- PrivateTree.validate_root(root, stat_fun),
+         book_path = Path.join(root, directory),
+         :ok <- PrivateTree.validate_owned_book(book_path, identity, directory, stat_fun),
+         basename = candidate_basename(extension),
+         {:ok, name, attempt_path} <- open_attempt(book_path, basename, stat_fun) do
+      {:ok,
+       %CandidateAttempt{
+         source: reference,
+         attempt_directory: directory <> "/" <> name,
+         candidate_path: Path.join(attempt_path, basename),
+         candidate_reference: directory <> "/" <> name <> "/" <> basename
+       }}
+    end
+  end
+
+  def discard_candidate_attempt(attempt, opts \\ []) do
+    stat_fun = PrivateTree.stat_fun(opts)
+
+    with {:ok, root} <- PrivateTree.storage_root(opts),
+         {:ok, identity, directory, _source_name, extension} <-
+           candidate_source(attempt),
+         {:ok, name} <- attempt_name(directory, attempt),
+         :ok <- PrivateTree.validate_root(root, stat_fun),
+         book_path = Path.join(root, directory),
+         :ok <- PrivateTree.validate_owned_book(book_path, identity, directory, stat_fun),
+         attempt_path = Path.join(root, directory <> "/" <> name),
+         :ok <- PrivateTree.verify_attempt_directory(attempt_path, stat_fun),
+         :ok <-
+           attempt_path
+           |> Path.join(candidate_basename(extension))
+           |> PrivateTree.remove_known_file(stat_fun) do
+      PrivateTree.remove_attempt_directory(attempt_path, book_path)
+    end
+  end
+
+  def expected_master_path(reference, title) do
+    with {:ok, _identity, directory, _name, extension} <-
+           Sources.source_reference_parts(reference),
+         {:ok, master} <- master_basename(title, extension) do
+      {:ok, directory <> "/" <> master}
+    else
+      _invalid_result -> {:error, :invalid_reference}
+    end
+  end
+
+  def publish_master(reference, title, opts \\ []) do
+    stat_fun = PrivateTree.stat_fun(opts)
+    sync_fun = Keyword.get(opts, :sync_directory_fun, &PrivateTree.sync_directory/1)
+
+    with {:ok, root} <- PrivateTree.storage_root(opts),
+         {:ok, identity, directory, extension} <- publication_parts(reference),
+         {:ok, name} <- candidate_attempt_name(directory, extension, reference),
+         :ok <- PrivateTree.validate_root(root, stat_fun) do
+      link_master(
+        root,
+        identity,
+        directory,
+        extension,
+        name,
+        title,
+        stat_fun,
+        sync_fun
+      )
+    else
+      {:error, reason} -> {:error, publication_reason(reason)}
+    end
+  end
+
+  def resolve_master(reference, opts \\ []) do
+    stat_fun = PrivateTree.stat_fun(opts)
+
+    result =
+      with {:ok, root} <- PrivateTree.storage_root(opts),
+           {:ok, identity, directory} <- PrivateTree.reservation_parts(reference),
+           {:ok, master} <- master_reference_parts(reference, directory),
+           :ok <- PrivateTree.validate_root(root, stat_fun),
+           book_path = Path.join(root, directory),
+           :ok <- PrivateTree.validate_owned_book(book_path, identity, directory, stat_fun) do
+        book_path |> Path.join(master) |> resolve_master_file(stat_fun)
+      end
+
+    case result do
+      {:error, reason} -> {:error, master_reason(reason)}
+      _resolved -> result
+    end
+  end
+
   # Candidate descriptors carry the validated reference under :source. A
   # descriptor that is not a `CandidateAttempt` carrying a `Source` is refused
   # before its fields are read.
