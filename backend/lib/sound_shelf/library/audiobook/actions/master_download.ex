@@ -45,6 +45,11 @@ defmodule SoundShelf.Library.Audiobook.Actions.MasterDownload do
     # master and never leaves trusted server code.
     field :path, :string
 
+    # The typed owned-master reference the resolution built and storage
+    # validated. It is set only for an available master and never leaves
+    # trusted server code; consumers that only serve the file ignore it.
+    field :reference, :struct, constraints: [instance_of: SoundShelf.Storage.Master]
+
     # The safe attachment filename of the master.
     field :filename, :string
 
@@ -78,13 +83,14 @@ defmodule SoundShelf.Library.Audiobook.Actions.MasterDownload do
   # Only a ready audiobook owns a master that can be served. The shared
   # resolution has already revalidated the owned file; this action adds the
   # download's own filename, media-type and readability contract.
-  defp of({:ok, _reference, master_path, path}) do
+  defp of({:ok, reference, master_path, path}) do
     with {:ok, filename} <- safe_filename(master_path),
          {:ok, media_type} <- media_type(master_path),
          :ok <- readable(path) do
       %__MODULE__{
         outcome: :available,
         path: path,
+        reference: reference,
         filename: filename,
         media_type: media_type
       }
