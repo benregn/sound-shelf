@@ -54,6 +54,11 @@
       # write. Sharing one derivation keeps the reviewed preview identical
       # to what lands in the file.
       "SoundShelf.Library.ChapterWrite",
+      # The media facade and the cover operations already exposed through its
+      # contract. The preparation and verification result structs are nested
+      # inside the facade itself; the implementation modules stay internal.
+      "SoundShelf.Media",
+      "SoundShelf.Media.Cover",
       # The storage facade and the reference/descriptor modules that already
       # cross its public contract.
       "SoundShelf.Storage",
@@ -118,6 +123,7 @@
       {"lib/sound_shelf_web/**", ["test/sound_shelf_web"]},
       {"lib/sound_shelf/library/**", ["test/sound_shelf/library"]},
       {"lib/sound_shelf/yoto/**", ["test/sound_shelf/yoto"]},
+      {"lib/sound_shelf/media.ex", ["test/sound_shelf/media"]},
       {"lib/sound_shelf/media/**", ["test/sound_shelf/media"]},
       {"lib/sound_shelf/audio/**", ["test/sound_shelf/audio"]},
       {"lib/sound_shelf/hls/**", ["test/sound_shelf/hls"]},
