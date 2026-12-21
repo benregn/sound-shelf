@@ -24,7 +24,12 @@ defmodule SoundShelf.Storage.StableViewTest do
     result =
       Storage.with_stable_view(
         reference,
-        fn view -> {:ok, File.read!(view)} end,
+        fn view ->
+          # The view is a hard link of the master, never a copy: both names
+          # share the one inode.
+          assert File.lstat!(view).inode == File.lstat!(master_file).inode
+          {:ok, File.read!(view)}
+        end,
         root: storage_root
       )
 
@@ -110,6 +115,26 @@ defmodule SoundShelf.Storage.StableViewTest do
     consume = fn view ->
       assert {:ok, 0} = Storage.sweep_chapter_backups(root: storage_root)
       assert File.exists?(view)
+      :ok
+    end
+
+    assert :ok = Storage.with_stable_view(reference, consume, root: storage_root)
+  end
+
+  test "the sweep recognizes and removes an aged view the operation generated", %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+    {reference, _master_file} = publish(storage_root, root)
+
+    # The sweep runs as if two days from now. Recognition is the point of
+    # the test: the name the operation really generated must be interpreted
+    # by the sweep, so its creation time falls past the one-day cutoff and
+    # the leftover is removed — a name the sweep does not recognize would
+    # survive no matter how old.
+    now_fun = fn -> System.system_time(:second) + 2 * 86_400 end
+
+    consume = fn view ->
+      assert {:ok, 1} = Storage.sweep_chapter_backups(root: storage_root, now_fun: now_fun)
+      refute File.exists?(view)
       :ok
     end
 
