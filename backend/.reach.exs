@@ -54,6 +54,11 @@
       # write. Sharing one derivation keeps the reviewed preview identical
       # to what lands in the file.
       "SoundShelf.Library.ChapterWrite",
+      # The storage facade and the reference/descriptor modules that already
+      # cross its public contract.
+      "SoundShelf.Storage",
+      "SoundShelf.Storage.CandidateAttempt",
+      "SoundShelf.Storage.Source",
       "SoundShelf.Yoto"
     ],
     internal: [
@@ -116,7 +121,8 @@
       {"lib/sound_shelf/media/**", ["test/sound_shelf/media"]},
       {"lib/sound_shelf/audio/**", ["test/sound_shelf/audio"]},
       {"lib/sound_shelf/hls/**", ["test/sound_shelf/hls"]},
-      {"lib/sound_shelf/storage.ex", ["test/sound_shelf/storage_test.exs"]}
+      {"lib/sound_shelf/storage.ex", ["test/sound_shelf/storage_test.exs"]},
+      {"lib/sound_shelf/storage/**", ["test/sound_shelf/storage"]}
     ]
   ]
 ]

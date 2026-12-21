@@ -34,6 +34,11 @@ absent, so an encoder can refuse to overwrite. The candidate is
 pre-publication: a corrupt outcome fails the publish verification and the
 job prepares again from the source, so replacing it keeps no backup.
 
+**publication** — the act that turns one verified candidate into the
+book's master with an exclusive hard link. Publication never overwrites
+an existing master, and the published master and candidate share one
+inode.
+
 **master** — the book's published audio file. Publication turns one
 verified candidate into the master with an exclusive hard link: an
 existing master is never overwritten, and the published master and the
@@ -62,6 +67,12 @@ reserved directory that a replacement's callback produces and verifies
 before the atomic rename. It keeps the replaced file's extension and the
 strict replacement grammar, so the sweep covers it with no rule of its
 own, and it is removed on every ordinary return.
+
+**sweep** — the bounded aging walk inside owned book directories that
+removes expired chapter backups, restore claims, replacement temporaries
+and stable views. It descends exactly the author and book levels,
+validates the owner marker before touching anything, and never follows
+symlinks or foreign files.
 
 ## Invariants
 
