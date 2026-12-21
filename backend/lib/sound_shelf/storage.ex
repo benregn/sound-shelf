@@ -25,14 +25,12 @@ defmodule SoundShelf.Storage do
   alias SoundShelf.Storage.CandidateAttempt
   alias SoundShelf.Storage.Cover
   alias SoundShelf.Storage.Master
+  alias SoundShelf.Storage.PrivateTree
   alias SoundShelf.Storage.Source
   alias SoundShelf.Storage.SourceAttempt
 
   require Logger
 
-  @owner_file ".sound-shelf-owner"
-  @max_component_bytes 180
-  @max_relative_bytes 1024
   @default_limit 1_073_741_824
   @copy_chunk_bytes 65_536
   @attempt_prefix ".attempt-"
@@ -54,11 +52,11 @@ defmodule SoundShelf.Storage do
   def reserve_audiobook(metadata, opts \\ [])
 
   def reserve_audiobook(%{author: author, title: title}, opts) do
-    stat_fun = stat_fun(opts)
+    stat_fun = PrivateTree.stat_fun(opts)
 
     with {:ok, root, _limit} <- options(opts),
-         {:ok, author, title} <- labels(author, title, ""),
-         :ok <- ensure_root(root, stat_fun),
+         {:ok, author, title} <- PrivateTree.labels(author, title, ""),
+         :ok <- PrivateTree.ensure_root(root, stat_fun),
          {:ok, reserved} <- reserve(root, author, title, stat_fun) do
       {:ok, reserved.reference}
     else
@@ -71,13 +69,13 @@ defmodule SoundShelf.Storage do
 
   @doc "Discards only an owned, otherwise-empty reservation."
   def discard_reservation(reservation, opts \\ []) do
-    stat_fun = stat_fun(opts)
+    stat_fun = PrivateTree.stat_fun(opts)
 
-    with {:ok, root} <- storage_root(opts),
-         {:ok, identity, directory} <- reservation_parts(reservation),
-         :ok <- validate_root(root, stat_fun) do
+    with {:ok, root} <- PrivateTree.storage_root(opts),
+         {:ok, identity, directory} <- PrivateTree.reservation_parts(reservation),
+         :ok <- PrivateTree.validate_root(root, stat_fun) do
       book_path = Path.join(root, directory)
-      discard_empty_book(book_path, identity, directory, stat_fun)
+      PrivateTree.discard_empty_book(book_path, identity, directory, stat_fun)
     else
       _invalid_result -> {:error, :not_owned}
     end
@@ -87,14 +85,14 @@ defmodule SoundShelf.Storage do
   @spec allocate_source_attempt(map(), keyword()) ::
           {:ok, SourceAttempt.t()} | {:error, atom()}
   def allocate_source_attempt(reservation, opts \\ []) do
-    stat_fun = stat_fun(opts)
+    stat_fun = PrivateTree.stat_fun(opts)
     chmod_fun = Keyword.get(opts, :source_chmod_fun, &File.chmod/2)
 
-    with {:ok, root} <- storage_root(opts),
-         {:ok, identity, directory} <- reservation_parts(reservation),
-         :ok <- validate_root(root, stat_fun),
+    with {:ok, root} <- PrivateTree.storage_root(opts),
+         {:ok, identity, directory} <- PrivateTree.reservation_parts(reservation),
+         :ok <- PrivateTree.validate_root(root, stat_fun),
          book_path = Path.join(root, directory),
-         :ok <- validate_owned_book(book_path, identity, directory, stat_fun),
+         :ok <- PrivateTree.validate_owned_book(book_path, identity, directory, stat_fun),
          {:ok, name, attempt_path} <- create_source_directory(book_path, 0, chmod_fun),
          :ok <- sync_source_allocation(attempt_path, book_path) do
       {:ok,
@@ -111,25 +109,25 @@ defmodule SoundShelf.Storage do
   @spec finish_source_attempt(SourceAttempt.t(), atom(), keyword()) ::
           {:ok, Source.t()} | {:error, atom()}
   def finish_source_attempt(attempt, format, opts \\ []) do
-    stat_fun = stat_fun(opts)
-    sync_fun = Keyword.get(opts, :sync_directory_fun, &sync_directory/1)
+    stat_fun = PrivateTree.stat_fun(opts)
+    sync_fun = Keyword.get(opts, :sync_directory_fun, &PrivateTree.sync_directory/1)
 
     with {:ok, extension} <- source_extension(format),
-         {:ok, root} <- storage_root(opts),
+         {:ok, root} <- PrivateTree.storage_root(opts),
          {:ok, identity, directory, name} <- source_attempt_parts(attempt),
-         :ok <- validate_root(root, stat_fun),
+         :ok <- PrivateTree.validate_root(root, stat_fun),
          book_path = Path.join(root, directory),
-         :ok <- validate_owned_book(book_path, identity, directory, stat_fun),
+         :ok <- PrivateTree.validate_owned_book(book_path, identity, directory, stat_fun),
          attempt_path = Path.join(root, directory <> "/" <> name),
-         :ok <- verify_private_directory(attempt_path, stat_fun),
+         :ok <- PrivateTree.verify_private_directory(attempt_path, stat_fun),
          source = Path.join(attempt_path, "source." <> extension),
-         :ok <- trusted_regular_file(source, stat_fun),
+         :ok <- PrivateTree.trusted_regular_file(source, stat_fun),
          :ok <- File.chmod(source, 0o600),
-         :ok <- regular_private_file(source, stat_fun),
+         :ok <- PrivateTree.regular_private_file(source, stat_fun),
          {:ok, media} <- Audio.probe(source, Keyword.get(opts, :probe, [])),
          :ok <- validate_source_media(media, format),
-         :ok <- sync_file(source),
-         :ok <- sync_directory_check(sync_fun, attempt_path) do
+         :ok <- PrivateTree.sync_file(source),
+         :ok <- PrivateTree.sync_directory_check(sync_fun, attempt_path) do
       {:ok,
        %Source{
          audiobook_id: identity,
@@ -142,17 +140,17 @@ defmodule SoundShelf.Storage do
   @doc "Resolves and revalidates an owned local source under the supplied root."
   @spec resolve_source(Source.t(), keyword()) :: {:ok, String.t()} | {:error, atom()}
   def resolve_source(reference, opts \\ []) do
-    stat_fun = stat_fun(opts)
+    stat_fun = PrivateTree.stat_fun(opts)
 
-    with {:ok, root} <- storage_root(opts),
+    with {:ok, root} <- PrivateTree.storage_root(opts),
          {:ok, identity, directory, name, extension} <- source_reference_parts(reference),
-         :ok <- validate_root(root, stat_fun),
+         :ok <- PrivateTree.validate_root(root, stat_fun),
          book_path = Path.join(root, directory),
-         :ok <- validate_owned_book(book_path, identity, directory, stat_fun),
+         :ok <- PrivateTree.validate_owned_book(book_path, identity, directory, stat_fun),
          attempt_path = Path.join(root, directory <> "/" <> name),
-         :ok <- verify_private_directory(attempt_path, stat_fun),
+         :ok <- PrivateTree.verify_private_directory(attempt_path, stat_fun),
          source = Path.join(attempt_path, "source." <> extension),
-         :ok <- regular_private_file(source, stat_fun) do
+         :ok <- PrivateTree.regular_private_file(source, stat_fun) do
       {:ok, source}
     else
       _invalid_result -> {:error, :invalid_reference}
@@ -169,31 +167,34 @@ defmodule SoundShelf.Storage do
   @spec discard_source_attempt(Source.t() | SourceAttempt.t(), atom(), keyword()) ::
           :ok | {:error, atom()}
   def discard_source_attempt(attempt, format, opts \\ []) do
-    stat_fun = stat_fun(opts)
+    stat_fun = PrivateTree.stat_fun(opts)
 
     with {:ok, extension} <- source_extension(format),
-         {:ok, root} <- storage_root(opts),
+         {:ok, root} <- PrivateTree.storage_root(opts),
          {:ok, identity, directory, name} <- source_cleanup_parts(attempt, extension),
-         :ok <- validate_root(root, stat_fun),
+         :ok <- PrivateTree.validate_root(root, stat_fun),
          book_path = Path.join(root, directory),
-         :ok <- validate_owned_book(book_path, identity, directory, stat_fun),
+         :ok <- PrivateTree.validate_owned_book(book_path, identity, directory, stat_fun),
          attempt_path = Path.join(root, directory <> "/" <> name),
-         :ok <- verify_attempt_directory(attempt_path, stat_fun),
-         :ok <- remove_known_file(Path.join(attempt_path, "source." <> extension), stat_fun) do
-      remove_attempt_directory(attempt_path, book_path)
+         :ok <- PrivateTree.verify_attempt_directory(attempt_path, stat_fun),
+         :ok <-
+           attempt_path
+           |> Path.join("source." <> extension)
+           |> PrivateTree.remove_known_file(stat_fun) do
+      PrivateTree.remove_attempt_directory(attempt_path, book_path)
     end
   end
 
   def stage_upload(upload, metadata, opts \\ [])
 
   def stage_upload(%{path: input, filename: filename}, %{author: author, title: title}, opts) do
-    stat_fun = stat_fun(opts)
+    stat_fun = PrivateTree.stat_fun(opts)
 
     with {:ok, root, limit} <- options(opts),
          {:ok, format} <- submitted_format(filename),
          {:ok, input} <- validate_input(input, stat_fun),
-         {:ok, author, title} <- labels(author, title, format.extension),
-         :ok <- ensure_root(root, stat_fun),
+         {:ok, author, title} <- PrivateTree.labels(author, title, format.extension),
+         :ok <- PrivateTree.ensure_root(root, stat_fun),
          {:ok, reservation} <- reserve(root, author, title, stat_fun) do
       stage_reserved(input, reservation, format, limit, opts, stat_fun)
     else
@@ -217,13 +218,13 @@ defmodule SoundShelf.Storage do
   @spec allocate_candidate_attempt(Source.t(), keyword()) ::
           {:ok, CandidateAttempt.t()} | {:error, atom()}
   def allocate_candidate_attempt(reference, opts \\ []) do
-    stat_fun = stat_fun(opts)
+    stat_fun = PrivateTree.stat_fun(opts)
 
-    with {:ok, root} <- storage_root(opts),
+    with {:ok, root} <- PrivateTree.storage_root(opts),
          {:ok, identity, directory, _name, extension} <- source_reference_parts(reference),
-         :ok <- validate_root(root, stat_fun),
+         :ok <- PrivateTree.validate_root(root, stat_fun),
          book_path = Path.join(root, directory),
-         :ok <- validate_owned_book(book_path, identity, directory, stat_fun),
+         :ok <- PrivateTree.validate_owned_book(book_path, identity, directory, stat_fun),
          basename = candidate_basename(extension),
          {:ok, name, attempt_path} <- open_attempt(book_path, basename, stat_fun) do
       {:ok,
@@ -248,20 +249,22 @@ defmodule SoundShelf.Storage do
   @spec discard_candidate_attempt(CandidateAttempt.t(), keyword()) ::
           :ok | {:error, atom()}
   def discard_candidate_attempt(attempt, opts \\ []) do
-    stat_fun = stat_fun(opts)
+    stat_fun = PrivateTree.stat_fun(opts)
 
-    with {:ok, root} <- storage_root(opts),
+    with {:ok, root} <- PrivateTree.storage_root(opts),
          {:ok, identity, directory, _source_name, extension} <-
            candidate_source(attempt),
          {:ok, name} <- attempt_name(directory, attempt),
-         :ok <- validate_root(root, stat_fun),
+         :ok <- PrivateTree.validate_root(root, stat_fun),
          book_path = Path.join(root, directory),
-         :ok <- validate_owned_book(book_path, identity, directory, stat_fun),
+         :ok <- PrivateTree.validate_owned_book(book_path, identity, directory, stat_fun),
          attempt_path = Path.join(root, directory <> "/" <> name),
-         :ok <- verify_attempt_directory(attempt_path, stat_fun),
+         :ok <- PrivateTree.verify_attempt_directory(attempt_path, stat_fun),
          :ok <-
-           remove_known_file(Path.join(attempt_path, candidate_basename(extension)), stat_fun) do
-      remove_attempt_directory(attempt_path, book_path)
+           attempt_path
+           |> Path.join(candidate_basename(extension))
+           |> PrivateTree.remove_known_file(stat_fun) do
+      PrivateTree.remove_attempt_directory(attempt_path, book_path)
     end
   end
 
@@ -307,13 +310,13 @@ defmodule SoundShelf.Storage do
   @spec publish_master(CandidateAttempt.t(), String.t(), keyword()) ::
           {:ok, map()} | {:error, atom()}
   def publish_master(reference, title, opts \\ []) do
-    stat_fun = stat_fun(opts)
-    sync_fun = Keyword.get(opts, :sync_directory_fun, &sync_directory/1)
+    stat_fun = PrivateTree.stat_fun(opts)
+    sync_fun = Keyword.get(opts, :sync_directory_fun, &PrivateTree.sync_directory/1)
 
-    with {:ok, root} <- storage_root(opts),
+    with {:ok, root} <- PrivateTree.storage_root(opts),
          {:ok, identity, directory, extension} <- publication_parts(reference),
          {:ok, name} <- candidate_attempt_name(directory, extension, reference),
-         :ok <- validate_root(root, stat_fun) do
+         :ok <- PrivateTree.validate_root(root, stat_fun) do
       link_master(root, identity, directory, extension, name, title, stat_fun, sync_fun)
     else
       {:error, reason} -> {:error, publication_reason(reason)}
@@ -359,15 +362,15 @@ defmodule SoundShelf.Storage do
   def replace_master(reference, produce, opts \\ [])
 
   def replace_master(reference, produce, opts) when is_function(produce, 1) do
-    stat_fun = stat_fun(opts)
-    sync_fun = Keyword.get(opts, :sync_directory_fun, &sync_directory/1)
+    stat_fun = PrivateTree.stat_fun(opts)
+    sync_fun = Keyword.get(opts, :sync_directory_fun, &PrivateTree.sync_directory/1)
 
-    with {:ok, root} <- storage_root(opts),
-         {:ok, identity, directory} <- reservation_parts(reference),
+    with {:ok, root} <- PrivateTree.storage_root(opts),
+         {:ok, identity, directory} <- PrivateTree.reservation_parts(reference),
          {:ok, master} <- master_reference_parts(reference, directory),
-         :ok <- validate_root(root, stat_fun),
+         :ok <- PrivateTree.validate_root(root, stat_fun),
          book_path = Path.join(root, directory),
-         :ok <- validate_owned_book(book_path, identity, directory, stat_fun),
+         :ok <- PrivateTree.validate_owned_book(book_path, identity, directory, stat_fun),
          master_path = Path.join(book_path, master),
          {:ok, ^master_path} <- resolve_master_file(master_path, stat_fun),
          {:ok, temporary} <- absent_replacement_path(book_path, master) do
@@ -445,20 +448,20 @@ defmodule SoundShelf.Storage do
   def replace_candidate(attempt, produce, opts \\ [])
 
   def replace_candidate(attempt, produce, opts) when is_function(produce, 2) do
-    stat_fun = stat_fun(opts)
-    sync_fun = Keyword.get(opts, :sync_directory_fun, &sync_directory/1)
+    stat_fun = PrivateTree.stat_fun(opts)
+    sync_fun = Keyword.get(opts, :sync_directory_fun, &PrivateTree.sync_directory/1)
 
-    with {:ok, root} <- storage_root(opts),
+    with {:ok, root} <- PrivateTree.storage_root(opts),
          {:ok, identity, directory, extension} <- publication_parts(attempt),
          {:ok, name} <- candidate_attempt_name(directory, extension, attempt),
-         :ok <- validate_root(root, stat_fun),
+         :ok <- PrivateTree.validate_root(root, stat_fun),
          book_path = Path.join(root, directory),
-         :ok <- validate_owned_book(book_path, identity, directory, stat_fun),
+         :ok <- PrivateTree.validate_owned_book(book_path, identity, directory, stat_fun),
          attempt_path = Path.join(root, directory <> "/" <> name),
-         :ok <- verify_private_directory(attempt_path, stat_fun),
+         :ok <- PrivateTree.verify_private_directory(attempt_path, stat_fun),
          basename = candidate_basename(extension),
          candidate = Path.join(attempt_path, basename),
-         :ok <- regular_private_file(candidate, stat_fun),
+         :ok <- PrivateTree.regular_private_file(candidate, stat_fun),
          {:ok, temporary} <- absent_replacement_path(book_path, basename) do
       replace_produced(
         book_path,
@@ -493,7 +496,7 @@ defmodule SoundShelf.Storage do
   """
   @spec claim_chapter_backup(Master.t(), keyword()) :: {:ok, map()} | {:error, atom()}
   def claim_chapter_backup(reference, opts \\ []) do
-    stat_fun = stat_fun(opts)
+    stat_fun = PrivateTree.stat_fun(opts)
 
     case fresh_restore_claim(reference, opts, stat_fun) do
       {:ok, _parts, claim_path} -> {:ok, %{claim_path: claim_path}}
@@ -537,7 +540,7 @@ defmodule SoundShelf.Storage do
   def restore_master_backup(reference, verify, opts \\ [])
 
   def restore_master_backup(reference, verify, opts) when is_function(verify, 1) do
-    stat_fun = stat_fun(opts)
+    stat_fun = PrivateTree.stat_fun(opts)
 
     case fresh_restore_claim(reference, opts, stat_fun) do
       {:ok, parts, claim_path} ->
@@ -546,7 +549,7 @@ defmodule SoundShelf.Storage do
           claim_path,
           verify,
           stat_fun,
-          Keyword.get(opts, :sync_directory_fun, &sync_directory/1)
+          Keyword.get(opts, :sync_directory_fun, &PrivateTree.sync_directory/1)
         )
 
       {:error, reason} ->
@@ -568,7 +571,7 @@ defmodule SoundShelf.Storage do
   """
   @spec resolve_chapter_backup(Master.t(), keyword()) :: {:ok, String.t()} | {:error, atom()}
   def resolve_chapter_backup(reference, opts \\ []) do
-    case restore_parts(reference, opts, stat_fun(opts)) do
+    case restore_parts(reference, opts, PrivateTree.stat_fun(opts)) do
       {:ok, %{source_path: source_path}} when is_binary(source_path) -> {:ok, source_path}
       {:error, reason} -> {:error, restore_reason(reason)}
     end
@@ -581,19 +584,19 @@ defmodule SoundShelf.Storage do
 
   def store_cover(reference, bytes, content_type, opts)
       when is_binary(bytes) and content_type in ["image/jpeg", "image/png"] do
-    stat_fun = stat_fun(opts)
+    stat_fun = PrivateTree.stat_fun(opts)
 
-    with {:ok, root} <- storage_root(opts),
-         {:ok, identity, directory} <- reservation_parts(reference),
-         :ok <- validate_root(root, stat_fun),
+    with {:ok, root} <- PrivateTree.storage_root(opts),
+         {:ok, identity, directory} <- PrivateTree.reservation_parts(reference),
+         :ok <- PrivateTree.validate_root(root, stat_fun),
          book_path = Path.join(root, directory),
-         :ok <- validate_owned_book(book_path, identity, directory, stat_fun),
+         :ok <- PrivateTree.validate_owned_book(book_path, identity, directory, stat_fun),
          extension = if(content_type == "image/jpeg", do: "jpg", else: "png"),
          relative = directory <> "/cover." <> extension,
          path = Path.join(root, relative),
          :ok <- publish_cover_exclusive(book_path, path, bytes),
-         :ok <- regular_private_file(path, stat_fun),
-         :ok <- sync_directory(book_path) do
+         :ok <- PrivateTree.regular_private_file(path, stat_fun),
+         :ok <- PrivateTree.sync_directory(book_path) do
       {:ok, %Cover{audiobook_id: identity, storage_directory: directory, cover_path: relative}}
     else
       _storage_error -> {:error, :cover_store_failed}
@@ -612,15 +615,15 @@ defmodule SoundShelf.Storage do
   """
   @spec resolve_master(Master.t(), keyword()) :: {:ok, String.t()} | {:error, atom()}
   def resolve_master(reference, opts \\ []) do
-    stat_fun = stat_fun(opts)
+    stat_fun = PrivateTree.stat_fun(opts)
 
     result =
-      with {:ok, root} <- storage_root(opts),
-           {:ok, identity, directory} <- reservation_parts(reference),
+      with {:ok, root} <- PrivateTree.storage_root(opts),
+           {:ok, identity, directory} <- PrivateTree.reservation_parts(reference),
            {:ok, master} <- master_reference_parts(reference, directory),
-           :ok <- validate_root(root, stat_fun),
+           :ok <- PrivateTree.validate_root(root, stat_fun),
            book_path = Path.join(root, directory),
-           :ok <- validate_owned_book(book_path, identity, directory, stat_fun) do
+           :ok <- PrivateTree.validate_owned_book(book_path, identity, directory, stat_fun) do
         resolve_master_file(Path.join(book_path, master), stat_fun)
       end
 
@@ -667,15 +670,15 @@ defmodule SoundShelf.Storage do
   def with_stable_view(reference, view_use, opts \\ [])
 
   def with_stable_view(reference, view_use, opts) when is_function(view_use, 1) do
-    stat_fun = stat_fun(opts)
-    sync_fun = Keyword.get(opts, :sync_directory_fun, &sync_directory/1)
+    stat_fun = PrivateTree.stat_fun(opts)
+    sync_fun = Keyword.get(opts, :sync_directory_fun, &PrivateTree.sync_directory/1)
 
-    with {:ok, root} <- storage_root(opts),
-         {:ok, identity, directory} <- reservation_parts(reference),
+    with {:ok, root} <- PrivateTree.storage_root(opts),
+         {:ok, identity, directory} <- PrivateTree.reservation_parts(reference),
          {:ok, master} <- master_reference_parts(reference, directory),
-         :ok <- validate_root(root, stat_fun),
+         :ok <- PrivateTree.validate_root(root, stat_fun),
          book_path = Path.join(root, directory),
-         :ok <- validate_owned_book(book_path, identity, directory, stat_fun),
+         :ok <- PrivateTree.validate_owned_book(book_path, identity, directory, stat_fun),
          master_path = Path.join(book_path, master),
          {:ok, ^master_path} <- resolve_master_file(master_path, stat_fun) do
       acquire_stable_view(master_path, book_path, view_use, sync_fun)
@@ -689,16 +692,16 @@ defmodule SoundShelf.Storage do
   @doc "Resolves a book's known private supplied cover without following symlinks."
   @spec resolve_cover(Cover.t(), keyword()) :: {:ok, String.t()} | {:error, atom()}
   def resolve_cover(reference, opts \\ []) do
-    stat_fun = stat_fun(opts)
+    stat_fun = PrivateTree.stat_fun(opts)
 
-    with {:ok, root} <- storage_root(opts),
-         {:ok, identity, directory} <- reservation_parts(reference),
+    with {:ok, root} <- PrivateTree.storage_root(opts),
+         {:ok, identity, directory} <- PrivateTree.reservation_parts(reference),
          {:ok, cover_path} <- cover_reference_parts(reference, directory),
-         :ok <- validate_root(root, stat_fun),
+         :ok <- PrivateTree.validate_root(root, stat_fun),
          book_path = Path.join(root, directory),
-         :ok <- validate_owned_book(book_path, identity, directory, stat_fun),
+         :ok <- PrivateTree.validate_owned_book(book_path, identity, directory, stat_fun),
          path = Path.join(root, cover_path),
-         :ok <- regular_private_file(path, stat_fun) do
+         :ok <- PrivateTree.regular_private_file(path, stat_fun) do
       {:ok, path}
     else
       _invalid -> {:error, :cover_unavailable}
@@ -741,10 +744,10 @@ defmodule SoundShelf.Storage do
   """
   @spec sweep_chapter_backups(keyword()) :: {:ok, non_neg_integer()} | {:error, atom()}
   def sweep_chapter_backups(opts \\ []) do
-    stat_fun = stat_fun(opts)
+    stat_fun = PrivateTree.stat_fun(opts)
     now_fun = Keyword.get(opts, :now_fun, fn -> System.system_time(:second) end)
 
-    with {:ok, root} <- storage_root(opts) do
+    with {:ok, root} <- PrivateTree.storage_root(opts) do
       sweep_existing_root(root, stat_fun, now_fun)
     end
   end
@@ -757,7 +760,7 @@ defmodule SoundShelf.Storage do
         {:ok, 0}
 
       _present_stat ->
-        case validate_root(root, stat_fun) do
+        case PrivateTree.validate_root(root, stat_fun) do
           :ok -> {:ok, sweep_root(root, stat_fun, now_fun)}
           {:error, _reason} -> {:error, :unsafe_storage_root}
         end
@@ -826,8 +829,8 @@ defmodule SoundShelf.Storage do
   defp hardened_replacement(temporary, commit, stat_fun, missing_reason) do
     with :ok <- produced_temporary(temporary, stat_fun, missing_reason),
          :ok <- File.chmod(temporary, 0o600),
-         :ok <- regular_private_file(temporary, stat_fun),
-         :ok <- sync_file(temporary) do
+         :ok <- PrivateTree.regular_private_file(temporary, stat_fun),
+         :ok <- PrivateTree.sync_file(temporary) do
       commit.(temporary)
     else
       {:error, reason} -> {:error, replacement_reason(reason)}
@@ -843,7 +846,7 @@ defmodule SoundShelf.Storage do
   defp produced_temporary(temporary, stat_fun, missing_reason) do
     case stat_fun.(temporary) do
       {:error, :enoent} -> {:error, missing_reason}
-      _present_stat -> trusted_regular_file(temporary, stat_fun)
+      _present_stat -> PrivateTree.trusted_regular_file(temporary, stat_fun)
     end
   end
 
@@ -899,8 +902,8 @@ defmodule SoundShelf.Storage do
   defp commit_candidate_replacement(temporary, candidate, attempt_path, book_path, sync_fun) do
     case rename_replacement(temporary, candidate) do
       :ok ->
-        with :ok <- sync_directory_check(sync_fun, attempt_path),
-             :ok <- sync_directory_check(sync_fun, book_path) do
+        with :ok <- PrivateTree.sync_directory_check(sync_fun, attempt_path),
+             :ok <- PrivateTree.sync_directory_check(sync_fun, book_path) do
           :ok
         else
           {:error, _reason} -> {:error, :post_replace_sync_failed}
@@ -923,10 +926,10 @@ defmodule SoundShelf.Storage do
     backup_directory = Path.join(book_path, @backup_directory)
     backup_path = Path.join(backup_directory, backup)
 
-    with :ok <- sync_directory_check(sync_fun, backup_directory),
-         :ok <- sync_directory_check(sync_fun, book_path),
+    with :ok <- PrivateTree.sync_directory_check(sync_fun, backup_directory),
+         :ok <- PrivateTree.sync_directory_check(sync_fun, book_path),
          :ok <- rename_replacement(temporary, master_path) do
-      case sync_directory_check(sync_fun, book_path) do
+      case PrivateTree.sync_directory_check(sync_fun, book_path) do
         :ok -> {:ok, %{backup_path: directory <> "/" <> @backup_directory <> "/" <> backup}}
         {:error, _reason} -> {:error, :post_replace_sync_failed}
       end
@@ -958,7 +961,7 @@ defmodule SoundShelf.Storage do
   defp validate_backup_directory(path, stat_fun) do
     case stat_fun.(path) do
       {:ok, %File.Stat{type: :directory, mode: mode, uid: uid}} ->
-        if uid == current_uid() and private_mode?(mode) do
+        if uid == PrivateTree.current_uid() and PrivateTree.private_mode?(mode) do
           :ok
         else
           {:error, :backup_failed}
@@ -1005,12 +1008,12 @@ defmodule SoundShelf.Storage do
   # the whole chain again: the storage root, the owner marker, the master and
   # the backup namespace. Nothing the caller supplies is a path.
   defp restore_parts(reference, opts, stat_fun) do
-    with {:ok, root} <- storage_root(opts),
-         {:ok, identity, directory} <- reservation_parts(reference),
+    with {:ok, root} <- PrivateTree.storage_root(opts),
+         {:ok, identity, directory} <- PrivateTree.reservation_parts(reference),
          {:ok, master} <- master_reference_parts(reference, directory),
-         :ok <- validate_root(root, stat_fun),
+         :ok <- PrivateTree.validate_root(root, stat_fun),
          book_path = Path.join(root, directory),
-         :ok <- validate_owned_book(book_path, identity, directory, stat_fun),
+         :ok <- PrivateTree.validate_owned_book(book_path, identity, directory, stat_fun),
          master_path = Path.join(book_path, master),
          {:ok, ^master_path} <- resolve_master_file(master_path, stat_fun),
          {:ok, source} <- newest_restore_source(book_path, master, stat_fun) do
@@ -1051,7 +1054,7 @@ defmodule SoundShelf.Storage do
   defp strict_restore_source(backup_directory, _entries, _master, backup, stat_fun) do
     backup_path = Path.join(backup_directory, backup)
 
-    case regular_private_file(backup_path, stat_fun) do
+    case PrivateTree.regular_private_file(backup_path, stat_fun) do
       :ok -> {:ok, %{backup_path: backup_path, backup_name: backup, source_path: backup_path}}
       {:error, _reason} -> {:error, :backup_failed}
     end
@@ -1067,7 +1070,7 @@ defmodule SoundShelf.Storage do
       [claim | _newer_first] ->
         claim_path = Path.join(backup_directory, claim.name)
 
-        case regular_private_file(claim_path, stat_fun) do
+        case PrivateTree.regular_private_file(claim_path, stat_fun) do
           :ok ->
             {:ok, %{backup_path: nil, backup_name: claim.backup_name, source_path: claim_path}}
 
@@ -1266,10 +1269,10 @@ defmodule SoundShelf.Storage do
     backup_directory = Path.join(parts.book_path, @backup_directory)
 
     with :ok <- verify_backup(verify, claim_path),
-         :ok <- regular_private_file(claim_path, stat_fun),
-         :ok <- sync_file(claim_path),
-         :ok <- sync_directory_check(sync_fun, backup_directory),
-         :ok <- sync_directory_check(sync_fun, parts.book_path) do
+         :ok <- PrivateTree.regular_private_file(claim_path, stat_fun),
+         :ok <- PrivateTree.sync_file(claim_path),
+         :ok <- PrivateTree.sync_directory_check(sync_fun, backup_directory),
+         :ok <- PrivateTree.sync_directory_check(sync_fun, parts.book_path) do
       case rename_replacement(claim_path, parts.master_path) do
         :ok ->
           consume_backup(parts.backup_path)
@@ -1338,8 +1341,8 @@ defmodule SoundShelf.Storage do
   # caller must probe the master instead of treating the book as unchanged,
   # exactly like the post-replacement failure of a chapter write.
   defp sync_restored_directories(sync_fun, book_path, backup_directory, directory, backup_name) do
-    with :ok <- sync_directory_check(sync_fun, book_path),
-         :ok <- sync_directory_check(sync_fun, backup_directory) do
+    with :ok <- PrivateTree.sync_directory_check(sync_fun, book_path),
+         :ok <- PrivateTree.sync_directory_check(sync_fun, backup_directory) do
       {:ok, %{restored_backup_path: directory <> "/" <> @backup_directory <> "/" <> backup_name}}
     else
       {:error, _reason} -> {:error, :post_replace_sync_failed}
@@ -1420,9 +1423,6 @@ defmodule SoundShelf.Storage do
     end
   end
 
-  # The per-call stat function is an internal test seam; production always uses lstat.
-  defp stat_fun(opts), do: Keyword.get(opts, :stat_fun, &File.lstat/1)
-
   defp options(opts) do
     config = Application.get_env(:sound_shelf, __MODULE__, [])
 
@@ -1432,21 +1432,10 @@ defmodule SoundShelf.Storage do
     if not is_integer(limit) or limit <= 0 do
       {:error, :invalid_limit}
     else
-      case storage_root(opts) do
+      case PrivateTree.storage_root(opts) do
         {:ok, root} -> {:ok, root, limit}
         error -> error
       end
-    end
-  end
-
-  defp storage_root(opts) do
-    config = Application.get_env(:sound_shelf, __MODULE__, [])
-    root = Keyword.get(opts, :root, Keyword.get(config, :root))
-
-    if is_binary(root) and Path.type(root) == :absolute do
-      {:ok, Path.expand(root)}
-    else
-      {:error, :storage_not_configured}
     end
   end
 
@@ -1469,9 +1458,10 @@ defmodule SoundShelf.Storage do
 
   defp validate_input(path, stat_fun) when is_binary(path) do
     with true <- Path.type(path) == :absolute,
-         :ok <- path |> Path.expand() |> Path.dirname() |> safe_path_components(stat_fun),
+         :ok <-
+           path |> Path.expand() |> Path.dirname() |> PrivateTree.safe_path_components(stat_fun),
          {:ok, %File.Stat{type: :regular, uid: uid}} <- stat_fun.(path),
-         true <- uid == current_uid() do
+         true <- uid == PrivateTree.current_uid() do
       {:ok, Path.expand(path)}
     else
       _invalid_result -> {:error, :invalid_upload}
@@ -1479,160 +1469,6 @@ defmodule SoundShelf.Storage do
   end
 
   defp validate_input(_path, _stat_fun), do: {:error, :invalid_upload}
-
-  defp labels(author, title, extension) do
-    with {:ok, author} <- sanitize_component(author),
-         {:ok, title} <- sanitize_component(title),
-         true <-
-           byte_size(author) + byte_size(title) + byte_size(extension) + 64 <= @max_relative_bytes do
-      {:ok, author, title}
-    else
-      _invalid_result -> {:error, :invalid_metadata_labels}
-    end
-  end
-
-  defp sanitize_component(value) when is_binary(value) do
-    with true <- String.valid?(value),
-         normalized when is_binary(normalized) <-
-           :unicode.characters_to_nfc_binary(value),
-         cleaned <-
-           normalized
-           |> String.replace(~r/[\\\/\x00-\x1F\x7F]/u, " ")
-           |> String.replace(~r/\s+/u, " ")
-           |> String.trim()
-           |> String.trim_trailing(".")
-           |> String.trim_trailing(" "),
-         cleaned <- String.replace(cleaned, ~r/^[\s.]+/u, ""),
-         true <- cleaned not in ["", ".", "..", @owner_file, ".upload.mp3", ".upload.m4a"],
-         clipped <- truncate_utf8(cleaned, @max_component_bytes),
-         clipped <- clipped |> String.trim() |> String.trim_trailing("."),
-         true <- clipped not in ["", ".", ".."] do
-      {:ok, clipped}
-    else
-      _invalid_result -> {:error, :invalid_metadata_labels}
-    end
-  end
-
-  defp sanitize_component(_value), do: {:error, :invalid_metadata_labels}
-
-  defp truncate_utf8(value, max_bytes) when byte_size(value) <= max_bytes, do: value
-
-  defp truncate_utf8(value, max_bytes) do
-    kept =
-      value
-      |> String.graphemes()
-      |> Enum.reduce_while(0, fn grapheme, size ->
-        next = size + byte_size(grapheme)
-        if next <= max_bytes, do: {:cont, next}, else: {:halt, size}
-      end)
-
-    binary_part(value, 0, kept)
-  end
-
-  defp ensure_root(root, stat_fun) do
-    case stat_fun.(root) do
-      {:ok, %File.Stat{type: :directory}} ->
-        validate_root(root, stat_fun)
-
-      {:error, :enoent} ->
-        with :ok <- safe_path_components(Path.dirname(root), stat_fun),
-             :ok <- File.mkdir_p(root),
-             :ok <- File.chmod(root, 0o700),
-             :ok <- validate_root(root, stat_fun) do
-          sync_directory(Path.dirname(root))
-        end
-
-      _invalid_stat ->
-        {:error, :unsafe_storage_root}
-    end
-  end
-
-  defp validate_root(root, stat_fun) do
-    with true <- Path.type(root) == :absolute,
-         false <- under_static?(root),
-         :ok <- safe_path_components(root, stat_fun),
-         {:ok, %File.Stat{type: :directory, mode: mode, uid: uid}} <- stat_fun.(root),
-         true <- private_mode?(mode),
-         true <- uid == current_uid() do
-      :ok
-    else
-      _invalid_result -> {:error, :unsafe_storage_root}
-    end
-  end
-
-  defp under_static?(root) do
-    static = Application.app_dir(:sound_shelf, "priv/static")
-    relative = Path.relative_to(root, static)
-    relative == "." or (relative != root and not String.starts_with?(relative, "../"))
-  end
-
-  # Sticky ancestors are trusted only when root-owned; other ancestors must be
-  # app/root-owned and writable only by their owner.
-  defp safe_path_components(path, stat_fun) do
-    application_uid = current_uid()
-
-    result =
-      path
-      |> Path.expand()
-      |> Path.split()
-      |> Enum.reduce_while("", fn component, parent ->
-        current = if parent == "", do: component, else: Path.join(parent, component)
-
-        case inspect_directory(current, stat_fun, application_uid) do
-          :ok -> {:cont, current}
-          error -> {:halt, error}
-        end
-      end)
-
-    case result do
-      {:error, _reason} -> {:error, :unsafe_path}
-      _path -> :ok
-    end
-  end
-
-  defp inspect_directory(path, stat_fun, application_uid) do
-    with {:ok, %File.Stat{type: :directory, mode: mode, uid: uid}} <- stat_fun.(path),
-         true <- trusted_directory?(mode, uid, application_uid) do
-      :ok
-    else
-      _invalid_result -> {:error, :unsafe_path}
-    end
-  end
-
-  defp trusted_directory?(mode, uid, application_uid) do
-    owner_writable = Bitwise.band(mode, 0o200) != 0
-    group_or_other_write = Bitwise.band(mode, 0o022) != 0
-    sticky = Bitwise.band(mode, 0o1000) != 0
-    root_owned_sticky = uid == 0 and sticky
-    trusted_owner = uid == application_uid or uid == 0
-
-    (trusted_owner and not sticky and not group_or_other_write and owner_writable) or
-      root_owned_sticky
-  end
-
-  defp private_mode?(mode), do: Bitwise.band(mode, 0o077) == 0
-
-  # The UID the application runs under is fixed for the life of the VM — no
-  # code switches privileges — so a parsed success is memoized for every
-  # later check. A failed lookup stays fail-closed and is never cached.
-  defp current_uid do
-    case :persistent_term.get({__MODULE__, :application_uid}, :unresolved) do
-      :unresolved -> resolve_uid()
-      uid -> uid
-    end
-  end
-
-  defp resolve_uid do
-    case System.cmd("/usr/bin/id", ["-u"], stderr_to_stdout: true) do
-      {uid, 0} ->
-        parsed = uid |> String.trim() |> String.to_integer()
-        :persistent_term.put({__MODULE__, :application_uid}, parsed)
-        parsed
-
-      _failed_command ->
-        -1
-    end
-  end
 
   defp reserve(root, author, title, stat_fun) do
     author_path = Path.join(root, author)
@@ -1646,12 +1482,12 @@ defmodule SoundShelf.Storage do
     case File.mkdir(path) do
       :ok ->
         case File.chmod(path, 0o700) do
-          :ok -> sync_directory(Path.dirname(path))
+          :ok -> path |> Path.dirname() |> PrivateTree.sync_directory()
           error -> error
         end
 
       {:error, :eexist} ->
-        verify_private_directory(path, stat_fun)
+        PrivateTree.verify_private_directory(path, stat_fun)
 
       error ->
         error
@@ -1663,8 +1499,8 @@ defmodule SoundShelf.Storage do
 
   defp reserve_book(root, author_path, author, title, attempt, stat_fun) do
     suffix = if attempt == 0, do: "", else: " (#{attempt})"
-    available = @max_component_bytes - byte_size(suffix)
-    book = truncate_utf8(title, available) <> suffix
+    available = PrivateTree.max_component_bytes() - byte_size(suffix)
+    book = PrivateTree.truncate_utf8(title, available) <> suffix
     directory = author <> "/" <> book
     book_path = Path.join(root, directory)
 
@@ -1674,13 +1510,13 @@ defmodule SoundShelf.Storage do
         reference = %{audiobook_id: id, storage_directory: directory}
 
         with :ok <- File.chmod(book_path, 0o700),
-             :ok <- sync_directory(author_path),
-             :ok <- write_marker(book_path, id, directory),
-             :ok <- sync_directory(book_path) do
+             :ok <- PrivateTree.sync_directory(author_path),
+             :ok <- PrivateTree.write_marker(book_path, id, directory),
+             :ok <- PrivateTree.sync_directory(book_path) do
           {:ok, %{author_path: author_path, book_path: book_path, reference: reference}}
         else
           error ->
-            _cleanup_result = discard_empty_book(book_path, id, directory, stat_fun)
+            _cleanup_result = PrivateTree.discard_empty_book(book_path, id, directory, stat_fun)
             error
         end
 
@@ -1707,14 +1543,14 @@ defmodule SoundShelf.Storage do
   defp stage_source_attempt(input, reserved, attempt, format, limit, opts, stat_fun) do
     source_format = upload_source_format(format)
     source = Path.join(attempt.absolute_directory, "source" <> format.extension)
-    sync_fun = Keyword.get(opts, :sync_directory_fun, &sync_directory/1)
+    sync_fun = Keyword.get(opts, :sync_directory_fun, &PrivateTree.sync_directory/1)
 
     result =
       with :ok <- copy_upload(input, source, limit, stat_fun, opts),
            {:ok, reference} <- finish_source_attempt(attempt, source_format, opts),
-           :ok <- sync_directory_check(sync_fun, reserved.book_path),
-           :ok <- sync_directory_check(sync_fun, reserved.author_path),
-           :ok <- sync_directory_check(sync_fun, Path.dirname(reserved.author_path)) do
+           :ok <- PrivateTree.sync_directory_check(sync_fun, reserved.book_path),
+           :ok <- PrivateTree.sync_directory_check(sync_fun, reserved.author_path),
+           :ok <- PrivateTree.sync_directory_check(sync_fun, Path.dirname(reserved.author_path)) do
         {:ok, reference}
       end
 
@@ -1750,7 +1586,7 @@ defmodule SoundShelf.Storage do
   end
 
   defp copy_upload(input, destination, limit, stat_fun, opts) do
-    with :ok <- trusted_regular_file(input, stat_fun),
+    with :ok <- PrivateTree.trusted_regular_file(input, stat_fun),
          {:ok, source} <- File.open(input, [:read, :binary]) do
       result =
         case File.open(destination, [:write, :binary, :exclusive]) do
@@ -1802,8 +1638,8 @@ defmodule SoundShelf.Storage do
         {:error, :copy_failed}
 
       {:ok, :ok} ->
-        with :ok <- sync_file(destination),
-             :ok <- regular_private_file(destination, stat_fun) do
+        with :ok <- PrivateTree.sync_file(destination),
+             :ok <- PrivateTree.regular_private_file(destination, stat_fun) do
           :ok
         else
           {:error, :sync_failed} -> {:error, :sync_failed}
@@ -1817,13 +1653,6 @@ defmodule SoundShelf.Storage do
 
   defp copy_sync(sync_fun, target) do
     case sync_fun.(target) do
-      :ok -> :ok
-      _sync_error -> {:error, :sync_failed}
-    end
-  end
-
-  defp sync_directory_check(sync_fun, path) do
-    case sync_fun.(path) do
       :ok -> :ok
       _sync_error -> {:error, :sync_failed}
     end
@@ -1851,99 +1680,9 @@ defmodule SoundShelf.Storage do
     end
   end
 
-  defp trusted_regular_file(path, stat_fun) do
-    with :ok <- safe_path_components(Path.dirname(path), stat_fun),
-         {:ok, %File.Stat{type: :regular, uid: uid}} <- stat_fun.(path),
-         true <- uid == current_uid() do
-      :ok
-    else
-      _invalid_result -> {:error, :unsafe_file}
-    end
-  end
-
-  defp regular_private_file(path, stat_fun) do
-    with :ok <- safe_path_components(Path.dirname(path), stat_fun),
-         {:ok, %File.Stat{type: :regular, mode: mode, uid: uid}} <- stat_fun.(path),
-         true <- uid == current_uid(),
-         true <- private_mode?(mode) do
-      :ok
-    else
-      _invalid_result -> {:error, :unsafe_file}
-    end
-  end
-
-  defp sync_file(path) do
-    case File.open(path, [:read, :binary]) do
-      {:ok, file} ->
-        sync_result = :file.sync(file)
-        close_result = File.close(file)
-
-        case {sync_result, close_result} do
-          {:ok, :ok} -> :ok
-          _failed_result -> {:error, :sync_failed}
-        end
-
-      _open_error ->
-        {:error, :sync_failed}
-    end
-  end
-
-  defp verify_private_directory(path, stat_fun) do
-    with {:ok, %File.Stat{type: :directory, mode: mode, uid: uid}} <- stat_fun.(path),
-         true <- uid == current_uid(),
-         true <- private_mode?(mode) do
-      :ok
-    else
-      _invalid_result -> {:error, :unsafe_directory}
-    end
-  end
-
-  defp write_marker(book_path, identity, directory) do
-    marker = Path.join(book_path, @owner_file)
-
-    contents =
-      Jason.encode!(%{
-        version: 2,
-        audiobook_id: identity,
-        storage_directory: directory
-      })
-
-    case File.open(marker, [:write, :binary, :exclusive]) do
-      {:ok, file} ->
-        write_result = with :ok <- IO.binwrite(file, contents), do: :file.sync(file)
-        close_result = File.close(file)
-
-        with :ok <- write_result,
-             :ok <- close_result,
-             :ok <- File.chmod(marker, 0o600),
-             :ok <- sync_file(marker) do
-          :ok
-        else
-          _failed_result -> {:error, :marker_failed}
-        end
-
-      _open_error ->
-        {:error, :marker_failed}
-    end
-  end
-
-  defp reservation_parts(%{audiobook_id: identity, storage_directory: directory})
-       when is_binary(identity) and is_binary(directory) do
-    with true <- uuid_v7?(identity),
-         [author, book] <- String.split(directory, "/"),
-         true <- author not in ["", ".", ".."] and book not in ["", ".", ".."],
-         true <- byte_size(directory) <= @max_relative_bytes do
-      {:ok, identity, directory}
-    else
-      _invalid_result -> {:error, :invalid_reference}
-    end
-  end
-
-  defp reservation_parts(_reference), do: {:error, :invalid_reference}
-
   defp source_attempt_parts(%SourceAttempt{source_directory: source_directory} = attempt)
        when is_binary(source_directory) do
-    with {:ok, identity, directory} <- reservation_parts(attempt),
+    with {:ok, identity, directory} <- PrivateTree.reservation_parts(attempt),
          {:ok, name} <- generated_source_name(directory, source_directory) do
       {:ok, identity, directory, name}
     end
@@ -1953,7 +1692,7 @@ defmodule SoundShelf.Storage do
 
   defp source_reference_parts(%Source{source_path: source_path} = reference)
        when is_binary(source_path) do
-    with {:ok, identity, directory} <- reservation_parts(reference),
+    with {:ok, identity, directory} <- PrivateTree.reservation_parts(reference),
          [relative_directory, basename] <-
            source_path
            |> String.replace_prefix(directory <> "/", "")
@@ -2013,38 +1752,6 @@ defmodule SoundShelf.Storage do
   defp validate_source_media(%{codec: "mp3", container: "mp3"}, :mp3), do: :ok
   defp validate_source_media(%{codec: "aac", container: "mov"}, :m4a), do: :ok
   defp validate_source_media(_media, _format), do: {:error, :invalid_media}
-
-  defp uuid_v7?(identity),
-    do: match?({:ok, _uuid}, Ecto.UUID.dump(identity)) and String.at(identity, 14) == "7"
-
-  defp validate_owned_book(book_path, identity, directory, stat_fun) do
-    marker_path = Path.join(book_path, @owner_file)
-
-    with :ok <- safe_path_components(book_path, stat_fun),
-         :ok <- verify_private_directory(book_path, stat_fun),
-         {:ok, %File.Stat{type: :regular, mode: mode, uid: uid}} <-
-           stat_fun.(marker_path),
-         true <- uid == current_uid() and private_mode?(mode),
-         {:ok, contents} <- File.read(marker_path),
-         {:ok, marker} <- Jason.decode(contents),
-         true <-
-           marker == %{
-             "version" => 2,
-             "audiobook_id" => identity,
-             "storage_directory" => directory
-           } do
-      :ok
-    else
-      _invalid_result -> {:error, :not_owned}
-    end
-  end
-
-  defp only_owner_marker?(book_path) do
-    case File.ls(book_path) do
-      {:ok, [@owner_file]} -> :ok
-      _unexpected_result -> {:error, :unexpected_files}
-    end
-  end
 
   # The sweep descends exactly two levels: author directories hold book
   # directories. A symlink or a foreign file is never a directory by lstat,
@@ -2129,13 +1836,13 @@ defmodule SoundShelf.Storage do
   end
 
   defp sweep_ownership(book_path, directory, stat_fun) do
-    marker_path = Path.join(book_path, @owner_file)
+    marker_path = Path.join(book_path, PrivateTree.owner_file())
 
     with {:ok, contents} <- File.read(marker_path),
          {:ok, marker} <- Jason.decode(contents),
          %{"version" => 2, "audiobook_id" => identity, "storage_directory" => ^directory} <-
            marker,
-         :ok <- validate_owned_book(book_path, identity, directory, stat_fun) do
+         :ok <- PrivateTree.validate_owned_book(book_path, identity, directory, stat_fun) do
       :ok
     else
       _invalid_result -> {:error, :not_owned}
@@ -2312,26 +2019,6 @@ defmodule SoundShelf.Storage do
     end
   end
 
-  defp remove_marker(book_path, identity, directory, stat_fun) do
-    case validate_owned_book(book_path, identity, directory, stat_fun) do
-      :ok -> book_path |> Path.join(@owner_file) |> File.rm()
-      error -> error
-    end
-  end
-
-  defp discard_empty_book(book_path, identity, directory, stat_fun) do
-    with :ok <- validate_owned_book(book_path, identity, directory, stat_fun),
-         :ok <- only_owner_marker?(book_path),
-         :ok <- remove_marker(book_path, identity, directory, stat_fun),
-         :ok <- File.rmdir(book_path),
-         :ok <- sync_directory(Path.dirname(book_path)) do
-      :ok
-    else
-      {:error, :enoent} -> :ok
-      _invalid_result -> {:error, :not_owned}
-    end
-  end
-
   defp create_source_directory(_book_path, attempt, _chmod_fun)
        when attempt >= @attempt_attempts,
        do: {:error, :source_allocation_failed}
@@ -2360,7 +2047,7 @@ defmodule SoundShelf.Storage do
   end
 
   defp sync_source_allocation(attempt_path, book_path) do
-    case sync_directory(book_path) do
+    case PrivateTree.sync_directory(book_path) do
       :ok ->
         :ok
 
@@ -2381,7 +2068,7 @@ defmodule SoundShelf.Storage do
   end
 
   defp ready_attempt(name, attempt_path, book_path, basename, stat_fun) do
-    with :ok <- sync_directory(book_path),
+    with :ok <- PrivateTree.sync_directory(book_path),
          true <- absent_candidate?(attempt_path, basename, stat_fun) do
       {:ok, name, attempt_path}
     else
@@ -2472,7 +2159,7 @@ defmodule SoundShelf.Storage do
   # The master name is the sanitized title and the source codec extension, so
   # the same title always names the same master.
   defp master_basename(title, extension) do
-    with {:ok, sanitized} <- sanitize_component(title),
+    with {:ok, sanitized} <- PrivateTree.sanitize_component(title),
          name = sanitized <> "." <> extension,
          true <- byte_size(name) <= @max_name_bytes do
       {:ok, name}
@@ -2486,18 +2173,18 @@ defmodule SoundShelf.Storage do
     attempt_path = Path.join(root, directory <> "/" <> name)
     candidate = Path.join(attempt_path, candidate_basename(extension))
 
-    with :ok <- validate_owned_book(book_path, identity, directory, stat_fun),
-         :ok <- verify_private_directory(attempt_path, stat_fun),
-         :ok <- trusted_regular_file(candidate, stat_fun),
+    with :ok <- PrivateTree.validate_owned_book(book_path, identity, directory, stat_fun),
+         :ok <- PrivateTree.verify_private_directory(attempt_path, stat_fun),
+         :ok <- PrivateTree.trusted_regular_file(candidate, stat_fun),
          :ok <- File.chmod(candidate, 0o600),
-         :ok <- regular_private_file(candidate, stat_fun),
-         :ok <- sync_file(candidate),
+         :ok <- PrivateTree.regular_private_file(candidate, stat_fun),
+         :ok <- PrivateTree.sync_file(candidate),
          {:ok, master} <- master_basename(title, extension),
          master_path = Path.join(book_path, master),
          :ok <- publish_link(candidate, master_path),
          :ok <- File.chmod(master_path, 0o600),
-         :ok <- sync_file(master_path),
-         :ok <- sync_directory_check(sync_fun, book_path) do
+         :ok <- PrivateTree.sync_file(master_path),
+         :ok <- PrivateTree.sync_directory_check(sync_fun, book_path) do
       {:ok, %{master_path: directory <> "/" <> master}}
     else
       {:error, reason} -> {:error, publication_reason(reason)}
@@ -2559,7 +2246,7 @@ defmodule SoundShelf.Storage do
          true <- byte_size(basename) <= @max_name_bytes,
          extension when extension in [".mp3", ".m4a"] <- Path.extname(basename),
          stem = String.replace_suffix(basename, extension, ""),
-         {:ok, sanitized} <- sanitize_component(stem),
+         {:ok, sanitized} <- PrivateTree.sanitize_component(stem),
          true <- sanitized == stem do
       true
     else
@@ -2573,7 +2260,7 @@ defmodule SoundShelf.Storage do
         {:error, :master_missing}
 
       {:ok, %File.Stat{type: :regular}} ->
-        case regular_private_file(path, stat_fun) do
+        case PrivateTree.regular_private_file(path, stat_fun) do
           :ok -> {:ok, path}
           {:error, _reason} -> {:error, :unsafe_file}
         end
@@ -2597,7 +2284,7 @@ defmodule SoundShelf.Storage do
   defp acquire_stable_view(master_path, book_path, view_use, sync_fun) do
     case link_stable_view(master_path, book_path, 0) do
       {:ok, view_path} ->
-        case sync_directory_check(sync_fun, book_path) do
+        case PrivateTree.sync_directory_check(sync_fun, book_path) do
           :ok ->
             consume_stable_view(view_path, view_use)
 
@@ -2659,74 +2346,6 @@ defmodule SoundShelf.Storage do
   defp view_reason(:unsafe_file), do: :unsafe_file
   defp view_reason(:view_failed), do: :view_failed
   defp view_reason(_reason), do: :invalid_reference
-
-  defp verify_attempt_directory(attempt_path, stat_fun) do
-    case stat_fun.(attempt_path) do
-      {:error, :enoent} -> :ok
-      {:ok, %File.Stat{type: :directory}} -> verify_private_directory(attempt_path, stat_fun)
-      _invalid_stat -> {:error, :unsafe_directory}
-    end
-  end
-
-  # The private attempt directory protects the candidate, so removal needs an
-  # owned regular file rather than a private mode of its own.
-  defp remove_known_file(path, stat_fun) do
-    case stat_fun.(path) do
-      {:error, :enoent} -> :ok
-      {:ok, %File.Stat{type: :regular}} -> remove_owned_file(path, stat_fun)
-      _invalid_stat -> {:error, :cleanup_failed}
-    end
-  end
-
-  defp remove_owned_file(path, stat_fun) do
-    case trusted_regular_file(path, stat_fun) do
-      :ok ->
-        case File.rm(path) do
-          :ok -> :ok
-          _remove_error -> {:error, :cleanup_failed}
-        end
-
-      _unsafe_file ->
-        {:error, :cleanup_failed}
-    end
-  end
-
-  defp remove_attempt_directory(attempt_path, book_path) do
-    case File.rmdir(attempt_path) do
-      :ok ->
-        case sync_directory(book_path) do
-          :ok -> :ok
-          _sync_error -> {:error, :cleanup_failed}
-        end
-
-      {:error, :enoent} ->
-        :ok
-
-      {:error, reason} when reason in [:eexist, :enotempty] ->
-        {:error, :unexpected_files}
-
-      _remove_error ->
-        {:error, :cleanup_failed}
-    end
-  end
-
-  defp sync_directory(path) do
-    # OTP's :directory open mode exposes a directory descriptor for fsync;
-    # Elixir's File API has no equivalent directory-handle operation.
-    case path |> String.to_charlist() |> :file.open([:read, :directory]) do
-      {:ok, descriptor} ->
-        sync_result = :file.sync(descriptor)
-        close_result = :file.close(descriptor)
-
-        case {sync_result, close_result} do
-          {:ok, :ok} -> :ok
-          _failed_result -> {:error, :sync_failed}
-        end
-
-      _open_error ->
-        {:error, :sync_failed}
-    end
-  end
 
   defp safe_reason(reason)
        when reason in [
