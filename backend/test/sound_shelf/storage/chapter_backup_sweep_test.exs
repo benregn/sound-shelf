@@ -127,7 +127,9 @@ defmodule SoundShelf.Storage.ChapterBackupSweepTest do
     assert File.exists?(foreign_backup)
   end
 
-  test "stale replacement temporaries and stable views are swept by their own age", %{tmp_dir: root} do
+  test "stale replacement temporaries and stable views are swept by their own age", %{
+    tmp_dir: root
+  } do
     storage_root = Path.join(root, "storage")
     book = reserve_book(storage_root)
     uuid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"

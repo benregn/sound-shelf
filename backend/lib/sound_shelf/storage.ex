@@ -858,7 +858,15 @@ defmodule SoundShelf.Storage do
   # The master replacement's commit: the untouched original is linked into
   # the book's backup namespace before the verified temporary is renamed
   # over the master path.
-  defp commit_master_replacement(master_path, temporary, directory, master, book_path, stat_fun, sync_fun) do
+  defp commit_master_replacement(
+         master_path,
+         temporary,
+         directory,
+         master,
+         book_path,
+         stat_fun,
+         sync_fun
+       ) do
     with :ok <- ensure_backup_directory(book_path, stat_fun),
          {:ok, backup} <- link_backup(master_path, master, book_path, 0) do
       replace_linked(master_path, temporary, directory, book_path, backup, sync_fun)
