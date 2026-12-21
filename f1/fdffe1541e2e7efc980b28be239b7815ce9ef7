@@ -1,0 +1,33 @@
+backend/lib/sound_shelf/storage/sweeper.ex
+  s_6e77640d9696c0::t_f34aa9309b921c 2
+GLOSSARY.md
+  s_6e77640d9696c0::t_237fb4b638b194 72-75
+backend/.credo.exs
+  s_6e77640d9696c0::t_ec7f7e1c403e3c 219-221
+backend/lib/sound_shelf/storage/private_tree.ex
+  s_6e77640d9696c0::t_f4a91de9b60b3e 2
+backend/lib/sound_shelf/storage/publication.ex
+  s_6e77640d9696c0::t_33eebf5ae5c910 2
+  s_6e77640d9696c0::t_bb3803401f42a2 11-12
+backend/lib/sound_shelf/storage/replacement.ex
+  s_6e77640d9696c0::t_bf571e4ec58a10 2
+backend/lib/sound_shelf/storage/sources.ex
+  s_6e77640d9696c0::t_2164dbd6d2f08d 2
+  s_6e77640d9696c0::t_9123ca32826ea5 14-15
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "f1fdffe1541e2e7efc980b28be239b7815ce9ef7",
+  "prompts": {},
+  "sessions": {
+    "s_6e77640d9696c0": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a298f5-699e-70d0-9ab3-1ab493bb5548",
+        "model": "swe-2-1"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
