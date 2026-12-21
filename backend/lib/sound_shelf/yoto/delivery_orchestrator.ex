@@ -63,27 +63,32 @@ defmodule SoundShelf.Yoto.DeliveryOrchestrator do
 
   defp prepare_delivery(delivery) do
     with {:ok, master} <- master(delivery.audiobook_id) do
-      # The storage bracket owns the view's creation and release: the
-      # checksum, the upload and everything downstream read exactly the one
-      # consistent version it names. An acquisition failure is the same
-      # unavailable master it has always been.
-      case Storage.with_stable_view(master.reference, fn view_path ->
-             prepare_stable_delivery(delivery, %{master | path: view_path})
-           end) do
-        {:error, reason}
-        when reason in [
-               :master_missing,
-               :not_owned,
-               :unsafe_file,
-               :unsafe_storage_root,
-               :invalid_reference,
-               :view_failed
-             ] ->
-          {:error, :master_unavailable}
+      master_view_delivery(delivery, master)
+    end
+  end
 
-        result ->
-          result
-      end
+  # The storage bracket owns the view's creation and release: the checksum,
+  # the upload and everything downstream read exactly the one consistent
+  # version it names. An acquisition failure is the same unavailable master
+  # it has always been.
+  defp master_view_delivery(delivery, master) do
+    case Storage.with_stable_view(
+           master.reference,
+           &prepare_stable_delivery(delivery, %{master | path: &1})
+         ) do
+      {:error, reason}
+      when reason in [
+             :master_missing,
+             :not_owned,
+             :unsafe_file,
+             :unsafe_storage_root,
+             :invalid_reference,
+             :view_failed
+           ] ->
+        {:error, :master_unavailable}
+
+      result ->
+        result
     end
   end
 

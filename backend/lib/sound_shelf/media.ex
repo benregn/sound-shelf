@@ -369,29 +369,35 @@ defmodule SoundShelf.Media do
          {:ok, source_media} <- Audio.probe(source, probe_options(opts)),
          {:ok, format} <- supported_format(source_media),
          {:ok, cover_art} <- supplied_artwork(cover_path, opts),
-         {:ok, attempt} <- candidate_attempt(reference, prepared) do
-      case Storage.replace_candidate(
+         {:ok, attempt} <- candidate_attempt(reference, prepared),
+         :ok <-
+           Storage.replace_candidate(
              attempt,
-             fn candidate, temporary ->
-               with {:ok, candidate_media} <- probe_candidate(candidate, opts),
-                    :ok <- remux_cover(candidate, temporary, format, cover_path, opts),
-                    context =
-                      verification_context(
-                        format,
-                        prepared.duration,
-                        candidate_media.tags,
-                        supported_chapters(candidate_media.chapters),
-                        cover_art
-                      ),
-                    {:ok, _observations} <- verify_media(temporary, context, opts) do
-                 :ok
-               end
-             end,
+             &remux_verified_cover(&1, &2, prepared, format, cover_art, cover_path, opts),
              storage_options(opts)
            ) do
-        :ok -> {:ok, %{prepared | artwork_warning: nil}}
-        {:error, reason} -> {:error, reason}
-      end
+      {:ok, %{prepared | artwork_warning: nil}}
+    end
+  end
+
+  # The produce callback the storage operation invokes inside the protected
+  # window: the validated candidate is probed, its audio packets are copied
+  # into the remuxed temporary with only the attached picture replaced, and
+  # the temporary passes the same full verification before storage may
+  # rename it over the candidate.
+  defp remux_verified_cover(candidate, temporary, prepared, format, cover_art, cover_path, opts) do
+    with {:ok, candidate_media} <- probe_candidate(candidate, opts),
+         :ok <- remux_cover(candidate, temporary, format, cover_path, opts),
+         context =
+           verification_context(
+             format,
+             prepared.duration,
+             candidate_media.tags,
+             supported_chapters(candidate_media.chapters),
+             cover_art
+           ),
+         {:ok, _observations} <- verify_media(temporary, context, opts) do
+      :ok
     end
   end
 

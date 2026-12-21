@@ -376,17 +376,15 @@ defmodule SoundShelf.Storage do
         master_path,
         temporary,
         fn _target, path -> produce.(path) end,
-        fn path ->
-          commit_master_replacement(
-            master_path,
-            path,
-            directory,
-            master,
-            book_path,
-            stat_fun,
-            sync_fun
-          )
-        end,
+        &commit_master_replacement(
+          master_path,
+          &1,
+          directory,
+          master,
+          book_path,
+          stat_fun,
+          sync_fun
+        ),
         stat_fun
       )
     else
@@ -466,9 +464,7 @@ defmodule SoundShelf.Storage do
         candidate,
         temporary,
         produce,
-        fn path ->
-          commit_candidate_replacement(path, candidate, attempt_path, book_path, sync_fun)
-        end,
+        &commit_candidate_replacement(&1, candidate, attempt_path, book_path, sync_fun),
         stat_fun
       )
     else
@@ -2619,11 +2615,9 @@ defmodule SoundShelf.Storage do
   # The release is not optional and not the caller's: exactly the one name
   # the operation created is removed after the callback returns or raises.
   defp consume_stable_view(view_path, view_use) do
-    try do
-      view_use.(view_path)
-    after
-      release_stable_view(view_path)
-    end
+    view_use.(view_path)
+  after
+    release_stable_view(view_path)
   end
 
   # Release is best-effort: a vanished name is not an error, and a release
