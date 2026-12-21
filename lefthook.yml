@@ -1,5 +1,6 @@
-# Resolve the rc file at hook runtime so one generated hook still works across worktrees.
-rc: '"$(git rev-parse --show-toplevel)/.lefthookrc"'
+# Linked worktrees share hooks but not branch contents; resolve the rc file through
+# the shared git dir so hooks use the copy in the main checkout.
+rc: '"$(git rev-parse --git-common-dir)/../.lefthookrc"'
 
 pre-commit:
   jobs:
