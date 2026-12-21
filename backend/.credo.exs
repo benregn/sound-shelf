@@ -216,9 +216,7 @@
             Enum.map(Soundcheck.Checks.all(), &{&1, []}) ++
             Rbtz.CredoChecks.all_replacing([
               {Rbtz.CredoChecks.Design.PreferLogsterInLib, false},
-              {Rbtz.CredoChecks.Design.CnInClassList, false},
-              # Deep internal modules use `@moduledoc false` deliberately; the facade is the documented surface.
-              {Rbtz.CredoChecks.Readability.NoModuledocFalse, false}
+              {Rbtz.CredoChecks.Design.CnInClassList, false}
             ]),
         disabled: [
           #

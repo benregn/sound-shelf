@@ -1,5 +1,11 @@
 defmodule SoundShelf.Storage.Sweeper do
-  @moduledoc false
+  @moduledoc """
+  Internal aging pass over replacement artifacts in the private storage tree.
+
+  The sweep walks only owned author and book directories, removing expired
+  backups, restore claims, replacement temporaries, stable views and stale
+  in-progress markers. It is not part of the public storage facade.
+  """
 
   alias SoundShelf.Storage.PrivateTree
   alias SoundShelf.Storage.Replacement

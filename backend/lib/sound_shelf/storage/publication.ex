@@ -1,5 +1,11 @@
 defmodule SoundShelf.Storage.Publication do
-  @moduledoc false
+  @moduledoc """
+  Internal candidate, publication and master-resolution machinery for the storage namespace.
+
+  This module owns candidate-attempt allocation and cleanup, expected master
+  paths, exclusive publication and master resolution. It is not part of the
+  public storage facade.
+  """
 
   alias SoundShelf.Storage.CandidateAttempt
   alias SoundShelf.Storage.Master
