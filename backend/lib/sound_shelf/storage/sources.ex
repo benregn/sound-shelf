@@ -1,7 +1,5 @@
 defmodule SoundShelf.Storage.Sources do
-  @moduledoc """
-  Internal upload staging, source, reservation and cover machinery for the storage namespace.
-  """
+  @moduledoc false
 
   alias SoundShelf.Audio
   alias SoundShelf.Storage.Cover
@@ -13,6 +11,8 @@ defmodule SoundShelf.Storage.Sources do
 
   @source_prefix ".source-"
   @source_name ~r/^\.source-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+  # Allocation retry caps are compile-time guard constants. This source-attempt
+  # bound is independent of Publication's candidate-attempt bound, even though both are five.
   @attempt_attempts 5
   @default_limit 1_073_741_824
   @copy_chunk_bytes 65_536

@@ -1,7 +1,5 @@
 defmodule SoundShelf.Storage.PrivateTree do
-  @moduledoc """
-  Internal filesystem, ownership and path-safety primitives for the storage namespace.
-  """
+  @moduledoc false
 
   @owner_file ".sound-shelf-owner"
   @max_component_bytes 180
