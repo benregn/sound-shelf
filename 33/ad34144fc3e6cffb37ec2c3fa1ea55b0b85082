@@ -1,0 +1,24 @@
+backend/.reach.exs
+  s_6e77640d9696c0::t_a28dd1cb3c9748 57-58
+  s_6e77640d9696c0::t_85a7b57b468506 59,61,124-125
+  s_6e77640d9696c0::t_c01ec673bdee2d 60
+GLOSSARY.md
+  s_6e77640d9696c0::t_3582650ddfc072 37-41,71-75
+  s_6e77640d9696c0::t_36e7b613e4aef8 76
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "33ad34144fc3e6cffb37ec2c3fa1ea55b0b85082",
+  "prompts": {},
+  "sessions": {
+    "s_6e77640d9696c0": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a298f5-699e-70d0-9ab3-1ab493bb5548",
+        "model": "swe-2-1"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
