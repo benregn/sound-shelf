@@ -1,5 +1,11 @@
 defmodule SoundShelf.Storage.PrivateTree do
-  @moduledoc false
+  @moduledoc """
+  Internal filesystem, ownership and path-safety primitives for the storage namespace.
+
+  This shared substrate validates roots, owner markers, safe labels, fsync
+  ordering and trusted files for the deep storage modules. It is not part of
+  the public storage facade.
+  """
 
   @owner_file ".sound-shelf-owner"
   @max_component_bytes 180

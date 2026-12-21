@@ -1,5 +1,11 @@
 defmodule SoundShelf.Storage.Replacement do
-  @moduledoc false
+  @moduledoc """
+  Internal replacement, backup, restore and stable-view machinery for the storage namespace.
+
+  This module owns the atomic replacement protocol, chapter-backup creation
+  and restore claims, stable views, and the strict artifact grammars consumed
+  by the sweeper. It is not part of the public storage facade.
+  """
 
   alias SoundShelf.Storage.PrivateTree
   alias SoundShelf.Storage.Publication

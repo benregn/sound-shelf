@@ -1,5 +1,11 @@
 defmodule SoundShelf.Storage.Sources do
-  @moduledoc false
+  @moduledoc """
+  Internal upload staging, source, reservation and cover machinery for the storage namespace.
+
+  This module owns the intake lifecycle from reservation through source
+  attempts, upload copying, finished-source resolution and supplied covers. It
+  is not part of the public storage facade.
+  """
 
   alias SoundShelf.Audio
   alias SoundShelf.Storage.Cover
