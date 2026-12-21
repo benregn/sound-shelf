@@ -360,6 +360,7 @@ defmodule SoundShelf.Storage do
 
   def replace_master(reference, produce, opts) when is_function(produce, 1) do
     stat_fun = stat_fun(opts)
+    sync_fun = Keyword.get(opts, :sync_directory_fun, &sync_directory/1)
 
     with {:ok, root} <- storage_root(opts),
          {:ok, identity, directory} <- reservation_parts(reference),
@@ -371,14 +372,22 @@ defmodule SoundShelf.Storage do
          {:ok, ^master_path} <- resolve_master_file(master_path, stat_fun),
          {:ok, temporary} <- absent_replacement_path(book_path, master) do
       replace_produced(
+        book_path,
         master_path,
         temporary,
-        directory,
-        master,
-        book_path,
-        produce,
-        stat_fun,
-        Keyword.get(opts, :sync_directory_fun, &sync_directory/1)
+        fn _target, path -> produce.(path) end,
+        fn path ->
+          commit_master_replacement(
+            master_path,
+            path,
+            directory,
+            master,
+            book_path,
+            stat_fun,
+            sync_fun
+          )
+        end,
+        stat_fun
       )
     else
       {:error, reason} -> {:error, replacement_reason(reason)}
@@ -387,6 +396,87 @@ defmodule SoundShelf.Storage do
   end
 
   def replace_master(_reference, _produce, _opts), do: {:error, :invalid_reference}
+
+  @doc """
+  Replaces the candidate of one owned candidate attempt with a
+  caller-produced replacement.
+
+  The attempt reference is revalidated before anything is written: the
+  storage root, the owner marker, the attempt directory as a strict
+  generated attempt directory inside the reserved directory, and the
+  candidate as a private owned regular file with the strict candidate
+  basename for the source codec — candidate.mp3 or candidate.m4a. Nothing
+  the caller supplies is a path.
+
+  The replacement itself is produced by the trusted per-call callback. The
+  operation writes the book's `.replace-in-progress` liveness marker — the
+  same marker a master replacement writes, and a concurrent same-book
+  candidate and master replacement is impossible because the candidate is
+  pre-publication — then allocates one private, absent sibling temporary
+  inside the reserved directory. The temporary keeps the candidate's
+  extension and the same strict replacement grammar a master replacement
+  uses, so the sweep covers it with no rule of its own. The callback
+  receives the validated absolute candidate path and the temporary path
+  inside the protected window, produces its replacement at the temporary
+  and verifies it there, and returns `:ok` or `{:error, reason}`. The
+  callback is application code supplied per call; it is never a client
+  value.
+
+  There is no backup: the candidate is pre-publication, a corrupt outcome
+  fails the publish verification and the job prepares again from the
+  source, so nothing is worth preserving. A callback error or an invalid
+  callback result removes the temporary and leaves the candidate
+  byte-identical. After a successful callback the replacement is validated
+  as an owned private regular file, synced, and atomically renamed over the
+  candidate path — one filesystem, so the candidate path is never missing.
+  The attempt directory and the book directory are synced after the rename;
+  a failure of either is the distinct `:post_replace_sync_failed` error,
+  because the replacement already happened — the caller must treat the
+  candidate as changed.
+
+  The temporary and the marker are removed on every ordinary return. The
+  result is plain `:ok`: the candidate identity is unchanged by
+  construction.
+  """
+  @spec replace_candidate(
+          CandidateAttempt.t(),
+          (String.t(), String.t() -> :ok | {:error, atom()}),
+          keyword()
+        ) :: :ok | {:error, atom()}
+  def replace_candidate(attempt, produce, opts \\ [])
+
+  def replace_candidate(attempt, produce, opts) when is_function(produce, 2) do
+    stat_fun = stat_fun(opts)
+    sync_fun = Keyword.get(opts, :sync_directory_fun, &sync_directory/1)
+
+    with {:ok, root} <- storage_root(opts),
+         {:ok, identity, directory, extension} <- publication_parts(attempt),
+         {:ok, name} <- candidate_attempt_name(directory, extension, attempt),
+         :ok <- validate_root(root, stat_fun),
+         book_path = Path.join(root, directory),
+         :ok <- validate_owned_book(book_path, identity, directory, stat_fun),
+         attempt_path = Path.join(root, directory <> "/" <> name),
+         :ok <- verify_private_directory(attempt_path, stat_fun),
+         basename = candidate_basename(extension),
+         candidate = Path.join(attempt_path, basename),
+         :ok <- regular_private_file(candidate, stat_fun),
+         {:ok, temporary} <- absent_replacement_path(book_path, basename) do
+      replace_produced(
+        book_path,
+        candidate,
+        temporary,
+        produce,
+        fn path ->
+          commit_candidate_replacement(path, candidate, attempt_path, book_path, sync_fun)
+        end,
+        stat_fun
+      )
+    else
+      {:error, reason} -> {:error, replacement_reason(reason)}
+    end
+  end
+
+  def replace_candidate(_attempt, _produce, _opts), do: {:error, :invalid_reference}
 
   @doc """
   Claims the newest chapter backup of one owned master for an accepted restore.
@@ -632,33 +722,18 @@ defmodule SoundShelf.Storage do
     end
   end
 
-  # The temporary and marker are removed on every ordinary tuple return.
-  # Once the rename consumed the temporary the removal is a harmless no-op;
-  # a temporary or marker leaked by a hard kill is private filesystem state
-  # the guarded sweep removes after the attempt is long dead.
-  defp replace_produced(
-         master_path,
-         temporary,
-         directory,
-         master,
-         book_path,
-         produce,
-         stat_fun,
-         sync_fun
-       ) do
+  # The shared replacement pipeline both replacement operations run: the
+  # in-progress marker protects the window, the callback produces and
+  # verifies its replacement at the temporary, and the operation's own
+  # commit decides what a verified temporary becomes. The temporary and
+  # the marker are removed on every ordinary tuple return. Once the rename
+  # consumed the temporary the removal is a harmless no-op; a temporary or
+  # marker leaked by a hard kill is private filesystem state the guarded
+  # sweep removes after the attempt is long dead.
+  defp replace_produced(book_path, target_path, temporary, produce, commit, stat_fun) do
     case write_in_progress_marker(book_path) do
       :ok ->
-        result =
-          produce_replacement(
-            master_path,
-            temporary,
-            directory,
-            master,
-            book_path,
-            produce,
-            stat_fun,
-            sync_fun
-          )
+        result = produce_replacement(target_path, temporary, produce, commit, stat_fun)
 
         File.rm(temporary)
         remove_in_progress_marker(book_path)
@@ -669,33 +744,40 @@ defmodule SoundShelf.Storage do
     end
   end
 
-  defp produce_replacement(
-         master_path,
-         temporary,
-         directory,
-         master,
-         book_path,
-         produce,
-         stat_fun,
-         sync_fun
-       ) do
-    case produce.(temporary) do
+  defp produce_replacement(target_path, temporary, produce, commit, stat_fun) do
+    case produce.(target_path, temporary) do
       :ok ->
-        replace_verified(
-          master_path,
-          temporary,
-          directory,
-          master,
-          book_path,
-          stat_fun,
-          sync_fun
-        )
+        hardened_replacement(temporary, commit, stat_fun)
 
       {:error, reason} when is_atom(reason) ->
         {:error, reason}
 
       _invalid_result ->
         {:error, :replacement_failed}
+    end
+  end
+
+  # The produced temporary is revalidated and hardened before the commit:
+  # an owned regular file, private, synced. A callback that reported
+  # success without leaving its temporary violated the produce contract,
+  # so the replacement itself failed — nothing is unsafe about an absent
+  # name.
+  defp hardened_replacement(temporary, commit, stat_fun) do
+    with :ok <- produced_temporary(temporary, stat_fun),
+         :ok <- File.chmod(temporary, 0o600),
+         :ok <- regular_private_file(temporary, stat_fun),
+         :ok <- sync_file(temporary) do
+      commit.(temporary)
+    else
+      {:error, reason} -> {:error, replacement_reason(reason)}
+      _unexpected_result -> {:error, :replacement_failed}
+    end
+  end
+
+  defp produced_temporary(temporary, stat_fun) do
+    case stat_fun.(temporary) do
+      {:error, :enoent} -> {:error, :replacement_failed}
+      _present_stat -> trusted_regular_file(temporary, stat_fun)
     end
   end
 
@@ -717,17 +799,41 @@ defmodule SoundShelf.Storage do
     book_path |> Path.join(@replacement_in_progress) |> File.rm()
   end
 
-  defp replace_verified(master_path, temporary, directory, master, book_path, stat_fun, sync_fun) do
-    with :ok <- trusted_regular_file(temporary, stat_fun),
-         :ok <- File.chmod(temporary, 0o600),
-         :ok <- regular_private_file(temporary, stat_fun),
-         :ok <- sync_file(temporary),
-         :ok <- ensure_backup_directory(book_path, stat_fun),
+  # The master replacement's commit: the untouched original is linked into
+  # the book's backup namespace before the verified temporary is renamed
+  # over the master path.
+  defp commit_master_replacement(master_path, temporary, directory, master, book_path, stat_fun, sync_fun) do
+    with :ok <- ensure_backup_directory(book_path, stat_fun),
          {:ok, backup} <- link_backup(master_path, master, book_path, 0) do
       replace_linked(master_path, temporary, directory, book_path, backup, sync_fun)
     else
       {:error, reason} -> {:error, replacement_reason(reason)}
       _unexpected_result -> {:error, :replacement_failed}
+    end
+  end
+
+  # The candidate replacement's commit: no backup is linked — the candidate
+  # is pre-publication, so a corrupt outcome fails the publish verification
+  # and the job prepares again from the source. The verified temporary is
+  # atomically renamed over the candidate path — cross-directory within one
+  # filesystem, so the candidate path is never missing — and both changed
+  # directories are synced after it. The attempt directory is synced first
+  # because the candidate is the name that matters; the book directory
+  # carries the consumed temporary's name. A failure of either is the
+  # distinct post-replacement outcome: the candidate already carries the
+  # replacement.
+  defp commit_candidate_replacement(temporary, candidate, attempt_path, book_path, sync_fun) do
+    case rename_replacement(temporary, candidate) do
+      :ok ->
+        with :ok <- sync_directory_check(sync_fun, attempt_path),
+             :ok <- sync_directory_check(sync_fun, book_path) do
+          :ok
+        else
+          {:error, _reason} -> {:error, :post_replace_sync_failed}
+        end
+
+      {:error, reason} ->
+        {:error, replacement_reason(reason)}
     end
   end
 
