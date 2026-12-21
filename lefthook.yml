@@ -1,3 +1,6 @@
+# Resolve the rc file at hook runtime so one generated hook still works across worktrees.
+rc: '"$(git rev-parse --show-toplevel)/.lefthookrc"'
+
 pre-commit:
   jobs:
     - root: extension/

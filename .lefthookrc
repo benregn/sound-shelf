@@ -1,0 +1,4 @@
+# Sourced by lefthook's generated git hooks before they probe for executables.
+# devenv points DEVELOPER_DIR at a Nix Apple SDK that has xcrun but no python3;
+# leaving it set makes /usr/bin/python3 and xcrun resolve through each other forever.
+unset DEVELOPER_DIR

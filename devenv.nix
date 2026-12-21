@@ -93,6 +93,8 @@ in
     cd "${config.devenv.root}"
     prepare-dev-storage
     pnpm --dir extension install --frozen-lockfile
+    # .lefthookrc unsets DEVELOPER_DIR inside generated hooks: this shell points it
+    # at a Nix Apple SDK without python3, where /usr/bin/python3 and xcrun loop.
     pnpm --dir extension exec lefthook install
     cd backend
     mix local.hex --force --if-missing
