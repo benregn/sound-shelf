@@ -33,7 +33,7 @@
       domain: [:hls, :shared, :data, :jobs, :infrastructure, :media, :storage, :audio],
       # Delivery acceptance reuses the library's trusted master resolution and
       # the bounded audio probe; it never reconstructs either policy in Yoto.
-      yoto: [:domain, :audio, :jobs, :infrastructure, :shared],
+      yoto: [:domain, :audio, :jobs, :infrastructure, :shared, :storage],
       hls: [:shared, :storage, :audio],
       data: [],
       jobs: [:data],
