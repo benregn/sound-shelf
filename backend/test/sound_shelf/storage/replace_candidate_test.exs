@@ -37,7 +37,9 @@ defmodule SoundShelf.Storage.ReplaceCandidateTest do
     refute File.exists?(Path.join(book, ".replace-in-progress"))
   end
 
-  test "the callback receives the validated candidate and a book-level temporary", %{tmp_dir: root} do
+  test "the callback receives the validated candidate and a book-level temporary", %{
+    tmp_dir: root
+  } do
     storage_root = Path.join(root, "storage")
     {attempt, candidate_file} = allocate(storage_root, root)
     book = Path.dirname(Path.dirname(candidate_file))
@@ -187,7 +189,9 @@ defmodule SoundShelf.Storage.ReplaceCandidateTest do
     storage_root = Path.join(root, "storage")
     {attempt, candidate_file} = allocate(storage_root, root)
 
-    candidate_file |> Path.dirname() |> then(fn attempt_dir ->
+    candidate_file
+    |> Path.dirname()
+    |> then(fn attempt_dir ->
       File.rm!(candidate_file)
       File.rmdir!(attempt_dir)
     end)
