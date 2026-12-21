@@ -127,7 +127,7 @@ defmodule SoundShelf.Storage.ChapterBackupSweepTest do
     assert File.exists?(foreign_backup)
   end
 
-  test "stale replacement temporaries and send views are swept by their own age", %{tmp_dir: root} do
+  test "stale replacement temporaries and stable views are swept by their own age", %{tmp_dir: root} do
     storage_root = Path.join(root, "storage")
     book = reserve_book(storage_root)
     uuid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
@@ -140,12 +140,12 @@ defmodule SoundShelf.Storage.ChapterBackupSweepTest do
       File.touch!(path, {{2020, 1, 1}, {0, 0, 0}})
     end
 
-    # The send view is a hard link of the master, so its inode age is the
+    # The stable view is a hard link of the master, so its inode age is the
     # master's age — useless like the backup's. Its name carries the
     # creation time instead: an old-named view on a fresh inode is swept,
     # a recent-named view on an ancient inode is kept.
-    old_view = write_file(book, ".send-view-#{timestamp_days_ago(2)}-#{uuid}")
-    recent_view = write_file(book, ".send-view-#{timestamp_days_ago(0)}-#{uuid}")
+    old_view = write_file(book, ".stable-view-#{timestamp_days_ago(2)}-#{uuid}")
+    recent_view = write_file(book, ".stable-view-#{timestamp_days_ago(0)}-#{uuid}")
     File.touch!(old_view, {{2038, 1, 1}, {0, 0, 0}})
     File.touch!(recent_view, {{2020, 1, 1}, {0, 0, 0}})
 
