@@ -69,10 +69,10 @@ strict replacement grammar, so the sweep covers it with no rule of its
 own, and it is removed on every ordinary return.
 
 **sweep** — the bounded aging walk inside owned book directories that
-removes expired chapter backups, restore claims, replacement temporaries
-and stable views. It descends exactly the author and book levels,
-validates the owner marker before touching anything, and never follows
-symlinks or foreign files.
+removes expired chapter backups, restore claims, replacement temporaries,
+stable views and stale `.replace-in-progress` markers. It descends exactly
+the author and book levels, validates the owner marker before touching
+anything, and never follows symlinks or foreign files.
 
 ## Invariants
 

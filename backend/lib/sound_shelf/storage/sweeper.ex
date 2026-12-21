@@ -1,7 +1,5 @@
 defmodule SoundShelf.Storage.Sweeper do
-  @moduledoc """
-  Internal aging pass over replacement artifacts in the private storage tree.
-  """
+  @moduledoc false
 
   alias SoundShelf.Storage.PrivateTree
   alias SoundShelf.Storage.Replacement

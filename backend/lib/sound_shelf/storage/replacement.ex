@@ -1,7 +1,5 @@
 defmodule SoundShelf.Storage.Replacement do
-  @moduledoc """
-  Internal replacement, backup, restore and stable-view machinery for the storage namespace.
-  """
+  @moduledoc false
 
   alias SoundShelf.Storage.PrivateTree
   alias SoundShelf.Storage.Publication

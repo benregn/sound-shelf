@@ -1,7 +1,5 @@
 defmodule SoundShelf.Storage.Publication do
-  @moduledoc """
-  Internal candidate, publication and master-resolution machinery for the storage namespace.
-  """
+  @moduledoc false
 
   alias SoundShelf.Storage.CandidateAttempt
   alias SoundShelf.Storage.Master
@@ -10,6 +8,8 @@ defmodule SoundShelf.Storage.Publication do
 
   @attempt_prefix ".attempt-"
   @max_name_bytes 255
+  # Allocation retry caps are compile-time guard constants. This candidate-attempt
+  # bound is independent of Sources' source-attempt bound, even though both are five.
   @attempt_attempts 5
   @attempt_name ~r/^\.attempt-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
