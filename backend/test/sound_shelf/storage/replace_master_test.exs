@@ -15,6 +15,32 @@ defmodule SoundShelf.Storage.ReplaceMasterTest do
 
   setup {SoundShelf.TmpCase, :setup_tmp_dir}
 
+  test "a callback success without its temporary is the unsafe file it has always been",
+       %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+    {reference, master_file} = publish(storage_root, root)
+    original_bytes = File.read!(master_file)
+
+    # The callback reports success without producing its replacement — a
+    # violation of the produce contract. The master replacement reports it
+    # as the same unsafe file the validation chain reported before the
+    # shared machinery existed; the master is byte-identical.
+    assert {:error, :unsafe_file} =
+             Storage.replace_master(
+               reference,
+               fn _temporary -> :ok end,
+               root: storage_root
+             )
+
+    assert File.read!(master_file) == original_bytes
+    # The failure happens before any backup work, so the backup namespace
+    # is either absent or empty.
+    case master_file |> backup_directory() |> File.ls() do
+      {:ok, entries} -> assert entries == []
+      {:error, _missing} -> :ok
+    end
+  end
+
   test "a failed directory sync before the rename keeps no orphan backup", %{tmp_dir: root} do
     storage_root = Path.join(root, "storage")
     {reference, master_file} = publish(storage_root, root)

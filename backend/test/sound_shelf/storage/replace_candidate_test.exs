@@ -55,7 +55,11 @@ defmodule SoundShelf.Storage.ReplaceCandidateTest do
     assert_received {:produce_paths, candidate, temporary}
     assert candidate == candidate_file
     assert Path.dirname(temporary) == book
-    assert Regex.match?(~r/^\.replace-[0-9a-f-]{36}\.mp3$/, Path.basename(temporary))
+
+    assert Regex.match?(
+             ~r/^\.replace-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.mp3$/,
+             Path.basename(temporary)
+           )
   end
 
   test "the marker is present inside the callback and absent afterwards", %{tmp_dir: root} do
@@ -189,6 +193,58 @@ defmodule SoundShelf.Storage.ReplaceCandidateTest do
              )
   end
 
+  test "a malformed attempt directory is refused even with a valid candidate reference",
+       %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+    {attempt, candidate_file} = allocate(storage_root, root)
+    original_bytes = File.read!(candidate_file)
+
+    malformed = %CandidateAttempt{
+      source: attempt.source,
+      attempt_directory: "not-an-attempt-directory",
+      candidate_reference: attempt.candidate_reference
+    }
+
+    assert {:error, :invalid_reference} =
+             Storage.replace_candidate(
+               malformed,
+               fn _candidate, temporary -> File.write!(temporary, "remuxed candidate") end,
+               root: storage_root
+             )
+
+    assert File.read!(candidate_file) == original_bytes
+  end
+
+  test "a mismatched attempt directory is refused even when it is strict-shaped",
+       %{tmp_dir: root} do
+    storage_root = Path.join(root, "storage")
+    {attempt, candidate_file} = allocate(storage_root, root)
+    original_bytes = File.read!(candidate_file)
+
+    # The attempt directory is well-formed and strict but not the directory
+    # the candidate reference implies: the descriptor's two relative values
+    # disagree, so it can never be accepted.
+    mismatched_directory =
+      attempt.attempt_directory
+      |> Path.dirname()
+      |> Path.join(".attempt-" <> Ash.UUIDv7.generate())
+
+    mismatched = %CandidateAttempt{
+      source: attempt.source,
+      attempt_directory: mismatched_directory,
+      candidate_reference: attempt.candidate_reference
+    }
+
+    assert {:error, :invalid_reference} =
+             Storage.replace_candidate(
+               mismatched,
+               fn _candidate, temporary -> File.write!(temporary, "remuxed candidate") end,
+               root: storage_root
+             )
+
+    assert File.read!(candidate_file) == original_bytes
+  end
+
   test "a missing attempt directory is refused", %{tmp_dir: root} do
     storage_root = Path.join(root, "storage")
     {attempt, candidate_file} = allocate(storage_root, root)
@@ -269,8 +325,12 @@ defmodule SoundShelf.Storage.ReplaceCandidateTest do
                sync_directory_fun: sync_fun
              )
 
-    assert_received {:synced, ^attempt_dir}
-    assert_received {:synced, ^book}
+    # The attempt directory carrying the replaced candidate is synced
+    # before the book directory that carried the consumed temporary.
+    assert_received {:synced, first_path}
+    assert_received {:synced, second_path}
+    assert first_path == attempt_dir
+    assert second_path == book
   end
 
   # Allocates one real candidate attempt through the owned storage and

@@ -385,7 +385,8 @@ defmodule SoundShelf.Storage do
           stat_fun,
           sync_fun
         ),
-        stat_fun
+        stat_fun,
+        :unsafe_file
       )
     else
       {:error, reason} -> {:error, replacement_reason(reason)}
@@ -410,8 +411,8 @@ defmodule SoundShelf.Storage do
   operation writes the book's `.replace-in-progress` liveness marker — the
   same marker a master replacement writes, and a concurrent same-book
   candidate and master replacement is impossible because the candidate is
-  pre-publication — then allocates one private, absent sibling temporary
-  inside the reserved directory. The temporary keeps the candidate's
+  pre-publication — then allocates one private, absent temporary inside
+  the book directory. The temporary keeps the candidate's
   extension and the same strict replacement grammar a master replacement
   uses, so the sweep covers it with no rule of its own. The callback
   receives the validated absolute candidate path and the temporary path
@@ -465,7 +466,8 @@ defmodule SoundShelf.Storage do
         temporary,
         produce,
         &commit_candidate_replacement(&1, candidate, attempt_path, book_path, sync_fun),
-        stat_fun
+        stat_fun,
+        :replacement_failed
       )
     else
       {:error, reason} -> {:error, replacement_reason(reason)}
@@ -740,32 +742,33 @@ defmodule SoundShelf.Storage do
   @spec sweep_chapter_backups(keyword()) :: {:ok, non_neg_integer()} | {:error, atom()}
   def sweep_chapter_backups(opts \\ []) do
     stat_fun = stat_fun(opts)
+    now_fun = Keyword.get(opts, :now_fun, fn -> System.system_time(:second) end)
 
     with {:ok, root} <- storage_root(opts) do
-      sweep_existing_root(root, stat_fun)
+      sweep_existing_root(root, stat_fun, now_fun)
     end
   end
 
   # A missing root means nothing was ever staged, so there is nothing to
   # sweep; an existing root must still be the private owned storage root.
-  defp sweep_existing_root(root, stat_fun) do
+  defp sweep_existing_root(root, stat_fun, now_fun) do
     case stat_fun.(root) do
       {:error, :enoent} ->
         {:ok, 0}
 
       _present_stat ->
         case validate_root(root, stat_fun) do
-          :ok -> {:ok, sweep_root(root, stat_fun)}
+          :ok -> {:ok, sweep_root(root, stat_fun, now_fun)}
           {:error, _reason} -> {:error, :unsafe_storage_root}
         end
     end
   end
 
-  # The replacement temporary is one private sibling of the master inside the
-  # reserved directory. It starts absent so the callback's encoder can refuse
-  # to overwrite, and the generated name keeps the master's extension.
-  defp absent_replacement_path(book_path, master) do
-    extension = Path.extname(master)
+  # The replacement temporary is one private name inside the reserved
+  # directory. It starts absent so the callback's encoder can refuse to
+  # overwrite, and the generated name keeps the replaced file's extension.
+  defp absent_replacement_path(book_path, replaced) do
+    extension = Path.extname(replaced)
     temporary = Path.join(book_path, ".replace-" <> Ash.UUIDv7.generate() <> extension)
 
     case File.lstat(temporary) do
@@ -782,10 +785,19 @@ defmodule SoundShelf.Storage do
   # consumed the temporary the removal is a harmless no-op; a temporary or
   # marker leaked by a hard kill is private filesystem state the guarded
   # sweep removes after the attempt is long dead.
-  defp replace_produced(book_path, target_path, temporary, produce, commit, stat_fun) do
+  defp replace_produced(
+         book_path,
+         target_path,
+         temporary,
+         produce,
+         commit,
+         stat_fun,
+         missing_reason
+       ) do
     case write_in_progress_marker(book_path) do
       :ok ->
-        result = produce_replacement(target_path, temporary, produce, commit, stat_fun)
+        result =
+          produce_replacement(target_path, temporary, produce, commit, stat_fun, missing_reason)
 
         File.rm(temporary)
         remove_in_progress_marker(book_path)
@@ -796,10 +808,10 @@ defmodule SoundShelf.Storage do
     end
   end
 
-  defp produce_replacement(target_path, temporary, produce, commit, stat_fun) do
+  defp produce_replacement(target_path, temporary, produce, commit, stat_fun, missing_reason) do
     case produce.(target_path, temporary) do
       :ok ->
-        hardened_replacement(temporary, commit, stat_fun)
+        hardened_replacement(temporary, commit, stat_fun, missing_reason)
 
       {:error, reason} when is_atom(reason) ->
         {:error, reason}
@@ -810,12 +822,9 @@ defmodule SoundShelf.Storage do
   end
 
   # The produced temporary is revalidated and hardened before the commit:
-  # an owned regular file, private, synced. A callback that reported
-  # success without leaving its temporary violated the produce contract,
-  # so the replacement itself failed — nothing is unsafe about an absent
-  # name.
-  defp hardened_replacement(temporary, commit, stat_fun) do
-    with :ok <- produced_temporary(temporary, stat_fun),
+  # an owned regular file, private, synced.
+  defp hardened_replacement(temporary, commit, stat_fun, missing_reason) do
+    with :ok <- produced_temporary(temporary, stat_fun, missing_reason),
          :ok <- File.chmod(temporary, 0o600),
          :ok <- regular_private_file(temporary, stat_fun),
          :ok <- sync_file(temporary) do
@@ -826,9 +835,14 @@ defmodule SoundShelf.Storage do
     end
   end
 
-  defp produced_temporary(temporary, stat_fun) do
+  # A callback that reported success without leaving its temporary violated
+  # the produce contract. What the violation means is the operation's own:
+  # for the master it is the same unsafe file the validation chain has
+  # always reported, for the candidate the replacement itself failed —
+  # nothing is unsafe about an absent name.
+  defp produced_temporary(temporary, stat_fun, missing_reason) do
     case stat_fun.(temporary) do
-      {:error, :enoent} -> {:error, :replacement_failed}
+      {:error, :enoent} -> {:error, missing_reason}
       _present_stat -> trusted_regular_file(temporary, stat_fun)
     end
   end
@@ -1349,11 +1363,13 @@ defmodule SoundShelf.Storage do
 
   defp restore_reason(_reason), do: :restore_failed
 
-  # A rename within one filesystem atomically replaces the master path, so
-  # the master path is never missing. The temporary and the master are
-  # siblings by construction.
-  defp rename_replacement(temporary, master_path) do
-    case File.rename(temporary, master_path) do
+  # A rename within one filesystem atomically replaces the target path, so
+  # the target path is never missing. The temporary and the target share
+  # the book's filesystem by construction: a master replacement renames a
+  # sibling over the master, a candidate replacement renames the book-level
+  # temporary over the candidate inside its attempt directory.
+  defp rename_replacement(temporary, target_path) do
+    case File.rename(temporary, target_path) do
       :ok -> :ok
       {:error, _reason} -> {:error, :replace_failed}
     end
@@ -2033,8 +2049,8 @@ defmodule SoundShelf.Storage do
   # The sweep descends exactly two levels: author directories hold book
   # directories. A symlink or a foreign file is never a directory by lstat,
   # so it is never descended into.
-  defp sweep_root(root, stat_fun) do
-    now = System.system_time(:second)
+  defp sweep_root(root, stat_fun, now_fun) do
+    now = now_fun.()
     backup_cutoff = now - @backup_max_age_seconds
     temp_cutoff = now - @temp_max_age_seconds
 
@@ -2429,8 +2445,15 @@ defmodule SoundShelf.Storage do
 
   # Only the generated candidate shape inside the reserved directory is
   # published. The absolute candidate path is never taken from the caller.
+  # The descriptor's two relative values must agree: the attempt directory
+  # is exactly the strict generated directory the candidate reference
+  # implies, so one descriptor can never name one directory for a
+  # replacement and another for a discard.
   defp candidate_attempt_name(directory, extension, reference) do
-    with %CandidateAttempt{candidate_reference: candidate_reference} <- reference,
+    with %CandidateAttempt{
+           candidate_reference: candidate_reference,
+           attempt_directory: attempt_directory
+         } <- reference,
          true <- is_binary(candidate_reference),
          true <- String.starts_with?(candidate_reference, directory <> "/"),
          [name, basename] <-
@@ -2438,7 +2461,8 @@ defmodule SoundShelf.Storage do
            |> String.replace_prefix(directory <> "/", "")
            |> String.split("/"),
          true <- Regex.match?(@attempt_name, name),
-         true <- basename == candidate_basename(extension) do
+         true <- basename == candidate_basename(extension),
+         true <- attempt_directory == directory <> "/" <> name do
       {:ok, name}
     else
       _invalid_result -> {:error, :invalid_reference}
