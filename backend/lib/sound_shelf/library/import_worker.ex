@@ -485,7 +485,7 @@ defmodule SoundShelf.Library.ImportWorker do
          cover <- Cover.obtain(record, reference, opts),
          :ok <- record_cover_result(record, cover, nil, opts),
          {:ok, prepared} <- prepare_source(record, reference, metadata, opts),
-         {prepared, cover_warning} <-
+         {:ok, {prepared, cover_warning}} <-
            embed_cover(record, reference, prepared, cover, opts),
          opts = cover_reference_options(cover, cover_warning, opts),
          opts = cover_outcome_options(cover, cover_warning, opts),
@@ -512,19 +512,30 @@ defmodule SoundShelf.Library.ImportWorker do
                media_options(opts, callback, nil)
              ) do
           {:ok, embedded} ->
-            {embedded, nil}
+            {:ok, {embedded, nil}}
+
+          {:error, :post_replace_sync_failed} ->
+            # The replacement already carries the supplied artwork: only its
+            # durability is uncertain. It must never be published — the
+            # fallback would verify it against the original artwork it no
+            # longer carries — and it must never be reused, so the attempt
+            # is discarded and the run stops before publication. The error
+            # fails the import; the retry reprepares from the retained
+            # source.
+            discard_candidate(prepared, reference, opts)
+            {:error, :post_replace_sync_failed}
 
           {:error, _reason} ->
-            {prepared, "supplied cover could not be embedded; existing artwork was retained"}
+            {:ok, {prepared, "supplied cover could not be embedded; existing artwork was retained"}}
         end
 
       _invalid_cover ->
-        {prepared, "supplied cover could not be embedded; existing artwork was retained"}
+        {:ok, {prepared, "supplied cover could not be embedded; existing artwork was retained"}}
     end
   end
 
   defp embed_cover(_record, _reference, prepared, _cover_result, _opts),
-    do: {prepared, nil}
+    do: {:ok, {prepared, nil}}
 
   defp cover_path({:ok, %{cover_path: _path} = cover}, opts) do
     case Storage.resolve_cover(cover, storage_options(opts)) do
