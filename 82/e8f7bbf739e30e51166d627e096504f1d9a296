@@ -1,0 +1,24 @@
+backend/lib/sound_shelf/media/preparation.ex
+  s_37f4b471a860e9::t_4fb606ce228828 1-230
+backend/.reach.exs
+  s_37f4b471a860e9::t_de3ce6c7b955a6 57-61,126
+backend/lib/sound_shelf/media.ex
+  s_37f4b471a860e9::t_4fb606ce228828 227
+  s_37f4b471a860e9::t_e50aa35beb85e8 239-240
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "82e8f7bbf739e30e51166d627e096504f1d9a296",
+  "prompts": {},
+  "sessions": {
+    "s_37f4b471a860e9": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a29a1c-863c-77e0-a0d7-d960a297a27b",
+        "model": "swe-2-1"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
