@@ -58,7 +58,7 @@ defmodule SoundShelf.Storage.StableViewTest do
 
     assert :ok = Storage.with_stable_view(reference, fn _view -> :ok end, root: storage_root)
 
-    refute book_entries(master_file) |> Enum.any?(&String.starts_with?(&1, ".stable-view-"))
+    refute master_file |> book_entries() |> Enum.any?(&String.starts_with?(&1, ".stable-view-"))
   end
 
   test "the view is released after an error consume", %{tmp_dir: root} do
@@ -72,7 +72,7 @@ defmodule SoundShelf.Storage.StableViewTest do
                root: storage_root
              )
 
-    refute book_entries(master_file) |> Enum.any?(&String.starts_with?(&1, ".stable-view-"))
+    refute master_file |> book_entries() |> Enum.any?(&String.starts_with?(&1, ".stable-view-"))
   end
 
   test "the view is released when the consume raises", %{tmp_dir: root} do
@@ -87,7 +87,7 @@ defmodule SoundShelf.Storage.StableViewTest do
       )
     end
 
-    refute book_entries(master_file) |> Enum.any?(&String.starts_with?(&1, ".stable-view-"))
+    refute master_file |> book_entries() |> Enum.any?(&String.starts_with?(&1, ".stable-view-"))
   end
 
   test "a vanished view at release is not an error", %{tmp_dir: root} do
@@ -128,12 +128,12 @@ defmodule SoundShelf.Storage.StableViewTest do
   test "a foreign book directory is refused", %{tmp_dir: root} do
     storage_root = Path.join(root, "storage")
     {reference, master_file} = publish(storage_root, root)
-    File.rm!(Path.join(Path.dirname(master_file), ".sound-shelf-owner"))
+    master_file |> Path.dirname() |> Path.join(".sound-shelf-owner") |> File.rm!()
 
     assert {:error, :not_owned} =
              Storage.with_stable_view(reference, fn _view -> :ok end, root: storage_root)
 
-    refute book_entries(master_file) |> Enum.any?(&String.starts_with?(&1, ".stable-view-"))
+    refute master_file |> book_entries() |> Enum.any?(&String.starts_with?(&1, ".stable-view-"))
   end
 
   test "a symlinked master is refused", %{tmp_dir: root} do
@@ -163,7 +163,7 @@ defmodule SoundShelf.Storage.StableViewTest do
                sync_directory_fun: sync_fun
              )
 
-    refute book_entries(master_file) |> Enum.any?(&String.starts_with?(&1, ".stable-view-"))
+    refute master_file |> book_entries() |> Enum.any?(&String.starts_with?(&1, ".stable-view-"))
   end
 
   test "a malformed reference is refused", %{tmp_dir: root} do

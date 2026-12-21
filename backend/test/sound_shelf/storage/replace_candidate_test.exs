@@ -31,10 +31,10 @@ defmodule SoundShelf.Storage.ReplaceCandidateTest do
     assert {:ok, %File.Stat{mode: mode}} = File.lstat(candidate_file)
     assert Bitwise.band(mode, 0o077) == 0
 
-    book = Path.dirname(Path.dirname(candidate_file))
+    book = candidate_file |> Path.dirname() |> Path.dirname()
 
     refute book |> File.ls!() |> Enum.any?(&String.starts_with?(&1, ".replace-"))
-    refute File.exists?(Path.join(book, ".replace-in-progress"))
+    refute book |> Path.join(".replace-in-progress") |> File.exists?()
   end
 
   test "the callback receives the validated candidate and a book-level temporary", %{
@@ -42,7 +42,7 @@ defmodule SoundShelf.Storage.ReplaceCandidateTest do
   } do
     storage_root = Path.join(root, "storage")
     {attempt, candidate_file} = allocate(storage_root, root)
-    book = Path.dirname(Path.dirname(candidate_file))
+    book = candidate_file |> Path.dirname() |> Path.dirname()
     test_pid = self()
 
     produce = fn candidate, temporary ->
@@ -61,25 +61,29 @@ defmodule SoundShelf.Storage.ReplaceCandidateTest do
   test "the marker is present inside the callback and absent afterwards", %{tmp_dir: root} do
     storage_root = Path.join(root, "storage")
     {attempt, candidate_file} = allocate(storage_root, root)
-    book = Path.dirname(Path.dirname(candidate_file))
+    book = candidate_file |> Path.dirname() |> Path.dirname()
     test_pid = self()
 
     produce = fn _candidate, temporary ->
-      send(test_pid, {:marker_present, File.exists?(Path.join(book, ".replace-in-progress"))})
+      send(
+        test_pid,
+        {:marker_present, book |> Path.join(".replace-in-progress") |> File.exists?()}
+      )
+
       File.write!(temporary, "remuxed candidate")
     end
 
     assert :ok = Storage.replace_candidate(attempt, produce, root: storage_root)
 
     assert_received {:marker_present, true}
-    refute File.exists?(Path.join(book, ".replace-in-progress"))
+    refute book |> Path.join(".replace-in-progress") |> File.exists?()
   end
 
   test "a callback error leaves the candidate byte-identical and cleans up", %{tmp_dir: root} do
     storage_root = Path.join(root, "storage")
     {attempt, candidate_file} = allocate(storage_root, root)
     original_bytes = File.read!(candidate_file)
-    book = Path.dirname(Path.dirname(candidate_file))
+    book = candidate_file |> Path.dirname() |> Path.dirname()
 
     produce = fn _candidate, temporary ->
       File.write!(temporary, "never verified")
@@ -91,7 +95,7 @@ defmodule SoundShelf.Storage.ReplaceCandidateTest do
 
     assert File.read!(candidate_file) == original_bytes
     refute book |> File.ls!() |> Enum.any?(&String.starts_with?(&1, ".replace-"))
-    refute File.exists?(Path.join(book, ".replace-in-progress"))
+    refute book |> Path.join(".replace-in-progress") |> File.exists?()
   end
 
   test "an invalid callback result leaves the candidate byte-identical", %{tmp_dir: root} do
@@ -131,9 +135,9 @@ defmodule SoundShelf.Storage.ReplaceCandidateTest do
     storage_root = Path.join(root, "storage")
     {attempt, candidate_file} = allocate(storage_root, root)
     original_bytes = File.read!(candidate_file)
-    book = Path.dirname(Path.dirname(candidate_file))
+    book = candidate_file |> Path.dirname() |> Path.dirname()
 
-    File.rm!(Path.join(book, ".sound-shelf-owner"))
+    book |> Path.join(".sound-shelf-owner") |> File.rm!()
 
     assert {:error, :not_owned} =
              Storage.replace_candidate(
