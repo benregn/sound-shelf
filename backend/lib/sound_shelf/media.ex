@@ -116,16 +116,14 @@ defmodule SoundShelf.Media do
   """
 
   alias SoundShelf.Audio
+  alias SoundShelf.Media.Artwork
+  alias SoundShelf.Media.FFmpeg
+  alias SoundShelf.Media.Metadata
   alias SoundShelf.Storage
   alias SoundShelf.Storage.CandidateAttempt
 
   require Logger
 
-  @target_loudness -16.0
-  @target_true_peak -2.0
-  # Native AAC can overshoot the post-loudnorm PCM true peak. This target is
-  # measured against the high-crest fixture and the authorized recording.
-  @aac_target_true_peak -4.125
   @verified_loudness_tolerance 1.0
   @verified_true_peak_limit -0.95
   @duration_absolute_tolerance 0.25
@@ -141,50 +139,10 @@ defmodule SoundShelf.Media do
   @chapter_write_tolerance 0.001
   @mp3_encoder_delay_samples 1105
   @chapter_rounding_margin 0.005
-  @default_timeout 6 * 60 * 60 * 1_000
-  @default_output_limit 262_144
-  @default_diagnostic_limit 262_144
   @max_label_length 512
-  # The metadata keys a caller may supply. `title` and `author` are required;
-  # `series` and `source_url` are the library's own optional field names. Any
-  # other key is rejected instead of being silently ignored.
-  @metadata_keys [:title, :author, :series, :source_url]
-  # The source tags the candidate preserves explicitly. Each one was proven
-  # to survive in both the MP3 and the AAC/M4A container.
-  @preserved_tags ["album", "comment", "date", "genre", "composer"]
-  # The order the tags are written in and compared in.
-  @tag_order ["title", "artist"] ++ @preserved_tags
-  # The attached image codecs the candidate preserves. Only the JPEG and PNG
-  # cases are proven by the generated fixtures, so any other attached picture
-  # takes the unsupported path and produces a separate warning instead of an
-  # unproven copy.
-  @supported_image_codecs ["mjpeg", "png"]
-  # The safe warning a source with an unsupported attached picture produces.
-  @unsupported_artwork_warning "attached artwork uses an unsupported image codec and was not preserved"
-  # The sample rates libmp3lame accepts for MPEG audio.
-  @mp3_sample_rates [8_000, 11_025, 12_000, 16_000, 22_050, 24_000, 32_000, 44_100, 48_000]
-  # The sample rates FFmpeg's native AAC encoder accepts.
-  @aac_sample_rates [
-    7_350,
-    8_000,
-    11_025,
-    12_000,
-    16_000,
-    22_050,
-    24_000,
-    32_000,
-    44_100,
-    48_000,
-    64_000,
-    88_200,
-    96_000
-  ]
   # Two AAC frames bound the priming/padding discrepancy an AAC candidate may
   # carry compared to the decoded source.
   @aac_frame_samples 2048
-  # FFmpeg writes a progress block at most this often. One block per hour
-  # keeps the diagnostic output of a long recording bounded.
-  @progress_period_seconds 3600
 
   defmodule Prepared do
     @moduledoc """
@@ -365,16 +323,16 @@ defmodule SoundShelf.Media do
   @spec embed_cover(Storage.Source.t(), Prepared.t(), String.t(), keyword()) ::
           {:ok, Prepared.t()} | {:error, atom()}
   def embed_cover(reference, %Prepared{} = prepared, cover_path, opts \\ []) do
-    with {:ok, source} <- resolve(reference, opts),
-         {:ok, source_media} <- Audio.probe(source, probe_options(opts)),
-         {:ok, format} <- supported_format(source_media),
-         {:ok, cover_art} <- supplied_artwork(cover_path, opts),
+    with {:ok, source} <- FFmpeg.resolve(reference, opts),
+         {:ok, source_media} <- Audio.probe(source, FFmpeg.probe_options(opts)),
+         {:ok, format} <- FFmpeg.supported_format(source_media),
+         {:ok, cover_art} <- Artwork.supplied_artwork(cover_path, opts),
          {:ok, attempt} <- candidate_attempt(reference, prepared),
          :ok <-
            Storage.replace_candidate(
              attempt,
              &remux_verified_cover(&1, &2, prepared, format, cover_art, cover_path, opts),
-             storage_options(opts)
+             FFmpeg.storage_options(opts)
            ) do
       {:ok, %{prepared | artwork_warning: nil}}
     end
@@ -386,7 +344,7 @@ defmodule SoundShelf.Media do
   # the temporary passes the same full verification before storage may
   # rename it over the candidate.
   defp remux_verified_cover(candidate, temporary, prepared, format, cover_art, cover_path, opts) do
-    with {:ok, candidate_media} <- probe_candidate(candidate, opts),
+    with {:ok, candidate_media} <- FFmpeg.probe_candidate(candidate, opts),
          :ok <- remux_cover(candidate, temporary, format, cover_path, opts),
          context =
            verification_context(
@@ -438,16 +396,16 @@ defmodule SoundShelf.Media do
   @spec write_chapters(Storage.Master.t(), [map()], keyword()) ::
           {:ok, map()} | {:error, atom()}
   def write_chapters(reference, chapters, opts \\ []) do
-    with {:ok, master_path} <- Storage.resolve_master(reference, storage_options(opts)),
-         {:ok, media} <- Audio.probe(master_path, probe_options(opts)),
-         {:ok, format} <- supported_format(media),
+    with {:ok, master_path} <- Storage.resolve_master(reference, FFmpeg.storage_options(opts)),
+         {:ok, media} <- Audio.probe(master_path, FFmpeg.probe_options(opts)),
+         {:ok, format} <- FFmpeg.supported_format(media),
          :ok <- check_no_embedded_chapters(media),
          {:ok, plan} <- chapter_plan(chapters, media.duration),
          :ok <- check_first_chapter_start(format, plan) do
       Storage.replace_master(
         reference,
         &remux_chapters(master_path, &1, media, format, plan, opts),
-        storage_options(opts)
+        FFmpeg.storage_options(opts)
       )
     end
   end
@@ -473,13 +431,13 @@ defmodule SoundShelf.Media do
   @spec restore_original_master(Storage.Master.t(), keyword()) ::
           {:ok, map()} | {:error, atom()}
   def restore_original_master(reference, opts \\ []) do
-    with {:ok, master_path} <- Storage.resolve_master(reference, storage_options(opts)),
-         {:ok, master_media} <- Audio.probe(master_path, probe_options(opts)),
-         {:ok, format} <- supported_format(master_media) do
+    with {:ok, master_path} <- Storage.resolve_master(reference, FFmpeg.storage_options(opts)),
+         {:ok, master_media} <- Audio.probe(master_path, FFmpeg.probe_options(opts)),
+         {:ok, format} <- FFmpeg.supported_format(master_media) do
       Storage.restore_master_backup(
         reference,
         &verify_original_backup(&1, master_path, master_media, format, opts),
-        storage_options(opts)
+        FFmpeg.storage_options(opts)
       )
     end
   end
@@ -490,13 +448,13 @@ defmodule SoundShelf.Media do
   # comparisons, with the backup as the candidate and chapter absence as the
   # restored shape.
   defp verify_original_backup(backup_path, master_path, master_media, format, opts) do
-    with {:ok, media} <- probe_candidate(backup_path, opts),
-         :ok <- check_candidate_codec(media, format),
-         :ok <- check_candidate_layout(media, format),
+    with {:ok, media} <- FFmpeg.probe_candidate(backup_path, opts),
+         :ok <- FFmpeg.check_candidate_codec(media, format),
+         :ok <- FFmpeg.check_candidate_layout(media, format),
          :ok <- check_no_embedded_chapters(media),
          :ok <- check_identical_audio(master_path, backup_path, format.demuxer, opts),
-         :ok <- check_remuxed_tags(media.tags, master_media.tags) do
-      check_remuxed_artwork(
+         :ok <- Metadata.check_remuxed_tags(media.tags, master_media.tags) do
+      Artwork.check_remuxed_artwork(
         media,
         master_path,
         backup_path,
@@ -528,8 +486,8 @@ defmodule SoundShelf.Media do
   @spec chapters_state(Storage.Master.t(), [map()], keyword()) ::
           {:ok, :absent | :match | :mismatch} | {:error, atom()}
   def chapters_state(reference, chapters, opts \\ []) do
-    with {:ok, master_path} <- Storage.resolve_master(reference, storage_options(opts)),
-         {:ok, media} <- Audio.probe(master_path, probe_options(opts)),
+    with {:ok, master_path} <- Storage.resolve_master(reference, FFmpeg.storage_options(opts)),
+         {:ok, media} <- Audio.probe(master_path, FFmpeg.probe_options(opts)),
          {:ok, plan} <- chapter_plan(chapters, media.duration) do
       {:ok, state_of(media.chapters, plan)}
     end
@@ -598,21 +556,21 @@ defmodule SoundShelf.Media do
   @spec verify_published_master(Storage.Source.t(), map(), keyword()) ::
           {:ok, Verified.t()} | {:error, atom()}
   def verify_published_master(reference, supplied, opts \\ []) do
-    with {:ok, metadata} <- metadata(supplied),
+    with {:ok, metadata} <- Metadata.metadata(supplied),
          {:ok, master_path, master_reference} <-
            resolve_published_master(reference, metadata.title, opts),
-         {:ok, source} <- resolve(reference, opts),
-         {:ok, media} <- Audio.probe(source, probe_options(opts)),
-         {:ok, format} <- supported_format(media),
-         {:ok, artwork} <- expected_artwork(source, media, opts),
-         {:ok, measurement} <- measure(source, format, opts),
+         {:ok, source} <- FFmpeg.resolve(reference, opts),
+         {:ok, media} <- Audio.probe(source, FFmpeg.probe_options(opts)),
+         {:ok, format} <- FFmpeg.supported_format(media),
+         {:ok, artwork} <- Artwork.expected_artwork(source, media, opts),
+         {:ok, measurement} <- FFmpeg.measure(source, format, opts),
          {:ok, observation} <-
            verify_media(
              master_path,
              verification_context(
                format,
                measurement.duration,
-               expected_tags(media.tags, metadata),
+               Metadata.expected_tags(media.tags, metadata),
                supported_chapters(media.chapters),
                artwork
              ),
@@ -627,7 +585,7 @@ defmodule SoundShelf.Media do
          duration: observation.duration,
          loudness: observation.loudness,
          true_peak: observation.true_peak,
-         artwork_warning: artwork_warning(artwork)
+         artwork_warning: Artwork.artwork_warning(artwork)
        }}
     end
   end
@@ -635,132 +593,15 @@ defmodule SoundShelf.Media do
   # The shared orchestration. It resolves, probes, measures and encodes once,
   # and keeps the attempt context private for the verification step.
   defp prepare(reference, supplied, opts) do
-    with {:ok, metadata} <- metadata(supplied),
-         {:ok, source} <- resolve(reference, opts),
-         {:ok, media} <- Audio.probe(source, probe_options(opts)),
-         {:ok, format} <- supported_format(media),
-         {:ok, artwork} <- expected_artwork(source, media, opts),
-         {:ok, measurement} <- measure(source, format, opts) do
+    with {:ok, metadata} <- Metadata.metadata(supplied),
+         {:ok, source} <- FFmpeg.resolve(reference, opts),
+         {:ok, media} <- Audio.probe(source, FFmpeg.probe_options(opts)),
+         {:ok, format} <- FFmpeg.supported_format(media),
+         {:ok, artwork} <- Artwork.expected_artwork(source, media, opts),
+         {:ok, measurement} <- FFmpeg.measure(source, format, opts) do
       encode_candidate(reference, source, format, measurement, metadata, media, artwork, opts)
     end
   end
-
-  # The metadata contract is exact. The entered `title` and `author` are
-  # required, the library's own `series` and `source_url` are optional, and
-  # any other key is rejected instead of being silently ignored.
-  defp metadata(%{} = supplied) do
-    case Map.keys(supplied) -- @metadata_keys do
-      [] -> build_metadata(supplied)
-      _unknown -> {:error, :invalid_metadata}
-    end
-  end
-
-  defp metadata(_supplied), do: {:error, :invalid_metadata}
-
-  defp build_metadata(supplied) do
-    with {:ok, title} <- required_label(supplied, :title),
-         {:ok, author} <- required_label(supplied, :author),
-         {:ok, series} <- optional_label(supplied, :series),
-         {:ok, source_url} <- optional_label(supplied, :source_url) do
-      {:ok, %{title: title, author: author, series: series, source_url: source_url}}
-    end
-  end
-
-  defp required_label(supplied, key) do
-    case Map.fetch(supplied, key) do
-      {:ok, value} -> label(value)
-      :error -> {:error, :invalid_metadata}
-    end
-  end
-
-  # An absent optional value and an explicit `nil` both mean "not supplied".
-  defp optional_label(supplied, key) do
-    case Map.fetch(supplied, key) do
-      {:ok, nil} -> {:ok, nil}
-      {:ok, value} -> label(value)
-      :error -> {:ok, nil}
-    end
-  end
-
-  defp label(value) when is_binary(value) do
-    trimmed = String.trim(value)
-
-    if trimmed != "" and String.length(trimmed) <= @max_label_length do
-      {:ok, trimmed}
-    else
-      {:error, :invalid_metadata}
-    end
-  end
-
-  defp label(_value), do: {:error, :invalid_metadata}
-
-  # The tags the candidate has to carry. The entered title and author always
-  # win. A supplied series overrides the source album and a supplied source
-  # URL overrides the source comment; every other supported source tag is
-  # preserved as it is. A tag neither the source nor the caller supplies is
-  # absent from the contract, so the candidate must not carry it either.
-  defp expected_tags(source_tags, metadata) do
-    Enum.flat_map(@tag_order, fn tag ->
-      case expected_tag(tag, source_tags, metadata) do
-        nil -> []
-        value -> [{tag, value}]
-      end
-    end)
-  end
-
-  defp expected_tag("title", _source_tags, metadata), do: metadata.title
-
-  defp expected_tag("artist", _source_tags, metadata), do: metadata.author
-
-  defp expected_tag("album", source_tags, metadata) do
-    metadata.series || source_tags["album"]
-  end
-
-  defp expected_tag("comment", source_tags, metadata) do
-    metadata.source_url || source_tags["comment"]
-  end
-
-  defp expected_tag(tag, source_tags, _metadata), do: source_tags[tag]
-
-  defp resolve(reference, opts) do
-    case Storage.resolve_source(reference, storage_options(opts)) do
-      {:ok, source} -> {:ok, source}
-      {:error, _reason} -> {:error, :invalid_reference}
-    end
-  end
-
-  defp supported_format(media) do
-    with {:ok, stream} <- audio_stream(media),
-         :ok <- check_pair(media.codec, media.container),
-         :ok <- check_channels(stream.channels),
-         :ok <- check_sample_rate(media.codec, stream.sample_rate) do
-      {:ok,
-       %{
-         codec: media.codec,
-         demuxer: media.container,
-         sample_rate: stream.sample_rate,
-         channels: stream.channels
-       }}
-    end
-  end
-
-  defp audio_stream(media) do
-    case Enum.find(media.streams, &(&1.type == "audio")) do
-      nil -> {:error, :invalid_media}
-      stream -> {:ok, stream}
-    end
-  end
-
-  defp check_pair("mp3", "mp3"), do: :ok
-  defp check_pair("aac", "mov"), do: :ok
-  defp check_pair(_codec, _container), do: {:error, :unsupported_format}
-
-  defp check_channels(channels) when channels in [1, 2], do: :ok
-  defp check_channels(_channels), do: {:error, :unsupported_channels}
-
-  defp check_sample_rate("mp3", rate) when rate in @mp3_sample_rates, do: :ok
-  defp check_sample_rate("aac", rate) when rate in @aac_sample_rates, do: :ok
-  defp check_sample_rate(_codec, _rate), do: {:error, :unsupported_sample_rate}
 
   # The chapter-write plan validates the caller's marks once and derives the
   # millisecond container times both the metadata file and the verification
@@ -896,7 +737,7 @@ defmodule SoundShelf.Media do
   defp remux_master(master_path, temporary, metadata_path, media, format, opts) do
     arguments =
       ["-hide_banner", "-nostdin", "-v", "error", "-n"] ++
-        input_arguments(format.demuxer, master_path) ++
+        FFmpeg.input_arguments(format.demuxer, master_path) ++
         ["-protocol_whitelist", "file", "-f", "ffmetadata", "-i", metadata_path] ++
         ["-map", "0:a:0"] ++
         remux_artwork_arguments(media) ++
@@ -908,12 +749,12 @@ defmodule SoundShelf.Media do
           "-c",
           "copy",
           "-f",
-          output_muxer(format.codec),
+          FFmpeg.output_muxer(format.codec),
           temporary
         ]
 
-    with {:ok, executable} <- executable(opts),
-         {:ok, _output} <- Audio.run(executable, arguments, runner_options(opts)),
+    with {:ok, executable} <- FFmpeg.executable(opts),
+         {:ok, _output} <- Audio.run(executable, arguments, FFmpeg.runner_options(opts)),
          {:ok, %File.Stat{type: :regular}} <- File.lstat(temporary) do
       :ok
     else
@@ -932,13 +773,13 @@ defmodule SoundShelf.Media do
   # artwork, and exactly the requested ordered chapter times and labels
   # within the one-millisecond container timebase.
   defp verify_chaptered(master_path, temporary, master_media, format, plan, opts) do
-    with {:ok, media} <- probe_candidate(temporary, opts),
-         :ok <- check_candidate_codec(media, format),
-         :ok <- check_candidate_layout(media, format),
+    with {:ok, media} <- FFmpeg.probe_candidate(temporary, opts),
+         :ok <- FFmpeg.check_candidate_codec(media, format),
+         :ok <- FFmpeg.check_candidate_layout(media, format),
          :ok <- check_identical_audio(master_path, temporary, format.demuxer, opts),
-         :ok <- check_remuxed_tags(media.tags, master_media.tags),
+         :ok <- Metadata.check_remuxed_tags(media.tags, master_media.tags),
          :ok <-
-           check_remuxed_artwork(
+           Artwork.check_remuxed_artwork(
              media,
              master_path,
              temporary,
@@ -966,11 +807,11 @@ defmodule SoundShelf.Media do
   defp audio_stream_hash(path, demuxer, opts) do
     arguments =
       ["-hide_banner", "-nostdin", "-v", "error"] ++
-        input_arguments(demuxer, path) ++
+        FFmpeg.input_arguments(demuxer, path) ++
         ["-map", "0:a:0", "-c", "copy", "-f", "streamhash", "-hash", "sha256", "-"]
 
-    with {:ok, executable} <- executable(opts),
-         {:ok, output} <- Audio.run(executable, arguments, runner_options(opts)) do
+    with {:ok, executable} <- FFmpeg.executable(opts),
+         {:ok, output} <- Audio.run(executable, arguments, FFmpeg.runner_options(opts)) do
       parse_stream_hash(output.stdout)
     end
   end
@@ -996,47 +837,6 @@ defmodule SoundShelf.Media do
     end
   end
 
-  # The supported tags are copied global metadata: the candidate must carry
-  # exactly the master's values for the proven keys, in both directions.
-  defp check_remuxed_tags(candidate_tags, master_tags) do
-    if Enum.all?(@tag_order, fn tag ->
-         Map.get(candidate_tags, tag) == Map.get(master_tags, tag)
-       end) do
-      :ok
-    else
-      {:error, :metadata_mismatch}
-    end
-  end
-
-  defp check_remuxed_artwork(media, master_path, temporary, master_media, demuxer, opts) do
-    case {master_media.artwork, media.artwork} do
-      {[], []} ->
-        :ok
-
-      {[_master], [_candidate]} ->
-        check_remuxed_artwork_digest(media, master_path, temporary, master_media, demuxer, opts)
-
-      _unexpected ->
-        {:error, :artwork_mismatch}
-    end
-  end
-
-  defp check_remuxed_artwork_digest(media, master_path, temporary, master_media, demuxer, opts) do
-    with [%{"codec_name" => master_codec}] <- master_media.artwork,
-         [%{"codec_name" => ^master_codec}] <- media.artwork,
-         {:ok, master_digest} <- artwork_digest(master_path, demuxer, opts),
-         {:ok, candidate_digest} <- artwork_digest(temporary, demuxer, opts) do
-      if master_digest == candidate_digest do
-        :ok
-      else
-        {:error, :artwork_mismatch}
-      end
-    else
-      {:error, reason} -> {:error, reason}
-      _unexpected -> {:error, :artwork_mismatch}
-    end
-  end
-
   defp check_remuxed_chapters(candidate_chapters, plan) do
     expected =
       Enum.map(plan, fn chapter ->
@@ -1052,60 +852,12 @@ defmodule SoundShelf.Media do
     end
   end
 
-  # The measurement pass measures the source loudness and reports how much
-  # audio the source really decodes to.
-  defp measure(source, format, opts) do
-    with {:ok, executable} <- executable(opts),
-         {:ok, output} <-
-           Audio.run(
-             executable,
-             measurement_arguments(source, format),
-             runner_options(opts)
-           ),
-         {:ok, stats} <- parse_stats(output.stdout),
-         {:ok, values} <- measured_values(stats),
-         {:ok, duration} <- decoded_duration(output.stderr) do
-      {:ok, %{values: values, duration: duration}}
-    end
-  end
-
-  defp measured_values(stats) do
-    with {:ok, input_i} <- measured_number(stats, "input_i"),
-         {:ok, input_tp} <- measured_number(stats, "input_tp"),
-         {:ok, input_lra} <- measured_number(stats, "input_lra"),
-         {:ok, input_thresh} <- measured_number(stats, "input_thresh"),
-         {:ok, target_offset} <- measured_number(stats, "target_offset") do
-      {:ok,
-       %{
-         input_i: input_i,
-         input_tp: input_tp,
-         input_lra: input_lra,
-         input_thresh: input_thresh,
-         target_offset: target_offset
-       }}
-    end
-  end
-
-  # Float.parse rejects malformed and non-finite values, so a measurement that
-  # is not a finite number never reaches the encoder or the result.
-  defp measured_number(stats, key) do
-    case Map.fetch(stats, key) do
-      {:ok, value} when is_binary(value) ->
-        case Float.parse(value) do
-          {number, ""} -> {:ok, number}
-          _other -> {:error, :unmeasurable_audio}
-        end
-
-      _other ->
-        {:error, :invalid_measurement}
-    end
-  end
-
   defp encode_candidate(reference, source, format, measurement, metadata, media, artwork, opts) do
-    expected_tags = expected_tags(media.tags, metadata)
+    expected_tags = Metadata.expected_tags(media.tags, metadata)
     expected_chapters = supported_chapters(media.chapters)
 
-    with {:ok, attempt} <- Storage.allocate_candidate_attempt(reference, storage_options(opts)) do
+    with {:ok, attempt} <-
+           Storage.allocate_candidate_attempt(reference, FFmpeg.storage_options(opts)) do
       case encode(source, format, measurement, attempt, expected_tags, artwork, opts) do
         {:ok, stats} ->
           {:ok,
@@ -1120,7 +872,7 @@ defmodule SoundShelf.Media do
              channels: format.channels,
              source_duration: measurement.duration,
              source_loudness: measurement.values.input_i,
-             normalization_type: normalization_type(stats)
+             normalization_type: FFmpeg.normalization_type(stats)
            }}
 
         {:error, reason} ->
@@ -1132,7 +884,7 @@ defmodule SoundShelf.Media do
 
   defp encode(source, format, measurement, attempt, expected_tags, artwork, opts) do
     arguments =
-      encode_arguments(
+      FFmpeg.encode_arguments(
         source,
         format,
         measurement.values,
@@ -1141,11 +893,11 @@ defmodule SoundShelf.Media do
         artwork
       )
 
-    with {:ok, executable} <- executable(opts),
-         {:ok, output} <- Audio.run(executable, arguments, runner_options(opts)),
+    with {:ok, executable} <- FFmpeg.executable(opts),
+         {:ok, output} <- Audio.run(executable, arguments, FFmpeg.runner_options(opts)),
          true <- candidate_written?(attempt.candidate_path) do
       harden(attempt.candidate_path)
-      {:ok, encode_stats(output.stdout)}
+      {:ok, FFmpeg.encode_stats(output.stdout)}
     else
       false -> {:error, :candidate_missing}
       {:error, reason} -> {:error, reason}
@@ -1192,14 +944,14 @@ defmodule SoundShelf.Media do
   defp verify_media(path, context, opts) do
     with :ok <- before_verification(opts),
          {:ok, observation} <- decode_candidate(path, context.demuxer, opts),
-         {:ok, media} <- probe_candidate(path, opts),
-         :ok <- check_candidate_codec(media, context),
-         :ok <- check_candidate_layout(media, context),
+         {:ok, media} <- FFmpeg.probe_candidate(path, opts),
+         :ok <- FFmpeg.check_candidate_codec(media, context),
+         :ok <- FFmpeg.check_candidate_layout(media, context),
          :ok <- check_duration(observation.duration, context.source_duration, context),
-         :ok <- check_tags(media.tags, context.expected_tags),
+         :ok <- Metadata.check_tags(media.tags, context.expected_tags),
          :ok <-
            check_chapters(media.chapters, context.expected_chapters, context.chapter_tolerance),
-         :ok <- check_artwork(media, path, context, opts),
+         :ok <- Artwork.check_artwork(media, path, context, opts),
          :ok <- check_loudness(observation.loudness),
          :ok <- check_true_peak(observation.true_peak) do
       {:ok, observation}
@@ -1261,24 +1013,24 @@ defmodule SoundShelf.Media do
            storage_directory: reference.storage_directory,
            master_path: master_reference
          },
-         {:ok, master_path} <- Storage.resolve_master(master, storage_options(opts)) do
+         {:ok, master_path} <- Storage.resolve_master(master, FFmpeg.storage_options(opts)) do
       {:ok, master_path, master_reference}
     end
   end
 
   defp decode_candidate(path, demuxer, opts) do
-    with {:ok, executable} <- executable(opts),
+    with {:ok, executable} <- FFmpeg.executable(opts),
          {:ok, output} <-
            Audio.run(
              executable,
-             verification_arguments(path, demuxer),
-             runner_options(opts)
+             FFmpeg.verification_arguments(path, demuxer),
+             FFmpeg.runner_options(opts)
            ),
-         true <- clean_diagnostics?(output.stderr),
-         {:ok, stats} <- parse_stats(output.stdout),
-         {:ok, loudness} <- measured_number(stats, "input_i"),
-         {:ok, true_peak} <- measured_number(stats, "input_tp"),
-         {:ok, duration} <- decoded_duration(output.stderr) do
+         true <- FFmpeg.clean_diagnostics?(output.stderr),
+         {:ok, stats} <- FFmpeg.parse_stats(output.stdout),
+         {:ok, loudness} <- FFmpeg.measured_number(stats, "input_i"),
+         {:ok, true_peak} <- FFmpeg.measured_number(stats, "input_tp"),
+         {:ok, duration} <- FFmpeg.decoded_duration(output.stderr) do
       {:ok, %{duration: duration, loudness: loudness, true_peak: true_peak}}
     else
       false -> {:error, :decode_failed}
@@ -1287,45 +1039,8 @@ defmodule SoundShelf.Media do
     end
   end
 
-  defp probe_candidate(path, opts) do
-    case Audio.probe(path, probe_options(opts)) do
-      {:ok, media} -> {:ok, media}
-      {:error, :timeout} -> {:error, :timeout}
-      {:error, :output_limit} -> {:error, :output_limit}
-      {:error, _reason} -> {:error, :invalid_candidate_media}
-    end
-  end
-
-  # The probe rejects a candidate that does not keep the source's approved
-  # codec/container pair. This states the requirement for the verification
-  # result explicitly.
-  defp check_candidate_codec(media, context) do
-    audio = Enum.find(media.streams, &(&1.type == "audio"))
-    codec = context.codec
-
-    if media.container == context.demuxer and match?(%{codec: ^codec}, audio) do
-      :ok
-    else
-      {:error, :invalid_candidate_media}
-    end
-  end
-
-  # The candidate must also keep the source's encoded sample rate and channel
-  # count instead of silently resampling or remixing.
-  defp check_candidate_layout(media, context) do
-    audio = Enum.find(media.streams, &(&1.type == "audio"))
-    sample_rate = context.sample_rate
-    channels = context.channels
-
-    if match?(%{sample_rate: ^sample_rate, channels: ^channels}, audio) do
-      :ok
-    else
-      {:error, :invalid_candidate_media}
-    end
-  end
-
   defp check_loudness(loudness) do
-    if abs(loudness - @target_loudness) <= @verified_loudness_tolerance do
+    if abs(loudness - FFmpeg.target_loudness()) <= @verified_loudness_tolerance do
       :ok
     else
       {:error, :loudness_out_of_range}
@@ -1361,19 +1076,6 @@ defmodule SoundShelf.Media do
 
   defp duration_tolerance(_attempt, source) do
     max(@duration_absolute_tolerance, @duration_relative_tolerance * source)
-  end
-
-  # The candidate and the published master must carry exactly the expected
-  # tags: the entered title and author, the supplied optional values and every
-  # supported source tag. A dropped supported tag fails here.
-  defp check_tags(tags, expected_tags) do
-    expected = Map.new(expected_tags)
-
-    if Enum.all?(@tag_order, fn tag -> Map.get(tags, tag) == Map.get(expected, tag) end) do
-      :ok
-    else
-      {:error, :metadata_mismatch}
-    end
   end
 
   # The source chapters the candidate has to preserve. A chapter is supported
@@ -1469,147 +1171,6 @@ defmodule SoundShelf.Media do
     abs(actual - expected) <= tolerance
   end
 
-  # The source's attached picture decides what the candidate has to carry. A
-  # single JPEG or PNG picture is supported: its payload is measured, so the
-  # candidate can be compared with it. Any other picture is a genuine
-  # unsupported case: it is not mapped into the candidate and it produces a
-  # separate warning instead of an unproven copy.
-  defp expected_artwork(source, media, opts) do
-    case Keyword.get(opts, :supplied_cover) do
-      nil -> artwork_expectation(source, media, opts)
-      path -> supplied_artwork(path, opts)
-    end
-  end
-
-  defp supplied_artwork(path, opts) do
-    with {:ok, %File.Stat{type: :regular}} <- File.lstat(path),
-         codec when codec in ["mjpeg", "png"] <- image_codec(Path.extname(path)),
-         {:ok, digest} <- artwork_digest(path, "image2", opts) do
-      {:ok, %{status: :supplied, digest: digest, codec: codec}}
-    else
-      _invalid -> {:error, :invalid_artwork}
-    end
-  end
-
-  defp image_codec(".jpg"), do: "mjpeg"
-  defp image_codec(".jpeg"), do: "mjpeg"
-  defp image_codec(".png"), do: "png"
-  defp image_codec(_extension), do: nil
-
-  defp artwork_expectation(source, media, opts) do
-    case media.artwork do
-      [artwork] -> supported_artwork(source, artwork, media, opts)
-      [] -> {:ok, %{status: :none, digest: nil}}
-      _multiple -> {:ok, %{status: :unsupported, digest: nil}}
-    end
-  end
-
-  defp supported_artwork(source, artwork, media, opts) do
-    if supported_image?(artwork) do
-      measured_artwork(source, artwork, media, opts)
-    else
-      {:ok, %{status: :unsupported, digest: nil}}
-    end
-  end
-
-  defp measured_artwork(source, artwork, media, opts) do
-    with {:ok, digest} <- artwork_digest(source, media.container, opts) do
-      {:ok, %{status: :supported, digest: digest, codec: artwork["codec_name"]}}
-    end
-  end
-
-  defp supported_image?(artwork), do: artwork["codec_name"] in @supported_image_codecs
-
-  # The safe warning an unsupported attached picture produces. It is a
-  # technical observation about the artwork only: it never changes the audio
-  # result and it never replaces a failed supported-picture check.
-  defp artwork_warning(%{status: :unsupported}), do: @unsupported_artwork_warning
-  defp artwork_warning(_artwork), do: nil
-
-  # The candidate and the published master have to carry the supported
-  # picture: the same presence, the same `attached_pic` disposition and the
-  # same payload. A dropped or replaced picture fails here, before the source
-  # may be cleaned up.
-  defp check_artwork(media, path, context, opts) do
-    case context.expected_artwork.status do
-      status when status in [:supported, :supplied] ->
-        check_supported_artwork(media, path, context, opts)
-
-      _other ->
-        :ok
-    end
-  end
-
-  defp check_supported_artwork(media, path, context, opts) do
-    # The probe lists only the attached pictures, so one entry means exactly
-    # one picture with the `attached_pic` disposition.
-    with [%{"codec_name" => codec}] <- media.artwork,
-         {:ok, digest} <- artwork_digest(path, context.demuxer, opts) do
-      if codec == context.expected_artwork.codec and
-           digest == context.expected_artwork.digest do
-        :ok
-      else
-        {:error, :artwork_mismatch}
-      end
-    else
-      {:error, reason} -> {:error, reason}
-      _other -> {:error, :artwork_mismatch}
-    end
-  end
-
-  # The payload of the attached picture is measured with the MD5 muxer, so
-  # the source and the candidate are compared without writing a file.
-  defp artwork_digest(path, demuxer, opts) do
-    with {:ok, executable} <- executable(opts),
-         {:ok, output} <-
-           Audio.run(executable, digest_arguments(path, demuxer), runner_options(opts)),
-         {:ok, digest} <- parse_digest(output.stdout) do
-      {:ok, digest}
-    else
-      {:error, reason} -> {:error, reason}
-      _other -> {:error, :invalid_artwork}
-    end
-  end
-
-  defp digest_arguments(path, demuxer) do
-    [
-      "-hide_banner",
-      "-nostdin",
-      "-v",
-      "error"
-    ] ++
-      input_arguments(demuxer, path) ++
-      [
-        "-map",
-        "0:v:0",
-        "-c",
-        "copy",
-        "-f",
-        "md5",
-        "-"
-      ]
-  end
-
-  defp parse_digest(stdout) do
-    line =
-      stdout
-      |> String.split("\n", trim: true)
-      |> Enum.find(&String.starts_with?(&1, "MD5="))
-
-    case line do
-      nil -> {:error, :invalid_artwork}
-      digest -> parse_digest_hash(String.replace_prefix(digest, "MD5=", ""))
-    end
-  end
-
-  defp parse_digest_hash(digest) do
-    if Regex.match?(~r/^[0-9a-f]{32}$/, digest) do
-      {:ok, digest}
-    else
-      {:error, :invalid_artwork}
-    end
-  end
-
   defp prepared(attempt, observation) do
     %Prepared{
       candidate_reference: attempt.attempt.candidate_reference,
@@ -1621,12 +1182,12 @@ defmodule SoundShelf.Media do
       true_peak: observation.true_peak,
       source_loudness: attempt.source_loudness,
       normalization_type: attempt.normalization_type,
-      artwork_warning: artwork_warning(attempt.expected_artwork)
+      artwork_warning: Artwork.artwork_warning(attempt.expected_artwork)
     }
   end
 
   defp discard(attempt, opts) do
-    case Storage.discard_candidate_attempt(attempt, storage_options(opts)) do
+    case Storage.discard_candidate_attempt(attempt, FFmpeg.storage_options(opts)) do
       :ok ->
         :ok
 
@@ -1637,57 +1198,6 @@ defmodule SoundShelf.Media do
 
         :ok
     end
-  end
-
-  # The measurement and the verification map the source's one audio stream
-  # explicitly. An automatic stream selection would also select an attached
-  # picture, and the reported output timestamp would then describe the
-  # picture instead of the decoded audio.
-  defp measurement_arguments(source, format) do
-    [
-      "-hide_banner",
-      "-nostdin",
-      "-v",
-      "error",
-      "-stats_period",
-      Integer.to_string(@progress_period_seconds),
-      "-progress",
-      "pipe:2"
-    ] ++
-      input_arguments(format.demuxer, source) ++
-      [
-        "-map",
-        "0:a:0",
-        "-af",
-        loudnorm_filter("print_format=json:stats_file=-", target_true_peak(format)),
-        "-f",
-        "null",
-        "-"
-      ]
-  end
-
-  defp verification_arguments(path, demuxer) do
-    [
-      "-hide_banner",
-      "-nostdin",
-      "-v",
-      "error",
-      "-xerror",
-      "-stats_period",
-      Integer.to_string(@progress_period_seconds),
-      "-progress",
-      "pipe:2"
-    ] ++
-      input_arguments(demuxer, path) ++
-      [
-        "-map",
-        "0:a:0",
-        "-af",
-        loudnorm_filter("print_format=json:stats_file=-"),
-        "-f",
-        "null",
-        "-"
-      ]
   end
 
   # The attempt descriptor is reconstructed from the values the caller
@@ -1706,7 +1216,7 @@ defmodule SoundShelf.Media do
   defp remux_cover(candidate, temporary, format, cover_path, opts) do
     arguments =
       ["-hide_banner", "-nostdin", "-v", "error", "-n", "-copyts"] ++
-        input_arguments(format.demuxer, candidate) ++
+        FFmpeg.input_arguments(format.demuxer, candidate) ++
         ["-protocol_whitelist", "file", "-f", "image2", "-i", cover_path] ++
         [
           "-map",
@@ -1722,208 +1232,18 @@ defmodule SoundShelf.Media do
           "-disposition:v:0",
           "attached_pic",
           "-f",
-          output_muxer(format.codec),
+          FFmpeg.output_muxer(format.codec),
           temporary
         ]
 
     # The produced temporary is validated, hardened and renamed by the
     # storage operation: media only produces the remuxed stream here.
-    with {:ok, executable} <- executable(opts),
-         {:ok, _output} <- Audio.run(executable, arguments, runner_options(opts)) do
+    with {:ok, executable} <- FFmpeg.executable(opts),
+         {:ok, _output} <- Audio.run(executable, arguments, FFmpeg.runner_options(opts)) do
       :ok
     else
       {:error, reason} -> {:error, reason}
       _unexpected -> {:error, :cover_embed_failed}
     end
-  end
-
-  defp encode_arguments(source, format, measurement, path, expected_tags, artwork) do
-    [
-      "-hide_banner",
-      "-nostdin",
-      "-v",
-      "error",
-      "-n"
-    ] ++
-      input_arguments(format.demuxer, source) ++
-      [
-        "-map",
-        "0:a:0",
-        "-map_metadata",
-        "0",
-        "-map_chapters",
-        "0",
-        "-af",
-        loudnorm_filter(encode_filter_options(measurement), target_true_peak(format)),
-        "-ar",
-        Integer.to_string(format.sample_rate),
-        "-ac",
-        Integer.to_string(format.channels)
-      ] ++
-      artwork_arguments(artwork) ++
-      encoder_arguments(format) ++
-      metadata_arguments(expected_tags) ++
-      [
-        "-f",
-        output_muxer(format.codec),
-        path
-      ]
-  end
-
-  # The supported attached picture is copied into the candidate inside the
-  # same encode, so the audio is never encoded twice. An unsupported picture
-  # is not mapped at all.
-  defp artwork_arguments(%{status: :supported}) do
-    ["-map", "0:v:0", "-c:v", "copy", "-disposition:v:0", "attached_pic"]
-  end
-
-  defp artwork_arguments(_artwork), do: []
-
-  # The candidate carries the entered title and author, the supplied optional
-  # values and the preserved source tags. Every one of them is written
-  # explicitly, so the result does not depend on the muxer copying them.
-  defp metadata_arguments(expected_tags) do
-    Enum.flat_map(expected_tags, fn {tag, value} ->
-      ["-metadata", "#{tag}=#{value}"]
-    end)
-  end
-
-  # Every input pass permits only local files and forces the source's one
-  # approved demuxer. A MOV input additionally has its external data
-  # references and absolute-path aliases disabled, all before -i.
-  defp input_arguments(demuxer, path) do
-    ["-protocol_whitelist", "file", "-f", demuxer] ++
-      mov_isolation(demuxer) ++ ["-i", path]
-  end
-
-  defp mov_isolation("mov"), do: ["-enable_drefs", "0", "-use_absolute_path", "0"]
-  defp mov_isolation(_demuxer), do: []
-
-  defp encoder_arguments(%{codec: "mp3"}), do: ["-c:a", "libmp3lame", "-q:a", "2"]
-
-  defp encoder_arguments(%{codec: "aac", channels: 1}),
-    do: ["-c:a", "aac", "-profile:a", "aac_low", "-b:a", "64k"]
-
-  defp encoder_arguments(%{codec: "aac", channels: 2}),
-    do: ["-c:a", "aac", "-profile:a", "aac_low", "-b:a", "128k"]
-
-  defp output_muxer("mp3"), do: "mp3"
-  defp output_muxer("aac"), do: "ipod"
-
-  # A clean run writes only progress blocks to the diagnostic stream. Any
-  # other line is an FFmpeg error, so the decode did not complete.
-  defp clean_diagnostics?(stderr) do
-    stderr
-    |> String.split("\n", trim: true)
-    |> Enum.all?(&progress_line?/1)
-  end
-
-  defp progress_line?(line) do
-    Regex.match?(~r/^[a-z_]+=/, line)
-  end
-
-  # The decoded duration is the last output timestamp FFmpeg reported. It
-  # describes the audio that was really decoded, not the duration the
-  # container advertises.
-  defp decoded_duration(stderr) do
-    case progress_value(stderr, "out_time_us") do
-      {:ok, microseconds} when microseconds > 0 ->
-        {:ok, microseconds / 1_000_000}
-
-      _other ->
-        {:error, :decode_failed}
-    end
-  end
-
-  defp progress_value(stderr, key) do
-    value =
-      stderr
-      |> String.split("\n")
-      |> Enum.reverse()
-      |> Enum.find_value(fn line ->
-        case String.split(line, "=", parts: 2) do
-          [^key, value] -> value
-          _other -> nil
-        end
-      end)
-
-    case value do
-      nil ->
-        :error
-
-      value ->
-        case Integer.parse(value) do
-          {number, ""} -> {:ok, number}
-          _other -> :error
-        end
-    end
-  end
-
-  defp loudnorm_filter(options, true_peak \\ @target_true_peak) do
-    "loudnorm=I=#{@target_loudness}:TP=#{true_peak}:#{options}"
-  end
-
-  defp target_true_peak(%{codec: "aac"}), do: @aac_target_true_peak
-  defp target_true_peak(_format), do: @target_true_peak
-
-  defp encode_filter_options(measurement) do
-    Enum.join(
-      [
-        "measured_I=#{measurement.input_i}",
-        "measured_TP=#{measurement.input_tp}",
-        "measured_LRA=#{measurement.input_lra}",
-        "measured_thresh=#{measurement.input_thresh}",
-        "offset=#{measurement.target_offset}",
-        "linear=true",
-        "print_format=json",
-        "stats_file=-"
-      ],
-      ":"
-    )
-  end
-
-  defp parse_stats(stdout) do
-    case Jason.decode(stdout) do
-      {:ok, stats} when is_map(stats) -> {:ok, stats}
-      _other -> {:error, :invalid_measurement}
-    end
-  end
-
-  # The encode statistics only report which normalization mode was applied, so
-  # an unreadable report never fails an otherwise successful encode.
-  defp encode_stats(stdout) do
-    case parse_stats(stdout) do
-      {:ok, stats} -> stats
-      {:error, _reason} -> %{}
-    end
-  end
-
-  defp normalization_type(stats) do
-    case stats do
-      %{"normalization_type" => "linear"} -> :linear
-      %{"normalization_type" => "dynamic"} -> :dynamic
-      _other -> nil
-    end
-  end
-
-  defp executable(opts) do
-    case Keyword.get(opts, :executable, System.find_executable("ffmpeg")) do
-      executable when is_binary(executable) -> {:ok, executable}
-      _other -> {:error, :executable_not_found}
-    end
-  end
-
-  defp runner_options(opts) do
-    [
-      timeout: Keyword.get(opts, :timeout, @default_timeout),
-      output_limit: Keyword.get(opts, :output_limit, @default_output_limit),
-      diagnostic_limit: Keyword.get(opts, :diagnostic_limit, @default_diagnostic_limit)
-    ]
-  end
-
-  defp probe_options(opts), do: Keyword.get(opts, :probe, [])
-
-  defp storage_options(opts) do
-    Keyword.take(opts, [:root, :sync_directory_fun, :before_claim_link])
   end
 end
