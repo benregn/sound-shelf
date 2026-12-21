@@ -458,7 +458,7 @@ defmodule SoundShelf.Yoto.DeliveryWorkerTest do
       # The stable view is released after the upload.
       book_directory = Path.dirname(master_file)
       entries = File.ls!(book_directory)
-      refute Enum.any?(entries, &String.starts_with?(&1, ".send-view-"))
+      refute Enum.any?(entries, &String.starts_with?(&1, ".stable-view-"))
     end
 
     test "a restore overlapping checksum and upload still uploads the checksummed version",

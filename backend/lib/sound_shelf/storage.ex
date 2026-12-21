@@ -43,7 +43,7 @@ defmodule SoundShelf.Storage do
   @source_name ~r/^\.source-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
   @backup_file_name ~r/^.+\.pre-chapters-(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z-\d{6}\.(?:mp3|m4a)$/
   @restore_claim_name ~r/^\.restore-(\d{8}T\d{6}Z)(?:-\d{6})?-(\d{8}T\d{6}Z-\d{6})\.(mp3|m4a)$/
-  @send_view_name ~r/^\.send-view-(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+  @stable_view_name ~r/^\.stable-view-(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
   @replacement_temp_name ~r/^\.replace-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(mp3|m4a)(\.ffmeta)?$/
   @backup_directory ".pre-chapters"
   @backup_max_age_seconds 30 * 86_400
@@ -632,6 +632,62 @@ defmodule SoundShelf.Storage do
     end
   end
 
+  @doc """
+  Hands out one private stable view of the book's owned master for the
+  duration of the caller's callback.
+
+  The reference is the book's owned master reference, revalidated on every
+  use: the storage root, the owner marker, the reserved directory and the
+  master itself as a private owned regular file — exactly the
+  `resolve_master/2` validation chain. Nothing the caller supplies is a
+  path.
+
+  On success the operation links one private hard link of the master inside
+  the master's own book directory under the strict stable-view name
+  `.stable-view-<timestamp>-<uuid>`. The grammar is owned by this module
+  alone: created here, released here and interpreted here. The name
+  carries its creation time because the link shares the master's inode and
+  can never carry its own age. The book directory is synced before the
+  view is handed out, so the name is durable before anything reads it.
+
+  The link shares the master's inode, so the version it names stays
+  readable and byte-stable even when the master path is atomically
+  replaced mid-use. Which version the link captures is unspecified under a
+  racing replacement; it is always exactly one consistent version.
+
+  The callback's result is returned unchanged, success or error. The
+  release is not optional and not the caller's: after the callback returns
+  or raises, the operation removes exactly the one name it created.
+  Release is best-effort — a vanished name is not an error, and a release
+  failure never changes the callback's result. A name leaked by a hard
+  kill is one extra private name for the master's inode; the sweep removes
+  it once the creation time in its strict name is a full day old.
+  """
+  @spec with_stable_view(Master.t(), (String.t() -> result), keyword()) ::
+          result | {:error, atom()}
+        when result: var
+  def with_stable_view(reference, view_use, opts \\ [])
+
+  def with_stable_view(reference, view_use, opts) when is_function(view_use, 1) do
+    stat_fun = stat_fun(opts)
+    sync_fun = Keyword.get(opts, :sync_directory_fun, &sync_directory/1)
+
+    with {:ok, root} <- storage_root(opts),
+         {:ok, identity, directory} <- reservation_parts(reference),
+         {:ok, master} <- master_reference_parts(reference, directory),
+         :ok <- validate_root(root, stat_fun),
+         book_path = Path.join(root, directory),
+         :ok <- validate_owned_book(book_path, identity, directory, stat_fun),
+         master_path = Path.join(book_path, master),
+         {:ok, ^master_path} <- resolve_master_file(master_path, stat_fun) do
+      acquire_stable_view(master_path, book_path, view_use, sync_fun)
+    else
+      {:error, reason} -> {:error, view_reason(reason)}
+    end
+  end
+
+  def with_stable_view(_reference, _view_use, _opts), do: {:error, :invalid_reference}
+
   @doc "Resolves a book's known private supplied cover without following symlinks."
   @spec resolve_cover(Cover.t(), keyword()) :: {:ok, String.t()} | {:error, atom()}
   def resolve_cover(reference, opts \\ []) do
@@ -672,8 +728,8 @@ defmodule SoundShelf.Storage do
   survive the backup name's expiry. Every live attempt refreshes its claim
   first, so a claim old enough for this sweep is cleanup rather than active
   protection. Abandoned replacement temporaries and
-  send views are removed once they are a full day old — temporaries by
-  their own modification time, send views by the creation time in their
+  stable views are removed once they are a full day old — temporaries by
+  their own modification time, stable views by the creation time in their
   name, since they are hard links too.
 
   Temporaries are additionally protected by the replacement attempt's own
@@ -2160,7 +2216,7 @@ defmodule SoundShelf.Storage do
     end
   end
 
-  defp view_creation_posix(name), do: creation_posix(@send_view_name, name)
+  defp view_creation_posix(name), do: creation_posix(@stable_view_name, name)
 
   defp creation_posix(pattern, name) do
     case Regex.run(pattern, name) do
@@ -2185,7 +2241,7 @@ defmodule SoundShelf.Storage do
   end
 
   # Abandoned replacement temporaries are freshly created files, so their
-  # modification time is their age; an abandoned send view is a hard link
+  # modification time is their age; an abandoned stable view is a hard link
   # and carries its creation time in its name for the same reason the
   # backup does. Only files older than a full day are removed: no
   # legitimate remux or upload runs that long, so an active attempt is
@@ -2207,7 +2263,7 @@ defmodule SoundShelf.Storage do
       Regex.match?(@replacement_temp_name, name) ->
         remove_stale_file(path, cutoff)
 
-      Regex.match?(@send_view_name, name) ->
+      Regex.match?(@stable_view_name, name) ->
         remove_stale_view(path, name, cutoff)
 
       true ->
@@ -2504,6 +2560,79 @@ defmodule SoundShelf.Storage do
   defp master_reason(:master_missing), do: :master_missing
   defp master_reason(:unsafe_file), do: :unsafe_file
   defp master_reason(_reason), do: :invalid_reference
+
+  # The view exists only inside the bracket: the link is created, the book
+  # directory is synced so the name is durable before anything reads it,
+  # and the callback consumes it. A link or sync failure never hands out a
+  # view, and a link created before the failed sync is removed again —
+  # acquisition failed, so nothing may leak outside the bracket.
+  defp acquire_stable_view(master_path, book_path, view_use, sync_fun) do
+    case link_stable_view(master_path, book_path, 0) do
+      {:ok, view_path} ->
+        case sync_directory_check(sync_fun, book_path) do
+          :ok ->
+            consume_stable_view(view_path, view_use)
+
+          {:error, _reason} ->
+            release_stable_view(view_path)
+            {:error, :view_failed}
+        end
+
+      {:error, reason} ->
+        {:error, view_reason(reason)}
+    end
+  end
+
+  # The view is one exclusive hard link of the master inside the master's
+  # own book directory — the same filesystem by construction — so it can
+  # never overwrite anything and a uuid collision is a bounded retry, never
+  # a failure mode of its own.
+  defp link_stable_view(_master_path, _book_path, 3), do: {:error, :view_failed}
+
+  defp link_stable_view(master_path, book_path, attempt) do
+    view_path = Path.join(book_path, stable_view_name())
+
+    case File.ln(master_path, view_path) do
+      :ok -> {:ok, view_path}
+      {:error, :eexist} -> link_stable_view(master_path, book_path, attempt + 1)
+      {:error, _reason} -> {:error, :view_failed}
+    end
+  end
+
+  # The strict name carries its creation time because the link shares the
+  # master's inode: the inode's modification time is the master's age,
+  # never the view's, so the name is the only durable record of when the
+  # view was created.
+  defp stable_view_name do
+    timestamp = Calendar.strftime(DateTime.utc_now(), "%Y%m%dT%H%M%SZ")
+    ".stable-view-" <> timestamp <> "-" <> Ash.UUIDv7.generate()
+  end
+
+  # The release is not optional and not the caller's: exactly the one name
+  # the operation created is removed after the callback returns or raises.
+  defp consume_stable_view(view_path, view_use) do
+    try do
+      view_use.(view_path)
+    after
+      release_stable_view(view_path)
+    end
+  end
+
+  # Release is best-effort: a vanished name is not an error, and a release
+  # failure never changes the callback's result. A name leaked by a hard
+  # kill is one extra private name for the master's inode, and the sweep
+  # removes it once the creation time in its strict name is a full day old.
+  defp release_stable_view(view_path) do
+    File.rm(view_path)
+    :ok
+  end
+
+  defp view_reason(:not_owned), do: :not_owned
+  defp view_reason(:unsafe_storage_root), do: :unsafe_storage_root
+  defp view_reason(:master_missing), do: :master_missing
+  defp view_reason(:unsafe_file), do: :unsafe_file
+  defp view_reason(:view_failed), do: :view_failed
+  defp view_reason(_reason), do: :invalid_reference
 
   defp verify_attempt_directory(attempt_path, stat_fun) do
     case stat_fun.(attempt_path) do
