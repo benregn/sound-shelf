@@ -2,3 +2,6 @@
 # devenv points DEVELOPER_DIR at a Nix Apple SDK that has xcrun but no python3;
 # leaving it set makes /usr/bin/python3 and xcrun resolve through each other forever.
 unset DEVELOPER_DIR
+
+# Keep an older-branch config from regenerating the shared hook without this rc file.
+export LEFTHOOK_NO_AUTO_INSTALL=1
