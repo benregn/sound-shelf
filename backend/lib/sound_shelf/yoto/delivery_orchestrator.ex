@@ -28,6 +28,7 @@ defmodule SoundShelf.Yoto.DeliveryOrchestrator do
 
   alias SoundShelf.AshError
   alias SoundShelf.Library
+  alias SoundShelf.Storage
   alias SoundShelf.Yoto
   alias SoundShelf.Yoto.AccessToken
   alias SoundShelf.Yoto.Client
@@ -61,22 +62,38 @@ defmodule SoundShelf.Yoto.DeliveryOrchestrator do
   end
 
   defp prepare_delivery(delivery) do
-    with {:ok, master} <- master(delivery.audiobook_id),
-         {:ok, master} <- stable_master_view(master) do
-      # The link is filesystem state beyond this process, so the release is
-      # an `after` like the cover remux cleanup: a crash must not depend on
-      # the error path being reached. A link leaked by a hard kill is one
-      # extra private name for the master's inode.
-      try do
-        prepare_stable_delivery(delivery, master)
-      after
-        release_stable_view(master.path)
+    with {:ok, master} <- master(delivery.audiobook_id) do
+      # The storage bracket owns the view's creation and release: the
+      # checksum, the upload and everything downstream read exactly the one
+      # consistent version it names. An acquisition failure is the same
+      # unavailable master it has always been.
+      case Storage.with_stable_view(master.reference, fn view_path ->
+             prepare_stable_delivery(delivery, %{master | path: view_path})
+           end) do
+        {:error, reason}
+        when reason in [
+               :master_missing,
+               :not_owned,
+               :unsafe_file,
+               :unsafe_storage_root,
+               :invalid_reference,
+               :view_failed
+             ] ->
+          {:error, :master_unavailable}
+
+        result ->
+          result
       end
     end
   end
 
   defp prepare_stable_delivery(delivery, master) do
-    with {:ok, checksum} <- master_checksum(master.path, master.size),
+    # The size check runs on the view before any network I/O, so the
+    # checksum and the upload below describe exactly the version the
+    # provider is told about.
+    with {:ok, size} <- master_size(master.path),
+         master = Map.put(master, :size, size),
+         {:ok, checksum} <- master_checksum(master.path, master.size),
          {:ok, token} <- access_token(),
          {:ok, upload} <- request_upload(token, checksum, master.filename),
          :ok <- put_master(upload, master),
@@ -86,43 +103,6 @@ defmodule SoundShelf.Yoto.DeliveryOrchestrator do
       enriched = cover_enriched_payload(delivery, token, payload)
       {:ok, %{token: token, title: title, payload: enriched}}
     end
-  end
-
-  # The stable view is one private hard link of the master inside the
-  # master's own directory — the same filesystem by construction. The size
-  # check runs on the link, so the checksum and the upload below describe
-  # exactly the version the provider is told about. The name carries its
-  # creation time because the link shares the master's inode: the inode's
-  # modification time is the master's age, never the view's, so the name is
-  # the only durable record of when the view was created.
-  defp stable_master_view(master) do
-    timestamp = Calendar.strftime(DateTime.utc_now(), "%Y%m%dT%H%M%SZ")
-
-    view =
-      master.path
-      |> Path.dirname()
-      |> Path.join(".send-view-" <> timestamp <> "-" <> Ecto.UUID.generate())
-
-    with :ok <- link_master_view(master.path, view),
-         {:ok, size} <- master_size(view) do
-      {:ok, master |> Map.put(:path, view) |> Map.put(:size, size)}
-    else
-      {:error, code} ->
-        File.rm(view)
-        {:error, code}
-    end
-  end
-
-  defp link_master_view(master_path, view) do
-    case File.ln(master_path, view) do
-      :ok -> :ok
-      {:error, _reason} -> {:error, :master_unavailable}
-    end
-  end
-
-  defp release_stable_view(view) do
-    File.rm(view)
-    :ok
   end
 
   # The saved cover is best-effort enrichment of the one playlist create.
@@ -176,10 +156,23 @@ defmodule SoundShelf.Yoto.DeliveryOrchestrator do
   end
 
   defp master(audiobook_id) do
-    with {:ok, %{outcome: :available, path: path, filename: filename, media_type: media_type}} <-
-           Library.master_download(audiobook_id),
+    with {:ok,
+          %{
+            outcome: :available,
+            path: path,
+            reference: reference,
+            filename: filename,
+            media_type: media_type
+          }} <- Library.master_download(audiobook_id),
          {:ok, title} <- audiobook_title(audiobook_id) do
-      {:ok, %{path: path, filename: filename, media_type: media_type, title: title}}
+      {:ok,
+       %{
+         reference: reference,
+         path: path,
+         filename: filename,
+         media_type: media_type,
+         title: title
+       }}
     else
       {:ok, _unavailable_download} -> {:error, :master_unavailable}
       {:error, code} -> {:error, code}
