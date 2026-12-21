@@ -303,6 +303,75 @@ defmodule SoundShelf.Library.ImportWorkerTest do
     assert decodes?(master)
   end
 
+  test "a post-replacement sync failure stops before publication and the retry reprepares",
+       %{tmp_dir: tmp_dir, storage_root: storage_root} do
+    cover = MediaFixtures.replacement_png(tmp_dir)
+    cover_bytes = File.read!(cover)
+
+    Req.Test.stub(__MODULE__, fn conn ->
+      conn
+      |> Plug.Conn.put_resp_header("content-type", "image/png")
+      |> Plug.Conn.resp(:ok, cover_bytes)
+    end)
+
+    # The source carries its own artwork, different from the supplied
+    # cover: publishing the changed candidate under the fallback would
+    # verify it against artwork it no longer carries.
+    source = MediaFixtures.decorated(tmp_dir, "mp3", "libmp3lame", measurable: true, duration: 4)
+
+    {audiobook, _reference} =
+      accept_upload(tmp_dir, storage_root, source, cover_image_url: "https://covers.example/sync-fails.png")
+
+    # Directory syncs fail only while the replacement's liveness marker
+    # exists — exactly the post-rename syncs inside the protected window.
+    # Every other sync of the import runs outside it.
+    sync_fun = fn path ->
+      marker =
+        if path |> Path.basename() |> String.starts_with?(".attempt-") do
+          path |> Path.dirname() |> Path.join(".replace-in-progress")
+        else
+          Path.join(path, ".replace-in-progress")
+        end
+
+      if File.exists?(marker), do: {:error, :sync_failed}, else: :ok
+    end
+
+    assert {:error, :post_replace_sync_failed} =
+             ImportWorker.import_audiobook(audiobook.id,
+               root: storage_root,
+               cover_test_plug: {Req.Test, __MODULE__},
+               media_opts: [sync_directory_fun: sync_fun]
+             )
+
+    # Nothing was published and nothing of the changed candidate survives:
+    # the book holds neither a master nor an attempt directory, and the
+    # record waits for its retry.
+    processing = Library.get_audiobook!(audiobook.id)
+    assert processing.state == :processing
+    assert processing.master_path == nil
+    book = Path.join(storage_root, processing.storage_directory)
+    refute book |> Path.join("The Long Book.mp3") |> File.exists?()
+
+    refute book
+           |> File.ls!()
+           |> Enum.any?(&String.starts_with?(&1, ".attempt-"))
+
+    # The retry reprepares from the retained source and publishes the
+    # master carrying the supplied artwork.
+    assert :ok =
+             ImportWorker.import_audiobook(audiobook.id,
+               root: storage_root,
+               cover_test_plug: {Req.Test, __MODULE__}
+             )
+
+    ready = Library.get_audiobook!(audiobook.id)
+    assert ready.state == :ready
+    assert ready.cover_error == nil
+    master = Path.join(storage_root, ready.master_path)
+    assert artwork_digest(master) != artwork_digest(source)
+    assert decodes?(master)
+  end
+
   test "keeps audio usable and records a cover warning when the optional fetch fails", %{
     tmp_dir: tmp_dir,
     storage_root: storage_root
