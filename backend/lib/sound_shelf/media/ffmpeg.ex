@@ -1,0 +1,413 @@
+defmodule SoundShelf.Media.FFmpeg do
+  @moduledoc """
+  Internal FFmpeg invocation and media-format policy for the media namespace.
+
+  This shared substrate resolves owned sources, validates the supported codec
+  and container pairs, builds shell-free measurement, encoding and verification
+  argument arrays, isolates MOV inputs, and parses FFmpeg progress,
+  diagnostics and loudness statistics. It is not part of the public media
+  facade.
+  """
+
+  alias SoundShelf.Audio
+  alias SoundShelf.Storage
+
+  @target_loudness -16.0
+  @target_true_peak -2.0
+  # Native AAC can overshoot the post-loudnorm PCM true peak. This target is
+  # measured against the high-crest fixture and the authorized recording.
+  @aac_target_true_peak -4.125
+  # The sample rates libmp3lame accepts for MPEG audio.
+  @mp3_sample_rates [8_000, 11_025, 12_000, 16_000, 22_050, 24_000, 32_000, 44_100, 48_000]
+  # The sample rates FFmpeg's native AAC encoder accepts.
+  @aac_sample_rates [
+    7_350,
+    8_000,
+    11_025,
+    12_000,
+    16_000,
+    22_050,
+    24_000,
+    32_000,
+    44_100,
+    48_000,
+    64_000,
+    88_200,
+    96_000
+  ]
+  # FFmpeg writes a progress block at most this often. One block per hour
+  # keeps the diagnostic output of a long recording bounded.
+  @progress_period_seconds 3600
+  @default_timeout 6 * 60 * 60 * 1_000
+  @default_output_limit 262_144
+  @default_diagnostic_limit 262_144
+
+  def target_loudness, do: @target_loudness
+
+  def resolve(reference, opts) do
+    case Storage.resolve_source(reference, storage_options(opts)) do
+      {:ok, source} -> {:ok, source}
+      {:error, _reason} -> {:error, :invalid_reference}
+    end
+  end
+
+  def supported_format(media) do
+    with {:ok, stream} <- audio_stream(media),
+         :ok <- check_pair(media.codec, media.container),
+         :ok <- check_channels(stream.channels),
+         :ok <- check_sample_rate(media.codec, stream.sample_rate) do
+      {:ok,
+       %{
+         codec: media.codec,
+         demuxer: media.container,
+         sample_rate: stream.sample_rate,
+         channels: stream.channels
+       }}
+    end
+  end
+
+  defp audio_stream(media) do
+    case Enum.find(media.streams, &(&1.type == "audio")) do
+      nil -> {:error, :invalid_media}
+      stream -> {:ok, stream}
+    end
+  end
+
+  defp check_pair("mp3", "mp3"), do: :ok
+  defp check_pair("aac", "mov"), do: :ok
+  defp check_pair(_codec, _container), do: {:error, :unsupported_format}
+
+  defp check_channels(channels) when channels in [1, 2], do: :ok
+  defp check_channels(_channels), do: {:error, :unsupported_channels}
+
+  defp check_sample_rate("mp3", rate) when rate in @mp3_sample_rates, do: :ok
+  defp check_sample_rate("aac", rate) when rate in @aac_sample_rates, do: :ok
+  defp check_sample_rate(_codec, _rate), do: {:error, :unsupported_sample_rate}
+
+  # The probe rejects a candidate that does not keep the source's approved
+  # codec/container pair. This states the requirement for the verification
+  # result explicitly.
+  def check_candidate_codec(media, context) do
+    audio = Enum.find(media.streams, &(&1.type == "audio"))
+    codec = context.codec
+
+    if media.container == context.demuxer and match?(%{codec: ^codec}, audio) do
+      :ok
+    else
+      {:error, :invalid_candidate_media}
+    end
+  end
+
+  # The candidate must also keep the source's encoded sample rate and channel
+  # count instead of silently resampling or remixing.
+  def check_candidate_layout(media, context) do
+    audio = Enum.find(media.streams, &(&1.type == "audio"))
+    sample_rate = context.sample_rate
+    channels = context.channels
+
+    if match?(%{sample_rate: ^sample_rate, channels: ^channels}, audio) do
+      :ok
+    else
+      {:error, :invalid_candidate_media}
+    end
+  end
+
+  # The measurement pass measures the source loudness and reports how much
+  # audio the source really decodes to.
+  def measure(source, format, opts) do
+    with {:ok, executable} <- executable(opts),
+         {:ok, output} <-
+           Audio.run(
+             executable,
+             measurement_arguments(source, format),
+             runner_options(opts)
+           ),
+         {:ok, stats} <- parse_stats(output.stdout),
+         {:ok, values} <- measured_values(stats),
+         {:ok, duration} <- decoded_duration(output.stderr) do
+      {:ok, %{values: values, duration: duration}}
+    end
+  end
+
+  defp measured_values(stats) do
+    with {:ok, input_i} <- measured_number(stats, "input_i"),
+         {:ok, input_tp} <- measured_number(stats, "input_tp"),
+         {:ok, input_lra} <- measured_number(stats, "input_lra"),
+         {:ok, input_thresh} <- measured_number(stats, "input_thresh"),
+         {:ok, target_offset} <- measured_number(stats, "target_offset") do
+      {:ok,
+       %{
+         input_i: input_i,
+         input_tp: input_tp,
+         input_lra: input_lra,
+         input_thresh: input_thresh,
+         target_offset: target_offset
+       }}
+    end
+  end
+
+  # Float.parse rejects malformed and non-finite values, so a measurement that
+  # is not a finite number never reaches the encoder or the result.
+  def measured_number(stats, key) do
+    case Map.fetch(stats, key) do
+      {:ok, value} when is_binary(value) ->
+        case Float.parse(value) do
+          {number, ""} -> {:ok, number}
+          _other -> {:error, :unmeasurable_audio}
+        end
+
+      _other ->
+        {:error, :invalid_measurement}
+    end
+  end
+
+  def probe_candidate(path, opts) do
+    case Audio.probe(path, probe_options(opts)) do
+      {:ok, media} -> {:ok, media}
+      {:error, :timeout} -> {:error, :timeout}
+      {:error, :output_limit} -> {:error, :output_limit}
+      {:error, _reason} -> {:error, :invalid_candidate_media}
+    end
+  end
+
+  # The measurement and the verification map the source's one audio stream
+  # explicitly. An automatic stream selection would also select an attached
+  # picture, and the reported output timestamp would then describe the
+  # picture instead of the decoded audio.
+  defp measurement_arguments(source, format) do
+    [
+      "-hide_banner",
+      "-nostdin",
+      "-v",
+      "error",
+      "-stats_period",
+      Integer.to_string(@progress_period_seconds),
+      "-progress",
+      "pipe:2"
+    ] ++
+      input_arguments(format.demuxer, source) ++
+      [
+        "-map",
+        "0:a:0",
+        "-af",
+        loudnorm_filter("print_format=json:stats_file=-", target_true_peak(format)),
+        "-f",
+        "null",
+        "-"
+      ]
+  end
+
+  def verification_arguments(path, demuxer) do
+    [
+      "-hide_banner",
+      "-nostdin",
+      "-v",
+      "error",
+      "-xerror",
+      "-stats_period",
+      Integer.to_string(@progress_period_seconds),
+      "-progress",
+      "pipe:2"
+    ] ++
+      input_arguments(demuxer, path) ++
+      [
+        "-map",
+        "0:a:0",
+        "-af",
+        loudnorm_filter("print_format=json:stats_file=-"),
+        "-f",
+        "null",
+        "-"
+      ]
+  end
+
+  def encode_arguments(source, format, measurement, path, expected_tags, artwork) do
+    [
+      "-hide_banner",
+      "-nostdin",
+      "-v",
+      "error",
+      "-n"
+    ] ++
+      input_arguments(format.demuxer, source) ++
+      [
+        "-map",
+        "0:a:0",
+        "-map_metadata",
+        "0",
+        "-map_chapters",
+        "0",
+        "-af",
+        loudnorm_filter(encode_filter_options(measurement), target_true_peak(format)),
+        "-ar",
+        Integer.to_string(format.sample_rate),
+        "-ac",
+        Integer.to_string(format.channels)
+      ] ++
+      artwork_arguments(artwork) ++
+      encoder_arguments(format) ++
+      metadata_arguments(expected_tags) ++
+      [
+        "-f",
+        output_muxer(format.codec),
+        path
+      ]
+  end
+
+  # The supported attached picture is copied into the candidate inside the
+  # same encode, so the audio is never encoded twice. An unsupported picture
+  # is not mapped at all.
+  defp artwork_arguments(%{status: :supported}) do
+    ["-map", "0:v:0", "-c:v", "copy", "-disposition:v:0", "attached_pic"]
+  end
+
+  defp artwork_arguments(_artwork), do: []
+
+  # The candidate carries the entered title and author, the supplied optional
+  # values and the preserved source tags. Every one of them is written
+  # explicitly, so the result does not depend on the muxer copying them.
+  defp metadata_arguments(expected_tags) do
+    Enum.flat_map(expected_tags, fn {tag, value} ->
+      ["-metadata", "#{tag}=#{value}"]
+    end)
+  end
+
+  # Every input pass permits only local files and forces the source's one
+  # approved demuxer. A MOV input additionally has its external data
+  # references and absolute-path aliases disabled, all before -i.
+  def input_arguments(demuxer, path) do
+    ["-protocol_whitelist", "file", "-f", demuxer] ++
+      mov_isolation(demuxer) ++ ["-i", path]
+  end
+
+  defp mov_isolation("mov"), do: ["-enable_drefs", "0", "-use_absolute_path", "0"]
+  defp mov_isolation(_demuxer), do: []
+
+  defp encoder_arguments(%{codec: "mp3"}), do: ["-c:a", "libmp3lame", "-q:a", "2"]
+
+  defp encoder_arguments(%{codec: "aac", channels: 1}),
+    do: ["-c:a", "aac", "-profile:a", "aac_low", "-b:a", "64k"]
+
+  defp encoder_arguments(%{codec: "aac", channels: 2}),
+    do: ["-c:a", "aac", "-profile:a", "aac_low", "-b:a", "128k"]
+
+  def output_muxer("mp3"), do: "mp3"
+  def output_muxer("aac"), do: "ipod"
+
+  # A clean run writes only progress blocks to the diagnostic stream. Any
+  # other line is an FFmpeg error, so the decode did not complete.
+  def clean_diagnostics?(stderr) do
+    stderr
+    |> String.split("\n", trim: true)
+    |> Enum.all?(&progress_line?/1)
+  end
+
+  defp progress_line?(line) do
+    Regex.match?(~r/^[a-z_]+=/, line)
+  end
+
+  # The decoded duration is the last output timestamp FFmpeg reported. It
+  # describes the audio that was really decoded, not the duration the
+  # container advertises.
+  def decoded_duration(stderr) do
+    case progress_value(stderr, "out_time_us") do
+      {:ok, microseconds} when microseconds > 0 ->
+        {:ok, microseconds / 1_000_000}
+
+      _other ->
+        {:error, :decode_failed}
+    end
+  end
+
+  defp progress_value(stderr, key) do
+    value =
+      stderr
+      |> String.split("\n")
+      |> Enum.reverse()
+      |> Enum.find_value(fn line ->
+        case String.split(line, "=", parts: 2) do
+          [^key, value] -> value
+          _other -> nil
+        end
+      end)
+
+    case value do
+      nil ->
+        :error
+
+      value ->
+        case Integer.parse(value) do
+          {number, ""} -> {:ok, number}
+          _other -> :error
+        end
+    end
+  end
+
+  defp loudnorm_filter(options, true_peak \\ @target_true_peak) do
+    "loudnorm=I=#{@target_loudness}:TP=#{true_peak}:#{options}"
+  end
+
+  defp target_true_peak(%{codec: "aac"}), do: @aac_target_true_peak
+  defp target_true_peak(_format), do: @target_true_peak
+
+  defp encode_filter_options(measurement) do
+    Enum.join(
+      [
+        "measured_I=#{measurement.input_i}",
+        "measured_TP=#{measurement.input_tp}",
+        "measured_LRA=#{measurement.input_lra}",
+        "measured_thresh=#{measurement.input_thresh}",
+        "offset=#{measurement.target_offset}",
+        "linear=true",
+        "print_format=json",
+        "stats_file=-"
+      ],
+      ":"
+    )
+  end
+
+  def parse_stats(stdout) do
+    case Jason.decode(stdout) do
+      {:ok, stats} when is_map(stats) -> {:ok, stats}
+      _other -> {:error, :invalid_measurement}
+    end
+  end
+
+  # The encode statistics only report which normalization mode was applied, so
+  # an unreadable report never fails an otherwise successful encode.
+  def encode_stats(stdout) do
+    case parse_stats(stdout) do
+      {:ok, stats} -> stats
+      {:error, _reason} -> %{}
+    end
+  end
+
+  def normalization_type(stats) do
+    case stats do
+      %{"normalization_type" => "linear"} -> :linear
+      %{"normalization_type" => "dynamic"} -> :dynamic
+      _other -> nil
+    end
+  end
+
+  def executable(opts) do
+    case Keyword.get(opts, :executable, System.find_executable("ffmpeg")) do
+      executable when is_binary(executable) -> {:ok, executable}
+      _other -> {:error, :executable_not_found}
+    end
+  end
+
+  def runner_options(opts) do
+    [
+      timeout: Keyword.get(opts, :timeout, @default_timeout),
+      output_limit: Keyword.get(opts, :output_limit, @default_output_limit),
+      diagnostic_limit: Keyword.get(opts, :diagnostic_limit, @default_diagnostic_limit)
+    ]
+  end
+
+  def probe_options(opts), do: Keyword.get(opts, :probe, [])
+
+  def storage_options(opts) do
+    Keyword.take(opts, [:root, :sync_directory_fun, :before_claim_link])
+  end
+end
