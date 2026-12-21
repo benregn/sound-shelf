@@ -1,0 +1,19 @@
+backend/lib/sound_shelf/library/audiobook/actions/master_download.ex
+  s_e19f42903d541b::t_2bd18b0a6deb9d 48-52,86,93
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a347fb46aabcba7a24908ad2194837a435eac2ff",
+  "prompts": {},
+  "sessions": {
+    "s_e19f42903d541b": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a29791-997d-778d-8236-1abc823f73fb",
+        "model": "swe-2-1"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
