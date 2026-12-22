@@ -18,6 +18,7 @@ defmodule SoundShelf.Yoto.Delivery.Changes.ValidateMaster do
   alias Ash.Error.Changes.InvalidArgument
   alias SoundShelf.Audio
   alias SoundShelf.Library
+  alias SoundShelf.Library.MasterProbeGate
   alias SoundShelf.Yoto
 
   @max_size_bytes 100_000_000
@@ -170,12 +171,13 @@ defmodule SoundShelf.Yoto.Delivery.Changes.ValidateMaster do
   end
 
   # The owned ready master, resolved and probed by the library's own
-  # composition. The probe it speaks with is the validation's own gate: the
-  # size is stated and bounded before the probe runs, exactly as the inlined
-  # chain ordered it, so an unreadable or oversized master never pays for a
-  # probe. The gate's own refusals become the composition's outcome
-  # untouched, because the probe is trusted application code; only a failure
-  # of the probe itself is invalid media.
+  # composition. The probe it speaks with composes the shared pieces of the
+  # owned master read around the delivery's own size limit: readability
+  # first, then the size stated and bounded, then the probe — exactly as
+  # the inlined chain ordered it, so an unreadable or oversized master
+  # never pays for a probe. The gate's own refusals become the
+  # composition's outcome untouched, because the probe is trusted
+  # application code; only a failure of the probe itself is invalid media.
   defp probed_master(audiobook_id, opts) do
     private_arguments = %{probe: probe_gate(opts)}
 
@@ -196,35 +198,11 @@ defmodule SoundShelf.Yoto.Delivery.Changes.ValidateMaster do
     probe = Keyword.get(opts, :probe, &Audio.probe/1)
 
     fn path ->
-      with :ok <- readable(path),
+      with :ok <- MasterProbeGate.readable_master(path),
            {:ok, size} <- size(path, stat),
            :ok <- size_within_limit(size) do
-        probe_media(path, probe)
+        MasterProbeGate.probe_media(path, probe)
       end
-    end
-  end
-
-  # The gate's own probe answer. The media truth passes through untouched;
-  # every failure of the probe itself is the bounded invalid media, and the
-  # raw substrate reason never leaves the gate.
-  defp probe_media(path, probe) do
-    case probe.(path) do
-      {:ok, media} -> {:ok, media}
-      {:error, _reason} -> {:error, :invalid_media}
-    end
-  end
-
-  # The delivery never probes a master it cannot even open: an unreadable
-  # master is the bounded unavailability of the master itself, exactly as
-  # the served resolution ordered it, never invalid media.
-  defp readable(path) do
-    case File.open(path, [:read, :binary, :non_blocking]) do
-      {:ok, file} ->
-        _closed = File.close(file)
-        :ok
-
-      {:error, _reason} ->
-        {:error, :master_unavailable}
     end
   end
 

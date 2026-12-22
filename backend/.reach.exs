@@ -54,6 +54,11 @@
       # write. Sharing one derivation keeps the reviewed preview identical
       # to what lands in the file.
       "SoundShelf.Library.ChapterWrite",
+      # The probe-gate pieces of the owned master read: the readability rule
+      # and the probe adaptation the chapter-write eligibility and the
+      # delivery validation both compose, so the rule has exactly one home
+      # no matter which feature orders what around it.
+      "SoundShelf.Library.MasterProbeGate",
       # The media facade and the cover operations already exposed through its
       # contract. The preparation and verification result structs are nested
       # inside the facade itself; the implementation modules stay internal.
