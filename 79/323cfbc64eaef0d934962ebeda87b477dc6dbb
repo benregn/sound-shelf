@@ -1,0 +1,54 @@
+backend/lib/sound_shelf/yoto/append_targets.ex
+  s_b264e71cb272d1::t_df0dc060da56d4 1-14,16-25,28,31-35,44-58,63-64,66-69,71
+  s_b264e71cb272d1::t_f0aba19f60ae73 26-27
+  s_b264e71cb272d1::t_14dc4e12ccadd9 38-41,43
+  s_b264e71cb272d1::t_65a5dd25175d79 15,29-30,36-37,42
+  s_b264e71cb272d1::t_90803c16d4a498 59-62,65,70
+backend/lib/sound_shelf_web/live/audiobook_live/yoto_panel.ex
+  s_b264e71cb272d1::t_f0aba19f60ae73 292-294
+  s_b264e71cb272d1::t_92ef49f5ed42f5 217-291,295-305,345-349
+  s_b264e71cb272d1::t_744cc75a7e4890 306-344
+backend/lib/sound_shelf_web/live/audiobook_live/show.ex
+  s_b264e71cb272d1::t_54c9775978a5fd 1013-1017,1028,1036,1061,1063
+  s_b264e71cb272d1::t_d6f80a87db4978 215
+  s_b264e71cb272d1::t_ad98afbe4b7d53 62,98,115,118,170-214,216-221,319-320
+  s_b264e71cb272d1::t_78c2498af2942b 267-289,315-318
+  s_b264e71cb272d1::t_6c5d8f4a3f5685 222-223,321-322,444-509
+  s_b264e71cb272d1::t_ad3461c0fc3a81 1080,1088,1104,1112-1113,1121,1125,1133
+  s_b264e71cb272d1::t_f0aba19f60ae73 1038-1042,1093-1097,1099-1100
+  s_b264e71cb272d1::t_e96479e51ed2bc 1004-1012,1018-1027,1029-1035,1037,1043-1060,1062,1064-1079,1081-1087,1089-1092,1098,1101-1103,1105-1111,1114-1120,1122-1124,1126-1132,1134-1144
+  s_b264e71cb272d1::t_dba2c4960db64f 224
+  s_b264e71cb272d1::t_b868745625536a 323
+backend/lib/sound_shelf/yoto/append.ex
+  s_b264e71cb272d1::t_715d0c37cc9bc8 87-98
+backend/lib/sound_shelf/yoto.ex
+  s_b264e71cb272d1::t_ae0083bc05f910 32-33
+backend/lib/sound_shelf/yoto/client.ex
+  s_b264e71cb272d1::t_b12230ce50aeec 405,409
+backend/test/sound_shelf_web/live/audiobook_live/show_test.exs
+  s_b264e71cb272d1::t_bd0312b767b4bb 31,45-48,2540-2656
+  s_b264e71cb272d1::t_287ee7dbb98cb7 1987-2033,2039-2080,2082-2085,2091,2097-2101,2105-2106,2109-2156
+  s_b264e71cb272d1::t_f0aba19f60ae73 2034-2038,2086-2090
+  s_b264e71cb272d1::t_650c2124b3cb4a 2102-2104,2107-2108
+  s_b264e71cb272d1::t_90f7d904604eca 2081,2092-2096
+backend/lib/sound_shelf/yoto/test_transport.ex
+  s_b264e71cb272d1::t_54b6472db2995a 1-47
+backend/lib/sound_shelf/yoto/token_client.ex
+  s_b264e71cb272d1::t_e1a5f2302c463e 71-78
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "79323cfbc64eaef0d934962ebeda87b477dc6dbb",
+  "prompts": {},
+  "sessions": {
+    "s_b264e71cb272d1": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a29af7-218d-74e1-8d6c-1d37b762d112",
+        "model": "swe-2-1"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
