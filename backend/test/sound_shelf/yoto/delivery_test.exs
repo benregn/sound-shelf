@@ -23,7 +23,7 @@ defmodule SoundShelf.Yoto.DeliveryTest do
   @title "The Long Book"
   @author "A. Writer"
   @pair %{access_token: "synthetic-access-token", refresh_token: "synthetic-refresh-token"}
-  @scopes ["user:content:manage", "offline_access"]
+  @scopes ["user:content:manage", "user:content:view", "offline_access"]
   @worker "SoundShelf.Yoto.DeliveryWorker"
   @import_worker "SoundShelf.Library.ImportWorker"
   @active_states ["available", "scheduled", "executing", "retryable", "suspended"]

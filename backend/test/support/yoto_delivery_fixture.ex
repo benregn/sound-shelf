@@ -17,7 +17,7 @@ defmodule SoundShelf.Yoto.DeliveryFixture do
 
   @author "A. Writer"
   @pair %{access_token: "synthetic-access-token", refresh_token: "synthetic-refresh-token"}
-  @scopes ["user:content:manage", "offline_access"]
+  @scopes ["user:content:manage", "user:content:view", "offline_access"]
   @cover_bytes <<255, 216, 255, 224, 0, 16, "JFIF", 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 255, 217>>
 
   def ready_audiobook(root, title \\ nil) do

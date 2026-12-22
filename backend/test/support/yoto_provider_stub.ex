@@ -42,6 +42,33 @@ defmodule SoundShelf.Yoto.ProviderStub do
     {:create, {:json, 200, %{"card" => %{"cardId" => @card_id}}}}
   end
 
+  @doc "A controlled list-mine response with the given entries."
+  def list_mine_response(entries) do
+    {:list_mine,
+     {:json, 200,
+      %{
+        "cards" =>
+          Enum.map(entries, fn {card_id, title} ->
+            %{"cardId" => card_id, "title" => title}
+          end)
+      }}}
+  end
+
+  @doc "A controlled get-card response with the given card body."
+  def get_card_response(card) do
+    {:get_card, {:json, 200, %{"card" => card}}}
+  end
+
+  @doc "A controlled get-card not-found response."
+  def get_card_not_found_response do
+    {:get_card, {:empty, 404}}
+  end
+
+  @doc "A controlled get-card forbidden response."
+  def get_card_forbidden_response do
+    {:get_card, {:empty, 403}}
+  end
+
   @doc "The complete ready transcode poll body."
   def ready_transcode do
     %{
@@ -126,6 +153,12 @@ defmodule SoundShelf.Yoto.ProviderStub do
   end
 
   defp request_kind(%{method: "POST", request_path: "/content"}), do: :create
+
+  defp request_kind(%{method: "GET", request_path: "/content/mine"}), do: :list_mine
+
+  defp request_kind(%{method: "GET", request_path: "/content/" <> card_id}) do
+    if byte_size(card_id) == 5, do: :get_card, else: :unexpected
+  end
 
   defp request_kind(_conn), do: :unexpected
 

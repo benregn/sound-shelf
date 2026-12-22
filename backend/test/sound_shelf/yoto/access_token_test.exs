@@ -27,7 +27,7 @@ defmodule SoundShelf.Yoto.AccessTokenTest do
   @old_pair %{access_token: "old-access-canary", refresh_token: "old-refresh-canary"}
   @new_access "new-access-canary"
   @new_refresh "new-refresh-canary"
-  @scopes ["user:content:manage", "offline_access"]
+  @scopes ["user:content:manage", "user:content:view", "offline_access"]
   @expired ~U[2020-01-01 00:00:00Z]
   @unexpired ~U[2030-01-01 00:00:00Z]
 
@@ -295,7 +295,7 @@ defmodule SoundShelf.Yoto.AccessTokenTest do
       "refresh_token" => @new_refresh,
       "token_type" => "Bearer",
       "expires_in" => 3600,
-      "scope" => "user:content:manage offline_access"
+      "scope" => "user:content:manage user:content:view offline_access"
     }
   end
 

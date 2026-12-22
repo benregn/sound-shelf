@@ -7,7 +7,7 @@ defmodule SoundShelf.Yoto.Connection.Validations.RequiredGrants do
   """
   use Ash.Resource.Validation
 
-  @required ["user:content:manage", "offline_access"]
+  @required ["user:content:manage", "user:content:view", "offline_access"]
 
   @doc "Returns the grants required both in authorization requests and in stored credentials."
   def required, do: @required

@@ -17,6 +17,25 @@ defmodule SoundShelf.Yoto do
       define :current_connection, action: :read, get?: true, not_found_error?: false
     end
 
+    resource SoundShelf.Yoto.Append do
+      define :accept_append, action: :accept_append, args: [:audiobook_id, :playlist_id]
+      define :claim_append_write, action: :claim_append_write
+      define :fail_append, action: :fail_append, args: [:failure_code]
+      define :refuse_append, action: :refuse_append, args: [:failure_code]
+      define :complete_append, action: :complete_append
+      define :mark_append_unconfirmed, action: :mark_append_unconfirmed
+      define :confirm_append_applied, action: :confirm_append_applied
+      define :confirm_append_not_applied, action: :confirm_append_not_applied
+      define :get_append, action: :read, get_by: [:id]
+
+      define :appends_for_audiobook,
+        action: :read,
+        get_by: [:audiobook_id],
+        not_found_error?: false
+
+      define :append_topic, action: :append_topic, args: [:audiobook_id]
+    end
+
     resource SoundShelf.Yoto.Delivery do
       define :accept_delivery, action: :accept_delivery, args: [:audiobook_id]
       define :retry_delivery, action: :retry_delivery

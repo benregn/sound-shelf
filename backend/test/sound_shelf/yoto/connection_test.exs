@@ -14,7 +14,7 @@ defmodule SoundShelf.Yoto.ConnectionTest do
   setup :install_synthetic_vault
 
   @pair %{access_token: "synthetic-access-token", refresh_token: "synthetic-refresh-token"}
-  @scopes ["user:content:manage", "offline_access"]
+  @scopes ["user:content:manage", "user:content:view", "offline_access"]
   @expires ~U[2030-01-01 00:00:00Z]
 
   defp save(pair \\ @pair, scopes \\ @scopes, expires \\ @expires) do
@@ -133,11 +133,17 @@ defmodule SoundShelf.Yoto.ConnectionTest do
       }
 
       later = ~U[2031-06-01 12:00:00Z]
-      assert {:ok, second} = save(second_pair, ["offline_access", "user:content:manage"], later)
+
+      assert {:ok, second} =
+               save(
+                 second_pair,
+                 ["offline_access", "user:content:manage", "user:content:view"],
+                 later
+               )
 
       assert second.id == first.id
       assert second.expires_at == later
-      assert second.scopes == ["offline_access", "user:content:manage"]
+      assert second.scopes == ["offline_access", "user:content:manage", "user:content:view"]
       refute second.reconnect_required
 
       loaded = Ash.load!(row(), :tokens)
@@ -181,7 +187,12 @@ defmodule SoundShelf.Yoto.ConnectionTest do
         Connection
         |> Ash.Changeset.for_create(:save_connection, %{
           expires_at: ~U[2031-01-01 00:00:00Z],
-          scopes: ["offline_access", "user:content:manage", "user:profile:read"],
+          scopes: [
+            "offline_access",
+            "user:content:manage",
+            "user:content:view",
+            "user:profile:read"
+          ],
           tokens: %{
             access_token: "synthetic-access-replacement",
             refresh_token: "synthetic-refresh-replacement"
@@ -213,6 +224,7 @@ defmodule SoundShelf.Yoto.ConnectionTest do
     test "stores valid scopes as given: order, duplicates and unknown grants preserved" do
       scopes = [
         "user:content:manage",
+        "user:content:view",
         "provider:future:scope",
         "offline_access",
         "user:content:manage"

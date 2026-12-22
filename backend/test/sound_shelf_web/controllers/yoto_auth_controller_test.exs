@@ -60,7 +60,7 @@ defmodule SoundShelfWeb.YotoAuthControllerTest do
       assert query["client_id"] == "synthetic-client-id"
       assert query["redirect_uri"] == "http://localhost:4000/settings/yoto/callback"
       assert query["audience"] == "https://api.yotoplay.com"
-      assert query["scope"] == "user:content:manage offline_access"
+      assert query["scope"] == "user:content:manage user:content:view offline_access"
       assert query["code_challenge_method"] == "S256"
       assert valid_token_shape?(query["state"])
       assert valid_token_shape?(query["code_challenge"])
@@ -135,7 +135,7 @@ defmodule SoundShelfWeb.YotoAuthControllerTest do
 
       row = Ash.read_one!(Connection)
       assert row.reconnect_required == false
-      assert row.scopes == ["user:content:manage", "offline_access"]
+      assert row.scopes == ["user:content:manage", "user:content:view", "offline_access"]
       assert is_binary(row.encrypted_tokens)
       refute row.encrypted_tokens =~ @access_marker
       refute row.encrypted_tokens =~ @refresh_marker
@@ -429,7 +429,7 @@ defmodule SoundShelfWeb.YotoAuthControllerTest do
         "refresh_token" => @refresh_marker,
         "token_type" => "Bearer",
         "expires_in" => 3600,
-        "scope" => "user:content:manage offline_access extra:scope_1"
+        "scope" => "user:content:manage user:content:view offline_access extra:scope_1"
       })
 
       conn = callback(conn, %{"code" => @code_marker, "state" => query["state"]})
@@ -473,7 +473,7 @@ defmodule SoundShelfWeb.YotoAuthControllerTest do
            "access_token" => @access_marker,
            "token_type" => "Bearer",
            "expires_in" => 3600,
-           "scope" => "user:content:manage offline_access"
+           "scope" => "user:content:manage user:content:view offline_access"
          }},
         {"empty access",
          %{
@@ -481,7 +481,7 @@ defmodule SoundShelfWeb.YotoAuthControllerTest do
            "refresh_token" => @refresh_marker,
            "token_type" => "Bearer",
            "expires_in" => 3600,
-           "scope" => "user:content:manage offline_access"
+           "scope" => "user:content:manage user:content:view offline_access"
          }},
         {"whitespace access",
          %{
@@ -489,7 +489,7 @@ defmodule SoundShelfWeb.YotoAuthControllerTest do
            "refresh_token" => @refresh_marker,
            "token_type" => "Bearer",
            "expires_in" => 3600,
-           "scope" => "user:content:manage offline_access"
+           "scope" => "user:content:manage user:content:view offline_access"
          }},
         {"basic type",
          %{
@@ -497,7 +497,7 @@ defmodule SoundShelfWeb.YotoAuthControllerTest do
            "refresh_token" => @refresh_marker,
            "token_type" => "Basic",
            "expires_in" => 3600,
-           "scope" => "user:content:manage offline_access"
+           "scope" => "user:content:manage user:content:view offline_access"
          }},
         {"zero expiry",
          %{
@@ -505,7 +505,7 @@ defmodule SoundShelfWeb.YotoAuthControllerTest do
            "refresh_token" => @refresh_marker,
            "token_type" => "Bearer",
            "expires_in" => 0,
-           "scope" => "user:content:manage offline_access"
+           "scope" => "user:content:manage user:content:view offline_access"
          }},
         {"negative expiry",
          %{
@@ -513,7 +513,7 @@ defmodule SoundShelfWeb.YotoAuthControllerTest do
            "refresh_token" => @refresh_marker,
            "token_type" => "Bearer",
            "expires_in" => -5,
-           "scope" => "user:content:manage offline_access"
+           "scope" => "user:content:manage user:content:view offline_access"
          }},
         {"float expiry",
          %{
@@ -521,7 +521,7 @@ defmodule SoundShelfWeb.YotoAuthControllerTest do
            "refresh_token" => @refresh_marker,
            "token_type" => "Bearer",
            "expires_in" => 3600.5,
-           "scope" => "user:content:manage offline_access"
+           "scope" => "user:content:manage user:content:view offline_access"
          }},
         {"absurd expiry",
          %{
@@ -529,7 +529,7 @@ defmodule SoundShelfWeb.YotoAuthControllerTest do
            "refresh_token" => @refresh_marker,
            "token_type" => "Bearer",
            "expires_in" => 31_536_001,
-           "scope" => "user:content:manage offline_access"
+           "scope" => "user:content:manage user:content:view offline_access"
          }},
         {"string expiry",
          %{
@@ -537,7 +537,7 @@ defmodule SoundShelfWeb.YotoAuthControllerTest do
            "refresh_token" => @refresh_marker,
            "token_type" => "Bearer",
            "expires_in" => "3600",
-           "scope" => "user:content:manage offline_access"
+           "scope" => "user:content:manage user:content:view offline_access"
          }},
         {"absent scope",
          %{
@@ -608,7 +608,7 @@ defmodule SoundShelfWeb.YotoAuthControllerTest do
            "refresh_token" => @refresh_marker,
            "token_type" => "Bearer",
            "expires_in" => 3600,
-           "scope" => ["user:content:manage", "offline_access"]
+           "scope" => ["user:content:manage", "user:content:view", "offline_access"]
          }}
       ]
 
@@ -837,7 +837,7 @@ defmodule SoundShelfWeb.YotoAuthControllerTest do
         "refresh_token" => @refresh_marker,
         "token_type" => "Bearer",
         "expires_in" => 3600,
-        "scope" => "user:content:manage offline_access"
+        "scope" => "user:content:manage user:content:view offline_access"
       },
       overrides
     )

@@ -15,7 +15,7 @@ defmodule SoundShelf.Yoto.ConnectionStatusTest do
   setup :install_synthetic_vault
 
   @pair %{access_token: "synthetic-access-token", refresh_token: "synthetic-refresh-token"}
-  @scopes ["user:content:manage", "offline_access"]
+  @scopes ["user:content:manage", "user:content:view", "offline_access"]
   @expires ~U[2030-01-01 00:00:00Z]
 
   defp save(pair \\ @pair, scopes \\ @scopes, expires \\ @expires) do

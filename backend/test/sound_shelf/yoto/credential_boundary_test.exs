@@ -25,7 +25,7 @@ defmodule SoundShelf.Yoto.CredentialBoundaryTest do
   @access "synthetic-access-canary"
   @refresh "synthetic-refresh-canary"
   @pair %{access_token: @access, refresh_token: @refresh}
-  @scopes ["user:content:manage", "offline_access"]
+  @scopes ["user:content:manage", "user:content:view", "offline_access"]
 
   defp save(pair \\ @pair) do
     Connection
