@@ -1,0 +1,89 @@
+backend/test/sound_shelf/yoto/delivery_test.exs
+  s_b264e71cb272d1::t_0784282218a1aa 26
+backend/lib/sound_shelf/yoto/append/active_job.ex
+  s_b264e71cb272d1::t_1c5ab9c484304e 1-36
+backend/test/sound_shelf/yoto/connection_status_test.exs
+  s_b264e71cb272d1::t_0784282218a1aa 18
+backend/test/sound_shelf/yoto/connection_test.exs
+  s_b264e71cb272d1::t_5629a9ed0c7f4b 146
+  s_b264e71cb272d1::t_a324308cb139b6 137-142,190-195
+  s_b264e71cb272d1::t_f0717217fec661 227
+  s_b264e71cb272d1::t_0784282218a1aa 17
+  s_b264e71cb272d1::t_ef95196c21af3e 136
+backend/lib/sound_shelf/yoto/append.ex
+  s_b264e71cb272d1::t_b8cead18d89888 346
+  s_b264e71cb272d1::t_c411a776c0609d 1-22,25-345,347-363
+  s_b264e71cb272d1::t_0c6bbc315d62ce 23-24
+backend/test/sound_shelf/yoto/access_token_test.exs
+  s_b264e71cb272d1::t_8d4648d42f9045 298
+  s_b264e71cb272d1::t_0784282218a1aa 30
+backend/test/sound_shelf/yoto/credential_boundary_test.exs
+  s_b264e71cb272d1::t_0784282218a1aa 28
+backend/test/sound_shelf/yoto/restart_composition_test.exs
+  s_b264e71cb272d1::t_0784282218a1aa 145
+  s_b264e71cb272d1::t_8d4648d42f9045 195
+backend/test/sound_shelf_web/controllers/yoto_auth_controller_test.exs
+  s_b264e71cb272d1::t_8d4648d42f9045 63,476,484,492,500,508,516,524,532,540,840
+  s_b264e71cb272d1::t_885b03386a2cea 432
+  s_b264e71cb272d1::t_0784282218a1aa 138,611
+backend/test/sound_shelf/yoto/credentials_test.exs
+  s_b264e71cb272d1::t_aae0636e38ba12 519
+backend/test/support/yoto_provider_stub.ex
+  s_b264e71cb272d1::t_ec566ec4c04aff 45-53,55-71,157-161
+  s_b264e71cb272d1::t_011a2b86d0a5bd 54
+  s_b264e71cb272d1::t_832f2148a29797 162
+backend/test/sound_shelf_web/live/yoto_live/settings_test.exs
+  s_b264e71cb272d1::t_0784282218a1aa 21
+backend/test/support/yoto_delivery_fixture.ex
+  s_b264e71cb272d1::t_0784282218a1aa 20
+backend/test/sound_shelf/yoto/sql_log_privacy_test.exs
+  s_b264e71cb272d1::t_0784282218a1aa 37
+backend/test/sound_shelf/yoto/append_test.exs
+  s_b264e71cb272d1::t_ef4f07454b5604 357-362
+  s_b264e71cb272d1::t_89267946cf8f99 174,176-177,179-180
+  s_b264e71cb272d1::t_a324308cb139b6 178,322
+  s_b264e71cb272d1::t_d97ec14573caee 1-10,12-173,175,181-321,323-325,350-356,363-365,367-371,374-376,378-382,385-386
+  s_b264e71cb272d1::t_e65646a48e200b 11,366,372-373,377,383-384
+  s_b264e71cb272d1::t_dc3b750ae57f41 326-349
+backend/lib/sound_shelf/yoto/append_worker.ex
+  s_b264e71cb272d1::t_881443163be2fe 1-31
+backend/lib/sound_shelf/yoto.ex
+  s_b264e71cb272d1::t_a292f2a85b1b6a 20-38
+backend/test/sound_shelf/yoto/delivery_concurrency_test.exs
+  s_b264e71cb272d1::t_0784282218a1aa 30
+backend/lib/sound_shelf/yoto/append_orchestrator.ex
+  s_b264e71cb272d1::t_cffe8eccf1458f 1-19
+backend/lib/sound_shelf/yoto/append/changes/validate_acceptance.ex
+  s_b264e71cb272d1::t_8fef165f1d43fc 44
+  s_b264e71cb272d1::t_626c1997da9505 49,54-70
+  s_b264e71cb272d1::t_43a175709a32bf 51-52,159-178
+  s_b264e71cb272d1::t_8efb5b670fb818 71-76,255
+  s_b264e71cb272d1::t_70fc8d5307e0a3 182-185,188-191
+  s_b264e71cb272d1::t_ad83bb5872a74e 1-43,45-48,50,53,77-158,179-181,186-187,192-254,256
+backend/priv/repo/migrations/20261222010000_add_yoto_appends.exs
+  s_b264e71cb272d1::t_f28f3b71787811 1-109
+backend/lib/sound_shelf/yoto/connection/validations/required_grants.ex
+  s_b264e71cb272d1::t_90a81036ce6838 10
+backend/lib/sound_shelf/yoto/delivery/changes/validate_master.ex
+  s_b264e71cb272d1::t_0d97aaedd3b953 96
+backend/lib/sound_shelf/yoto/changes/cast_audiobook_id.ex
+  s_b264e71cb272d1::t_aa932b9a586799 1-38
+backend/lib/sound_shelf/yoto/append/changes/enqueue_append.ex
+  s_b264e71cb272d1::t_bc62793db5c07e 1-124
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e2ecf60a59cc65a552d8459383c652b8ebffd796",
+  "prompts": {},
+  "sessions": {
+    "s_b264e71cb272d1": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a29af7-218d-74e1-8d6c-1d37b762d112",
+        "model": "swe-2-1"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
