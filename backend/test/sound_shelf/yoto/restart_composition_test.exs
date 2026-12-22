@@ -142,7 +142,7 @@ defmodule SoundShelf.Yoto.RestartCompositionTest do
       SoundShelf.Yoto.save_connection(%{
         tokens: %{access_token: "restart-access-token", refresh_token: "restart-refresh-token"},
         expires_at: #{expires_at},
-        scopes: ["user:content:manage", "offline_access"]
+        scopes: ["user:content:manage", "user:content:view", "offline_access"]
       })
     """
   end
@@ -192,7 +192,7 @@ defmodule SoundShelf.Yoto.RestartCompositionTest do
           "refresh_token" => "restart-new-refresh-token",
           "token_type" => "Bearer",
           "expires_in" => 3600,
-          "scope" => "user:content:manage offline_access"
+          "scope" => "user:content:manage user:content:view offline_access"
         }))
       end)
       Process.put(:restart_stage, 5)

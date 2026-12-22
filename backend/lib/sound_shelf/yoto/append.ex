@@ -1,0 +1,363 @@
+defmodule SoundShelf.Yoto.Append do
+  @moduledoc """
+  One durable append operation for a (book, playlist) pair.
+
+  An append starts as `pending`. The worker claims it into `appending`
+  before the single write, then settles it as `appended`, `refused`,
+  `failed` or `unconfirmed`. Two partial unique indexes enforce the
+  invariants in storage: one unsettled operation per pair, and one
+  unresolved write per target playlist.
+
+  The resource stores only durable append state: the frozen destination,
+  owner identity and connection row, the claim evidence for read-only
+  verification, and the status. No payload, credential, path, provider
+  response or signed URL is ever persisted.
+  """
+
+  use Ash.Resource,
+    domain: SoundShelf.Yoto,
+    data_layer: AshPostgres.DataLayer,
+    extensions: [AshStateMachine],
+    notifiers: [Ash.Notifier.PubSub]
+
+  alias Ash.Notifier.PubSub.Info
+
+  postgres do
+    repo SoundShelf.Repo
+    table "yoto_appends"
+
+    references do
+      reference :audiobook
+    end
+
+    check_constraints do
+      check_constraint :status,
+                       "yoto_appends_status_known",
+                       check: "status IN ('pending', 'appending', 'appended', 'refused', 'failed', 'unconfirmed')",
+                       message: "must be a known append status"
+
+      check_constraint :failure_code,
+                       "yoto_appends_failure_code_safe",
+                       check: """
+                       failure_code IS NULL OR failure_code IN (
+                         'master_unavailable', 'too_large', 'too_long', 'not_ready',
+                         'unknown_duration', 'invalid_media', 'not_found',
+                         'reconnect_required', 'not_connected', 'connection_unavailable',
+                         'upload_failed', 'transcode_failed', 'transcode_timeout',
+                         'target_missing', 'target_foreign', 'target_deleted',
+                         'target_owner_changed', 'target_shape', 'target_unmeasurable',
+                         'target_unsupported', 'target_full', 'write_rejected'
+                       )
+                       """,
+                       message: "must be a safe failure code"
+
+      check_constraint :playlist_id,
+                       "yoto_appends_playlist_id_shape",
+                       check: "playlist_id ~ '^[A-Za-z0-9]{5}$'",
+                       message: "must be a five-character alphanumeric playlist ID"
+
+      check_constraint :playlist_title,
+                       "yoto_appends_playlist_title_bounded",
+                       check: "length(playlist_title) BETWEEN 1 AND 140",
+                       message: "must be between 1 and 140 characters"
+    end
+  end
+
+  state_machine do
+    state_attribute(:status)
+    initial_states([:pending])
+    default_initial_state(:pending)
+
+    extra_states([:appended, :refused, :unconfirmed])
+
+    transitions do
+      transition(:claim_append_write, from: [:pending], to: [:appending])
+      transition(:fail_append, from: [:pending], to: [:failed])
+      transition(:refuse_append, from: [:pending, :appending], to: [:refused])
+      transition(:complete_append, from: [:appending], to: [:appended])
+      transition(:mark_append_unconfirmed, from: [:appending], to: [:unconfirmed])
+      transition(:confirm_append_applied, from: [:appending, :unconfirmed], to: [:appended])
+      transition(:confirm_append_not_applied, from: [:appending, :unconfirmed], to: [:failed])
+    end
+  end
+
+  actions do
+    defaults [:read]
+
+    create :accept_append do
+      description "Accepts one eligible audiobook for appending to an owned playlist."
+
+      transaction? true
+      accept []
+
+      argument :audiobook_id, :string do
+        allow_nil? true
+
+        description """
+        The ID of the audiobook to append. It is the only ordinary input
+        alongside the destination: no caller chooses a path, a filename,
+        a root or a write payload.
+        """
+      end
+
+      argument :playlist_id, :string do
+        allow_nil? false
+        constraints trim?: false, match: ~r/\A[A-Za-z0-9]{5}\z/
+
+        description """
+        The five-character provider playlist ID of the destination. The
+        server validates ownership and shape; the caller never supplies
+        playlist content.
+        """
+      end
+
+      argument :storage_root, :string do
+        allow_nil? true
+        public? false
+      end
+
+      argument :probe, :function do
+        allow_nil? true
+        public? false
+        constraints arity: 1
+      end
+
+      argument :stat, :function do
+        allow_nil? true
+        public? false
+        constraints arity: 1
+      end
+
+      change {SoundShelf.Yoto.Append.Changes.ValidateAcceptance, []}
+      change {SoundShelf.Yoto.Append.Changes.EnqueueAppend, []}
+    end
+
+    update :claim_append_write do
+      description "Claims the right to write one pending append."
+
+      transaction? true
+
+      argument :claim_chapter_key, :string do
+        allow_nil? false
+      end
+
+      argument :claim_track_reference, :string do
+        allow_nil? false
+      end
+
+      argument :claim_digest, :string do
+        allow_nil? false
+      end
+
+      change set_attribute(:claim_chapter_key, arg(:claim_chapter_key))
+      change set_attribute(:claim_track_reference, arg(:claim_track_reference))
+      change set_attribute(:claim_digest, arg(:claim_digest))
+      change transition_state(:appending)
+    end
+
+    update :fail_append do
+      description "Marks a pending append failed before any playlist write."
+
+      transaction? true
+
+      argument :failure_code, :atom do
+        allow_nil? false
+
+        constraints one_of: [
+                      :master_unavailable,
+                      :too_large,
+                      :too_long,
+                      :not_ready,
+                      :unknown_duration,
+                      :invalid_media,
+                      :not_found,
+                      :reconnect_required,
+                      :not_connected,
+                      :connection_unavailable,
+                      :upload_failed,
+                      :transcode_failed,
+                      :transcode_timeout
+                    ]
+      end
+
+      change set_attribute(:failure_code, arg(:failure_code))
+      change transition_state(:failed)
+    end
+
+    update :refuse_append do
+      description "Marks an append refused: the target cannot be written."
+
+      transaction? true
+
+      argument :failure_code, :atom do
+        allow_nil? false
+
+        constraints one_of: [
+                      :target_missing,
+                      :target_foreign,
+                      :target_deleted,
+                      :target_owner_changed,
+                      :target_shape,
+                      :target_unmeasurable,
+                      :target_unsupported,
+                      :target_full,
+                      :write_rejected
+                    ]
+      end
+
+      change set_attribute(:failure_code, arg(:failure_code))
+      change transition_state(:refused)
+    end
+
+    update :complete_append do
+      description "Marks a claimed append successfully written and verified."
+
+      transaction? true
+
+      change transition_state(:appended)
+    end
+
+    update :mark_append_unconfirmed do
+      description "Marks a claimed append unconfirmed: the write outcome is unknown."
+
+      transaction? true
+
+      change transition_state(:unconfirmed)
+    end
+
+    update :confirm_append_applied do
+      description """
+      Operator recovery: confirms that the write reached the playlist.
+      Never enqueues a job, never calls the provider.
+      """
+
+      transaction? true
+      accept []
+
+      change transition_state(:appended)
+    end
+
+    update :confirm_append_not_applied do
+      description """
+      Operator recovery: confirms that no write reached the playlist.
+      Never enqueues a job, never calls the provider.
+      """
+
+      transaction? true
+      accept []
+
+      argument :confirm_not_applied, :boolean do
+        allow_nil? false
+
+        description """
+        The operator's explicit confirmation that the playlist shows no
+        trace of the intended addition. Missing or false is refused.
+        """
+      end
+
+      validate argument_equals(:confirm_not_applied, true)
+
+      change transition_state(:failed)
+    end
+
+    action :append_topic, :string do
+      description "Names the topic that announces committed changes of one append."
+
+      argument :audiobook_id, :uuid_v7 do
+        allow_nil? false
+      end
+
+      run fn input, _context ->
+        {:ok,
+         Enum.join(
+           [Info.prefix(__MODULE__), "append", input.arguments.audiobook_id],
+           Info.delimiter(__MODULE__)
+         )}
+      end
+    end
+  end
+
+  pub_sub do
+    module SoundShelf.PubSubBroadcast
+    name SoundShelf.PubSub
+    prefix "yoto"
+
+    transform fn notification ->
+      case notification.data do
+        %{audiobook_id: audiobook_id} -> {:yoto_append_changed, audiobook_id}
+        _other -> {:yoto_append_changed, nil}
+      end
+    end
+
+    publish :accept_append, ["append", :audiobook_id]
+    publish :claim_append_write, ["append", :audiobook_id]
+    publish :fail_append, ["append", :audiobook_id]
+    publish :refuse_append, ["append", :audiobook_id]
+    publish :complete_append, ["append", :audiobook_id]
+    publish :mark_append_unconfirmed, ["append", :audiobook_id]
+    publish :confirm_append_applied, ["append", :audiobook_id]
+    publish :confirm_append_not_applied, ["append", :audiobook_id]
+  end
+
+  attributes do
+    uuid_v7_primary_key :id
+
+    attribute :failure_code, :atom do
+      constraints one_of: [
+                    :master_unavailable,
+                    :too_large,
+                    :too_long,
+                    :not_ready,
+                    :unknown_duration,
+                    :invalid_media,
+                    :not_found,
+                    :reconnect_required,
+                    :not_connected,
+                    :connection_unavailable,
+                    :upload_failed,
+                    :transcode_failed,
+                    :transcode_timeout,
+                    :target_missing,
+                    :target_foreign,
+                    :target_deleted,
+                    :target_owner_changed,
+                    :target_shape,
+                    :target_unmeasurable,
+                    :target_unsupported,
+                    :target_full,
+                    :write_rejected
+                  ]
+    end
+
+    attribute :playlist_id, :string do
+      allow_nil? false
+      constraints match: ~r/\A[A-Za-z0-9]{5}\z/
+    end
+
+    attribute :playlist_title, :string do
+      allow_nil? false
+      constraints min_length: 1, max_length: 140, match: ~r/\S/
+    end
+
+    attribute :owner_user_id, :string do
+      allow_nil? false
+    end
+
+    attribute :connection_id, :uuid do
+      allow_nil? false
+    end
+
+    attribute :claim_chapter_key, :string
+    attribute :claim_track_reference, :string
+    attribute :claim_digest, :string
+
+    create_timestamp :inserted_at
+    update_timestamp :updated_at
+  end
+
+  relationships do
+    belongs_to :audiobook, SoundShelf.Library.Audiobook do
+      allow_nil? false
+    end
+  end
+end

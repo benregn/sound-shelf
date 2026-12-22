@@ -34,7 +34,7 @@ defmodule SoundShelf.Yoto.SqlLogPrivacyTest do
   setup :install_synthetic_vault
 
   @pair %{access_token: "sql-log-access-canary", refresh_token: "sql-log-refresh-canary"}
-  @scopes ["user:content:manage", "offline_access"]
+  @scopes ["user:content:manage", "user:content:view", "offline_access"]
 
   test "the save logs ciphertext instead of plaintext tokens when SQL logging is enabled" do
     log =

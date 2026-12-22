@@ -516,7 +516,7 @@ defmodule SoundShelf.Yoto.CredentialsTest do
     Process.put(:credential_stage, 12)
     {:ok, _} = Application.ensure_all_started(:sound_shelf)
     Process.put(:credential_stage, 7)
-    assert Ash.Domain.Info.resources(SoundShelf.Yoto) == [SoundShelf.Yoto.Connection, SoundShelf.Yoto.Delivery]
+    assert Ash.Domain.Info.resources(SoundShelf.Yoto) == [SoundShelf.Yoto.Connection, SoundShelf.Yoto.Append, SoundShelf.Yoto.Delivery]
     assert Application.fetch_env!(:sound_shelf, :ash_domains) ==
       [SoundShelf.Library, SoundShelf.Yoto]
     children = Supervisor.which_children(SoundShelf.Supervisor)

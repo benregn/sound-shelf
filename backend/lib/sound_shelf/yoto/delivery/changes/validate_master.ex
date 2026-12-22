@@ -92,19 +92,8 @@ defmodule SoundShelf.Yoto.Delivery.Changes.ValidateMaster do
     )
   end
 
-  # Acceptance takes the ID as a string so malformed input receives the same
-  # bounded not-found refusal as an unknown ID rather than a type-cast error.
   defp cast_accepted_audiobook_id(changeset) do
-    case Ash.Changeset.get_argument(changeset, :audiobook_id) do
-      nil ->
-        changeset
-
-      audiobook_id when is_binary(audiobook_id) ->
-        case Ecto.UUID.cast(audiobook_id) do
-          {:ok, uuid} -> Ash.Changeset.change_attribute(changeset, :audiobook_id, uuid)
-          :error -> Ash.Changeset.add_error(changeset, refusal(:not_found))
-        end
-    end
+    SoundShelf.Yoto.Changes.CastAudiobookId.cast(changeset)
   end
 
   defp validate_master(changeset) do
