@@ -152,6 +152,41 @@ defmodule SoundShelf.Media.MasterTagsArtworkTest do
     end
   end
 
+  test "fails the embed verification when the remux corrupts the compressed audio", %{
+    tmp_dir: root
+  } do
+    cover = MediaFixtures.replacement_jpeg(root)
+
+    for {extension, encoder} <- [{"mp3", "libmp3lame"}, {"m4a", "aac"}] do
+      storage_root = Path.join(root, "storage-audio-#{extension}")
+      log = Path.join(root, "audio-remux-#{extension}.log")
+      source = MediaFixtures.decorated(root, extension, encoder, measurable: true, duration: 4)
+      reference = stage!(storage_root, source, "book.#{extension}")
+
+      metadata = %{title: "The Long Book", author: "A. Writer"}
+      media_opts = [root: storage_root]
+      assert {:ok, original} = Media.prepare_source(reference, metadata, media_opts)
+
+      candidate = Path.join(storage_root, original.candidate_reference)
+      bytes_before = File.read!(candidate)
+      executable = cover_remux_wrapper(root, log, corrupt_remuxed_audio_control())
+
+      # The corrupted remux still probes: its container, its codec and its
+      # layout are the candidate's own, and only the compressed audio no
+      # longer hashes to the input it was copied from. The streamhash gate
+      # is what catches corrupted packets the dropped decode gate once
+      # measured, so the corruption is the one proof this test owes.
+      assert {:error, :audio_mismatch} =
+               Media.embed_cover(reference, original, cover,
+                 root: storage_root,
+                 executable: executable
+               )
+
+      # A failed verification leaves the original candidate byte-identical.
+      assert File.read!(candidate) == bytes_before
+    end
+  end
+
   test "fails the embed verification when the remux drops a supported tag", %{tmp_dir: root} do
     cover = MediaFixtures.replacement_jpeg(root)
 

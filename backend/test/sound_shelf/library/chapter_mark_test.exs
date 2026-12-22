@@ -198,6 +198,33 @@ defmodule SoundShelf.Library.ChapterMarkTest do
     assert [%{position_ms: 1_000}] = Library.list_chapter_marks!(ready.id)
   end
 
+  test "unmark is refused as unavailable when the master is empty or unreadable", %{
+    tmp_dir: root
+  } do
+    # An empty or unreadable master is the bounded unavailability of the
+    # master itself, exactly as the served resolution always promised: the
+    # edit is never refused as invalid media for a file nobody can even
+    # read. The empty truncation keeps the owned private permissions, so the
+    # resolution still serves the file and the availability decides.
+    scenarios = [
+      empty: &File.write!(&1, ""),
+      unreadable: &File.chmod!(&1, 0)
+    ]
+
+    for {scenario, manipulate} <- scenarios do
+      %{ready: ready, storage_root: storage_root, absolute_master_path: master_path} =
+        ready_book(root, Atom.to_string(scenario))
+
+      assert {:ok, mark} = mark(ready, storage_root, 1_000)
+
+      manipulate.(master_path)
+
+      assert {:error, error} = unmark(mark, storage_root)
+      assert error_code(error) == :master_unavailable
+      assert [%{position_ms: 1_000}] = Library.list_chapter_marks!(ready.id)
+    end
+  end
+
   test "the positions are listed in playback order, not insertion order", %{tmp_dir: root} do
     %{ready: ready, storage_root: storage_root} = ready_book(root)
 
