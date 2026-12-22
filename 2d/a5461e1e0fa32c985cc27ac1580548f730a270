@@ -3,6 +3,7 @@ backend/lib/sound_shelf/yoto/delivery/changes/validate_master.ex
   s_1d241494357a42::t_a9614498d28fdf 188-189,203-213,215-216
   s_a403eaf18a1f13::t_1808ca11b25b70 61,161-164,168-170,172-187,190,192
   s_1d241494357a42::t_84e971cd13fccd 191,193-202
+  s_1d2e9caf066276::t_925e3d05affeae 214
 backend/lib/sound_shelf_web/live/audiobook_live/chapters.ex
   s_1d241494357a42::t_59e500d5c1145e 305-306
 backend/test/sound_shelf/library/audiobook_test.exs
@@ -35,6 +36,14 @@ backend/lib/sound_shelf/library/audiobook.ex
       "agent_id": {
         "tool": "pi",
         "id": "01a29dc9-1455-702f-bd16-bf036930798e",
+        "model": "swe-2-1"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_1d2e9caf066276": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a29fe1-acde-71cf-82e2-7b7205507930",
         "model": "swe-2-1"
       },
       "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
