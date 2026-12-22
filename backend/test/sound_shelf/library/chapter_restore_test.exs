@@ -104,6 +104,33 @@ defmodule SoundShelf.Library.ChapterRestoreTest do
     assert File.exists?(backup_file)
   end
 
+  test "a chaptered backup is refused as chapters exist even when its tags also differ", %{
+    tmp_dir: root
+  } do
+    %{ready: ready, storage_root: storage_root, absolute_master_path: master_file} =
+      ready_book(root)
+
+    {:ok, _mark} = mark(ready, storage_root, 5_000)
+    assert {:ok, %{outcome: :started}} = save(ready, storage_root)
+    assert :ok = perform_write(ready, storage_root)
+    finish_jobs(ready)
+
+    backup_file = sole_backup(master_file)
+    write_chapters_into!(root, backup_file, metadata: ["artist", "Foreign"])
+    assert probe_chapters(backup_file) != []
+
+    assert {:ok, %{outcome: :started}} = restore(ready, storage_root)
+
+    # The chapters decide before any tag comparison: a backup that carries
+    # chapters is foreign whatever else is wrong with it, and the refusal is
+    # the restore's own chapters_exist, exactly the precedence the restore
+    # verification always kept.
+    assert {:error, :chapters_exist} = perform_restore(ready, storage_root)
+
+    finish_jobs(ready)
+    assert File.exists?(backup_file)
+  end
+
   test "a saved book without a backup refuses the restore and starts no job", %{tmp_dir: root} do
     %{ready: ready, storage_root: storage_root, absolute_master_path: master_file} =
       ready_book(root)
@@ -359,8 +386,10 @@ defmodule SoundShelf.Library.ChapterRestoreTest do
 
   # Writes chapters into a real audio file by stream copy, so its compressed
   # audio, its tags and its artwork stay byte-identical and only the chapter
-  # metadata is gained — exactly the corruption a foreign backup carries.
-  defp write_chapters_into!(root, path) do
+  # metadata is gained — exactly the corruption a foreign backup carries. A
+  # metadata override rewrites one supported tag in the same copy, so the
+  # file can carry a second corruption beside the chapters.
+  defp write_chapters_into!(root, path, opts \\ []) do
     metadata = Path.join(root, "backup-chapters-#{Path.basename(path)}.txt")
 
     File.write!(metadata, """
@@ -374,6 +403,12 @@ defmodule SoundShelf.Library.ChapterRestoreTest do
 
     chaptered = path <> ".chaptered"
     ffmpeg = System.find_executable("ffmpeg")
+
+    metadata_override =
+      case Keyword.get(opts, :metadata) do
+        [key, value] -> ["-metadata", "#{key}=#{value}"]
+        _none -> []
+      end
 
     {_output, 0} =
       System.cmd(
@@ -400,11 +435,8 @@ defmodule SoundShelf.Library.ChapterRestoreTest do
           "-map_metadata",
           "0",
           "-map_chapters",
-          "1",
-          "-f",
-          "mp3",
-          chaptered
-        ],
+          "1"
+        ] ++ metadata_override ++ ["-f", "mp3", chaptered],
         stderr_to_stdout: true
       )
 

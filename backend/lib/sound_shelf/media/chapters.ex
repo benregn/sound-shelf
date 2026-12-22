@@ -57,9 +57,15 @@ defmodule SoundShelf.Media.Chapters do
   # same supported format and layout, no chapters, byte-identical compressed
   # audio and the same supported tags and artwork. The preservation contract
   # of the chaptered master carries exactly those expectations, with chapter
-  # absence as the restored shape, and the backup is verified against it. A
-  # backup that itself carries chapters keeps the restore's own refusal:
-  # the absent-shape contract can only mismatch on chapters that exist.
+  # absence as the restored shape, and the backup is verified against it.
+  #
+  # The restore keeps its own refusal precedence: a backup that itself
+  # carries chapters is foreign no matter what else is wrong with it, so
+  # the chapter check runs where it always ran — right after the backup's
+  # codec and layout, before any audio or tag comparison — and its refusal
+  # is the restore's own chapters_exist. The absent-shape contract can
+  # still only mismatch on chapters that exist, so the mapping behind it
+  # stays as the same refusal.
   defp verify_original_backup(backup_path, master_path, master_media, opts) do
     with {:ok, contract} <-
            Verification.PreservationContract.build(
@@ -68,11 +74,26 @@ defmodule SoundShelf.Media.Chapters do
              :absent,
              :preserved,
              opts
-           ) do
+           ),
+         :ok <- check_backup_chapters(backup_path, contract, opts) do
       case Verification.PreservationContract.check(contract, backup_path, opts) do
         {:error, :chapter_mismatch} -> {:error, :chapters_exist}
         other -> other
       end
+    end
+  end
+
+  # The restore's own early chapter check of the backup: probe, codec and
+  # layout first — a backup that fails them is answered with the contract's
+  # own atoms — then the embedded-chapters refusal, before the contract
+  # pays for the audio and tag comparisons. The contract probes the backup
+  # again for its own chain; the restore is rare enough that the second
+  # probe costs less than the precedence is worth.
+  defp check_backup_chapters(backup_path, contract, opts) do
+    with {:ok, media} <- FFmpeg.probe_candidate(backup_path, opts),
+         :ok <- FFmpeg.check_candidate_codec(media, contract),
+         :ok <- FFmpeg.check_candidate_layout(media, contract) do
+      check_no_embedded_chapters(media)
     end
   end
 
