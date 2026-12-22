@@ -9,9 +9,8 @@ defmodule SoundShelf.Media.Chapters do
   """
 
   alias SoundShelf.Audio
-  alias SoundShelf.Media.Artwork
   alias SoundShelf.Media.FFmpeg
-  alias SoundShelf.Media.Metadata
+  alias SoundShelf.Media.Verification
   alias SoundShelf.Storage
 
   @max_label_length 512
@@ -45,10 +44,10 @@ defmodule SoundShelf.Media.Chapters do
   def restore_original_master(reference, opts \\ []) do
     with {:ok, master_path} <- Storage.resolve_master(reference, FFmpeg.storage_options(opts)),
          {:ok, master_media} <- Audio.probe(master_path, FFmpeg.probe_options(opts)),
-         {:ok, format} <- FFmpeg.supported_format(master_media) do
+         {:ok, _format} <- FFmpeg.supported_format(master_media) do
       Storage.restore_master_backup(
         reference,
-        &verify_original_backup(&1, master_path, master_media, format, opts),
+        &verify_original_backup(&1, master_path, master_media, opts),
         FFmpeg.storage_options(opts)
       )
     end
@@ -56,24 +55,19 @@ defmodule SoundShelf.Media.Chapters do
 
   # The backup must be the original media the chapter write preserved: the
   # same supported format and layout, no chapters, byte-identical compressed
-  # audio and the same supported tags and artwork. These are the write's own
-  # comparisons, with the backup as the candidate and chapter absence as the
-  # restored shape.
-  defp verify_original_backup(backup_path, master_path, master_media, format, opts) do
-    with {:ok, media} <- FFmpeg.probe_candidate(backup_path, opts),
-         :ok <- FFmpeg.check_candidate_codec(media, format),
-         :ok <- FFmpeg.check_candidate_layout(media, format),
-         :ok <- check_no_embedded_chapters(media),
-         :ok <- check_identical_audio(master_path, backup_path, format.demuxer, opts),
-         :ok <- Metadata.check_remuxed_tags(media.tags, master_media.tags) do
-      Artwork.check_remuxed_artwork(
-        media,
-        master_path,
-        backup_path,
-        master_media,
-        format.demuxer,
-        opts
-      )
+  # audio and the same supported tags and artwork. The preservation contract
+  # of the chaptered master carries exactly those expectations, with chapter
+  # absence as the restored shape, and the backup is verified against it.
+  defp verify_original_backup(backup_path, master_path, master_media, opts) do
+    with {:ok, contract} <-
+           Verification.PreservationContract.build(
+             master_path,
+             master_media,
+             :absent,
+             :preserved,
+             opts
+           ) do
+      Verification.PreservationContract.check(contract, backup_path, opts)
     end
   end
 
@@ -201,8 +195,16 @@ defmodule SoundShelf.Media.Chapters do
 
     try do
       with :ok <- write_ffmetadata(metadata_path, plan),
+           {:ok, contract} <-
+             Verification.PreservationContract.build(
+               master_path,
+               media,
+               {:exactly, plan},
+               :preserved,
+               opts
+             ),
            :ok <- remux_master(master_path, temporary, metadata_path, media, format, opts) do
-        verify_chaptered(master_path, temporary, media, format, plan, opts)
+        Verification.PreservationContract.check(contract, temporary, opts)
       end
     after
       File.rm(metadata_path)
@@ -277,81 +279,26 @@ defmodule SoundShelf.Media.Chapters do
 
   defp remux_artwork_arguments(_media), do: []
 
-  # The candidate is verified against the current master before anything is
-  # replaced: identical compressed audio, the same supported tags and
-  # artwork, and exactly the requested ordered chapter times and labels
-  # within the one-millisecond container timebase.
-  defp verify_chaptered(master_path, temporary, master_media, format, plan, opts) do
-    with {:ok, media} <- FFmpeg.probe_candidate(temporary, opts),
-         :ok <- FFmpeg.check_candidate_codec(media, format),
-         :ok <- FFmpeg.check_candidate_layout(media, format),
-         :ok <- check_identical_audio(master_path, temporary, format.demuxer, opts),
-         :ok <- Metadata.check_remuxed_tags(media.tags, master_media.tags),
-         :ok <-
-           Artwork.check_remuxed_artwork(
-             media,
-             master_path,
-             temporary,
-             master_media,
-             format.demuxer,
-             opts
-           ) do
-      check_remuxed_chapters(media.chapters, plan)
-    end
-  end
-
-  # The compressed audio stream is hashed without decoding, so identical
-  # hashes prove the copy kept the audio bytes exactly.
-  defp check_identical_audio(master_path, temporary, demuxer, opts) do
-    with {:ok, master_hash} <- audio_stream_hash(master_path, demuxer, opts),
-         {:ok, candidate_hash} <- audio_stream_hash(temporary, demuxer, opts) do
-      if master_hash == candidate_hash do
-        :ok
-      else
-        {:error, :audio_mismatch}
-      end
-    end
-  end
-
-  defp audio_stream_hash(path, demuxer, opts) do
-    arguments =
-      ["-hide_banner", "-nostdin", "-v", "error"] ++
-        FFmpeg.input_arguments(demuxer, path) ++
-        ["-map", "0:a:0", "-c", "copy", "-f", "streamhash", "-hash", "sha256", "-"]
-
-    with {:ok, executable} <- FFmpeg.executable(opts),
-         {:ok, output} <- Audio.run(executable, arguments, FFmpeg.runner_options(opts)) do
-      parse_stream_hash(output.stdout)
-    end
-  end
-
-  defp parse_stream_hash(stdout) do
-    line =
-      stdout
-      |> String.split("\n", trim: true)
-      |> Enum.find(&String.starts_with?(&1, "0,a,SHA256="))
-
-    case line do
-      nil ->
-        {:error, :invalid_media}
-
-      line ->
-        hash = String.replace_prefix(line, "0,a,SHA256=", "")
-
-        if Regex.match?(~r/^[0-9a-f]{64}$/, hash) do
-          {:ok, hash}
-        else
-          {:error, :invalid_media}
-        end
-    end
-  end
-
-  defp check_remuxed_chapters(candidate_chapters, plan) do
+  # The written chapters are compared exactly against the plan: the same
+  # count, the same order, the same titles and the same times within the
+  # one-millisecond container timebase the generated fixtures proved.
+  def check_remuxed_chapters(candidate_chapters, plan) do
     expected =
       Enum.map(plan, fn chapter ->
         %{start: chapter.start_ms / 1000, end: chapter.end_ms / 1000, title: chapter.title}
       end)
 
+    check_exact_chapters(candidate_chapters, expected)
+  end
+
+  # The copied chapters of a stream-copy remux are compared exactly against
+  # the input's own supported chapters, within the same one-millisecond
+  # container timebase. A dropped or shifted chapter fails the copy here.
+  def check_copied_chapters(candidate_chapters, expected_chapters) do
+    check_exact_chapters(candidate_chapters, expected_chapters)
+  end
+
+  defp check_exact_chapters(candidate_chapters, expected) do
     actual = Enum.flat_map(candidate_chapters, &chapter/1)
 
     if chapter_match?(actual, expected, @chapter_write_tolerance) do
