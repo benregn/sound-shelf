@@ -12,7 +12,7 @@ defmodule SoundShelf.Media.Verification.PreservationContract do
   """
 
   alias SoundShelf.Media.Artwork
-  alias SoundShelf.Media.Chapters
+  alias SoundShelf.Media.ChapterShape
   alias SoundShelf.Media.FFmpeg
   alias SoundShelf.Media.Metadata
 
@@ -67,7 +67,7 @@ defmodule SoundShelf.Media.Verification.PreservationContract do
          expected_tags: media.tags,
          chapters: chapters,
          artwork: artwork,
-         input_chapters: Chapters.supported_chapters(media.chapters),
+         input_chapters: ChapterShape.supported_chapters(media.chapters),
          input_artwork: input_artwork
        }}
     end
@@ -108,7 +108,7 @@ defmodule SoundShelf.Media.Verification.PreservationContract do
   end
 
   defp check_chapters(actual, %{chapters: {:exactly, plan}}) do
-    Chapters.check_remuxed_chapters(actual, plan)
+    ChapterShape.check_remuxed_chapters(actual, plan)
   end
 
   defp check_chapters(actual, %{chapters: :absent}) do
@@ -120,7 +120,7 @@ defmodule SoundShelf.Media.Verification.PreservationContract do
   end
 
   defp check_chapters(actual, %{chapters: :preserved, input_chapters: expected}) do
-    Chapters.check_copied_chapters(actual, expected)
+    ChapterShape.check_copied_chapters(actual, expected)
   end
 
   defp check_artwork(media, path, %{artwork: :preserved} = contract, opts) do

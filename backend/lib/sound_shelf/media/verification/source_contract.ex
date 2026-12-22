@@ -12,7 +12,7 @@ defmodule SoundShelf.Media.Verification.SourceContract do
 
   alias SoundShelf.Audio
   alias SoundShelf.Media.Artwork
-  alias SoundShelf.Media.Chapters
+  alias SoundShelf.Media.ChapterShape
   alias SoundShelf.Media.FFmpeg
   alias SoundShelf.Media.Metadata
 
@@ -63,8 +63,8 @@ defmodule SoundShelf.Media.Verification.SourceContract do
          source_duration: measurement.duration,
          measurement: measurement.values,
          expected_tags: Metadata.expected_tags(media.tags, metadata),
-         expected_chapters: Chapters.supported_chapters(media.chapters),
-         chapter_tolerance: Chapters.chapter_tolerance(format),
+         expected_chapters: ChapterShape.supported_chapters(media.chapters),
+         chapter_tolerance: ChapterShape.chapter_tolerance(format),
          expected_artwork: artwork
        }, source}
     end
