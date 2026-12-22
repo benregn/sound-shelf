@@ -620,6 +620,38 @@ defmodule SoundShelf.MediaFixtures do
     path
   end
 
+  @doc """
+  A long MP3 made by stream-copying the short fixture rather than encoding
+  an hour of audio. Its duration is real container evidence, but the fixture
+  builds in a fraction of a second even under a parallel test suite.
+  """
+  def looped_mp3(root, seconds \\ 3_602, name \\ "looped.mp3") do
+    source = audio(root, "mp3", "libmp3lame")
+    path = Path.join(root, name)
+
+    {_output, 0} =
+      System.cmd(
+        "ffmpeg",
+        [
+          "-nostdin",
+          "-v",
+          "error",
+          "-stream_loop",
+          "-1",
+          "-i",
+          source,
+          "-t",
+          to_string(seconds),
+          "-c",
+          "copy",
+          path
+        ],
+        stderr_to_stdout: true
+      )
+
+    path
+  end
+
   def wav_wrapped_mp3(root) do
     path = Path.join(root, "wrapped.mp3")
 

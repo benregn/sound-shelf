@@ -1940,6 +1940,9 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
       expectations = [
         {:master_unavailable, "The master file is missing or unreadable.", false},
         {:too_large, "no larger than 100,000,000 bytes", false},
+        {:too_long, "shorter than 60 minutes", false},
+        {:invalid_media, "master audio could not be validated", false},
+        {:unknown_duration, "master audio could not be validated", false},
         {:reconnect_required, "Yoto must be reconnected", true},
         {:connection_unavailable, "The Yoto connection is unavailable.", true},
         {:upload_failed, "The upload to Yoto failed.", false},
@@ -2077,23 +2080,27 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
       assert_has(reopened, "#yoto-append-list", text: @append_playlist_title)
     end
 
-    test "picker failure without a connection offers settings", %{conn: conn, fixture: fixture} do
-      # No DeliveryFixture.connect(): there is no connection at all.
-      session =
-        conn
-        |> visit("/audiobooks/#{fixture.ready.id}")
-        |> click_button("Add to an existing playlist")
+    test "the picker button is disabled without a connection", %{conn: conn, fixture: fixture} do
+      # No DeliveryFixture.connect(): there is no connection at all, so the
+      # control is gated instead of opening a picker that can only fail.
+      conn
+      |> visit("/audiobooks/#{fixture.ready.id}")
+      |> assert_has("button#open-append-picker[disabled]")
+      |> refute_has("#yoto-append-error")
+      |> refute_has("#yoto-append-picker")
+    end
 
-      assert_has(session, "#yoto-append-error",
-        text: "Connect Yoto before adding",
-        timeout: 2_000
-      )
+    test "the picker button is disabled when the master is ineligible", %{
+      conn: conn,
+      fixture: fixture
+    } do
+      DeliveryFixture.connect()
+      fixture.storage_root |> Path.join(fixture.master_path) |> File.rm!()
 
-      assert_has(session, "#yoto-append-error a[href='/settings/yoto']", text: "Open Yoto settings")
-
-      session = click_button(session, "Close")
-      refute_has(session, "#yoto-append-error")
-      assert_has(session, "button#open-append-picker")
+      conn
+      |> visit("/audiobooks/#{fixture.ready.id}")
+      |> assert_has("button#open-append-picker[disabled]")
+      |> refute_has("#yoto-append-picker")
     end
 
     test "a refused acceptance explains with fixed text", %{conn: conn, fixture: fixture} do
@@ -2207,28 +2214,22 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
       assert_has(session, "#yoto-append-row-#{append.id}", text: "Waiting for another addition")
     end
 
-    test "the picker surfaces a missing read grant as reconnect-needed", %{
+    test "the picker button is disabled when the read grant is missing", %{
       conn: conn,
       fixture: fixture
     } do
       DeliveryFixture.connect()
 
       # A pre-upgrade connection: valid tokens, but the stored grants predate
-      # the user:content:view requirement. The picker must not list targets
-      # it cannot revalidate; it surfaces the reconnection path instead.
+      # the user:content:view requirement. The control is gated instead of
+      # opening a picker whose target details cannot be read.
       Repo.query!("UPDATE yoto_connection SET scopes = ARRAY['user:content:manage', 'offline_access'] WHERE slot = 1")
 
-      session =
-        conn
-        |> visit("/audiobooks/#{fixture.ready.id}")
-        |> click_button("Add to an existing playlist")
-
-      assert_has(session, "#yoto-append-error",
-        text: "Reconnect Yoto before adding to a playlist",
-        timeout: 2_000
-      )
-
-      assert_has(session, "#yoto-append-error a[href='/settings/yoto']")
+      conn
+      |> visit("/audiobooks/#{fixture.ready.id}")
+      |> assert_has("button#open-append-picker[disabled]")
+      |> refute_has("#yoto-append-error")
+      |> refute_has("#yoto-append-picker")
     end
   end
 

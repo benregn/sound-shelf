@@ -45,6 +45,11 @@ defmodule SoundShelf.Yoto.Append.Target do
 
   defp detail_authorization(_card_id, {:error, :forbidden}), do: {:error, :target_foreign}
 
+  # Operational read failures are mapped before this module in the current
+  # flow. If a future caller forgets, an unclassified detail error still
+  # fails closed: ownership is unproven, never implicitly authorized.
+  defp detail_authorization(_card_id, {:error, _unexpected}), do: {:error, :target_foreign}
+
   defp detail_authorization(_card_id, {:ok, card}) do
     if Map.get(card, "deleted") == true do
       {:error, :target_deleted}

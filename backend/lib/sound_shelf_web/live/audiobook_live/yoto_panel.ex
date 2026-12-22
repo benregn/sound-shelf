@@ -53,6 +53,12 @@ defmodule SoundShelfWeb.AudiobookLive.YotoPanel do
   def failure_message(%{failure_code: :too_large}),
     do: "Yoto accepts audio no larger than 100,000,000 bytes."
 
+  def failure_message(%{failure_code: :too_long}),
+    do: "Yoto accepts audio shorter than 60 minutes."
+
+  def failure_message(%{failure_code: code}) when code in [:invalid_media, :unknown_duration],
+    do: "The master audio could not be validated."
+
   def failure_message(%{failure_code: :reconnect_required}),
     do: "Yoto must be reconnected before the audiobook can be sent."
 

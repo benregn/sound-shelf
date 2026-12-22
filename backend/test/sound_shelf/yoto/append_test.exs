@@ -284,6 +284,29 @@ defmodule SoundShelf.Yoto.AppendTest do
     end
   end
 
+  describe "record_append_evidence" do
+    test "refuses a row that is no longer appending", %{root: root} do
+      fixture = DeliveryFixture.ready_audiobook(root)
+      DeliveryFixture.connect()
+      stub_target_valid()
+
+      assert {:ok, append} = accept(fixture, @playlist_id)
+      {:ok, claimed} = Yoto.claim_append_write(append)
+      {:ok, unconfirmed} = Yoto.mark_append_unconfirmed(claimed)
+
+      assert {:error, _not_appending} =
+               Yoto.record_append_evidence(unconfirmed, %{
+                 claim_chapter_key: "02",
+                 claim_track_reference: "yoto:#evidence",
+                 claim_digest: String.duplicate("0", 64)
+               })
+
+      persisted = Yoto.get_append!(append.id)
+      assert persisted.status == :unconfirmed
+      assert persisted.claim_chapter_key == nil
+    end
+  end
+
   # -- Provider fixtures --
 
   defp valid_card do
