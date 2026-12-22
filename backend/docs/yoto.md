@@ -474,10 +474,12 @@ Inspect the append row. The claim evidence fields (`claim_chapter_key`,
 `claim_track_reference`, `claim_digest`) identify exactly what was intended
 to be written. Operator observation in the Yoto app is useful context, but
 it is never sufficient evidence by itself: both recovery actions reread the
-canonical playlist detail through the provider before they can commit. That
-read is the only provider call they make; it is read-only, inserts no job
-and sends no write. The detail must still belong to the frozen owner
-identity. If the read is unavailable, the evidence is incomplete, the owner
+canonical playlist detail through the provider before they can commit. The
+applied action performs one positive read. The not-applied action performs
+two reads with a fixed 60-second settle delay between them. Those reads are
+the only provider calls the actions make; they are read-only, insert no job
+and send no write. Every detail read must still belong to the frozen owner
+identity. If a read is unavailable, the evidence is incomplete, the owner
 or content shape changed, or the playlist matches neither exact outcome,
 the action is refused and the hold remains.
 
@@ -509,12 +511,26 @@ SoundShelf.Yoto.confirm_append_not_applied(append, %{confirm_not_applied: true})
 ```
 
 The explicit boolean is operator intent, not evidence. The action verifies
-the canonical detail before committing: the whole current projection must
-still match the claimed pre-write projection digest exactly, with no added
-chapter and no outside edit. Expected success is `{:ok, append}` with status
-`failed`. The target hold is released, and a deliberate new request for the
-same pair is accepted again. A missing or false confirmation is refused, as
-is every inconclusive or contradictory canonical state.
+the canonical detail before committing: the whole projection must still
+match the claimed pre-write projection digest exactly, with no added chapter
+and no outside edit, on two reads 60 seconds apart. Only when both reads are
+unchanged does expected success become `{:ok, append}` with status `failed`.
+The target hold is then released, and a deliberate new request for the same
+pair is accepted again.
+
+If either read positively proves the exact claimed addition over an intact
+pre-write projection, the action resolves the append as `appended` instead:
+the canonical evidence contradicts the operator's absence claim. A changed
+but contradictory or incomplete shape remains inconclusive, keeps status
+`unconfirmed`, and retains the hold.
+
+The 60-second second read bounds, but does not eliminate, the delayed-write
+race. Yoto provides no provider-backed way to prove that a timed-out POST
+can never apply. The residual window is a write whose effect becomes visible
+only after the second unchanged read — more than 60 seconds after the first
+unchanged read, whether the write applied late or read-after-write lag hid it.
+A missing or false confirmation is refused, as is every inconclusive or
+contradictory canonical state.
 
 ### Tested evidence for this runbook
 
