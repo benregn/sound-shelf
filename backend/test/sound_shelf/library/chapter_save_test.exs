@@ -470,6 +470,33 @@ defmodule SoundShelf.Library.ChapterSaveTest do
       assert {:discard, :no_marks} = perform(ready, storage_root)
     end
 
+    test "an unknown audiobook is discarded, never retried forever", %{tmp_dir: root} do
+      %{storage_root: storage_root} = ready_book(root)
+
+      assert {:discard, :unknown_audiobook} =
+               ChapterWriteWorker.perform(
+                 %Oban.Job{args: %{"audiobook_id" => Ash.UUIDv7.generate()}},
+                 root: storage_root
+               )
+    end
+
+    test "a processing audiobook is discarded as not ready", %{tmp_dir: root} do
+      %{storage_root: storage_root} = ready_book(root)
+      processing = generate(audiobook())
+
+      assert {:discard, :not_ready} = perform(processing, storage_root)
+    end
+
+    test "a missing master is a retriable master unavailability", %{tmp_dir: root} do
+      %{ready: ready, storage_root: storage_root, absolute_master_path: master_file} =
+        ready_book(root)
+
+      {:ok, _mark} = mark(ready, storage_root, 5_000)
+      File.rm!(master_file)
+
+      assert {:error, :master_unavailable} = perform(ready, storage_root)
+    end
+
     test "a failed write keeps the original master byte-identical", %{tmp_dir: root} do
       %{ready: ready, storage_root: storage_root, absolute_master_path: master_file} =
         ready_book(root)
@@ -614,7 +641,9 @@ defmodule SoundShelf.Library.ChapterSaveTest do
   end
 
   # Chapters that are not the pending write, embedded into the master before
-  # the job runs: a save the book never made.
+  # the job runs: a save the book never made. The medium generates the same
+  # "Chapter N" titles for every write, so the foreignness is the different
+  # position plan itself.
   defp write_foreign_chapters(audiobook, storage_root) do
     reference = %SoundShelf.Storage.Master{
       audiobook_id: audiobook.id,
@@ -622,12 +651,8 @@ defmodule SoundShelf.Library.ChapterSaveTest do
       master_path: audiobook.master_path
     }
 
-    assert {:ok, _written} =
-             Media.write_chapters(
-               reference,
-               [%{start: 1.0, title: "Someone else's chapter"}],
-               root: storage_root
-             )
+    assert {:ok, %{outcome: :written}} =
+             Media.write_chapters(reference, [1_000], root: storage_root)
   end
 
   # The safe messages of an invalid error.
