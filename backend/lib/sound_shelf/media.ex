@@ -245,6 +245,18 @@ defmodule SoundShelf.Media do
     to: SoundShelf.Media.Preparation
 
   @doc """
+  Derives the write-shaped chapters a set of draft positions carries.
+
+  The positions are milliseconds, sorted into playback order, numbered from
+  one and converted to seconds. MP3 preserves the first marked start; AAC/M4A
+  writes its first chapter at zero because the muxer cannot carry a nonzero
+  first chapter start. The chapter review and the write operation share this
+  derivation so the confirmed preview is what lands in the file.
+  """
+  @spec chapter_plan([integer()], String.t()) :: [map()]
+  defdelegate chapter_plan(positions_ms, codec), to: SoundShelf.Media.Chapters
+
+  @doc """
   Writes chapter metadata into the book's published master without re-encoding.
 
   The reference is the book's owned master reference. `chapters` is a

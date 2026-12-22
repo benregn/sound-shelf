@@ -14,13 +14,15 @@ defmodule SoundShelf.Library.ChapterWrite do
   chapters are numbered from one in playback order. An MP3 master keeps its
   first start where it was marked; an AAC/M4A master writes its first
   chapter at zero because the container cannot carry a nonzero first start.
+  That file-content derivation lives in the media facade; the `write_plan`
+  action is the review screen's thin Ash seam to the same truth.
   """
 
   use Ash.Resource, domain: SoundShelf.Library
 
   alias SoundShelf.Library.ChapterWrite.Actions.Lock
   alias SoundShelf.Library.ChapterWrite.Actions.State
-  alias SoundShelf.Library.ChapterWrite.Actions.WritePlan
+  alias SoundShelf.Media
 
   actions do
     action :write_plan, {:array, :map} do
@@ -43,7 +45,7 @@ defmodule SoundShelf.Library.ChapterWrite do
       end
 
       run fn input, _context ->
-        {:ok, WritePlan.run(input.arguments.positions_ms, input.arguments.codec)}
+        {:ok, Media.chapter_plan(input.arguments.positions_ms, input.arguments.codec)}
       end
     end
 

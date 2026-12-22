@@ -2,11 +2,12 @@ defmodule SoundShelf.Media.Chapters do
   @moduledoc """
   Internal chapter-write and chapter-restoration machinery for the media namespace.
 
-  This module owns the chapter feature whole: write-plan validation, mark
-  normalization and ordering, FFmetadata generation, stream-copy remux
-  verification, chapter-state comparison and original-master restoration
-  checks. The pure parsing, matching and tolerance knowledge lives in
-  `SoundShelf.Media.ChapterShape`. It is not part of the public media facade.
+  This module owns the chapter feature whole: the positions-to-write
+  derivation, write-plan validation, mark normalization and ordering,
+  FFmetadata generation, stream-copy remux verification, chapter-state
+  comparison and original-master restoration checks. The pure parsing,
+  matching and tolerance knowledge lives in `SoundShelf.Media.ChapterShape`.
+  It is not part of the public media facade.
   """
 
   alias SoundShelf.Audio
@@ -17,12 +18,31 @@ defmodule SoundShelf.Media.Chapters do
 
   @max_label_length 512
 
+  def chapter_plan(positions_ms, codec) when is_list(positions_ms) and is_binary(codec) do
+    chapters =
+      positions_ms
+      |> Enum.sort()
+      |> Enum.with_index(1)
+      |> Enum.map(fn {position_ms, number} ->
+        %{start: position_ms / 1000, title: "Chapter #{number}"}
+      end)
+
+    adjust_first_start(chapters, codec)
+  end
+
+  # The AAC/M4A muxer writes the first chapter at zero no matter which start
+  # the metadata carries, so the write plan starts there too: the file then
+  # carries exactly what the listener reviewed, and the first chapter keeps
+  # its title instead of inventing an extra one.
+  defp adjust_first_start([first | rest], "aac"), do: [%{first | start: 0.0} | rest]
+  defp adjust_first_start(chapters, _codec), do: chapters
+
   def write_chapters(reference, chapters, opts \\ []) do
     with {:ok, master_path} <- Storage.resolve_master(reference, FFmpeg.storage_options(opts)),
          {:ok, media} <- Audio.probe(master_path, FFmpeg.probe_options(opts)),
          {:ok, format} <- FFmpeg.supported_format(media),
          :ok <- check_no_embedded_chapters(media),
-         {:ok, plan} <- chapter_plan(chapters, media.duration),
+         {:ok, plan} <- validated_write_plan(chapters, media.duration),
          :ok <- check_first_chapter_start(format, plan) do
       Storage.replace_master(
         reference,
@@ -91,7 +111,7 @@ defmodule SoundShelf.Media.Chapters do
   def chapters_state(reference, chapters, opts \\ []) do
     with {:ok, master_path} <- Storage.resolve_master(reference, FFmpeg.storage_options(opts)),
          {:ok, media} <- Audio.probe(master_path, FFmpeg.probe_options(opts)),
-         {:ok, plan} <- chapter_plan(chapters, media.duration) do
+         {:ok, plan} <- validated_write_plan(chapters, media.duration) do
       {:ok, state_of(media.chapters, plan)}
     end
   end
@@ -126,7 +146,7 @@ defmodule SoundShelf.Media.Chapters do
   # The chapter-write plan validates the caller's marks once and derives the
   # millisecond container times both the metadata file and the verification
   # compare against.
-  defp chapter_plan(chapters, duration) when is_list(chapters) do
+  defp validated_write_plan(chapters, duration) when is_list(chapters) do
     with {:ok, marks} <- normalize_marks(chapters),
          :ok <- ordered_marks(marks),
          :ok <- marks_within_duration(marks, duration) do
@@ -134,7 +154,7 @@ defmodule SoundShelf.Media.Chapters do
     end
   end
 
-  defp chapter_plan(_chapters, _duration), do: {:error, :invalid_chapters}
+  defp validated_write_plan(_chapters, _duration), do: {:error, :invalid_chapters}
 
   defp normalize_marks([]), do: {:error, :invalid_chapters}
 
