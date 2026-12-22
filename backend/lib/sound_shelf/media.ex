@@ -230,9 +230,14 @@ defmodule SoundShelf.Media do
   Replaces candidate artwork using a bounded local stream-copy remux.
 
   The existing candidate has already passed the full audio verification. The
-  remux copies its audio packets and replaces only the attached picture, then
-  the resulting candidate passes the same full verification before it can be
-  published. A failed remux leaves the original candidate untouched.
+  remux copies its audio packets and replaces only the attached picture, and
+  the remuxed candidate is verified as a faithful copy of the verified
+  candidate with the supplied artwork: the compressed audio stream hash must
+  be identical, the codec, container, sample rate and channel layout must be
+  unchanged, the supported tags must match, the chapters must be copied
+  unchanged and the supplied picture must be the attached picture exactly.
+  A failed remux leaves the original candidate untouched. The published
+  master still passes the full source verification before the book is ready.
   """
   @spec embed_cover(Storage.Source.t(), Prepared.t(), String.t(), keyword()) ::
           {:ok, Prepared.t()} | {:error, atom()}

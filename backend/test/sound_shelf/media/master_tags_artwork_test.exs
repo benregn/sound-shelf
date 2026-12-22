@@ -114,6 +114,104 @@ defmodule SoundShelf.Media.MasterTagsArtworkTest do
     end
   end
 
+  test "copies the chapters of a chaptered candidate unchanged through the cover remux", %{
+    tmp_dir: root
+  } do
+    cover = MediaFixtures.replacement_jpeg(root)
+
+    for {extension, encoder, demuxer} <- [
+          {"mp3", "libmp3lame", "mp3"},
+          {"m4a", "aac", "mov"}
+        ] do
+      storage_root = Path.join(root, "storage-chapters-#{extension}")
+      source = MediaFixtures.decorated(root, extension, encoder, measurable: true, duration: 4)
+      reference = stage!(storage_root, source, "book.#{extension}")
+
+      metadata = %{title: "The Long Book", author: "A. Writer"}
+      media_opts = [root: storage_root]
+      assert {:ok, original} = Media.prepare_source(reference, metadata, media_opts)
+
+      candidate = Path.join(storage_root, original.candidate_reference)
+      chapters_before = chapters(candidate, demuxer)
+      assert chapters_before != []
+
+      assert {:ok, prepared} = Media.embed_cover(reference, original, cover, media_opts)
+      assert prepared.candidate_reference == original.candidate_reference
+
+      # The stream copy kept the candidate's chapters exactly: the same
+      # count, order, titles and times within the one-millisecond container
+      # timebase the chapter write proved.
+      chapters_after = chapters(candidate, demuxer)
+      assert length(chapters_after) == length(chapters_before)
+
+      for {copied, original_chapter} <- Enum.zip(chapters_after, chapters_before) do
+        assert copied.title == original_chapter.title
+        assert_in_delta copied.start, original_chapter.start, 0.001
+        assert_in_delta copied.end, original_chapter.end, 0.001
+      end
+    end
+  end
+
+  test "fails the embed verification when the remux drops a supported tag", %{tmp_dir: root} do
+    cover = MediaFixtures.replacement_jpeg(root)
+
+    for {extension, encoder} <- [{"mp3", "libmp3lame"}, {"m4a", "aac"}] do
+      storage_root = Path.join(root, "storage-tags-#{extension}")
+      log = Path.join(root, "tags-remux-#{extension}.log")
+      source = MediaFixtures.decorated(root, extension, encoder, measurable: true, duration: 4)
+      reference = stage!(storage_root, source, "book.#{extension}")
+
+      metadata = %{title: "The Long Book", author: "A. Writer"}
+      media_opts = [root: storage_root]
+      assert {:ok, original} = Media.prepare_source(reference, metadata, media_opts)
+
+      candidate = Path.join(storage_root, original.candidate_reference)
+      bytes_before = File.read!(candidate)
+      executable = cover_remux_wrapper(root, log, drop_remuxed_tags_control())
+
+      assert {:error, :metadata_mismatch} =
+               Media.embed_cover(reference, original, cover,
+                 root: storage_root,
+                 executable: executable
+               )
+
+      # A failed verification leaves the original candidate byte-identical.
+      assert File.read!(candidate) == bytes_before
+    end
+  end
+
+  test "fails the embed verification when the remux drops a chapter", %{tmp_dir: root} do
+    cover = MediaFixtures.replacement_jpeg(root)
+
+    for {extension, encoder, demuxer} <- [
+          {"mp3", "libmp3lame", "mp3"},
+          {"m4a", "aac", "mov"}
+        ] do
+      storage_root = Path.join(root, "storage-chapters-drop-#{extension}")
+      log = Path.join(root, "chapters-remux-#{extension}.log")
+      source = MediaFixtures.decorated(root, extension, encoder, measurable: true, duration: 4)
+      reference = stage!(storage_root, source, "book.#{extension}")
+
+      metadata = %{title: "The Long Book", author: "A. Writer"}
+      media_opts = [root: storage_root]
+      assert {:ok, original} = Media.prepare_source(reference, metadata, media_opts)
+
+      candidate = Path.join(storage_root, original.candidate_reference)
+      bytes_before = File.read!(candidate)
+      executable = cover_remux_wrapper(root, log, drop_remuxed_chapters_control())
+
+      assert {:error, :chapter_mismatch} =
+               Media.embed_cover(reference, original, cover,
+                 root: storage_root,
+                 executable: executable
+               )
+
+      # A failed verification leaves the original candidate byte-identical.
+      assert File.read!(candidate) == bytes_before
+      assert chapters(candidate, demuxer) != []
+    end
+  end
+
   test "preserves the supported source tags in the candidate and lets the entered title and author win",
        %{tmp_dir: root} do
     storage_root = Path.join(root, "storage")

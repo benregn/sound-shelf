@@ -106,32 +106,49 @@ defmodule SoundShelf.Media.Artwork do
     end
   end
 
-  def check_remuxed_artwork(media, master_path, temporary, master_media, demuxer, opts) do
-    case {master_media.artwork, media.artwork} do
-      {[], []} ->
+  # The preservation expectation of one input file's own attached artwork:
+  # none when it carries no picture, the codec and payload digest when it
+  # carries exactly one, and the unverifiable case when it carries several —
+  # a remux comparison can never prove several pictures preserved. The input
+  # payload is measured once, so the remuxed output is compared against it
+  # without measuring the input again.
+  def preservation_expectation(media, path, demuxer, opts) do
+    case media.artwork do
+      [] -> {:ok, :none}
+      [artwork] -> one_artwork_expectation(artwork, path, demuxer, opts)
+      _multiple -> {:ok, :other}
+    end
+  end
+
+  defp one_artwork_expectation(artwork, path, demuxer, opts) do
+    with {:ok, digest} <- artwork_digest(path, demuxer, opts) do
+      {:ok, %{codec: artwork["codec_name"], digest: digest}}
+    end
+  end
+
+  # The remuxed output has to carry the input's attached picture unchanged:
+  # the same presence, the same codec and the same payload digest. A dropped,
+  # replaced or multiplied picture fails here.
+  def check_preserved_artwork(media, path, expectation, demuxer, opts) do
+    case {expectation, media.artwork} do
+      {:none, []} ->
         :ok
 
-      {[_master], [_candidate]} ->
-        check_remuxed_artwork_digest(media, master_path, temporary, master_media, demuxer, opts)
+      {%{codec: codec, digest: expected}, [output]} ->
+        if output["codec_name"] == codec do
+          check_preserved_digest(path, expected, demuxer, opts)
+        else
+          {:error, :artwork_mismatch}
+        end
 
       _unexpected ->
         {:error, :artwork_mismatch}
     end
   end
 
-  defp check_remuxed_artwork_digest(media, master_path, temporary, master_media, demuxer, opts) do
-    with [%{"codec_name" => master_codec}] <- master_media.artwork,
-         [%{"codec_name" => ^master_codec}] <- media.artwork,
-         {:ok, master_digest} <- artwork_digest(master_path, demuxer, opts),
-         {:ok, candidate_digest} <- artwork_digest(temporary, demuxer, opts) do
-      if master_digest == candidate_digest do
-        :ok
-      else
-        {:error, :artwork_mismatch}
-      end
-    else
-      {:error, reason} -> {:error, reason}
-      _unexpected -> {:error, :artwork_mismatch}
+  defp check_preserved_digest(path, expected, demuxer, opts) do
+    with {:ok, digest} <- artwork_digest(path, demuxer, opts) do
+      if digest == expected, do: :ok, else: {:error, :artwork_mismatch}
     end
   end
 
