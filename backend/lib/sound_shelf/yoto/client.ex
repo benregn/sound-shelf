@@ -402,11 +402,11 @@ defmodule SoundShelf.Yoto.Client do
   # policy configured above.
   if Mix.env() == :test do
     defp merge_test_transport(options) do
-      case Process.get({__MODULE__, :req_test_options}, []) do
+      case SoundShelf.Yoto.TestTransport.fetch(__MODULE__) do
         test_options when is_list(test_options) ->
           Keyword.merge(options, Keyword.take(test_options, [:plug, :adapter, :finch_private]))
 
-        _invalid_test_options ->
+        _unregistered ->
           options
       end
     end

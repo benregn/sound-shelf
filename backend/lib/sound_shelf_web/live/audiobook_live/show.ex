@@ -59,6 +59,7 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
 
   alias SoundShelf.Library
   alias SoundShelf.Yoto
+  alias SoundShelf.Yoto.AppendTargets
   alias SoundShelf.Yoto.RuntimeReadiness
   alias SoundShelfWeb.AudiobookComponents
   alias SoundShelfWeb.AudiobookLive.YotoPanel
@@ -94,6 +95,7 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
     # commit reaches the page through the ID-only announcement.
     if connected?(socket) do
       audiobook.id |> Yoto.delivery_topic!() |> Endpoint.subscribe()
+      audiobook.id |> Yoto.append_topic!() |> Endpoint.subscribe()
     end
 
     socket =
@@ -110,8 +112,10 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
       |> assign(:delivery_retry_message, nil)
       |> assign(:poll_timer, nil)
       |> assign(:recovery_reads, 0)
+      |> assign_append_state()
       |> read_status(audiobook.id)
       |> read_delivery(audiobook.id)
+      |> read_appends(audiobook.id)
 
     {:ok, schedule_poll(socket)}
   end
@@ -164,6 +168,61 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
   end
 
   @impl Phoenix.LiveView
+  def handle_event("open_append_picker", _params, socket) do
+    cond do
+      socket.assigns.append_picker != :closed ->
+        {:noreply, socket}
+
+      socket.assigns.audiobook.state != :ready ->
+        {:noreply, socket}
+
+      true ->
+        socket =
+          socket
+          |> assign(:append_picker, :loading)
+          |> assign(:append_message, nil)
+
+        send(self(), :load_append_targets)
+        {:noreply, socket}
+    end
+  end
+
+  @impl Phoenix.LiveView
+  def handle_event("close_append_picker", _params, socket) do
+    {:noreply, close_append_picker(socket)}
+  end
+
+  @impl Phoenix.LiveView
+  def handle_event("choose_append_target", %{"card-id" => card_id, "title" => title}, socket) do
+    if socket.assigns.append_picker == :open and is_binary(card_id) and is_binary(title) do
+      {:noreply, assign(socket, :append_confirm, %{card_id: card_id, title: title})}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  @impl Phoenix.LiveView
+  def handle_event("cancel_append_target", _params, socket) do
+    {:noreply, assign(socket, :append_confirm, nil)}
+  end
+
+  @impl Phoenix.LiveView
+  def handle_event("confirm_append", _params, socket) do
+    cond do
+      socket.assigns.append_in_flight ->
+        {:noreply, socket}
+
+      socket.assigns.append_confirm == nil ->
+        {:noreply, socket}
+
+      true ->
+        socket = assign(socket, :append_in_flight, true)
+        send(self(), :perform_append)
+        {:noreply, socket}
+    end
+  end
+
+  @impl Phoenix.LiveView
   def handle_event("retry", _params, socket) do
     cond do
       # A retry that is already pending is never started a second time.
@@ -206,6 +265,29 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
   end
 
   @impl Phoenix.LiveView
+  def handle_info(:load_append_targets, socket) do
+    socket =
+      case AppendTargets.list() do
+        {:ok, targets} ->
+          socket
+          |> assign(:append_picker, :open)
+          |> assign(:append_targets, targets)
+
+        {:error, reason} ->
+          socket
+          |> assign(:append_picker, :error)
+          |> assign(:append_targets_error, reason)
+      end
+
+    {:noreply, socket}
+  end
+
+  @impl Phoenix.LiveView
+  def handle_info(:perform_append, socket) do
+    {:noreply, perform_append(socket)}
+  end
+
+  @impl Phoenix.LiveView
   def handle_info(
         %Phoenix.Socket.Broadcast{topic: topic, payload: %{audiobook_id: audiobook_id}},
         socket
@@ -225,6 +307,15 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
   def handle_info({:yoto_delivery_changed, audiobook_id}, socket) do
     if audiobook_id == socket.assigns.audiobook.id do
       {:noreply, read_delivery(socket, audiobook_id)}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  @impl Phoenix.LiveView
+  def handle_info({:yoto_append_changed, audiobook_id}, socket) do
+    if audiobook_id == socket.assigns.audiobook.id do
+      {:noreply, read_appends(socket, audiobook_id)}
     else
       {:noreply, socket}
     end
@@ -348,6 +439,72 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
     socket
     |> load_delivery(audiobook_id)
     |> refresh_send_availability()
+  end
+
+  # ---- Append ----
+
+  # The closed, idle append state of a freshly mounted page.
+  defp assign_append_state(socket) do
+    socket
+    |> assign(:appends, [])
+    |> assign(:appends_unavailable, false)
+    |> assign(:append_picker, :closed)
+    |> assign(:append_targets, [])
+    |> assign(:append_targets_error, nil)
+    |> assign(:append_confirm, nil)
+    |> assign(:append_in_flight, false)
+    |> assign(:append_message, nil)
+  end
+
+  # Reads the persisted appends of this book. The read is the only truth
+  # the page shows: a failed read clears the list instead of presenting
+  # the last rows as current.
+  defp read_appends(socket, audiobook_id) do
+    case Yoto.appends_for_audiobook(audiobook_id) do
+      {:ok, appends} ->
+        socket
+        |> assign(:appends, appends)
+        |> assign(:appends_unavailable, false)
+
+      {:error, _error} ->
+        socket
+        |> assign(:appends, [])
+        |> assign(:appends_unavailable, true)
+    end
+  end
+
+  defp close_append_picker(socket) do
+    socket
+    |> assign(:append_picker, :closed)
+    |> assign(:append_targets, [])
+    |> assign(:append_targets_error, nil)
+    |> assign(:append_confirm, nil)
+  end
+
+  # The click starts only the domain acceptance. The acceptance action
+  # performs the authoritative master, target and duplicate checks; the
+  # picker choice is advisory input, and the submitted target ID is
+  # revalidated server-side.
+  defp perform_append(socket) do
+    audiobook_id = socket.assigns.audiobook.id
+    confirm = socket.assigns.append_confirm
+
+    socket =
+      case Yoto.accept_append(audiobook_id, confirm.card_id) do
+        {:ok, _append} ->
+          socket
+          |> close_append_picker()
+          |> assign(:append_message, nil)
+          |> read_appends(audiobook_id)
+
+        {:error, error} ->
+          socket
+          |> assign(:append_confirm, nil)
+          |> assign(:append_message, YotoPanel.append_refusal_message(error))
+          |> read_appends(audiobook_id)
+      end
+
+    assign(socket, :append_in_flight, false)
   end
 
   # The delivery controls projection is read fresh every time: the active
@@ -844,6 +1001,147 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
         >
           {@delivery_retry_message}
         </p>
+
+        <div id="yoto-append" class="mt-4 min-w-0 space-y-2">
+          <h3 class="text-base font-medium">Add to an existing playlist</h3>
+
+          <div id="yoto-append-list" class="min-w-0 space-y-2">
+            <p :if={@appends_unavailable} class="break-words text-sm text-base-content/70">
+              The playlist additions could not be read.
+            </p>
+
+            <div
+              :for={append <- @appends}
+              id={"yoto-append-row-#{append.id}"}
+              class="min-w-0 text-sm"
+            >
+              <p class="break-words font-medium">{append.playlist_title}</p>
+              <p class="text-base-content/70">
+                Playlist ID <span class="break-all font-mono">{append.playlist_id}</span>
+              </p>
+              <p class="break-words text-base-content/70" role="status">
+                {YotoPanel.append_status_text(append)}
+              </p>
+            </div>
+          </div>
+
+          <.button
+            :if={@audiobook.state == :ready and @append_picker == :closed}
+            id="open-append-picker"
+            type="button"
+            phx-click="open_append_picker"
+            class="btn"
+          >
+            Add to an existing playlist
+          </.button>
+
+          <div
+            :if={@append_picker == :loading}
+            id="yoto-append-loading"
+            class="text-sm text-base-content/70"
+          >
+            <p>Loading your playlists…</p>
+          </div>
+
+          <div :if={@append_picker == :error} id="yoto-append-error" class="min-w-0 text-sm">
+            <p class="break-words text-base-content/70">
+              {case @append_targets_error do
+                :not_connected -> "Connect Yoto before adding to a playlist."
+                :reconnect_required -> "Reconnect Yoto before adding to a playlist."
+                _other -> "Your playlists could not be loaded."
+              end}
+            </p>
+            <.link
+              :if={YotoPanel.append_targets_link?(@append_targets_error)}
+              href={~p"/settings/yoto"}
+              class="link"
+            >
+              Open Yoto settings
+            </.link>
+            <.button type="button" phx-click="close_append_picker" class="btn">
+              Close
+            </.button>
+          </div>
+
+          <div :if={@append_picker == :open} id="yoto-append-picker" class="min-w-0 space-y-2">
+            <p :if={@append_confirm == nil} class="text-sm text-base-content/70">
+              Choose the playlist to add this audiobook to.
+            </p>
+
+            <p
+              :if={@append_confirm == nil and @append_targets == []}
+              class="text-sm text-base-content/70"
+            >
+              No owned playlists were found in the connected Yoto account.
+            </p>
+
+            <ul :if={@append_confirm == nil} class="space-y-1">
+              <li :for={target <- @append_targets} id={"yoto-target-#{target.card_id}"}>
+                <.button
+                  type="button"
+                  phx-click="choose_append_target"
+                  phx-value-card-id={target.card_id}
+                  phx-value-title={target.title}
+                  class="btn btn-sm"
+                >
+                  {target.title}
+                </.button>
+                <span class="break-all font-mono text-xs text-base-content/70">{target.card_id}</span>
+              </li>
+            </ul>
+
+            <div
+              :if={@append_confirm != nil}
+              id="yoto-append-confirm"
+              class="min-w-0 space-y-2 text-sm"
+            >
+              <p class="break-words">
+                Add <span class="font-medium">{@audiobook.title}</span>
+                to <span class="font-medium">{@append_confirm.title}</span>
+                (playlist ID <span class="break-all font-mono">{@append_confirm.card_id}</span>)?
+              </p>
+              <div class="flex flex-wrap items-center gap-2">
+                <.button
+                  id="confirm-append"
+                  type="button"
+                  phx-click="confirm_append"
+                  disabled={@append_in_flight}
+                  class="btn btn-primary"
+                >
+                  Confirm the addition
+                </.button>
+                <.button
+                  id="cancel-append-target"
+                  type="button"
+                  phx-click="cancel_append_target"
+                  disabled={@append_in_flight}
+                  class="btn"
+                >
+                  Back
+                </.button>
+              </div>
+            </div>
+
+            <.button
+              :if={@append_confirm == nil}
+              id="close-append-picker"
+              type="button"
+              phx-click="close_append_picker"
+              class="btn"
+            >
+              Cancel
+            </.button>
+          </div>
+
+          <p
+            :if={@append_message}
+            id="yoto-append-message"
+            role="alert"
+            class="text-sm text-error"
+          >
+            {@append_message}
+          </p>
+        </div>
       </section>
 
       <div class="mt-4 flex flex-wrap items-center gap-2">
