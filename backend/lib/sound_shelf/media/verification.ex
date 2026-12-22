@@ -13,7 +13,7 @@ defmodule SoundShelf.Media.Verification do
   alias SoundShelf.Audio
   alias SoundShelf.Media
   alias SoundShelf.Media.Artwork
-  alias SoundShelf.Media.Chapters
+  alias SoundShelf.Media.ChapterShape
   alias SoundShelf.Media.FFmpeg
   alias SoundShelf.Media.Metadata
   alias SoundShelf.Media.Verification.SourceContract
@@ -62,7 +62,7 @@ defmodule SoundShelf.Media.Verification do
          :ok <- check_duration(observation.duration, contract.source_duration, contract),
          :ok <- Metadata.check_tags(media.tags, contract.expected_tags),
          :ok <-
-           Chapters.check_chapters(
+           ChapterShape.check_chapters(
              media.chapters,
              contract.expected_chapters,
              contract.chapter_tolerance
