@@ -263,7 +263,9 @@ from a browser.
    `http://localhost:4000/settings/yoto/callback` for a local loopback server.
    HTTPS is required except for supported localhost/loopback HTTP. The URI must
    match exactly, including scheme, host, port and path.
-2. The required scopes are `user:content:manage` and `offline_access`.
+2. The required scopes are `user:content:manage`, `user:content:view` and
+   `offline_access`. Connections stored before `user:content:view` was added
+   must be reconnected; append reads fail closed without it.
 3. Configure exactly these three variables and restart the application after
    changing any of them:
 
@@ -432,6 +434,56 @@ SoundShelf.Yoto.get_delivery!(delivery_id)
 The actions publish the same ID-only change notification after commit, so an
 open page rereads persisted state. Never use generic SQL updates, manual job
 replay, provider-create calls or provider "repair" calls as a substitute.
+
+### Append recovery
+
+Use this procedure only for an append stuck in `appending` or `unconfirmed`.
+A `failed` append is already settled and a `pending` one has never been
+claimed. While an append to a playlist is in either state, further SoundShelf
+appends to that same playlist hold indefinitely; unrelated targets are not
+affected. There is no automatic or manual re-POST of an uncertain update.
+
+First identify the append. In the trusted release shell:
+
+```elixir
+audiobook_id = "<local audiobook UUID>"
+appends = SoundShelf.Yoto.appends_for_audiobook!(audiobook_id)
+```
+
+Inspect the append row. The claim evidence fields (`claim_chapter_key`,
+`claim_track_reference`, `claim_digest`) identify exactly what was intended
+to be written. Then inspect the **correct connected Yoto account** in the
+Yoto app. Open the target playlist and check whether the intended final
+chapter is present and whether the pre-existing content is intact.
+
+#### Resolution A: the addition positively exists
+
+If the intended final chapter is present with its audio and the prior
+content is intact, confirm the write:
+
+```elixir
+append = SoundShelf.Yoto.get_append!(append_id)
+SoundShelf.Yoto.confirm_append_applied(append)
+```
+
+Expected success is `{:ok, append}` with status `appended`. This action
+performs no provider call and inserts no job. The target hold for this
+playlist is released.
+
+#### Resolution B: no addition positively exists
+
+Use this only when absence is explicit and conclusive in the correct
+account. If investigation is inconclusive, take no action — the hold
+remains. Reload the row and run exactly:
+
+```elixir
+append = SoundShelf.Yoto.get_append!(append_id)
+SoundShelf.Yoto.confirm_append_not_applied(append, %{confirm_not_applied: true})
+```
+
+Expected success is `{:ok, append}` with status `failed`. The target hold
+is released, and a deliberate new request for the same pair is accepted
+again. A missing or false confirmation is refused.
 
 ### Tested evidence for this runbook
 

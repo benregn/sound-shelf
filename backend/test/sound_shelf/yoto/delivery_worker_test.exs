@@ -779,7 +779,7 @@ defmodule SoundShelf.Yoto.DeliveryWorkerTest do
         end)
 
       assert Yoto.get_delivery!(delivery.id).failure_code == :transcode_failed
-      assert log =~ "event=yoto_delivery_step_failed"
+      assert log =~ "event=yoto_media_upload_failed"
       assert log =~ "code=transcode_failed"
       assert log =~ "reason=transcode_rejected"
 

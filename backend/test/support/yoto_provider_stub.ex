@@ -42,6 +42,16 @@ defmodule SoundShelf.Yoto.ProviderStub do
     {:create, {:json, 200, %{"card" => %{"cardId" => @card_id}}}}
   end
 
+  @doc "The successful update response."
+  def update_response do
+    {:update, {:json, 200, %{"card" => %{"cardId" => @card_id}}}}
+  end
+
+  @doc "A validated write rejection (4xx)."
+  def update_rejected_response(status \\ 400) do
+    {:update, {:json, status, %{"error" => %{"code" => "bad-request"}}}}
+  end
+
   @doc "A controlled list-mine response with the given entries."
   def list_mine_response(entries) do
     {:list_mine,
@@ -113,25 +123,25 @@ defmodule SoundShelf.Yoto.ProviderStub do
     {:ok, agent} = Agent.start_link(fn -> responses end)
 
     fn conn ->
-      kind = request_kind(conn)
+      {body, conn} = read_all(conn)
+      kind = request_kind(conn, body)
       response = Agent.get_and_update(agent, fn [next | rest] -> {next, rest} end)
-      respond_expected(conn, kind, response, test)
+      respond_expected(conn, kind, body, response, test)
     end
   end
 
-  defp respond_expected(conn, kind, {kind, responder}, test) do
+  defp respond_expected(conn, kind, body, {kind, responder}, test) do
     case responder do
       {:before_dispatch, fun} ->
         fun.(conn)
 
       _ordinary_response ->
-        {body, conn} = read_all(conn)
         send(test, {:provider_request, observe_request(conn, kind, body)})
         respond(conn, responder)
     end
   end
 
-  defp respond_expected(conn, kind, response, test) do
+  defp respond_expected(conn, kind, _body, response, test) do
     send(test, {:unexpected_provider_request, kind, response})
     Plug.Conn.send_resp(conn, :internal_server_error, "unexpected request")
   end
@@ -141,26 +151,31 @@ defmodule SoundShelf.Yoto.ProviderStub do
   defp respond(conn, {:transport, reason}), do: Req.Test.transport_error(conn, reason)
   defp respond(conn, fun) when is_function(fun, 1), do: fun.(conn)
 
-  defp request_kind(%{method: "POST", host: "login.yotoplay.com"}), do: :token
+  defp request_kind(%{method: "POST", host: "login.yotoplay.com"}, _body), do: :token
 
-  defp request_kind(%{method: "GET", request_path: "/media/transcode/audio/uploadUrl"}),
+  defp request_kind(%{method: "GET", request_path: "/media/transcode/audio/uploadUrl"}, _body),
     do: :upload_url
 
-  defp request_kind(%{method: "PUT"}), do: :put
+  defp request_kind(%{method: "PUT"}, _body), do: :put
 
-  defp request_kind(%{method: "GET", request_path: "/media/upload/" <> upload_path}) do
+  defp request_kind(%{method: "GET", request_path: "/media/upload/" <> upload_path}, _body) do
     if upload_path == @upload_id <> "/transcoded", do: :poll, else: :unexpected
   end
 
-  defp request_kind(%{method: "POST", request_path: "/content"}), do: :create
+  defp request_kind(%{method: "POST", request_path: "/content"}, body) do
+    case decode_json(body) do
+      %{"cardId" => card_id} when is_binary(card_id) -> :update
+      _no_card_id -> :create
+    end
+  end
 
-  defp request_kind(%{method: "GET", request_path: "/content/mine"}), do: :list_mine
+  defp request_kind(%{method: "GET", request_path: "/content/mine"}, _body), do: :list_mine
 
-  defp request_kind(%{method: "GET", request_path: "/content/" <> card_id}) do
+  defp request_kind(%{method: "GET", request_path: "/content/" <> card_id}, _body) do
     if byte_size(card_id) == 5, do: :get_card, else: :unexpected
   end
 
-  defp request_kind(_conn), do: :unexpected
+  defp request_kind(_conn, _body), do: :unexpected
 
   defp observe_request(conn, kind, body) do
     conn = Plug.Conn.fetch_query_params(conn)
