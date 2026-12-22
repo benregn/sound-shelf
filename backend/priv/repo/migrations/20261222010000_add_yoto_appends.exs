@@ -19,7 +19,6 @@ defmodule SoundShelf.Repo.Migrations.AddYotoAppends do
       add :playlist_id, :text, null: false
       add :playlist_title, :text, null: false
       add :owner_user_id, :text, null: false
-      add :connection_id, :uuid, null: false
       add :failure_code, :text
       add :claim_chapter_key, :text
       add :claim_track_reference, :text
@@ -70,7 +69,7 @@ defmodule SoundShelf.Repo.Migrations.AddYotoAppends do
                  'upload_failed', 'transcode_failed', 'transcode_timeout',
                  'target_missing', 'target_foreign', 'target_deleted',
                  'target_owner_changed', 'target_shape', 'target_unmeasurable',
-                 'target_unsupported', 'target_full', 'write_rejected'
+                 'target_unsupported', 'target_full'
                )
              """
            )

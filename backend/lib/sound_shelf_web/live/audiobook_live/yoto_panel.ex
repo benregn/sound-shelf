@@ -225,22 +225,36 @@ defmodule SoundShelfWeb.AudiobookLive.YotoPanel do
   rendered from the frozen persisted title, and the reason is keyed by
   the safe failure code.
   """
-  @spec append_status_text(map()) :: String.t()
-  def append_status_text(%{status: status}) when status in [:pending, :appending],
+  @spec append_status_text(map(), map()) :: String.t()
+  def append_status_text(append, facts \\ %{job_active: true, target_held: false})
+
+  def append_status_text(%{status: :pending}, %{target_held: true}),
+    do: "Waiting for another addition to the same playlist to finish."
+
+  def append_status_text(%{status: :pending}, _facts),
     do: "This audiobook is being added to the playlist. You can leave this page."
 
-  def append_status_text(%{status: :appended}),
+  def append_status_text(%{status: :appending}, %{job_active: true}),
+    do: "This audiobook is being added to the playlist. You can leave this page."
+
+  def append_status_text(%{status: :appending}, %{job_active: false}),
+    do: unconfirmed_text()
+
+  def append_status_text(%{status: :appended}, _facts),
     do: "Added to the playlist."
 
-  def append_status_text(%{status: :unconfirmed}),
-    do:
-      "The outcome of this addition is uncertain. Check the Yoto app; an operator investigation is needed before it can be retried."
+  def append_status_text(%{status: :unconfirmed}, _facts),
+    do: unconfirmed_text()
 
-  def append_status_text(%{status: status, failure_code: code})
+  def append_status_text(%{status: status, failure_code: code}, _facts)
       when status in [:refused, :failed],
       do: append_failure_message(code)
 
-  def append_status_text(_append), do: "The addition could not be completed."
+  def append_status_text(_append, _facts), do: "The addition could not be completed."
+
+  defp unconfirmed_text,
+    do:
+      "The outcome of this addition is uncertain. Check the Yoto app; an operator investigation is needed before it can be retried."
 
   @doc "The bounded reason of a refused or failed append, keyed by its safe code."
   @spec append_failure_message(atom() | nil) :: String.t()
@@ -285,9 +299,6 @@ defmodule SoundShelfWeb.AudiobookLive.YotoPanel do
 
   def append_failure_message(:target_full),
     do: "The playlist cannot fit this audiobook within Yoto's limits."
-
-  def append_failure_message(:write_rejected),
-    do: "Yoto refused the addition."
 
   def append_failure_message(code)
       when code in [:not_ready, :invalid_media, :unknown_duration, :not_found],

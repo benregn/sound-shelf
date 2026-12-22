@@ -51,7 +51,6 @@ defmodule SoundShelf.Yoto.AppendTest do
       assert append.owner_user_id == @owner_user_id
       assert append.status == :pending
       assert append.failure_code == nil
-      assert is_binary(append.connection_id)
 
       assert [job] = append_jobs(append.id)
       assert job.args == %{"append_id" => append.id}
@@ -182,6 +181,10 @@ defmodule SoundShelf.Yoto.AppendTest do
       assert {:error, error} = accept(fixture, @playlist_id)
       assert error_code(error) == :reconnect_required
       assert_no_append_write()
+
+      # The grant is proven locally before any provider read: a missing
+      # grant never reaches the detail read that would answer as foreign.
+      refute_received {:provider_request, _request}
     end
 
     test "duplicate acceptance for the same pair is refused without another row or job", %{
@@ -200,6 +203,27 @@ defmodule SoundShelf.Yoto.AppendTest do
       assert error_code(error) == :duplicate
       assert append_count() == 1
       assert append_job_total(append.id) == 1
+    end
+
+    test "a settled pair accepts a deliberate new request", %{root: root} do
+      fixture = DeliveryFixture.ready_audiobook(root)
+      DeliveryFixture.connect()
+      stub_target_valid()
+
+      assert {:ok, first} = accept(fixture, @playlist_id)
+
+      # The first append settles: the pair index covers only unsettled rows,
+      # so a deliberate new request for the same pair is a fresh operation,
+      # never a duplicate.
+      {:ok, claimed} = Yoto.claim_append_write(first)
+      {:ok, _settled} = Yoto.complete_append(claimed)
+
+      stub_target_valid()
+
+      assert {:ok, second} = accept(fixture, @playlist_id)
+      assert second.id != first.id
+      assert second.status == :pending
+      assert append_count() == 2
     end
 
     test "the same book can go to a second playlist", %{root: root} do
@@ -250,13 +274,13 @@ defmodule SoundShelf.Yoto.AppendTest do
       assert_no_append_write()
     end
 
-    test "freezes connection identity at acceptance time", %{root: root} do
+    test "freezes the provider owner identity at acceptance time", %{root: root} do
       fixture = DeliveryFixture.ready_audiobook(root)
-      connection = DeliveryFixture.connect()
+      DeliveryFixture.connect()
       stub_target_valid()
 
       assert {:ok, append} = accept(fixture, @playlist_id)
-      assert append.connection_id == connection.id
+      assert append.owner_user_id == @owner_user_id
     end
   end
 

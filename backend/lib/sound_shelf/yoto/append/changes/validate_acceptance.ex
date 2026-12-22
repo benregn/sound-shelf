@@ -4,23 +4,24 @@ defmodule SoundShelf.Yoto.Append.Changes.ValidateAcceptance do
 
   Filesystem reads, media probing, token refresh and provider reads must
   not run inside the short database transaction. They run in a
-  `before_transaction` hook. The connection scope check runs in a
-  `before_action` hook inside the transaction.
+  `before_transaction` hook. The stored-grant check runs before any
+  provider read: a connection stored without `user:content:view` can list
+  owned cards but reads details as foreign, so it must surface as
+  reconnect-required — never as a target refusal.
 
-  Acceptance freezes the destination playlist title, the provider owner
-  identity and the connection row ID so a reconnect cannot silently
-  redirect the append.
+  Acceptance freezes the destination playlist title and the provider owner
+  identity so a reconnect cannot silently redirect the append.
   """
 
   use Ash.Resource.Change
 
   alias Ash.Error.Changes.InvalidArgument
-  alias SoundShelf.Yoto
   alias SoundShelf.Yoto.AccessToken
   alias SoundShelf.Yoto.Append.Projection
   alias SoundShelf.Yoto.Append.Target
   alias SoundShelf.Yoto.Client
   alias SoundShelf.Yoto.Delivery.Changes.ValidateMaster
+  alias SoundShelf.Yoto.RuntimeReadiness
 
   @impl Ash.Resource.Change
   def change(changeset, _opts, _context) do
@@ -29,12 +30,6 @@ defmodule SoundShelf.Yoto.Append.Changes.ValidateAcceptance do
     |> Ash.Changeset.before_transaction(fn changeset ->
       case validate_acceptance(changeset) do
         {:ok, frozen} -> freeze(changeset, frozen)
-        {:error, error} -> Ash.Changeset.add_error(changeset, error)
-      end
-    end)
-    |> Ash.Changeset.before_action(fn changeset ->
-      case check_connection_scope() do
-        :ok -> changeset
         {:error, error} -> Ash.Changeset.add_error(changeset, error)
       end
     end)
@@ -47,9 +42,23 @@ defmodule SoundShelf.Yoto.Append.Changes.ValidateAcceptance do
   defp validate_acceptance(changeset) do
     with {:ok, audiobook_id} <- fetch_audiobook_id(changeset),
          :ok <- check_duplicate(changeset, audiobook_id),
+         :ok <- check_append_scope(),
          :ok <- validate_master(changeset, audiobook_id),
          {:ok, token} <- fetch_token() do
       read_and_authorize_target(changeset, token)
+    end
+  end
+
+  # The stored-grant check precedes every provider read: without
+  # user:content:view the detail read answers 403, which is indistinguishable
+  # from a foreign target at the provider boundary — so the grant is proven
+  # locally first, and a missing grant is the reconnect refusal.
+  defp check_append_scope do
+    case RuntimeReadiness.append_readiness() do
+      :ok -> :ok
+      {:error, :not_connected} -> {:error, refusal(:not_connected)}
+      {:error, :reconnect_required} -> {:error, refusal(:reconnect_required)}
+      {:error, :unavailable} -> {:error, refusal(:connection_unavailable)}
     end
   end
 
@@ -160,19 +169,12 @@ defmodule SoundShelf.Yoto.Append.Changes.ValidateAcceptance do
       {:ok, owner} ->
         title = Map.get(detail, "title", "")
 
-        case Yoto.current_connection() do
-          {:ok, %{id: connection_id}} when is_binary(connection_id) ->
-            {:ok,
-             %{
-               owner_user_id: owner,
-               playlist_title: title,
-               connection_id: connection_id,
-               playlist_id: Ash.Changeset.get_argument(changeset, :playlist_id)
-             }}
-
-          _no_connection ->
-            {:error, refusal(:not_connected)}
-        end
+        {:ok,
+         %{
+           owner_user_id: owner,
+           playlist_title: title,
+           playlist_id: Ash.Changeset.get_argument(changeset, :playlist_id)
+         }}
 
       {:error, :target_shape} ->
         {:error, refusal(:target_shape)}
@@ -188,30 +190,6 @@ defmodule SoundShelf.Yoto.Append.Changes.ValidateAcceptance do
     |> Ash.Changeset.force_change_attribute(:playlist_id, frozen.playlist_id)
     |> Ash.Changeset.force_change_attribute(:playlist_title, frozen.playlist_title)
     |> Ash.Changeset.force_change_attribute(:owner_user_id, frozen.owner_user_id)
-    |> Ash.Changeset.force_change_attribute(:connection_id, frozen.connection_id)
-  end
-
-  # The scope check runs inside the transaction: the stored connection must
-  # carry user:content:view for reads. An older connection without it must
-  # be reconnected. The status check (connected, not reconnect-required) is
-  # already covered by the token fetch; this checks only the grant.
-  defp check_connection_scope do
-    case Yoto.current_connection() do
-      {:ok, nil} ->
-        {:error, refusal(:not_connected)}
-
-      {:ok, %{reconnect_required: true}} ->
-        {:error, refusal(:reconnect_required)}
-
-      {:ok, connection} ->
-        scopes = Map.get(connection, :scopes) || []
-
-        if "user:content:view" in scopes do
-          :ok
-        else
-          {:error, refusal(:reconnect_required)}
-        end
-    end
   end
 
   defp probe(changeset) do

@@ -20,9 +20,6 @@ defmodule SoundShelf.Yoto.Append.Changes.EnqueueAppend do
 
   require Logger
 
-  @worker ActiveJob.worker()
-  @active_states ActiveJob.active_states()
-
   @impl Ash.Resource.Change
   def change(changeset, _opts, _context) do
     changeset
@@ -31,19 +28,7 @@ defmodule SoundShelf.Yoto.Append.Changes.EnqueueAppend do
   end
 
   defp enqueue(record) do
-    job =
-      Oban.Job.new(%{"append_id" => record.id},
-        worker: @worker,
-        queue: :yoto,
-        max_attempts: 1,
-        unique: [
-          period: :infinity,
-          states: @active_states,
-          keys: [:append_id]
-        ]
-      )
-
-    case insert(job) do
+    case insert(ActiveJob.job(record.id)) do
       {:ok, inserted} ->
         if inserted.conflict? do
           {:error, conflict_error()}

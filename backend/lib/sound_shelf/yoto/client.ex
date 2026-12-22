@@ -216,21 +216,37 @@ defmodule SoundShelf.Yoto.Client do
   end
 
   @doc """
-  Updates one existing playlist. The payload must carry the target's `cardId`;
-  this function never creates. A validated 4xx is a definite refusal — the
-  provider understood and rejected the write. Everything else is ambiguous
-  because the request may have reached Yoto.
+  Updates one existing playlist. The payload must carry the target's
+  `cardId`; this function never creates. A missing, blank or malformed
+  `cardId` is refused before any request leaves, because the same endpoint
+  without a `cardId` creates a new playlist.
+
+  Only a 200 is proof of a completed write. Every other outcome — 4xx,
+  5xx, timeout, transport failure, malformed response — is ambiguous:
+  the request may have reached Yoto and may still be applied, and no
+  response status proves otherwise.
   """
-  @spec update_playlist(String.t(), map()) :: :ok | {:error, :rejected | :ambiguous}
+  @spec update_playlist(String.t(), map()) :: :ok | {:error, :invalid_card_id | :ambiguous}
   def update_playlist(token, payload) when is_binary(token) and is_map(payload) do
+    case Map.get(payload, "cardId") do
+      card_id when is_binary(card_id) ->
+        if Regex.match?(@card_id_pattern, card_id) do
+          post_update(token, payload)
+        else
+          {:error, :invalid_card_id}
+        end
+
+      _missing_or_nil ->
+        {:error, :invalid_card_id}
+    end
+  end
+
+  defp post_update(token, payload) do
     options = [method: :post, url: "/content", json: payload]
 
     case api_request(token, @api_timeout_ms, options) do
       {:ok, %{status: 200}} ->
         :ok
-
-      {:ok, %{status: status}} when status in 400..499 ->
-        {:error, :rejected}
 
       _unproven_response_or_error ->
         {:error, :ambiguous}

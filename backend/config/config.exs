@@ -75,7 +75,12 @@ config :sound_shelf, Oban,
   engine: Oban.Engines.Basic,
   queues: [imports: 1, chapters: 1, yoto: 1, maintenance: 1],
   lifeline: [rescue_after: {24, :hours}],
-  cron: [crontab: [{"0 0 1 * *", SoundShelf.Library.ChapterBackupSweepWorker}]]
+  cron: [
+    crontab: [
+      {"0 0 1 * *", SoundShelf.Library.ChapterBackupSweepWorker},
+      {"*/15 * * * *", SoundShelf.Yoto.AppendSweepWorker}
+    ]
+  ]
 
 # Configure the endpoint
 config :sound_shelf, SoundShelfWeb.Endpoint,

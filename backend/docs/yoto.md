@@ -443,6 +443,22 @@ claimed. While an append to a playlist is in either state, further SoundShelf
 appends to that same playlist hold indefinitely; unrelated targets are not
 affected. There is no automatic or manual re-POST of an uncertain update.
 
+A maintenance sweep reconciles stranded rows every fifteen minutes, so most
+interruptions need no operator action at all: a `pending` row whose job is
+gone is re-enqueued — it never reached any write — and an `appending` row
+whose executor is observably gone (its job ended without a settlement, or
+its claim is older than the worker deadline however the job row looks) is
+marked `unconfirmed` automatically. Wait for one sweep cycle before treating
+an `appending` row as stuck. Only `unconfirmed` rows — whether settled by
+the worker or the sweep — need this procedure.
+
+The write is the point of no return. Before it, every failure or refusal is
+provably write-free and settles `failed` or `refused` without a hold. Once
+the single update POST is sent, no response status — not even a validated
+4xx, which an intermediary can equally produce — proves the write did not
+and will not apply, so every post-write non-success is `unconfirmed` and
+the target hold is retained.
+
 First identify the append. In the trusted release shell:
 
 ```elixir

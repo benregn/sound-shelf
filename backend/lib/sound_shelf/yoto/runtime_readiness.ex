@@ -43,6 +43,36 @@ defmodule SoundShelf.Yoto.RuntimeReadiness do
     end
   end
 
+  @doc """
+  The metadata-only readiness for append reads.
+
+  Beyond the plain connection readiness, the stored connection must carry
+  the `user:content:view` grant: a connection stored before that scope was
+  required can list the owned cards but cannot read their details, so it
+  must be reconnected. No credential is fetched or decrypted and no
+  provider call is made.
+  """
+  @spec append_readiness() :: :ok | {:error, :not_connected | :reconnect_required | :unavailable}
+  def append_readiness do
+    with :ok <- configuration_and_vault(),
+         {:ok, connection} <- Yoto.connection_status() do
+      cond do
+        connection == nil -> {:error, :not_connected}
+        connection.reconnect_required -> {:error, :reconnect_required}
+        not view_granted?(connection) -> {:error, :reconnect_required}
+        true -> :ok
+      end
+    else
+      {:error, reason} when is_atom(reason) -> {:error, reason}
+      {:error, _read_error} -> {:error, :unavailable}
+    end
+  end
+
+  defp view_granted?(connection) do
+    scopes = Map.get(connection, :scopes) || []
+    "user:content:view" in scopes
+  end
+
   defp configuration do
     case Credentials.configuration() do
       {:ok, _configuration} -> :ok

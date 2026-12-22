@@ -34,11 +34,13 @@ defmodule SoundShelf.Yoto.AppendTargets do
   end
 
   # The metadata-only readiness answers the connection state precisely —
-  # never connected, marked for reconnection or usable — which the token
-  # layer alone cannot distinguish. No credential is read for it. Both
-  # pass-through results already use exactly the bounded answer shape
-  # this module documents.
-  defp connection_ready, do: RuntimeReadiness.connection()
+  # never connected, marked for reconnection, missing the read grant or
+  # usable — which the token layer alone cannot distinguish. A connection
+  # stored before user:content:view was required surfaces as
+  # reconnect-required here, not as a foreign playlist on confirm. No
+  # credential is read for it. Both pass-through results already use
+  # exactly the bounded answer shape this module documents.
+  defp connection_ready, do: RuntimeReadiness.append_readiness()
 
   defp access_token, do: AccessToken.fetch()
 
