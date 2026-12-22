@@ -215,6 +215,129 @@ defmodule SoundShelf.Yoto.Client do
     end
   end
 
+  @doc """
+  Lists the owned MYO cards of the authenticated account.
+
+  The vendored schema exposes no pagination: the one `cards` array is the
+  complete owned listing, with deleted cards excluded by default. Every entry
+  must carry a well-formed card ID and a string title; a malformed entry
+  invalidates the whole listing, because authorization reads it fail closed.
+  Only the bounded identity fields are returned — never the raw response.
+  """
+  @spec list_mine(String.t()) ::
+          {:ok, [%{card_id: String.t(), title: String.t()}]} | {:error, failure()}
+  def list_mine(token) when is_binary(token) do
+    options = [method: :get, url: "/content/mine"]
+
+    case api_request(token, @api_timeout_ms, options) do
+      {:ok, %{status: 200, body: body}} when is_binary(body) ->
+        mine_response(body)
+
+      {:ok, %{status: status}} when status in 400..499 ->
+        {:error, :upstream_rejected}
+
+      {:ok, _response} ->
+        {:error, :upstream_error}
+
+      {:error, _exception} ->
+        {:error, :request_failed}
+    end
+  end
+
+  @doc """
+  Reads the canonical detail of one card, including its chapters.
+
+  The returned map is the decoded provider card with string keys; deep shape
+  validation belongs to the caller's projection extraction. A missing card is
+  `:not_found` and a foreign one `:forbidden` — both are definite read answers
+  the authorization boundary can act on, never ambiguous write evidence.
+  """
+  @spec get_card(String.t(), String.t()) ::
+          {:ok, map()} | {:error, :not_found | :forbidden | failure()}
+  def get_card(token, card_id) when is_binary(token) and is_binary(card_id) do
+    if Regex.match?(@card_id_pattern, card_id) do
+      options = [method: :get, url: "/content/" <> card_id]
+
+      case api_request(token, @api_timeout_ms, options) do
+        {:ok, %{status: 200, body: body}} when is_binary(body) ->
+          detail_response(body, card_id)
+
+        {:ok, %{status: 404}} ->
+          {:error, :not_found}
+
+        {:ok, %{status: 403}} ->
+          {:error, :forbidden}
+
+        {:ok, %{status: status}} when status in 400..499 ->
+          {:error, :upstream_rejected}
+
+        {:ok, _response} ->
+          {:error, :upstream_error}
+
+        {:error, _exception} ->
+          {:error, :request_failed}
+      end
+    else
+      {:error, :invalid_response}
+    end
+  end
+
+  # The documented envelope is `{"cards": [...]}`. Every card needs a
+  # well-formed ID and a string title; deleted cards are excluded by the
+  # default query, so a `deleted: true` member invalidates the listing rather
+  # than silently authorizing against unexpected provider behavior.
+  defp mine_response(body) do
+    with {:ok, decoded} when is_map(decoded) <- Jason.decode(body),
+         true <- is_nil(Map.get(decoded, "error")),
+         {:ok, cards} <- mine_cards(decoded) do
+      {:ok, cards}
+    else
+      _invalid_response -> {:error, :invalid_response}
+    end
+  end
+
+  defp mine_cards(decoded) do
+    case Map.fetch(decoded, "cards") do
+      {:ok, cards} when is_list(cards) ->
+        entries = Enum.map(cards, &mine_entry/1)
+
+        if Enum.all?(entries, &match?({:ok, _entry}, &1)) do
+          {:ok, Enum.map(entries, fn {:ok, entry} -> entry end)}
+        else
+          :error
+        end
+
+      _missing_or_invalid ->
+        :error
+    end
+  end
+
+  defp mine_entry(card) when is_map(card) do
+    with card_id when is_binary(card_id) <- Map.get(card, "cardId"),
+         true <- Regex.match?(@card_id_pattern, card_id),
+         title when is_binary(title) <- Map.get(card, "title"),
+         true <- Map.get(card, "deleted") in [nil, false] do
+      {:ok, %{card_id: card_id, title: title}}
+    else
+      _invalid_entry -> :error
+    end
+  end
+
+  defp mine_entry(_card), do: :error
+
+  # The canonical detail envelope. The returned card must be the one asked
+  # for: a different or missing card ID is not the target's answer.
+  defp detail_response(body, card_id) do
+    with {:ok, decoded} when is_map(decoded) <- Jason.decode(body),
+         true <- is_nil(Map.get(decoded, "error")),
+         %{"card" => card} when is_map(card) <- decoded,
+         true <- Map.get(card, "cardId") == card_id do
+      {:ok, card}
+    else
+      _invalid_response -> {:error, :invalid_response}
+    end
+  end
+
   # A lazy file stream can raise while Finch consumes it. The upload runs in
   # an unlinked task so that ordinary read failure becomes the client's error
   # tuple instead of crashing the one delivery worker after acceptance.

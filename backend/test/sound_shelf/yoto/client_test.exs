@@ -874,6 +874,149 @@ defmodule SoundShelf.Yoto.ClientTest do
     end
   end
 
+  describe "list_mine/1" do
+    test "reads the owned listing with the bearer token and returns bounded identities" do
+      stub_api(fn conn ->
+        send(self(), {:request, observe_request(conn)})
+
+        send_json(conn, 200, %{
+          "cards" => [
+            %{"cardId" => "hyR7v", "title" => "Bedtime Stories"},
+            %{"cardId" => "3JJ14", "title" => "SoundShelf playlist"}
+          ]
+        })
+      end)
+
+      assert {:ok, cards} = Client.list_mine(@token)
+
+      assert cards == [
+               %{card_id: "hyR7v", title: "Bedtime Stories"},
+               %{card_id: "3JJ14", title: "SoundShelf playlist"}
+             ]
+
+      assert_received {:request, observation}
+      assert observation.method == "GET"
+      assert observation.host == @api_host
+      assert observation.path == "/content/mine"
+      assert observation.authorization == "Bearer #{@token}"
+    end
+
+    test "an empty owned listing is a valid empty answer" do
+      stub_api(&send_json(&1, 200, %{"cards" => []}))
+
+      assert {:ok, []} = Client.list_mine(@token)
+    end
+
+    test "malformed entries, error envelopes and non-list cards fail closed" do
+      bodies = [
+        %{},
+        %{"cards" => %{}},
+        %{"cards" => [%{"cardId" => "hyR7v"}]},
+        %{"cards" => [%{"cardId" => "not valid!", "title" => "T"}]},
+        %{"cards" => [%{"cardId" => "hyR7v", "title" => 42}]},
+        %{"cards" => [%{"cardId" => "hyR7v", "title" => "T", "deleted" => true}]},
+        %{"cards" => [], "error" => %{"code" => "bad-request"}}
+      ]
+
+      for body <- bodies do
+        stub_api(&send_json(&1, 200, body))
+
+        assert {:error, :invalid_response} = Client.list_mine(@token)
+      end
+    end
+
+    test "rejections, server errors and transport failures collapse to safe atoms" do
+      stub_api(&send_json(&1, 403, %{"error" => %{}}))
+      assert {:error, :upstream_rejected} = Client.list_mine(@token)
+
+      stub_api(&send_json(&1, 500, %{}))
+      assert {:error, :upstream_error} = Client.list_mine(@token)
+
+      stub_api(&Req.Test.transport_error(&1, :closed))
+      assert {:error, :request_failed} = Client.list_mine(@token)
+    end
+  end
+
+  describe "get_card/2" do
+    test "reads the canonical detail of the asked card" do
+      detail = %{
+        "card" => %{
+          "cardId" => "hyR7v",
+          "title" => "Bedtime Stories",
+          "content" => %{"chapters" => [], "playbackType" => "linear"},
+          "metadata" => %{"media" => %{"duration" => 0, "fileSize" => 0}},
+          "userId" => "auth0|owner"
+        }
+      }
+
+      stub_api(fn conn ->
+        send(self(), {:request, observe_request(conn)})
+        send_json(conn, 200, detail)
+      end)
+
+      assert {:ok, card} = Client.get_card(@token, "hyR7v")
+      assert card["cardId"] == "hyR7v"
+      assert card["content"]["playbackType"] == "linear"
+      assert card["userId"] == "auth0|owner"
+
+      assert_received {:request, observation}
+      assert observation.method == "GET"
+      assert observation.path == "/content/hyR7v"
+      assert observation.authorization == "Bearer #{@token}"
+    end
+
+    test "a missing card is not_found and a foreign one is forbidden" do
+      stub_api(&send_json(&1, 404, %{"error" => %{"code" => "not-found"}}))
+      assert {:error, :not_found} = Client.get_card(@token, "ZZZZ1")
+
+      stub_api(&send_json(&1, 403, %{"error" => %{"message" => "Access to card forbidden."}}))
+      assert {:error, :forbidden} = Client.get_card(@token, "37KwQ")
+    end
+
+    test "a detail answering a different card fails closed" do
+      stub_api(&send_json(&1, 200, %{"card" => %{"cardId" => "3JJ14", "title" => "Other"}}))
+
+      assert {:error, :invalid_response} = Client.get_card(@token, "hyR7v")
+    end
+
+    test "error envelopes, malformed bodies and non-map cards fail closed" do
+      bodies = [
+        %{},
+        %{"card" => nil},
+        %{"card" => "hyR7v"},
+        %{"card" => %{"cardId" => nil}},
+        %{"card" => %{"cardId" => "hyR7v"}, "error" => %{"code" => "bad"}}
+      ]
+
+      for body <- bodies do
+        stub_api(&send_json(&1, 200, body))
+
+        assert {:error, :invalid_response} = Client.get_card(@token, "hyR7v")
+      end
+    end
+
+    test "other client rejections, server errors and transport failures collapse" do
+      stub_api(&send_json(&1, 400, %{}))
+      assert {:error, :upstream_rejected} = Client.get_card(@token, "hyR7v")
+
+      stub_api(&send_json(&1, 500, %{}))
+      assert {:error, :upstream_error} = Client.get_card(@token, "hyR7v")
+
+      stub_api(&Req.Test.transport_error(&1, :timeout))
+      assert {:error, :request_failed} = Client.get_card(@token, "hyR7v")
+    end
+
+    test "a malformed target ID never reaches the provider" do
+      stub_api(fn conn ->
+        send(self(), {:unexpected_request, observe_request(conn)})
+        send_json(conn, 200, %{})
+      end)
+
+      assert {:error, :invalid_response} = Client.get_card(@token, "not valid!")
+      refute_received {:unexpected_request, _observation}
+    end
+  end
+
   defp documented_cover_response do
     %{
       "coverImage" => %{
