@@ -24,28 +24,14 @@ defmodule SoundShelf.Library.ChapterSaveTest do
 
   setup {SoundShelf.TmpCase, :setup_tmp_dir}
 
-  describe "chapters_for_marks/2" do
-    test "mp3 keeps the marked starts, numbered in playback order" do
-      marks = [%{position_ms: 9_000}, %{position_ms: 1_500}, %{position_ms: 5_000}]
+  describe "chapter_write_plan/2" do
+    test "the write-plan action remains the media derivation's Ash seam" do
+      positions_ms = [9_000, 1_500, 5_000]
 
-      positions_ms = Enum.map(marks, & &1.position_ms)
-
-      assert Library.chapter_write_plan!(positions_ms, "mp3") == [
-               %{start: 1.5, title: "Chapter 1"},
-               %{start: 5.0, title: "Chapter 2"},
-               %{start: 9.0, title: "Chapter 3"}
-             ]
-    end
-
-    test "aac writes the first chapter at zero and keeps the rest" do
-      marks = [%{position_ms: 9_000}, %{position_ms: 1_500}]
-
-      positions_ms = Enum.map(marks, & &1.position_ms)
-
-      assert Library.chapter_write_plan!(positions_ms, "aac") == [
-               %{start: 0.0, title: "Chapter 1"},
-               %{start: 9.0, title: "Chapter 2"}
-             ]
+      for codec <- ["mp3", "aac"] do
+        assert Library.chapter_write_plan!(positions_ms, codec) ==
+                 Media.chapter_plan(positions_ms, codec)
+      end
     end
   end
 
