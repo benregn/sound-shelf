@@ -1,0 +1,36 @@
+backend/lib/sound_shelf/yoto/append/changes/verify_recovery.ex
+  s_4798de2697cd24::t_5027b5dd1c572a 22-23
+  s_4798de2697cd24::t_8c47d24e1c5d26 6,13-18,34-35,42,55-59,61-80,85-91
+  s_4798de2697cd24::t_34e6a620226a1a 60
+  s_4798de2697cd24::t_7b08ebb153619e 19-20
+  s_4798de2697cd24::t_f4c700090b4899 21
+  s_4798de2697cd24::t_6291b5e8c70dc3 92,205-212
+  s_4798de2697cd24::t_fa542a930114e3 93
+backend/test/sound_shelf/yoto/append_orchestrator_test.exs
+  s_4798de2697cd24::t_0a16d3da061712 847
+  s_4798de2697cd24::t_a411f8c67bb900 906-909,915-916,919,934,937,939-968
+  s_4798de2697cd24::t_3c221a86e0198b 18,846,848-851
+  s_4798de2697cd24::t_e4a9a749596925 905
+backend/lib/sound_shelf/yoto/append.ex
+  s_4798de2697cd24::t_0b60ca6e010f9f 82
+  s_4798de2697cd24::t_7ac402874aa1cf 267-269,281-286
+backend/docs/yoto.md
+  s_4798de2697cd24::t_62258172bb50ce 477-482,514-528,532-533
+  s_4798de2697cd24::t_844901d79114f9 529-531
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e4df201f1e4537cdc6904f1cf1a4d8a405ea3c34",
+  "prompts": {},
+  "sessions": {
+    "s_4798de2697cd24": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a29dc9-1439-722b-bd8e-5b4d47d5f1ee",
+        "model": "swe-2-1"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
