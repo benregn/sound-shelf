@@ -1,0 +1,28 @@
+backend/lib/sound_shelf/library/chapter_mark/changes/master_eligibility.ex
+  s_1d241494357a42::t_3446b1c89b7f3d 20,119
+  s_1d241494357a42::t_f31b70520f0f80 113-117
+backend/lib/sound_shelf/library/audiobook/actions/probed_master.ex
+  s_1d241494357a42::t_f49b06c61e2455 29,97-100
+backend/lib/sound_shelf/library/master_probe_gate.ex
+  s_1d241494357a42::t_2e70e9110086f8 1-80
+backend/.reach.exs
+  s_1d241494357a42::t_35cde047b668ce 57-61
+backend/lib/sound_shelf/yoto/delivery/changes/validate_master.ex
+  s_1d241494357a42::t_3877b4500fdc71 21,174-180,201,204
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "366d390f864b53f04f47c59f0fc0c1e0e94976eb",
+  "prompts": {},
+  "sessions": {
+    "s_1d241494357a42": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a29dc9-1455-702f-bd16-bf036930798e",
+        "model": "swe-2-1"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
