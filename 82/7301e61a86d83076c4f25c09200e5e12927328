@@ -1,0 +1,57 @@
+backend/test/sound_shelf/library/chapter_save_test.exs
+  s_0e0c74cd6938c6::t_de923535025a44 644-646,654-655
+  s_0e0c74cd6938c6::t_590765af4506c0 473-499
+backend/lib/sound_shelf/media/chapters.ex
+  s_0e0c74cd6938c6::t_f191bf3b3a32d7 64-70,96-102
+  s_0e0c74cd6938c6::t_e730a443715c3b 40,49,51-57,59,76,82,84-91,154,157
+  s_0e0c74cd6938c6::t_ddb4ba52e411b6 5-9,37,41-48,50,60-63,77-81,83,92-95,148-153,155-156,158,162-163,165-167,173-174,182-183,185
+backend/test/sound_shelf/media/chapter_write_test.exs
+  s_0e0c74cd6938c6::t_abc3f9bdbc1325 167-170
+  s_0e0c74cd6938c6::t_bffc9c1ce3cfa0 389-390
+  s_0e0c74cd6938c6::t_fa331452dc31ab 3-5,18,38-40,42-43,45-47,84,89-91,102-103,149-150,158,165,172-196,199,208-209,213-214,237,266,278,286,289,291-296,299,301,319,326,340-341,347,364-365,367,374-388,391,400-401
+  s_4798de2697cd24::t_c4a92a38b648ce 392
+backend/lib/sound_shelf/library/audiobook/actions/ready_master.ex
+  s_0e0c74cd6938c6::t_9a8ee965d50dbc 18-19,23-36,58,64,68,71-73
+  s_0e0c74cd6938c6::t_7a1ca2c7aa7ae5 51-57,59-63,65-67,69-70,74
+  s_0e0c74cd6938c6::t_6f1599886af33f 11-15
+backend/lib/sound_shelf/library/chapter_write_worker.ex
+  s_0e0c74cd6938c6::t_415a846a08b414 13-27,32-33,72,93,103-105,119-120,124-133,135-136,140-144,146,149-155,160,164-170,173,187-190,196,225,231,233-234,246,248-252
+  s_0e0c74cd6938c6::t_79eb18038b301a 171-172,235-240
+  s_0e0c74cd6938c6::t_cd0230380e8f24 181
+  s_0e0c74cd6938c6::t_ee212c161e2005 182,247,253
+  s_0e0c74cd6938c6::t_9f49a933854dba 254
+backend/lib/sound_shelf/library/audiobook.ex
+  s_0e0c74cd6938c6::t_bcd776d3310b21 702
+  s_0e0c74cd6938c6::t_c0604dd2cc3416 120,703-726
+  s_0e0c74cd6938c6::t_55c7bd09206943 727-728
+backend/lib/sound_shelf/media.ex
+  s_0e0c74cd6938c6::t_f69dbec23705fa 276-281
+  s_0e0c74cd6938c6::t_da97766851d3c3 260-275,282-288,291-294,296,298,312-317
+  s_0e0c74cd6938c6::t_2c3eba608fed5c 318-319
+backend/lib/sound_shelf/library.ex
+  s_0e0c74cd6938c6::t_4434ff907e6fb6 37
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "827301e61a86d83076c4f25c09200e5e12927328",
+  "prompts": {},
+  "sessions": {
+    "s_0e0c74cd6938c6": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a29e01-da6d-76f1-bd3a-308b5496344c",
+        "model": "swe-2-1"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_4798de2697cd24": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a29dc9-1439-722b-bd8e-5b4d47d5f1ee",
+        "model": "swe-2-1"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
