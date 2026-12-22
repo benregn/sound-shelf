@@ -2,12 +2,11 @@ defmodule SoundShelf.Media.Chapters do
   @moduledoc """
   Internal chapter-write and chapter-restoration machinery for the media namespace.
 
-  This module owns the chapter feature whole: the positions-to-write
-  derivation, write-plan validation, mark normalization and ordering,
-  FFmetadata generation, stream-copy remux verification, chapter-state
-  comparison and original-master restoration checks. The pure parsing,
-  matching and tolerance knowledge lives in `SoundShelf.Media.ChapterShape`.
-  It is not part of the public media facade.
+  This module owns the chapter feature whole: positions validation, the
+  positions-to-write derivation, FFmetadata generation, file classification,
+  the stream-copy remux and verification, and original-master restoration
+  checks. The pure parsing, matching and tolerance knowledge lives in
+  `SoundShelf.Media.ChapterShape`. It is not part of the public media facade.
   """
 
   alias SoundShelf.Audio
@@ -15,8 +14,6 @@ defmodule SoundShelf.Media.Chapters do
   alias SoundShelf.Media.FFmpeg
   alias SoundShelf.Media.Verification
   alias SoundShelf.Storage
-
-  @max_label_length 512
 
   def chapter_plan(positions_ms, codec) when is_list(positions_ms) and is_binary(codec) do
     chapters =
@@ -37,30 +34,72 @@ defmodule SoundShelf.Media.Chapters do
   defp adjust_first_start([first | rest], "aac"), do: [%{first | start: 0.0} | rest]
   defp adjust_first_start(chapters, _codec), do: chapters
 
-  def write_chapters(reference, chapters, opts \\ []) do
+  def write_chapters(reference, positions_ms, opts \\ []) do
     with {:ok, master_path} <- Storage.resolve_master(reference, FFmpeg.storage_options(opts)),
          {:ok, media} <- Audio.probe(master_path, FFmpeg.probe_options(opts)),
-         {:ok, format} <- FFmpeg.supported_format(media),
-         :ok <- check_no_embedded_chapters(media),
-         {:ok, plan} <- validated_write_plan(chapters, media.duration),
+         {:ok, plan} <- write_plan(positions_ms, media) do
+      case state_of(media.chapters, plan) do
+        :match ->
+          {:ok, %{outcome: :already_written}}
+
+        :mismatch ->
+          {:ok, %{outcome: :chapters_mismatch}}
+
+        :absent ->
+          write_supported_replacement(reference, master_path, media, plan, opts)
+      end
+    end
+  end
+
+  # The no-op classifications are the file's truth even when the mutation's
+  # own format gate would refuse it. Only an owed write pays that gate.
+  defp write_supported_replacement(reference, master_path, media, plan, opts) do
+    with {:ok, format} <- FFmpeg.supported_format(media),
          :ok <- check_first_chapter_start(format, plan) do
-      Storage.replace_master(
-        reference,
-        &remux_chapters(master_path, &1, media, format, plan, opts),
-        FFmpeg.storage_options(opts)
-      )
+      write_replacement(reference, master_path, media, format, plan, opts)
+    end
+  end
+
+  defp write_replacement(reference, master_path, media, format, plan, opts) do
+    with {:ok, replaced} <-
+           Storage.replace_master(
+             reference,
+             &remux_chapters(master_path, &1, media, format, plan, opts),
+             FFmpeg.storage_options(opts)
+           ) do
+      {:ok, Map.put(replaced, :outcome, :written)}
     end
   end
 
   def restore_original_master(reference, opts \\ []) do
     with {:ok, master_path} <- Storage.resolve_master(reference, FFmpeg.storage_options(opts)),
-         {:ok, master_media} <- Audio.probe(master_path, FFmpeg.probe_options(opts)),
-         {:ok, _format} <- FFmpeg.supported_format(master_media) do
-      Storage.restore_master_backup(
-        reference,
-        &verify_original_backup(&1, master_path, master_media, opts),
-        FFmpeg.storage_options(opts)
-      )
+         {:ok, master_media} <- Audio.probe(master_path, FFmpeg.probe_options(opts)) do
+      case Map.get(master_media, :chapters) do
+        chapters when chapters in [[], nil] ->
+          {:ok, %{outcome: :already_chapterless}}
+
+        _chaptered ->
+          restore_supported_replacement(reference, master_path, master_media, opts)
+      end
+    end
+  end
+
+  # Restoration is the mutation that needs the supported-format gate; the
+  # chapterless no-op is only the file's already-restored truth.
+  defp restore_supported_replacement(reference, master_path, master_media, opts) do
+    with {:ok, _format} <- FFmpeg.supported_format(master_media) do
+      restore_replacement(reference, master_path, master_media, opts)
+    end
+  end
+
+  defp restore_replacement(reference, master_path, master_media, opts) do
+    with {:ok, restored} <-
+           Storage.restore_master_backup(
+             reference,
+             &verify_original_backup(&1, master_path, master_media, opts),
+             FFmpeg.storage_options(opts)
+           ) do
+      {:ok, Map.put(restored, :outcome, :restored)}
     end
   end
 
@@ -108,14 +147,6 @@ defmodule SoundShelf.Media.Chapters do
     end
   end
 
-  def chapters_state(reference, chapters, opts \\ []) do
-    with {:ok, master_path} <- Storage.resolve_master(reference, FFmpeg.storage_options(opts)),
-         {:ok, media} <- Audio.probe(master_path, FFmpeg.probe_options(opts)),
-         {:ok, plan} <- validated_write_plan(chapters, media.duration) do
-      {:ok, state_of(media.chapters, plan)}
-    end
-  end
-
   defp state_of(chapters, _plan) when chapters in [[], nil], do: :absent
 
   defp state_of(chapters, plan) do
@@ -125,12 +156,9 @@ defmodule SoundShelf.Media.Chapters do
     end
   end
 
-  # The chapter helper exists for chapterless books: a master that already
-  # carries embedded chapters is never rewritten by this operation, because
-  # the write would silently replace them. The job layer probes the file
-  # itself for its retry decision; this guard keeps the mutating operation
-  # honest no matter which caller reaches it.
-  defp check_no_embedded_chapters(%{chapters: []}), do: :ok
+  # The backup of a chapter write must be the chapterless original. One
+  # that itself carries chapters is foreign no matter what else it contains.
+  defp check_no_embedded_chapters(%{chapters: chapters}) when chapters in [[], nil], do: :ok
   defp check_no_embedded_chapters(_media), do: {:error, :chapters_exist}
 
   # The AAC/M4A muxer writes the first chapter at zero no matter which start
@@ -143,57 +171,44 @@ defmodule SoundShelf.Media.Chapters do
 
   defp check_first_chapter_start(_format, _plan), do: :ok
 
-  # The chapter-write plan validates the caller's marks once and derives the
-  # millisecond container times both the metadata file and the verification
-  # compare against.
-  defp validated_write_plan(chapters, duration) when is_list(chapters) do
-    with {:ok, marks} <- normalize_marks(chapters),
-         :ok <- ordered_marks(marks),
-         :ok <- marks_within_duration(marks, duration) do
-      {:ok, build_chapter_plan(marks, duration)}
+  # The operation's positions are the listener's draft marks in whole
+  # milliseconds: a nonempty set of non-negative integers. Sorting is part of
+  # the shared derivation, while a duplicate position can never become a
+  # strictly increasing chapter sequence. The raw positions are validated
+  # before the codec adjustment so an AAC first start cannot hide input the
+  # write never accepted.
+  defp write_plan(positions_ms, media) do
+    with {:ok, positions_ms} <- valid_positions(positions_ms),
+         :ok <- positions_within_duration(positions_ms, media.duration) do
+      marks = chapter_plan(positions_ms, media.codec)
+      {:ok, build_chapter_plan(marks, media.duration)}
     end
   end
 
-  defp validated_write_plan(_chapters, _duration), do: {:error, :invalid_chapters}
+  defp valid_positions(positions_ms) when is_list(positions_ms) do
+    if positions_ms != [] and proper_positions?(positions_ms) do
+      sorted = Enum.sort(positions_ms)
 
-  defp normalize_marks([]), do: {:error, :invalid_chapters}
-
-  defp normalize_marks(chapters) do
-    marks =
-      Enum.reduce_while(chapters, [], fn
-        %{start: start, title: title}, acc when is_number(start) and is_binary(title) ->
-          trimmed = String.trim(title)
-
-          if start >= 0 and trimmed != "" and String.length(trimmed) <= @max_label_length and
-               not Regex.match?(~r/[\x00-\x1F\x7F]/u, trimmed) do
-            {:cont, [%{start: start * 1.0, title: trimmed} | acc]}
-          else
-            {:halt, :error}
-          end
-
-        _invalid_mark, _acc ->
-          {:halt, :error}
-      end)
-
-    case marks do
-      :error -> {:error, :invalid_chapters}
-      marks -> {:ok, Enum.reverse(marks)}
-    end
-  end
-
-  # The starts are strictly increasing in seconds and stay strictly
-  # increasing after the millisecond rounding, so no chapter collapses into
-  # its neighbor.
-  defp ordered_marks(marks) do
-    starts = Enum.map(marks, & &1.start)
-    rounded = Enum.map(starts, &round(&1 * 1000))
-
-    if strictly_increasing?(starts) and strictly_increasing?(rounded) do
-      :ok
+      if strictly_increasing?(sorted) do
+        {:ok, sorted}
+      else
+        {:error, :invalid_chapters}
+      end
     else
       {:error, :invalid_chapters}
     end
   end
+
+  defp valid_positions(_positions_ms), do: {:error, :invalid_chapters}
+
+  # Only a proper list of non-negative integer positions is input to the
+  # write. An improper list is malformed input, not an exception.
+  defp proper_positions?([position | rest]) when is_integer(position) and position >= 0,
+    do: proper_positions?(rest)
+
+  defp proper_positions?([]), do: true
+
+  defp proper_positions?(_improper_or_invalid), do: false
 
   defp strictly_increasing?([first, second | rest]),
     do: first < second and strictly_increasing?([second | rest])
@@ -201,11 +216,13 @@ defmodule SoundShelf.Media.Chapters do
   defp strictly_increasing?(_single_or_empty), do: true
 
   # Every chapter ends inside the audio: the final start is strictly inside
-  # the container duration even after the millisecond rounding.
-  defp marks_within_duration(marks, duration) do
-    last = List.last(marks)
+  # the container duration even after the millisecond rounding. For an integer
+  # millisecond position, staying below the rounded duration already implies
+  # the unrounded seconds comparison — without dividing an arbitrary integer.
+  defp positions_within_duration(positions_ms, duration) do
+    last = List.last(positions_ms)
 
-    if last.start < duration and round(last.start * 1000) < round(duration * 1000) do
+    if last < round(duration * 1000) do
       :ok
     else
       {:error, :invalid_chapters}

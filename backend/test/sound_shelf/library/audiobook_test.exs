@@ -1878,6 +1878,7 @@ defmodule SoundShelf.Library.AudiobookTest do
                :record_artwork_warning,
                :record_hls_source,
                :execution_status,
+               :ready_master,
                :master_download,
                :probed_master,
                :save_chapters,
@@ -1888,16 +1889,18 @@ defmodule SoundShelf.Library.AudiobookTest do
                :library_topic
              ]
 
-      # The generic actions read the transient execution status, the owned
-      # ready master or saved cover by ID, start or read chapter-file
-      # operations, name the announcement topics, and clean up a rejected
-      # acceptance through its private reference or reservation.
+      # The generic actions read the transient execution status, resolve the
+      # owned ready-master reference, serve the owned ready master or saved
+      # cover by ID, start or read chapter-file operations, name the
+      # announcement topics, and clean up a rejected acceptance through its
+      # private reference or reservation.
       generic = Enum.filter(actions, &(&1.type == :action))
 
       assert Enum.map(generic, & &1.name) == [
                :cleanup_rejected_upload,
                :cleanup_rejected_hls,
                :execution_status,
+               :ready_master,
                :master_download,
                :probed_master,
                :save_chapters,
@@ -1919,6 +1922,7 @@ defmodule SoundShelf.Library.AudiobookTest do
                {:cleanup_rejected_upload, [{:reference, false}, {:storage_root, false}]},
                {:cleanup_rejected_hls, [{:reservation, false}, {:storage_root, false}]},
                {:execution_status, [{:audiobook_id, true}]},
+               {:ready_master, [{:audiobook_id, true}, {:storage_root, false}]},
                {:master_download, [{:audiobook_id, true}, {:storage_root, false}]},
                {:probed_master, [{:audiobook_id, true}, {:storage_root, false}, {:probe, false}]},
                {:save_chapters, [{:audiobook_id, true}, {:storage_root, false}]},

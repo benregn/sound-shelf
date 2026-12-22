@@ -8,13 +8,41 @@ defmodule SoundShelf.Library.Audiobook.Actions.ReadyMaster do
   record's own identity and stored master path, and storage revalidates that
   claim against the owned marker and file on every use.
 
-  The result carries both the typed reference and the resolved absolute
-  path. Neither is proof beyond this resolution: storage has just checked
-  the owner marker, directory, private regular file and master name.
+  The internal resolution carries both the typed reference and the resolved
+  absolute path. Neither is proof beyond this resolution: storage has just
+  checked the owner marker, directory, private regular file and master name.
+  The public action's outcome carries only the typed reference, never the
+  path.
   """
+
+  use Ash.TypedStruct
 
   alias SoundShelf.Library.Audiobook
   alias SoundShelf.Storage
+
+  typed_struct do
+    field :outcome, :atom,
+      allow_nil?: false,
+      constraints: [one_of: [:available, :not_found, :not_ready, :master_unavailable]]
+
+    # The typed owned-master reference the resolution built and storage
+    # validated. It is set only for an available master and never leaves
+    # trusted server code.
+    field :reference, :struct, constraints: [instance_of: SoundShelf.Storage.Master]
+
+    # The bounded resolution reason of an unavailable master.
+    field :reason, :atom,
+      constraints: [
+        one_of: [
+          :invalid_master,
+          :invalid_reference,
+          :not_owned,
+          :unsafe_storage_root,
+          :master_missing,
+          :unsafe_file
+        ]
+      ]
+  end
 
   @doc """
   Resolves the owned master of one audiobook ID.
@@ -28,6 +56,30 @@ defmodule SoundShelf.Library.Audiobook.Actions.ReadyMaster do
     audiobook_id
     |> fetch()
     |> resolve_record(storage_root)
+  end
+
+  @doc """
+  Resolves the owned master as the bounded outcome of the public action.
+
+  Only an available outcome carries the typed reference. Every other
+  resolution failure is the action's one master unavailability, with the
+  resolution's own bounded atom kept as its reason for trusted server code.
+  """
+  @spec outcome(String.t(), String.t() | nil) :: {:ok, struct()}
+  def outcome(audiobook_id, storage_root) when is_binary(audiobook_id) do
+    {:ok, of_resolution(resolve(audiobook_id, storage_root))}
+  end
+
+  defp of_resolution({:ok, reference, _master_path, _path}) do
+    struct!(__MODULE__, outcome: :available, reference: reference)
+  end
+
+  defp of_resolution({:error, reason}) when reason in [:not_found, :not_ready] do
+    struct!(__MODULE__, outcome: reason)
+  end
+
+  defp of_resolution({:error, reason}) do
+    struct!(__MODULE__, outcome: :master_unavailable, reason: reason)
   end
 
   defp fetch(audiobook_id) do
