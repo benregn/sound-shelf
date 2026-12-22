@@ -241,6 +241,20 @@ defmodule SoundShelf.Library.ChapterRestoreTest do
     assert File.ls!(backups) == []
   end
 
+  test "an owned but unprobeable master is a retriable master unavailability", %{tmp_dir: root} do
+    %{ready: ready, storage_root: storage_root, absolute_master_path: master_file} =
+      ready_book(root)
+
+    {:ok, _mark} = mark(ready, storage_root, 5_000)
+    assert {:ok, %{outcome: :started}} = save(ready, storage_root)
+    assert :ok = perform_write(ready, storage_root)
+    finish_jobs(ready)
+
+    File.write!(master_file, "these bytes are not a media file at all")
+
+    assert {:error, :master_unavailable} = perform_restore(ready, storage_root)
+  end
+
   test "a backup swept before the restore job runs discards the job without touching the master",
        %{tmp_dir: root} do
     %{ready: ready, storage_root: storage_root, absolute_master_path: master_file} =

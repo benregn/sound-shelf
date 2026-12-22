@@ -497,6 +497,16 @@ defmodule SoundShelf.Library.ChapterSaveTest do
       assert {:error, :master_unavailable} = perform(ready, storage_root)
     end
 
+    test "an owned but unprobeable master is a retriable master unavailability", %{tmp_dir: root} do
+      %{ready: ready, storage_root: storage_root, absolute_master_path: master_file} =
+        ready_book(root)
+
+      {:ok, _mark} = mark(ready, storage_root, 5_000)
+      File.write!(master_file, "these bytes are not a media file at all")
+
+      assert {:error, :master_unavailable} = perform(ready, storage_root)
+    end
+
     test "a failed write keeps the original master byte-identical", %{tmp_dir: root} do
       %{ready: ready, storage_root: storage_root, absolute_master_path: master_file} =
         ready_book(root)
