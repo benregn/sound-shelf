@@ -116,6 +116,7 @@ defmodule SoundShelf.Library.Audiobook do
   alias SoundShelf.Library.Audiobook.Actions.CoverRead
   alias SoundShelf.Library.Audiobook.Actions.ExecutionStatus
   alias SoundShelf.Library.Audiobook.Actions.MasterDownload
+  alias SoundShelf.Library.Audiobook.Actions.ProbedMaster
   alias SoundShelf.Library.Audiobook.Actions.RestoreOriginal
   alias SoundShelf.Library.Audiobook.Actions.RestoreOriginalStatus
   alias SoundShelf.Library.Audiobook.Actions.SaveChapters
@@ -721,6 +722,51 @@ defmodule SoundShelf.Library.Audiobook do
 
       run fn input, _context ->
         MasterDownload.resolve(input.arguments.audiobook_id, input.arguments[:storage_root])
+      end
+    end
+
+    action :probed_master, ProbedMaster do
+      description "Resolves the owned ready master of an audiobook and probes it."
+
+      argument :audiobook_id, :string do
+        allow_nil? false
+
+        description """
+        The ID of the audiobook whose owned master is resolved and probed. It
+        is the only ordinary input: no caller chooses a path, a filename or
+        a root.
+        """
+      end
+
+      argument :storage_root, :string do
+        allow_nil? true
+        public? false
+
+        description """
+        The storage root of this call. Production leaves it unset and uses the
+        configured root.
+        """
+      end
+
+      argument :probe, :function do
+        allow_nil? true
+        public? false
+
+        description """
+        The probe function of this call. It is trusted application code,
+        never input: production leaves it unset and the composition uses the
+        bounded audio probe.
+        """
+      end
+
+      run fn input, _context ->
+        opts =
+          case input.arguments[:probe] do
+            probe when is_function(probe, 1) -> [probe: probe]
+            _no_probe -> []
+          end
+
+        ProbedMaster.resolve(input.arguments.audiobook_id, input.arguments[:storage_root], opts)
       end
     end
 

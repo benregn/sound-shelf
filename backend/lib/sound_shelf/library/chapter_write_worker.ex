@@ -60,11 +60,9 @@ defmodule SoundShelf.Library.ChapterWriteWorker do
       states: :incomplete
     ]
 
-  alias SoundShelf.Audio
   alias SoundShelf.Library
   alias SoundShelf.Media
   alias SoundShelf.PubSubBroadcast
-  alias SoundShelf.Storage
 
   require Logger
 
@@ -108,11 +106,9 @@ defmodule SoundShelf.Library.ChapterWriteWorker do
   end
 
   defp write(audiobook_id, opts) do
-    with {:ok, record} <- audiobook(audiobook_id),
-         {:ok, reference} <- master_reference(record),
-         {:ok, media} <- probe(record, reference, opts),
-         {:ok, chapters} <- pending_chapters(record, media) do
-      write_decision(record, reference, chapters, opts)
+    with {:ok, reference, media} <- probed_master(audiobook_id, opts),
+         {:ok, chapters} <- pending_chapters(audiobook_id, media) do
+      write_decision(audiobook_id, reference, chapters, opts)
     end
   end
 
@@ -126,10 +122,8 @@ defmodule SoundShelf.Library.ChapterWriteWorker do
   end
 
   defp restore(audiobook_id, attempt, opts) do
-    with {:ok, record} <- audiobook(audiobook_id),
-         {:ok, reference} <- master_reference(record),
-         {:ok, media} <- probe(record, reference, opts) do
-      restore_decision(record, reference, media, attempt, opts)
+    with {:ok, reference, media} <- probed_master(audiobook_id, opts) do
+      restore_decision(audiobook_id, reference, media, attempt, opts)
     end
   end
 
@@ -139,7 +133,7 @@ defmodule SoundShelf.Library.ChapterWriteWorker do
   # attempt was interrupted after the atomic replacement: the restore is
   # already finished and must not be performed again. Only a chaptered
   # master is restored.
-  defp restore_decision(record, reference, media, attempt, opts) do
+  defp restore_decision(audiobook_id, reference, media, attempt, opts) do
     case Map.get(media, :chapters) do
       chapters when chapters in [[], nil] ->
         if attempt > 1 do
@@ -149,11 +143,11 @@ defmodule SoundShelf.Library.ChapterWriteWorker do
         end
 
       _chaptered ->
-        restore_master(record, reference, opts)
+        restore_master(audiobook_id, reference, opts)
     end
   end
 
-  defp restore_master(record, reference, opts) do
+  defp restore_master(audiobook_id, reference, opts) do
     case Media.restore_original_master(reference, media_options(opts)) do
       {:ok, _restored} ->
         :ok
@@ -162,47 +156,33 @@ defmodule SoundShelf.Library.ChapterWriteWorker do
         {:discard, :no_backup}
 
       {:error, reason} ->
-        warning("restore_failed", record.id, reason)
+        warning("restore_failed", audiobook_id, reason)
         {:error, reason}
     end
   end
 
-  # The audiobook must exist and be ready: the save action validated both,
-  # and a book that is neither can never become writable by retrying, so the
-  # job is discarded instead of spending attempts on it.
-  defp audiobook(audiobook_id) do
-    case Library.get_audiobook(audiobook_id) do
-      {:ok, %{state: :ready} = record} -> {:ok, record}
-      {:ok, _not_ready} -> {:discard, :not_ready}
-      {:error, _error} -> {:discard, :unknown_audiobook}
-    end
-  end
-
-  # The owned master reference of the record, built the way the import
-  # builds it: the record's own directory and master path, never a path of
-  # the job.
-  defp master_reference(%{master_path: master_path} = record) when is_binary(master_path) do
-    {:ok,
-     %Storage.Master{
-       audiobook_id: record.id,
-       storage_directory: record.storage_directory,
-       master_path: master_path
-     }}
-  end
-
-  defp master_reference(_record), do: {:discard, :master_unavailable}
-
+  # The library's own composition reloads the record, revalidates the owned
+  # master and probes it, so the worker never builds a reference of its own.
   # The codec decides the first chapter start, so the probe runs before the
-  # pending write is derived. An unreadable master is a retriable error: the
-  # file is resolved and probed again on the next attempt, and the draft
-  # stays frozen until the job either writes or spends its attempts.
-  defp probe(record, reference, opts) do
-    with {:ok, master_path} <- Storage.resolve_master(reference, storage_options(opts)),
-         {:ok, media} <- Audio.probe(master_path) do
-      {:ok, media}
-    else
-      {:error, reason} ->
-        warning("master_unreadable", record.id, reason)
+  # pending write is derived. A book that is absent or not ready can never
+  # become writable by retrying, so the job is discarded instead of spending
+  # attempts on it. A master that does not resolve or probe is a retriable
+  # error: the file is resolved and probed again on the next attempt, and
+  # the draft stays frozen until the job either writes or spends its
+  # attempts.
+  defp probed_master(audiobook_id, opts) do
+    case Library.probed_master(audiobook_id, private_arguments: storage_private_arguments(opts)) do
+      {:ok, %{outcome: :available, reference: reference, media: media}} ->
+        {:ok, reference, media}
+
+      {:ok, %{outcome: :not_found}} ->
+        {:discard, :unknown_audiobook}
+
+      {:ok, %{outcome: :not_ready}} ->
+        {:discard, :not_ready}
+
+      {:ok, %{outcome: outcome}} ->
+        warning("master_unreadable", audiobook_id, outcome)
         {:error, :master_unavailable}
     end
   end
@@ -210,8 +190,8 @@ defmodule SoundShelf.Library.ChapterWriteWorker do
   # The pending write is the book's frozen draft in the master's own codec.
   # A book without marks can never grow them while the queue owns the job —
   # the draft is frozen — so there is nothing to retry.
-  defp pending_chapters(record, media) do
-    case Library.list_chapter_marks(record.id) do
+  defp pending_chapters(audiobook_id, media) do
+    case Library.list_chapter_marks(audiobook_id) do
       {:ok, []} ->
         {:discard, :no_marks}
 
@@ -228,30 +208,30 @@ defmodule SoundShelf.Library.ChapterWriteWorker do
   # The decision comes from the file itself: absent chapters are owed the
   # write, the pending chapters are already finished, and any other chapters
   # are never rewritten.
-  defp write_decision(record, reference, chapters, opts) do
+  defp write_decision(audiobook_id, reference, chapters, opts) do
     case Media.chapters_state(reference, chapters, media_options(opts)) do
-      {:ok, :absent} -> write_chapters(record, reference, chapters, opts)
+      {:ok, :absent} -> write_chapters(audiobook_id, reference, chapters, opts)
       {:ok, :match} -> :ok
       {:ok, :mismatch} -> {:discard, :chapters_mismatch}
-      {:error, reason} -> write_probe_failed(record, reason)
+      {:error, reason} -> write_probe_failed(audiobook_id, reason)
     end
   end
 
-  defp write_chapters(record, reference, chapters, opts) do
+  defp write_chapters(audiobook_id, reference, chapters, opts) do
     case Media.write_chapters(reference, chapters, media_options(opts)) do
       {:ok, _written} ->
         :ok
 
       {:error, reason} ->
-        warning("write_failed", record.id, reason)
+        warning("write_failed", audiobook_id, reason)
         {:error, reason}
     end
   end
 
   # The state probe failed, so the file's truth is unknown. Retrying is the
   # only honest answer: the next attempt asks again.
-  defp write_probe_failed(record, reason) do
-    warning("probe_failed", record.id, reason)
+  defp write_probe_failed(audiobook_id, reason) do
+    warning("probe_failed", audiobook_id, reason)
     {:error, reason}
   end
 
@@ -280,6 +260,14 @@ defmodule SoundShelf.Library.ChapterWriteWorker do
     case Keyword.get(opts, :root) do
       root when is_binary(root) -> [root: root]
       _root -> []
+    end
+  end
+
+  # The composition reads the same root as the storage options of this call.
+  defp storage_private_arguments(opts) do
+    case Keyword.get(opts, :root) do
+      root when is_binary(root) -> %{storage_root: root}
+      _root -> %{}
     end
   end
 

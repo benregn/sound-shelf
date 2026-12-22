@@ -1879,6 +1879,7 @@ defmodule SoundShelf.Library.AudiobookTest do
                :record_hls_source,
                :execution_status,
                :master_download,
+               :probed_master,
                :save_chapters,
                :restore_original,
                :restore_original_status,
@@ -1898,6 +1899,7 @@ defmodule SoundShelf.Library.AudiobookTest do
                :cleanup_rejected_hls,
                :execution_status,
                :master_download,
+               :probed_master,
                :save_chapters,
                :restore_original,
                :restore_original_status,
@@ -1908,8 +1910,9 @@ defmodule SoundShelf.Library.AudiobookTest do
 
       # The generic actions take the audiobook ID or nothing at all, and
       # nothing else a caller could choose. The master and cleanup actions
-      # also take the trusted storage root, and the cleanup actions take the
-      # private reference or reservation, which are private arguments.
+      # also take the trusted storage root, the probed master takes its
+      # trusted probe, and the cleanup actions take the private reference
+      # or reservation, which are private arguments.
       assert Enum.map(generic, fn action ->
                {action.name, Enum.map(action.arguments, &{&1.name, &1.public?})}
              end) == [
@@ -1917,6 +1920,7 @@ defmodule SoundShelf.Library.AudiobookTest do
                {:cleanup_rejected_hls, [{:reservation, false}, {:storage_root, false}]},
                {:execution_status, [{:audiobook_id, true}]},
                {:master_download, [{:audiobook_id, true}, {:storage_root, false}]},
+               {:probed_master, [{:audiobook_id, true}, {:storage_root, false}, {:probe, false}]},
                {:save_chapters, [{:audiobook_id, true}, {:storage_root, false}]},
                {:restore_original, [{:audiobook_id, true}, {:storage_root, false}]},
                {:restore_original_status, [{:audiobook_id, true}, {:storage_root, false}]},

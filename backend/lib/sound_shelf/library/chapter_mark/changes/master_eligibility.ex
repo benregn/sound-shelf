@@ -15,7 +15,6 @@ defmodule SoundShelf.Library.ChapterMark.Changes.MasterEligibility do
   position, a duration, a path or a chapter list of the caller.
   """
 
-  alias SoundShelf.Audio
   alias SoundShelf.Library
 
   @doc """
@@ -35,8 +34,7 @@ defmodule SoundShelf.Library.ChapterMark.Changes.MasterEligibility do
   @spec verify(String.t(), String.t() | nil) :: {:ok, map()} | {:error, atom()}
   def verify(audiobook_id, storage_root) do
     with :ok <- not_saving(audiobook_id),
-         {:ok, path} <- master(audiobook_id, storage_root),
-         {:ok, media} <- probe(path),
+         {:ok, media} <- probed_master(audiobook_id, storage_root),
          :ok <- no_embedded_chapters(media) do
       {:ok, media}
     end
@@ -106,25 +104,17 @@ defmodule SoundShelf.Library.ChapterMark.Changes.MasterEligibility do
   def message(:embedded_chapters), do: "The master already has embedded chapters"
   def message(:saving), do: "The chapters of this audiobook are being saved"
 
-  # The owned ready master, resolved by the library's own action. The
-  # resolution reads the record's own state, so a processing or failed book
-  # is refused before any file is probed.
-  defp master(audiobook_id, storage_root) do
+  # The owned ready master, resolved and probed by the library's own
+  # composition. The composition reads the record's own state, so a
+  # processing or failed book is refused before any file is probed, and its
+  # outcome vocabulary is already the eligibility's own.
+  defp probed_master(audiobook_id, storage_root) do
     private_arguments =
       if is_binary(storage_root), do: %{storage_root: storage_root}, else: %{}
 
-    case Library.master_download(audiobook_id, private_arguments: private_arguments) do
-      {:ok, %{outcome: :available, path: path}} when is_binary(path) -> {:ok, path}
-      {:ok, %{outcome: :not_found}} -> {:error, :not_found}
-      {:ok, %{outcome: :not_ready}} -> {:error, :not_ready}
-      {:ok, %{outcome: :unavailable}} -> {:error, :master_unavailable}
-    end
-  end
-
-  defp probe(path) do
-    case Audio.probe(path) do
-      {:ok, media} -> {:ok, media}
-      {:error, _reason} -> {:error, :invalid_media}
+    case Library.probed_master(audiobook_id, private_arguments: private_arguments) do
+      {:ok, %{outcome: :available, media: media}} -> {:ok, media}
+      {:ok, %{outcome: outcome}} -> {:error, outcome}
     end
   end
 
