@@ -680,6 +680,90 @@ defmodule SoundShelf.Yoto.ClientTest do
     end
   end
 
+  describe "update_playlist/2" do
+    test "posts one update carrying the cardId and accepts only a 200" do
+      payload = Map.put(playlist_payload(), "cardId", "31yYU")
+
+      stub_api(fn conn ->
+        {body, conn} = read_all(conn)
+        decoded = Jason.decode!(body)
+
+        send(
+          self(),
+          {:update_request,
+           %{
+             method: conn.method,
+             host: conn.host,
+             path: conn.request_path,
+             json: decoded
+           }}
+        )
+
+        send_json(conn, 200, %{"card" => %{"cardId" => "31yYU"}})
+      end)
+
+      assert :ok = Client.update_playlist(@token, payload)
+
+      assert_received {:update_request, request}
+      assert request.method == "POST"
+      assert request.host == @api_host
+      assert request.path == "/content"
+      assert request.json["cardId"] == "31yYU"
+    end
+
+    test "missing, nil, blank or malformed card IDs are refused before any request" do
+      invalid_payloads = [
+        playlist_payload(),
+        Map.put(playlist_payload(), "cardId", nil),
+        Map.put(playlist_payload(), "cardId", ""),
+        Map.put(playlist_payload(), "cardId", "AB1"),
+        Map.put(playlist_payload(), "cardId", "AB12CD"),
+        Map.put(playlist_payload(), "cardId", "ab-cd"),
+        Map.put(playlist_payload(), "cardId", 12_345)
+      ]
+
+      requests = request_counter()
+
+      stub_api(fn conn ->
+        next_request(requests)
+        send_json(conn, 200, %{"card" => %{"cardId" => "31yYU"}})
+      end)
+
+      for payload <- invalid_payloads do
+        assert {:error, :invalid_card_id} = Client.update_playlist(@token, payload)
+      end
+
+      # The same endpoint without a cardId creates: none of these may ever
+      # leave the process. No request was sent for any of them.
+      refute_received {:request_counted, _count}
+    end
+
+    test "400, 408, 429, 5xx and transport failure are all ambiguous, never proof of no-apply" do
+      cases = [
+        &send_json(&1, 400, %{"error" => %{"code" => "bad-request"}}),
+        &send_json(&1, 408, %{"error" => %{"code" => "timeout"}}),
+        &send_json(&1, 429, %{"error" => %{"code" => "rate-limited"}}),
+        &send_json(&1, 500, %{}),
+        &Req.Test.transport_error(&1, :timeout)
+      ]
+
+      payload = Map.put(playlist_payload(), "cardId", "31yYU")
+
+      for respond <- cases do
+        requests = request_counter()
+
+        stub_api(fn conn ->
+          next_request(requests)
+          respond.(conn)
+        end)
+
+        assert {:error, :ambiguous} = Client.update_playlist(@token, payload)
+        assert_received {:request_counted, 1}
+        refute_received {:request_counted, 2}
+      end
+    end
+  end
+
   describe "upload_cover/3" do
     test "posts the cover bytes with the saved media type and the exact conversion query" do
       stub_api(fn conn ->

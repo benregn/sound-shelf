@@ -1,27 +1,33 @@
 defmodule SoundShelf.Yoto.AppendOrchestrator do
   @moduledoc """
-  Orchestrates one accepted append through the media pipeline, target
-  authorization, claimed write and read-only verification.
+  Orchestrates one accepted append through the media pipeline, the claimed
+  target hold, target authorization, the single write and read-only
+  verification.
 
-  The runner re-reads the append row, checks the target hold, uploads and
-  transcodes the master, re-reads the owned listing and canonical detail,
-  authorizes the target against the frozen owner, builds the write
-  candidate, and only then uses the atomic `pending -> appending`
-  transition as the single-write dispatch guard. The claim records the
-  chapter key, track reference and digest as bounded verification evidence.
+  The runner re-reads the append row and works only on a pending one. After
+  the media pipeline it claims the append atomically — the durable
+  single-target-write index makes the claim the serialization point of the
+  whole read-modify-write: while one append holds a target, no other
+  SoundShelf append to that target can claim, so the owned-listing and
+  canonical-detail reads that follow the claim can never be stale with
+  respect to another SoundShelf write. A claim that loses the race snoozes;
+  the pending row keeps its active job and waits for the holder to settle.
 
-  After the claim, exactly one `update_playlist` POST goes out — never a
-  retry, never a create. A validated 4xx is definitive refusal evidence:
-  the provider rejected the write, so the append is refused. Every other
-  post-claim outcome — timeout, 5xx, transport failure, malformed response,
-  inconclusive verification — is unconfirmed. Verification reads the
-  canonical card and checks both the intended addition at the end and the
-  preserved projection digest. Read-after-write lag is bounded by a few
-  delayed re-reads; lag never converts into a rewrite.
+  Inside the hold the flow reads the target fresh, authorizes it against
+  the frozen owner, builds the candidate and records the verification
+  evidence — chapter key, track reference and projection digest — before
+  exactly one `update_playlist` POST goes out. Never a retry, never a
+  create. Only a 200 is proof of a completed write: every other post-claim
+  outcome — 4xx, 5xx, timeout, transport failure, malformed response,
+  inconclusive verification — is unconfirmed, because no response status
+  proves the write did not apply. Verification reads the canonical card
+  and checks both the intended addition at the end and the preserved
+  projection digest. Read-after-write lag is bounded by a few delayed
+  re-reads; lag never converts into a rewrite.
 
-  While a target playlist has an unresolved write (appending or
-  unconfirmed), further appends to the same target snooze rather than
-  write. The hold blocks only that target; unrelated targets proceed.
+  A refusal or failure is only ever committed while no write has happened.
+  Once the write is sent, the row settles appended or unconfirmed — never
+  refused — and the target hold survives every uncertain outcome.
   """
 
   alias SoundShelf.AshError
@@ -33,6 +39,7 @@ defmodule SoundShelf.Yoto.AppendOrchestrator do
   alias SoundShelf.Yoto.MediaUpload
 
   require Ash.Query
+  require Logger
 
   @snooze_seconds 300
   @verify_attempts 3
@@ -64,7 +71,7 @@ defmodule SoundShelf.Yoto.AppendOrchestrator do
   # Another append for the same playlist in appending or unconfirmed state
   # holds this one. The partial unique index prevents simultaneous holders,
   # so at most one blocking append exists. Snoozing keeps the serial queue
-  # free for unrelated targets.
+  # free for unrelated targets; a snooze never consumes a job attempt.
   defp target_held?(append) do
     SoundShelf.Yoto.Append
     |> Ash.Query.filter(
@@ -77,21 +84,43 @@ defmodule SoundShelf.Yoto.AppendOrchestrator do
 
   defp append_media(append) do
     case MediaUpload.upload(append.audiobook_id) do
-      {:ok, uploaded} -> authorize_target(append, uploaded)
+      {:ok, uploaded} -> claim_for_write(append, uploaded)
       {:error, code} -> fail_before_write(append, code)
     end
   end
 
-  # Final pre-write reads: the owned listing and the canonical detail must
-  # still authorize the target against the frozen owner identity. The write
-  # candidate is built from this final read — not from the acceptance-time
-  # read, which may be stale after the lengthy media work.
-  defp authorize_target(append, uploaded) do
+  # The atomic pending-to-appending transition is the serialization point
+  # of the whole read-modify-write: the durable single-target-write index
+  # admits at most one holder per playlist. Everything target-dependent —
+  # the final reads, the authorization, the candidate — happens only inside
+  # the hold, so no concurrent SoundShelf write can invalidate them.
+  defp claim_for_write(append, uploaded) do
+    case Yoto.claim_append_write(append) do
+      {:ok, claimed} ->
+        authorize_target(claimed, uploaded)
+
+      {:error, claim_error} ->
+        if target_held?(append) do
+          {:snooze, @snooze_seconds}
+        else
+          Logger.warning("event=yoto_append_claim_failed id=#{append.id} reason=#{bounded(claim_error)}")
+
+          {:error, :claim_failed}
+        end
+    end
+  end
+
+  # Final pre-write reads, inside the target hold: the owned listing and
+  # the canonical detail must still authorize the target against the frozen
+  # owner identity. The write candidate is built from this final read —
+  # never from the acceptance-time read, which may be stale after the
+  # lengthy media work.
+  defp authorize_target(claimed, uploaded) do
     with {:ok, mine} <- read_mine(uploaded.token),
-         {:ok, detail} <- read_detail(uploaded.token, append.playlist_id),
-         :ok <- check_target(append, mine, detail),
+         {:ok, detail} <- read_detail(uploaded.token, claimed.playlist_id),
+         :ok <- check_target(claimed, mine, detail),
          {:ok, candidate} <- build_candidate(detail, uploaded) do
-      claim_and_write(append, uploaded, candidate)
+      record_evidence_and_write(claimed, uploaded, candidate)
     else
       {:error, code}
       when code in [
@@ -105,10 +134,10 @@ defmodule SoundShelf.Yoto.AppendOrchestrator do
              :target_full,
              :invalid_media
            ] ->
-        refuse_before_write(append, code)
+        refuse_before_write(claimed, code)
 
       {:error, code} ->
-        fail_before_write(append, code)
+        fail_before_write(claimed, code)
     end
   end
 
@@ -137,40 +166,39 @@ defmodule SoundShelf.Yoto.AppendOrchestrator do
     Candidate.build(detail, uploaded.media, title)
   end
 
-  # The atomic pending-to-appending transition is the single-write dispatch
-  # guard. It records the verification evidence — chapter key, track
-  # reference and projection digest — so a crash at any point after the
-  # claim can still be investigated read-only. A lost claim means someone
-  # else holds the write; this append is done.
-  defp claim_and_write(append, uploaded, candidate) do
-    case claim(append, candidate) do
-      {:ok, claimed} -> write_once(claimed, uploaded, candidate)
-      {:error, _lost_claim} -> :ok
+  # The verification evidence — chapter key, track reference and projection
+  # digest — is persisted before the write, so a crash at any later point
+  # can still be investigated read-only. The write goes out only after the
+  # evidence commit; an evidence write that cannot commit sends nothing.
+  defp record_evidence_and_write(claimed, uploaded, candidate) do
+    with {:ok, evidenced} <- record_evidence(claimed, candidate) do
+      write_once(evidenced, uploaded, candidate)
     end
   end
 
-  defp claim(append, candidate) do
-    Yoto.claim_append_write(append, %{
-      claim_chapter_key: candidate.chapter_key,
-      claim_track_reference: candidate.track_reference,
-      claim_digest: candidate.digest
-    })
+  defp record_evidence(claimed, candidate) do
+    settle_update(
+      Yoto.record_append_evidence(claimed, %{
+        claim_chapter_key: candidate.chapter_key,
+        claim_track_reference: candidate.track_reference,
+        claim_digest: candidate.digest
+      }),
+      claimed,
+      :appending
+    )
   end
 
-  # Exactly one write. A validated 4xx is definitive refusal evidence —
-  # the provider understood and rejected the write, so the write never
-  # happened. Everything else is unconfirmed: the request may have reached
-  # Yoto, and no evidence proves otherwise.
-  defp write_once(claimed, uploaded, candidate) do
+  # Exactly one write. Only a 200 is proof the write completed: every other
+  # outcome is ambiguous because the request may have reached Yoto and no
+  # response status — not even a validated 4xx, which an intermediary can
+  # equally produce — proves the write was not and will not be applied.
+  defp write_once(evidenced, uploaded, candidate) do
     case Client.update_playlist(uploaded.token, candidate.payload) do
       :ok ->
-        verify_write(claimed, uploaded, candidate)
+        verify_write(evidenced, uploaded, candidate)
 
-      {:error, :rejected} ->
-        refuse_after_claim(claimed, :write_rejected)
-
-      {:error, :ambiguous} ->
-        mark_unconfirmed(claimed)
+      {:error, _ambiguous_or_invalid} ->
+        mark_unconfirmed(evidenced)
     end
   end
 
@@ -178,32 +206,32 @@ defmodule SoundShelf.Yoto.AppendOrchestrator do
   # both the intended addition at the end and the preserved projection.
   # Bounded re-reads with short delays absorb provider consistency lag;
   # lag never converts into a rewrite.
-  defp verify_write(claimed, uploaded, candidate) do
-    case verify_consistent(claimed, uploaded, candidate, @verify_attempts) do
-      :ok -> complete(claimed)
-      {:error, _reason} -> mark_unconfirmed(claimed)
+  defp verify_write(evidenced, uploaded, candidate) do
+    case verify_consistent(evidenced, uploaded, candidate, @verify_attempts) do
+      :ok -> complete(evidenced)
+      {:error, _reason} -> mark_unconfirmed(evidenced)
     end
   end
 
-  defp verify_consistent(_claimed, _uploaded, _candidate, 0), do: {:error, :verification_failed}
+  defp verify_consistent(_evidenced, _uploaded, _candidate, 0), do: {:error, :verification_failed}
 
-  defp verify_consistent(claimed, uploaded, candidate, attempts_left) do
-    case verify_once(claimed, uploaded, candidate) do
+  defp verify_consistent(evidenced, uploaded, candidate, attempts_left) do
+    case verify_once(evidenced, uploaded, candidate) do
       :ok ->
         :ok
 
       {:error, :lag} ->
         verify_sleep()
-        verify_consistent(claimed, uploaded, candidate, attempts_left - 1)
+        verify_consistent(evidenced, uploaded, candidate, attempts_left - 1)
 
       {:error, reason} ->
         {:error, reason}
     end
   end
 
-  defp verify_once(claimed, uploaded, candidate) do
-    case Client.get_card(uploaded.token, claimed.playlist_id) do
-      {:ok, card} -> check_verification(card, claimed, candidate)
+  defp verify_once(evidenced, uploaded, candidate) do
+    case Client.get_card(uploaded.token, evidenced.playlist_id) do
+      {:ok, card} -> check_verification(card, evidenced, candidate)
       {:error, _reason} -> {:error, :verification_read_failed}
     end
   end
@@ -212,18 +240,18 @@ defmodule SoundShelf.Yoto.AppendOrchestrator do
   # is the last chapter with the claimed key and track reference. The
   # preservation is the digest of the original chapters re-derived from
   # the canonical re-read.
-  defp check_verification(card, claimed, candidate) do
-    with :ok <- check_addition(card, claimed) do
-      check_preservation(card, claimed, candidate)
+  defp check_verification(card, evidenced, candidate) do
+    with :ok <- check_addition(card, evidenced) do
+      check_preservation(card, evidenced, candidate)
     end
   end
 
-  defp check_addition(card, claimed) do
+  defp check_addition(card, evidenced) do
     chapters = card |> get_in(["content", "chapters"]) |> list_or_empty()
 
     case List.last(chapters) do
-      %{"key" => key, "tracks" => tracks} when key == claimed.claim_chapter_key ->
-        if addition_track_matches?(tracks, claimed.claim_track_reference) do
+      %{"key" => key, "tracks" => tracks} when key == evidenced.claim_chapter_key ->
+        if addition_track_matches?(tracks, evidenced.claim_track_reference) do
           :ok
         else
           {:error, :addition_mismatch}
@@ -243,12 +271,12 @@ defmodule SoundShelf.Yoto.AppendOrchestrator do
 
   defp addition_track_matches?(_tracks, _expected_reference), do: false
 
-  defp check_preservation(card, claimed, candidate) do
+  defp check_preservation(card, evidenced, candidate) do
     original_count = projection_chapter_count(candidate)
 
     case Projection.extract_prefix(card, original_count) do
       {:ok, prefix} ->
-        if Projection.digest(prefix) == claimed.claim_digest do
+        if Projection.digest(prefix) == evidenced.claim_digest do
           :ok
         else
           {:error, :preservation_mismatch}
@@ -263,39 +291,79 @@ defmodule SoundShelf.Yoto.AppendOrchestrator do
     candidate.projection |> Projection.chapters() |> length()
   end
 
-  defp complete(claimed) do
-    case Yoto.complete_append(claimed) do
-      {:ok, _appended} -> :ok
-      {:error, _commit_failed} -> mark_unconfirmed(claimed)
+  # A settlement that does not commit is never swallowed silently: the
+  # anomaly is logged with its bounded reason and returned as the job's
+  # error, so the discarded job records the failure and the sweeper can
+  # reconcile the row. A mismatch because someone else already settled the
+  # row is not an error — the settled row is the truth either way.
+  defp complete(evidenced) do
+    with {:ok, _appended} <-
+           settle_update(Yoto.complete_append(evidenced), evidenced, :appending) do
+      :ok
     end
   end
 
-  defp mark_unconfirmed(claimed) do
-    case Yoto.mark_append_unconfirmed(claimed) do
-      {:ok, _unconfirmed} -> :ok
-      {:error, _not_committed} -> :ok
-    end
-  end
-
-  defp refuse_after_claim(claimed, code) do
-    case Yoto.refuse_append(claimed, code) do
-      {:ok, _refused} -> :ok
-      {:error, _not_committed} -> :ok
+  defp mark_unconfirmed(evidenced) do
+    with {:ok, _unconfirmed} <-
+           settle_update(Yoto.mark_append_unconfirmed(evidenced), evidenced, :appending) do
+      :ok
     end
   end
 
   defp fail_before_write(append, code) do
-    case Yoto.fail_append(append, code) do
-      {:ok, _failed} -> :ok
-      {:error, _not_committed} -> :ok
+    with {:ok, _failed} <- settle_update(Yoto.fail_append(append, code), append, append.status) do
+      :ok
     end
   end
 
   defp refuse_before_write(append, code) do
-    case Yoto.refuse_append(append, code) do
-      {:ok, _refused} -> :ok
-      {:error, _not_committed} -> :ok
+    with {:ok, _refused} <-
+           settle_update(Yoto.refuse_append(append, code), append, append.status) do
+      :ok
     end
+  end
+
+  # The settlement update either commits, or it did not happen because the
+  # row already moved on — a racer settled it first, which is fine — or it
+  # genuinely failed. The genuine failure is the only one worth an error:
+  # the row is still in the state this flow needed to leave.
+  defp settle_update(result, append, expected_from) do
+    case result do
+      {:ok, settled} ->
+        {:ok, settled}
+
+      {:error, update_error} ->
+        if settled_elsewhere?(append, expected_from) do
+          reloaded_as_settled(append)
+        else
+          Logger.warning("event=yoto_append_settle_failed id=#{append.id} reason=#{bounded(update_error)}")
+
+          {:error, :settle_failed}
+        end
+    end
+  end
+
+  defp settled_elsewhere?(append, expected_from) do
+    case Yoto.get_append(append.id) do
+      {:ok, %{status: status}} -> status != expected_from
+      {:error, _unreadable} -> false
+    end
+  end
+
+  defp reloaded_as_settled(append) do
+    case Yoto.get_append(append.id) do
+      {:ok, reloaded} -> {:ok, reloaded}
+      {:error, _unreadable} -> {:error, :settle_failed}
+    end
+  end
+
+  # The bounded fine-grained reason of a failure, for the log only: no
+  # payload, credential, URL or response body ever appears.
+  defp bounded(error) do
+    error
+    |> inspect()
+    |> String.replace(~r/[^\w\-.:]/, "")
+    |> String.slice(0, 80)
   end
 
   # The title bound mirrors delivery: SQL counts code points, not grapheme

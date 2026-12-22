@@ -2137,12 +2137,7 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
       assert {:ok, append} = Yoto.accept_append(fixture.ready.id, @append_playlist_id)
       ProviderStub.receive_provider_requests(2)
 
-      assert {:ok, claimed} =
-               Yoto.claim_append_write(append, %{
-                 claim_chapter_key: "02",
-                 claim_track_reference: "yoto:#somehash",
-                 claim_digest: "abc"
-               })
+      assert {:ok, claimed} = Yoto.claim_append_write(append)
 
       assert {:ok, _unconfirmed} = Yoto.mark_append_unconfirmed(claimed)
 
@@ -2151,6 +2146,89 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
       assert_has(session, "#yoto-append-list", text: "uncertain")
       assert_has(session, "#yoto-append-list", text: "operator investigation")
       refute_has(session, "#yoto-append-list button")
+    end
+
+    test "a stale appending row without an executor explains the uncertain outcome", %{
+      conn: conn,
+      fixture: fixture
+    } do
+      DeliveryFixture.connect()
+
+      stub_append_provider([
+        ProviderStub.list_mine_response([{@append_playlist_id, @append_playlist_title}]),
+        ProviderStub.get_card_response(append_valid_card())
+      ])
+
+      assert {:ok, append} = Yoto.accept_append(fixture.ready.id, @append_playlist_id)
+      ProviderStub.receive_provider_requests(2)
+
+      # The write was claimed, then the job died before any settlement: the
+      # row still reads appending, but no executor exists. The page must
+      # never present it as being added.
+      assert {:ok, _claimed} = Yoto.claim_append_write(append)
+      finish_append_job(append.id)
+
+      session = visit(conn, "/audiobooks/#{fixture.ready.id}")
+
+      assert_has(session, "#yoto-append-list", text: "uncertain")
+      assert_has(session, "#yoto-append-list", text: "operator investigation")
+      refute_has(session, "#yoto-append-list", text: "being added")
+    end
+
+    test "a pending row behind a target hold says it is waiting", %{
+      conn: conn,
+      fixture: fixture
+    } do
+      DeliveryFixture.connect()
+
+      stub_append_provider([
+        ProviderStub.list_mine_response([{@append_playlist_id, @append_playlist_title}]),
+        ProviderStub.get_card_response(append_valid_card())
+      ])
+
+      assert {:ok, append} = Yoto.accept_append(fixture.ready.id, @append_playlist_id)
+      ProviderStub.receive_provider_requests(2)
+
+      # A different audiobook's unresolved unconfirmed row holds the same
+      # target: this row cannot proceed until an operator resolves it, and
+      # the page must say so instead of claiming it is being added.
+      other_book = generate(audiobook(title: "Other Book"))
+
+      Repo.insert!(%SoundShelf.Yoto.Append{
+        audiobook_id: other_book.id,
+        playlist_id: @append_playlist_id,
+        playlist_title: @append_playlist_title,
+        owner_user_id: @append_owner_user_id,
+        status: :unconfirmed
+      })
+
+      session = visit(conn, "/audiobooks/#{fixture.ready.id}")
+
+      assert_has(session, "#yoto-append-row-#{append.id}", text: "Waiting for another addition")
+    end
+
+    test "the picker surfaces a missing read grant as reconnect-needed", %{
+      conn: conn,
+      fixture: fixture
+    } do
+      DeliveryFixture.connect()
+
+      # A pre-upgrade connection: valid tokens, but the stored grants predate
+      # the user:content:view requirement. The picker must not list targets
+      # it cannot revalidate; it surfaces the reconnection path instead.
+      Repo.query!("UPDATE yoto_connection SET scopes = ARRAY['user:content:manage', 'offline_access'] WHERE slot = 1")
+
+      session =
+        conn
+        |> visit("/audiobooks/#{fixture.ready.id}")
+        |> click_button("Add to an existing playlist")
+
+      assert_has(session, "#yoto-append-error",
+        text: "Reconnect Yoto before adding to a playlist",
+        timeout: 2_000
+      )
+
+      assert_has(session, "#yoto-append-error a[href='/settings/yoto']")
     end
   end
 
@@ -2430,6 +2508,17 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
         where:
           job.worker == "SoundShelf.Yoto.DeliveryWorker" and
             job.args["delivery_id"] == ^delivery_id
+      )
+
+    Repo.update_all(query, set: [state: "discarded", attempted_at: DateTime.utc_now()])
+  end
+
+  defp finish_append_job(append_id) do
+    query =
+      from(job in Oban.Job,
+        where:
+          job.worker == "SoundShelf.Yoto.AppendWorker" and
+            job.args["append_id"] == ^append_id
       )
 
     Repo.update_all(query, set: [state: "discarded", attempted_at: DateTime.utc_now()])

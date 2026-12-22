@@ -192,10 +192,76 @@ defmodule SoundShelf.Yoto.AppendOrchestratorTest do
     end
   end
 
-  describe "post-claim write outcomes" do
-    test "validated 4xx write rejection is refused, not unconfirmed", %{root: root} do
+  describe "refusal classes write nothing" do
+    test "a full target is refused with exactly zero writes", %{root: root} do
       {_fixture, append} = accepted_append(root)
 
+      # Five track occurrences just under the per-track byte ceiling:
+      # together with the new track they cross the inclusive 500MB
+      # aggregate ceiling, so the candidate is target_full.
+      overfull =
+        put_in(valid_card(), ["content", "chapters"], [multi_track_chapter(99_900_000, 5)])
+
+      stub_provider(pre_write_responses(overfull))
+
+      assert :ok = AppendOrchestrator.run(append.id)
+
+      persisted = Yoto.get_append!(append.id)
+      assert persisted.status == :refused
+      assert persisted.failure_code == :target_full
+      assert_zero_write()
+    end
+
+    test "an unmeasurable target is refused with exactly zero writes", %{root: root} do
+      {_fixture, append} = accepted_append(root)
+
+      unmeasurable =
+        update_in(valid_card(), ["content", "chapters"], fn [chapter] ->
+          [track] = chapter["tracks"]
+          [%{chapter | "tracks" => [Map.delete(track, "duration")]}]
+        end)
+
+      stub_provider(pre_write_responses(unmeasurable))
+
+      assert :ok = AppendOrchestrator.run(append.id)
+
+      persisted = Yoto.get_append!(append.id)
+      assert persisted.status == :refused
+      assert persisted.failure_code == :target_unmeasurable
+      assert_zero_write()
+    end
+
+    test "an unsupported target is refused with exactly zero writes", %{root: root} do
+      {_fixture, append} = accepted_append(root)
+
+      # An existing occurrence beyond the per-track hour: the provider
+      # enforced nothing on the original write, so the target itself is
+      # unsupported regardless of what is being appended.
+      unsupported =
+        update_in(valid_card(), ["content", "chapters"], fn [chapter] ->
+          [track] = chapter["tracks"]
+          [%{chapter | "tracks" => [%{track | "duration" => 3601}]}]
+        end)
+
+      stub_provider(pre_write_responses(unsupported))
+
+      assert :ok = AppendOrchestrator.run(append.id)
+
+      persisted = Yoto.get_append!(append.id)
+      assert persisted.status == :refused
+      assert persisted.failure_code == :target_unsupported
+      assert_zero_write()
+    end
+  end
+
+  describe "post-claim write outcomes" do
+    test "every 4xx write outcome is unconfirmed, never refused", %{root: root} do
+      {_fixture, append} = accepted_append(root)
+
+      # Even a validated 400 is no proof the write did not and will not
+      # apply: an intermediary can produce the same status. The post-claim
+      # contract admits no refusal — the row is unconfirmed and the target
+      # hold is retained.
       stub_provider(
         pre_write_responses() ++
           [ProviderStub.update_rejected_response()]
@@ -204,8 +270,8 @@ defmodule SoundShelf.Yoto.AppendOrchestratorTest do
       assert :ok = AppendOrchestrator.run(append.id)
 
       persisted = Yoto.get_append!(append.id)
-      assert persisted.status == :refused
-      assert persisted.failure_code == :write_rejected
+      assert persisted.status == :unconfirmed
+      assert persisted.failure_code == nil
 
       requests = ProviderStub.receive_provider_requests(6)
 
@@ -351,18 +417,87 @@ defmodule SoundShelf.Yoto.AppendOrchestratorTest do
     end
   end
 
+  describe "write serialization" do
+    test "a second book appends after the first with fresh reads inside the hold", %{root: root} do
+      {_fixture, first} = accepted_append(root)
+      {_second_fixture, second} = accepted_second_append(root, first)
+
+      # The first append completes: its chapter lands as "02".
+      stub_provider(happy_responses())
+      assert :ok = AppendOrchestrator.run(first.id)
+      assert Yoto.get_append!(first.id).status == :appended
+      first_requests = ProviderStub.receive_provider_requests(7)
+      first_update = Enum.find(first_requests, &(&1.kind == :update))
+      first_keys = Enum.map(first_update.json["content"]["chapters"], & &1["key"])
+      assert first_keys == ["01", "02"]
+
+      # The second append runs after the first settled. Its pre-write read
+      # inside the target hold sees the post-first card — never the stale
+      # acceptance-time one — so its write preserves both earlier chapters.
+      after_first = after_first_card()
+      after_second = after_second_card()
+
+      stub_provider([
+        ProviderStub.upload_url_response(),
+        {:put, {:empty, 200}},
+        {:poll, {:json, 200, ProviderStub.ready_transcode()}},
+        ProviderStub.list_mine_response([{@playlist_id, @playlist_title}]),
+        ProviderStub.get_card_response(after_first),
+        ProviderStub.update_response(),
+        ProviderStub.get_card_response(after_second)
+      ])
+
+      assert :ok = AppendOrchestrator.run(second.id)
+      assert Yoto.get_append!(second.id).status == :appended
+
+      second_requests = ProviderStub.receive_provider_requests(7)
+      second_update = Enum.find(second_requests, &(&1.kind == :update))
+      keys = Enum.map(second_update.json["content"]["chapters"], & &1["key"])
+      assert keys == ["01", "02", "03"]
+    end
+
+    test "a hold appearing mid-flow snoozes the claim without writing", %{root: root} do
+      {_fixture, first} = accepted_append(root)
+      {_second_fixture, second} = accepted_second_append(root, first)
+
+      # The target is free when the first append starts, but the second
+      # append's executor claims it during the first one's upload — the
+      # race the durable claim exists for. The claim conflict must snooze,
+      # never write a stale projection.
+      claim_during_upload = fn conn ->
+        {:ok, _claimed} = Yoto.claim_append_write(second)
+
+        ProviderStub.send_json(conn, 200, %{
+          "upload" => %{
+            "uploadId" => ProviderStub.upload_id(),
+            "uploadUrl" => ProviderStub.signed_url()
+          }
+        })
+      end
+
+      stub_provider([
+        {:upload_url, claim_during_upload},
+        {:put, {:empty, 200}},
+        {:poll, {:json, 200, ProviderStub.ready_transcode()}}
+      ])
+
+      assert {:snooze, seconds} = AppendOrchestrator.run(first.id)
+      assert seconds > 0
+
+      # The first append never wrote and stays pending with its job active.
+      persisted = Yoto.get_append!(first.id)
+      assert persisted.status == :pending
+      refute_received {:provider_request, %{kind: :update}}
+    end
+  end
+
   describe "target hold" do
     test "snoozes when another append holds the same target", %{root: root} do
       {_fixture, first} = accepted_append(root)
       {second_fixture, _second} = accepted_second_append(root, first)
 
       # Manually claim the first append to simulate an in-progress write.
-      {:ok, claimed} =
-        Yoto.claim_append_write(first, %{
-          claim_chapter_key: "02",
-          claim_track_reference: @track_reference,
-          claim_digest: "abc123"
-        })
+      {:ok, claimed} = Yoto.claim_append_write(first)
 
       assert claimed.status == :appending
 
@@ -379,12 +514,7 @@ defmodule SoundShelf.Yoto.AppendOrchestratorTest do
       {_fixture, first} = accepted_append(root)
 
       # Claim the first append.
-      {:ok, _claimed} =
-        Yoto.claim_append_write(first, %{
-          claim_chapter_key: "02",
-          claim_track_reference: @track_reference,
-          claim_digest: "abc123"
-        })
+      {:ok, _claimed} = Yoto.claim_append_write(first)
 
       # Accept an append to a different playlist.
       other_fixture = ready_fixture(root)
@@ -517,13 +647,13 @@ defmodule SoundShelf.Yoto.AppendOrchestratorTest do
 
   # The controlled provider sequence for the media pipeline plus the
   # pre-write authorization reads.
-  defp pre_write_responses do
+  defp pre_write_responses(card \\ valid_card()) do
     [
       ProviderStub.upload_url_response(),
       {:put, {:empty, 200}},
       {:poll, {:json, 200, ProviderStub.ready_transcode()}},
       ProviderStub.list_mine_response([{@playlist_id, @playlist_title}]),
-      ProviderStub.get_card_response(valid_card())
+      ProviderStub.get_card_response(card)
     ]
   end
 
@@ -583,25 +713,27 @@ defmodule SoundShelf.Yoto.AppendOrchestratorTest do
     put_in(card, ["content", "chapters"], chapters)
   end
 
+  defp first_chapter_track do
+    %{
+      "key" => "01",
+      "title" => "A track",
+      "trackUrl" => "yoto:#gGjBUzB6qONorFiFFe9QXV1iZmbp65-5ty6hCzIA_LQ",
+      "type" => "audio",
+      "duration" => 60,
+      "fileSize" => 480_000,
+      "channels" => "mono",
+      "format" => "opus",
+      "overlayLabel" => "1",
+      "display" => nil,
+      "ambient" => nil
+    }
+  end
+
   defp first_chapter do
     %{
       "key" => "01",
       "title" => "Chapter 01",
-      "tracks" => [
-        %{
-          "key" => "01",
-          "title" => "A track",
-          "trackUrl" => "yoto:#gGjBUzB6qONorFiFFe9QXV1iZmbp65-5ty6hCzIA_LQ",
-          "type" => "audio",
-          "duration" => 60,
-          "fileSize" => 480_000,
-          "channels" => "mono",
-          "format" => "opus",
-          "overlayLabel" => "1",
-          "display" => nil,
-          "ambient" => nil
-        }
-      ],
+      "tracks" => [first_chapter_track()],
       "display" => %{"icon16x16" => nil},
       "duration" => 60,
       "fileSize" => 480_000,
@@ -635,6 +767,45 @@ defmodule SoundShelf.Yoto.AppendOrchestratorTest do
       "availableFrom" => nil,
       "ambient" => nil
     }
+  end
+
+  # One chapter whose track count times the byte size totals the given
+  # per-track size: several occurrences below the per-track ceiling
+  # together cross the aggregate ceiling.
+  defp multi_track_chapter(track_bytes, count) do
+    tracks =
+      for n <- 1..count do
+        first_chapter_track()
+        |> Map.put("fileSize", track_bytes)
+        |> Map.put("trackUrl", "yoto:#existing-#{n}")
+      end
+
+    %{"key" => "01", "title" => "Many", "tracks" => tracks, "overlayLabel" => "1"}
+  end
+
+  defp assert_zero_write do
+    refute_received {:provider_request, %{kind: :update}}
+  end
+
+  # The card after the first append completed: the original chapter plus
+  # the first addition as chapter "02".
+  defp after_first_card do
+    card = valid_card()
+    chapters = card["content"]["chapters"] ++ [appended_chapter()]
+    put_in(card, ["content", "chapters"], chapters)
+  end
+
+  # The card after both appends completed: chapters "01", "02" and "03".
+  defp after_second_card do
+    card = after_first_card()
+
+    third =
+      appended_chapter()
+      |> Map.put("key", "03")
+      |> Map.put("title", "The second book")
+
+    chapters = card["content"]["chapters"] ++ [third]
+    put_in(card, ["content", "chapters"], chapters)
   end
 
   # Damages the first chapter title in the updated card so the digest

@@ -33,4 +33,29 @@ defmodule SoundShelf.Yoto.Append.ActiveJob do
   def active?(append_id) when is_binary(append_id) do
     ObanJobActivity.active?(@queue, @worker, "append_id", append_id, @active_state_strings)
   end
+
+  @doc """
+  The one canonical append job changeset for the append ID.
+
+  The job carries only the append ID, uses the serial `yoto` queue and one
+  attempt: a retry can never help because a post-claim interruption must
+  never re-run. Oban's uniqueness guard covers every active state forever,
+  so terminal history never blocks a deliberate new request while an
+  active job always does. Acceptance and the reconciliation sweep share
+  this construction, so a re-enqueued job is indistinguishable from the
+  original.
+  """
+  @spec job(String.t()) :: Ecto.Changeset.t()
+  def job(append_id) when is_binary(append_id) do
+    Oban.Job.new(%{"append_id" => append_id},
+      worker: @worker,
+      queue: @queue,
+      max_attempts: 1,
+      unique: [
+        period: :infinity,
+        states: @active_states,
+        keys: [:append_id]
+      ]
+    )
+  end
 end

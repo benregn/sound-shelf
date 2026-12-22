@@ -59,6 +59,7 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
 
   alias SoundShelf.Library
   alias SoundShelf.Yoto
+  alias SoundShelf.Yoto.AppendStatus
   alias SoundShelf.Yoto.AppendTargets
   alias SoundShelf.Yoto.RuntimeReadiness
   alias SoundShelfWeb.AudiobookComponents
@@ -462,8 +463,13 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
   defp read_appends(socket, audiobook_id) do
     case Yoto.appends_for_audiobook(audiobook_id) do
       {:ok, appends} ->
+        rows =
+          Enum.map(appends, fn append ->
+            %{append: append, facts: AppendStatus.facts(append)}
+          end)
+
         socket
-        |> assign(:appends, appends)
+        |> assign(:appends, rows)
         |> assign(:appends_unavailable, false)
 
       {:error, _error} ->
@@ -1011,16 +1017,16 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
             </p>
 
             <div
-              :for={append <- @appends}
-              id={"yoto-append-row-#{append.id}"}
+              :for={row <- @appends}
+              id={"yoto-append-row-#{row.append.id}"}
               class="min-w-0 text-sm"
             >
-              <p class="break-words font-medium">{append.playlist_title}</p>
+              <p class="break-words font-medium">{row.append.playlist_title}</p>
               <p class="text-base-content/70">
-                Playlist ID <span class="break-all font-mono">{append.playlist_id}</span>
+                Playlist ID <span class="break-all font-mono">{row.append.playlist_id}</span>
               </p>
               <p class="break-words text-base-content/70" role="status">
-                {YotoPanel.append_status_text(append)}
+                {YotoPanel.append_status_text(row.append, row.facts)}
               </p>
             </div>
           </div>

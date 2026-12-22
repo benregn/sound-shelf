@@ -68,16 +68,7 @@ defmodule SoundShelf.Yoto.TokenClient do
       receive_timeout: 30_000
     ]
 
-    # Test-registered options isolate each test's HTTP stub without changing
-    # global configuration; the LiveView channel reaches them through the
-    # nearest `$callers` registration.
-    options =
-      case SoundShelf.Yoto.TestTransport.fetch(__MODULE__) do
-        test_options when is_list(test_options) -> Keyword.merge(options, test_options)
-        _unregistered -> options
-      end
-
-    case options |> Req.new() |> Req.request() do
+    case options |> merge_test_transport() |> Req.new() |> Req.request() do
       {:ok, %{status: 200, body: body}} when is_binary(body) ->
         validate_body(body)
 
@@ -90,6 +81,22 @@ defmodule SoundShelf.Yoto.TokenClient do
       {:error, _exception} ->
         {:error, :request_failed}
     end
+  end
+
+  # The transport seam exists only in test compilation: test-registered
+  # options isolate each test's HTTP stub without changing global
+  # configuration, and the LiveView channel reaches them through the
+  # nearest `$callers` registration. Production requests always use the
+  # fixed options above.
+  if Mix.env() == :test do
+    defp merge_test_transport(options) do
+      case SoundShelf.Yoto.TestTransport.fetch(__MODULE__) do
+        test_options when is_list(test_options) -> Keyword.merge(options, test_options)
+        _unregistered -> options
+      end
+    end
+  else
+    defp merge_test_transport(options), do: options
   end
 
   defp validate_body(body) do

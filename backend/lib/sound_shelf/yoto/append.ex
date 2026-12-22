@@ -8,10 +8,12 @@ defmodule SoundShelf.Yoto.Append do
   invariants in storage: one unsettled operation per pair, and one
   unresolved write per target playlist.
 
-  The resource stores only durable append state: the frozen destination,
-  owner identity and connection row, the claim evidence for read-only
-  verification, and the status. No payload, credential, path, provider
-  response or signed URL is ever persisted.
+  The resource stores only durable append state: the frozen destination
+  and owner identity, the claim evidence for read-only verification, and
+  the status. The provider owner identity is the reconnect guard; the
+  singleton connection row is upserted in place, so its ID can never
+  evidence a retargeting. No payload, credential, path, provider response
+  or signed URL is ever persisted.
   """
 
   use Ash.Resource,
@@ -46,7 +48,7 @@ defmodule SoundShelf.Yoto.Append do
                          'upload_failed', 'transcode_failed', 'transcode_timeout',
                          'target_missing', 'target_foreign', 'target_deleted',
                          'target_owner_changed', 'target_shape', 'target_unmeasurable',
-                         'target_unsupported', 'target_full', 'write_rejected'
+                         'target_unsupported', 'target_full'
                        )
                        """,
                        message: "must be a safe failure code"
@@ -72,7 +74,7 @@ defmodule SoundShelf.Yoto.Append do
 
     transitions do
       transition(:claim_append_write, from: [:pending], to: [:appending])
-      transition(:fail_append, from: [:pending], to: [:failed])
+      transition(:fail_append, from: [:pending, :appending], to: [:failed])
       transition(:refuse_append, from: [:pending, :appending], to: [:refused])
       transition(:complete_append, from: [:appending], to: [:appended])
       transition(:mark_append_unconfirmed, from: [:appending], to: [:unconfirmed])
@@ -145,7 +147,25 @@ defmodule SoundShelf.Yoto.Append do
     end
 
     update :claim_append_write do
-      description "Claims the right to write one pending append."
+      description """
+      Claims the right to write one pending append. The bare transition is
+      the serialization point of the read-modify-write: the durable
+      single-target-write index admits at most one holder per playlist, so
+      everything target-dependent after it is race-free with respect to
+      other SoundShelf writes.
+      """
+
+      transaction? true
+
+      change transition_state(:appending)
+    end
+
+    update :record_append_evidence do
+      description """
+      Records the verification evidence of one claimed append. The evidence
+      is only knowable after the final reads inside the hold, so it commits
+      after the claim — always before the one write it describes.
+      """
 
       transaction? true
 
@@ -164,11 +184,14 @@ defmodule SoundShelf.Yoto.Append do
       change set_attribute(:claim_chapter_key, arg(:claim_chapter_key))
       change set_attribute(:claim_track_reference, arg(:claim_track_reference))
       change set_attribute(:claim_digest, arg(:claim_digest))
-      change transition_state(:appending)
     end
 
     update :fail_append do
-      description "Marks a pending append failed before any playlist write."
+      description """
+      Marks an append failed before any playlist write. The one write is
+      the point of no return: before it, every failure is provably
+      write-free and settles failed — never unconfirmed.
+      """
 
       transaction? true
 
@@ -213,7 +236,7 @@ defmodule SoundShelf.Yoto.Append do
                       :target_unmeasurable,
                       :target_unsupported,
                       :target_full,
-                      :write_rejected
+                      :invalid_media
                     ]
       end
 
@@ -336,8 +359,7 @@ defmodule SoundShelf.Yoto.Append do
                     :target_shape,
                     :target_unmeasurable,
                     :target_unsupported,
-                    :target_full,
-                    :write_rejected
+                    :target_full
                   ]
     end
 
@@ -352,10 +374,6 @@ defmodule SoundShelf.Yoto.Append do
     end
 
     attribute :owner_user_id, :string do
-      allow_nil? false
-    end
-
-    attribute :connection_id, :uuid do
       allow_nil? false
     end
 

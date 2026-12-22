@@ -105,13 +105,14 @@ defmodule SoundShelf.Yoto.Connection do
 
     read :connection_status do
       description """
-      Reads the stored singleton connection: nil, or the row with its id
-      and persisted reconnect flag selected. Stored metadata only — no
-      credential is fetched or decrypted and usability is not verified.
+      Reads the stored singleton connection: nil, or the row with its id,
+      persisted reconnect flag and confirmed grant names selected. Stored
+      metadata only — no credential is fetched or decrypted and usability
+      is not verified.
       """
 
       get? true
-      prepare build(select: [:reconnect_required])
+      prepare build(select: [:reconnect_required, :scopes])
     end
   end
 

@@ -313,7 +313,10 @@ defmodule SoundShelf.Yoto.Append.Projection do
   the new chapter at the end; nothing else moves.
   """
   @spec build_payload(projection(), String.t(), map()) :: map()
-  def build_payload(projection, card_id, new_chapter) when is_binary(card_id) do
+  # The five-byte shape is enforced structurally here so no caller can even
+  # build a create-shaped payload; the write boundary revalidates it.
+  def build_payload(projection, card_id, new_chapter)
+      when is_binary(card_id) and byte_size(card_id) == 5 do
     chapters = chapters(projection) ++ [new_chapter]
 
     content =
