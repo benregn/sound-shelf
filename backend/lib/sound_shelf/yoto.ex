@@ -29,9 +29,8 @@ defmodule SoundShelf.Yoto do
       define :get_append, action: :read, get_by: [:id]
 
       define :appends_for_audiobook,
-        action: :read,
-        get_by: [:audiobook_id],
-        not_found_error?: false
+        action: :for_audiobook,
+        args: [:audiobook_id]
 
       define :append_topic, action: :append_topic, args: [:audiobook_id]
     end

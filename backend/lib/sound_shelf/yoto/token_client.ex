@@ -68,8 +68,14 @@ defmodule SoundShelf.Yoto.TokenClient do
       receive_timeout: 30_000
     ]
 
-    # Process-local options isolate each test's HTTP stub without changing global configuration.
-    options = Keyword.merge(options, Process.get({__MODULE__, :req_test_options}, []))
+    # Test-registered options isolate each test's HTTP stub without changing
+    # global configuration; the LiveView channel reaches them through the
+    # nearest `$callers` registration.
+    options =
+      case SoundShelf.Yoto.TestTransport.fetch(__MODULE__) do
+        test_options when is_list(test_options) -> Keyword.merge(options, test_options)
+        _unregistered -> options
+      end
 
     case options |> Req.new() |> Req.request() do
       {:ok, %{status: 200, body: body}} when is_binary(body) ->

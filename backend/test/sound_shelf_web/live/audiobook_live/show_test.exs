@@ -28,6 +28,7 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
   alias SoundShelf.Yoto.Client
   alias SoundShelf.Yoto.Delivery.Changes.EnqueueDelivery
   alias SoundShelf.Yoto.DeliveryFixture
+  alias SoundShelf.Yoto.ProviderStub
   alias SoundShelf.Yoto.TokenClient
   alias SoundShelfWeb.AudiobookLive.Show
 
@@ -40,6 +41,10 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
 
   # The states the queue still owns.
   @active_states ["available", "scheduled", "executing", "retryable", "suspended"]
+
+  @append_playlist_id "hyR7v"
+  @append_playlist_title "Bedtime Stories"
+  @append_owner_user_id "auth0|owner-123"
 
   @journey_upload_id "ui-upload-123"
   @journey_signed_url "https://signed-upload.example.test/upload/#{@journey_upload_id}?X-Amz-Signature=ui-canary&x-id=PutObject"
@@ -1979,6 +1984,176 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
     end
   end
 
+  describe "Yoto append" do
+    setup :install_synthetic_vault
+
+    setup do
+      Req.Test.verify_on_exit!()
+      :ok
+    end
+
+    setup {SoundShelf.TmpCase, :setup_tmp_dir}
+
+    setup %{tmp_dir: tmp_dir} do
+      storage_root = DeliveryFixture.configured_storage_root()
+      input_root = Path.join(tmp_dir, "input")
+      fixture = DeliveryFixture.ready_audiobook_in_storage(storage_root, input_root)
+
+      ExUnit.Callbacks.on_exit(fn ->
+        File.rm_rf(Path.join(storage_root, fixture.ready.storage_directory))
+      end)
+
+      {:ok, fixture: fixture}
+    end
+
+    test "choose, confirm and drain renders the settled addition", %{
+      conn: conn,
+      fixture: fixture
+    } do
+      DeliveryFixture.connect()
+      stub_append_provider(append_happy_responses())
+
+      session =
+        conn
+        |> visit("/audiobooks/#{fixture.ready.id}")
+        |> assert_has("button#open-append-picker")
+        |> click_button("Add to an existing playlist")
+
+      # The picker loaded the owned playlists live from the provider.
+      assert_has(session, "#yoto-append-picker", text: @append_playlist_title, timeout: 2_000)
+      assert_has(session, "#yoto-target-#{@append_playlist_id}", text: @append_playlist_id)
+
+      session = click_button(session, @append_playlist_title)
+
+      assert_has(session, "#yoto-append-confirm", text: @append_playlist_title)
+      assert_has(session, "#yoto-append-confirm", text: fixture.ready.title)
+
+      session = click_button(session, "Confirm the addition")
+
+      # The accepted append renders its in-flight state, and the picker closed.
+      assert_has(session, "#yoto-append-list",
+        text: "being added to the playlist",
+        timeout: 2_000
+      )
+
+      assert_has(session, "#yoto-append-list", text: @append_playlist_title)
+      refute_has(session, "#yoto-append-picker")
+
+      assert {:ok, [append]} = Yoto.appends_for_audiobook(fixture.ready.id)
+      assert append.status == :pending
+      assert append.playlist_id == @append_playlist_id
+
+      assert %{success: 1, failure: 0, discard: 0} = drain_yoto()
+
+      # The committed completion reaches the page through the announcement.
+      assert_has(session, "#yoto-append-list", text: "Added to the playlist.", timeout: 2_000)
+      refute_has(session, "#yoto-append", text: "%")
+
+      assert {:ok, [settled]} = Yoto.appends_for_audiobook(fixture.ready.id)
+      assert settled.status == :appended
+
+      kinds = append_provider_kinds()
+
+      assert kinds == [
+               :list_mine,
+               :list_mine,
+               :get_card,
+               :upload_url,
+               :put,
+               :poll,
+               :list_mine,
+               :get_card,
+               :update,
+               :get_card
+             ]
+
+      # A reopened page reads the persisted state.
+      reopened =
+        build_conn()
+        |> PhoenixTest.put_endpoint(SoundShelfWeb.Endpoint)
+        |> visit("/audiobooks/#{fixture.ready.id}")
+
+      assert_has(reopened, "#yoto-append-list", text: "Added to the playlist.")
+      assert_has(reopened, "#yoto-append-list", text: @append_playlist_title)
+    end
+
+    test "picker failure without a connection offers settings", %{conn: conn, fixture: fixture} do
+      # No DeliveryFixture.connect(): there is no connection at all.
+      session =
+        conn
+        |> visit("/audiobooks/#{fixture.ready.id}")
+        |> click_button("Add to an existing playlist")
+
+      assert_has(session, "#yoto-append-error",
+        text: "Connect Yoto before adding",
+        timeout: 2_000
+      )
+
+      assert_has(session, "#yoto-append-error a[href='/settings/yoto']", text: "Open Yoto settings")
+
+      session = click_button(session, "Close")
+      refute_has(session, "#yoto-append-error")
+      assert_has(session, "button#open-append-picker")
+    end
+
+    test "a refused acceptance explains with fixed text", %{conn: conn, fixture: fixture} do
+      DeliveryFixture.connect()
+
+      # The picker shows the target, but the authoritative revalidation at
+      # acceptance reads it as no longer owned: the submitted target ID is
+      # always revalidated server-side, never trusted from the picker.
+      stub_append_provider([
+        ProviderStub.list_mine_response([{@append_playlist_id, @append_playlist_title}]),
+        ProviderStub.list_mine_response([]),
+        ProviderStub.get_card_response(append_valid_card())
+      ])
+
+      session =
+        conn
+        |> visit("/audiobooks/#{fixture.ready.id}")
+        |> click_button("Add to an existing playlist")
+        |> click_button(@append_playlist_title)
+        |> click_button("Confirm the addition")
+
+      assert_has(session, "#yoto-append-message",
+        text: "not owned by the connected Yoto account",
+        timeout: 2_000
+      )
+
+      assert {:ok, []} = Yoto.appends_for_audiobook(fixture.ready.id)
+    end
+
+    test "an unconfirmed append explains the operator path without a retry control", %{
+      conn: conn,
+      fixture: fixture
+    } do
+      DeliveryFixture.connect()
+
+      stub_append_provider([
+        ProviderStub.list_mine_response([{@append_playlist_id, @append_playlist_title}]),
+        ProviderStub.get_card_response(append_valid_card())
+      ])
+
+      assert {:ok, append} = Yoto.accept_append(fixture.ready.id, @append_playlist_id)
+      ProviderStub.receive_provider_requests(2)
+
+      assert {:ok, claimed} =
+               Yoto.claim_append_write(append, %{
+                 claim_chapter_key: "02",
+                 claim_track_reference: "yoto:#somehash",
+                 claim_digest: "abc"
+               })
+
+      assert {:ok, _unconfirmed} = Yoto.mark_append_unconfirmed(claimed)
+
+      session = visit(conn, "/audiobooks/#{fixture.ready.id}")
+
+      assert_has(session, "#yoto-append-list", text: "uncertain")
+      assert_has(session, "#yoto-append-list", text: "operator investigation")
+      refute_has(session, "#yoto-append-list button")
+    end
+  end
+
   describe "shared chrome" do
     test "provides landmarks, a skip link, a page title and named theme buttons", %{conn: conn} do
       book = generate(audiobook(title: "Chrome Book"))
@@ -2361,5 +2536,122 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
     File.open!(path, [:write, :raw], fn file ->
       :ok = :file.pwrite(file, 100_000_000, <<0>>)
     end)
+  end
+
+  # ---- Append UI helpers ----
+
+  # The ordered-response controlled provider for append page flows. The
+  # registration is process-local, and the LiveView channel reaches it
+  # through its `$callers` link to the test process.
+  defp stub_append_provider(responses) do
+    Process.put({Client, :req_test_options}, plug: {Req.Test, self()})
+    Process.put({TokenClient, :req_test_options}, plug: {Req.Test, self()})
+    Req.Test.stub(self(), ProviderStub.plug(self(), responses))
+  end
+
+  # The full provider sequence of the happy path: the picker read, the two
+  # acceptance reads, and the worker's pipeline, write and verification.
+  defp append_happy_responses do
+    mine = ProviderStub.list_mine_response([{@append_playlist_id, @append_playlist_title}])
+
+    [
+      mine,
+      mine,
+      ProviderStub.get_card_response(append_valid_card()),
+      ProviderStub.upload_url_response(),
+      {:put, {:empty, 200}},
+      {:poll, {:json, 200, ProviderStub.ready_transcode()}},
+      mine,
+      ProviderStub.get_card_response(append_valid_card()),
+      ProviderStub.update_response(),
+      ProviderStub.get_card_response(append_updated_card())
+    ]
+  end
+
+  defp append_provider_kinds do
+    receive do
+      {:provider_request, request} -> [request.kind | append_provider_kinds()]
+    after
+      0 -> []
+    end
+  end
+
+  # The one-chapter playlist the target starts as. The transcoded track of
+  # the controlled provider lands as chapter "02" after the write.
+  defp append_valid_card do
+    %{
+      "cardId" => @append_playlist_id,
+      "title" => @append_playlist_title,
+      "userId" => @append_owner_user_id,
+      "content" => %{
+        "chapters" => [append_first_chapter()],
+        "playbackType" => "linear",
+        "config" => %{"resumeTimeout" => 2_592_000}
+      },
+      "metadata" => %{
+        "cover" => %{"imageL" => "https://card-content.example.test/cover"},
+        "media" => %{"duration" => 60, "fileSize" => 480_000}
+      }
+    }
+  end
+
+  defp append_updated_card do
+    card = append_valid_card()
+    chapters = card["content"]["chapters"] ++ [append_added_chapter()]
+    put_in(card, ["content", "chapters"], chapters)
+  end
+
+  defp append_first_chapter do
+    %{
+      "key" => "01",
+      "title" => "Chapter 01",
+      "tracks" => [
+        %{
+          "key" => "01",
+          "title" => "A track",
+          "trackUrl" => "yoto:#gGjBUzB6qONorFiFFe9QXV1iZmbp65-5ty6hCzIA_LQ",
+          "type" => "audio",
+          "duration" => 60,
+          "fileSize" => 480_000,
+          "channels" => "mono",
+          "format" => "opus",
+          "overlayLabel" => "1",
+          "display" => nil,
+          "ambient" => nil
+        }
+      ],
+      "display" => %{"icon16x16" => nil},
+      "duration" => 60,
+      "fileSize" => 480_000,
+      "availableFrom" => nil,
+      "ambient" => nil
+    }
+  end
+
+  defp append_added_chapter do
+    %{
+      "key" => "02",
+      "title" => "The added book",
+      "tracks" => [
+        %{
+          "key" => "01",
+          "title" => "The added book",
+          "trackUrl" => "yoto:#" <> ProviderStub.transcoded_hash(),
+          "type" => "audio",
+          "duration" => 59.5,
+          "fileSize" => 1_536_000,
+          "channels" => "stereo",
+          "format" => "aac",
+          "overlayLabel" => "1",
+          "display" => nil,
+          "ambient" => nil
+        }
+      ],
+      "display" => %{"icon16x16" => nil},
+      "duration" => 59.5,
+      "fileSize" => 1_536_000,
+      "availableFrom" => nil,
+      "ambient" => nil
+    }
   end
 end

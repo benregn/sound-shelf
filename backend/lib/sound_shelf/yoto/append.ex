@@ -84,6 +84,18 @@ defmodule SoundShelf.Yoto.Append do
   actions do
     defaults [:read]
 
+    read :for_audiobook do
+      description "Lists the appends of one audiobook, most recent first."
+
+      argument :audiobook_id, :uuid_v7 do
+        allow_nil? false
+      end
+
+      filter expr(audiobook_id == ^arg(:audiobook_id))
+
+      prepare build(sort: [inserted_at: :desc])
+    end
+
     create :accept_append do
       description "Accepts one eligible audiobook for appending to an owned playlist."
 

@@ -214,6 +214,139 @@ defmodule SoundShelfWeb.AudiobookLive.YotoPanel do
   def settings_link?(reason),
     do: reason in [:not_connected, :reconnect_required, :unavailable]
 
+  # ---- Append presentation ----
+
+  @doc """
+  The fixed status line of one append row.
+
+  Pending and appending are in flight; appended, refused and failed are
+  settled; unconfirmed explains that operator investigation is needed and
+  offers no control. Provider text never reaches the page: the target is
+  rendered from the frozen persisted title, and the reason is keyed by
+  the safe failure code.
+  """
+  @spec append_status_text(map()) :: String.t()
+  def append_status_text(%{status: status}) when status in [:pending, :appending],
+    do: "This audiobook is being added to the playlist. You can leave this page."
+
+  def append_status_text(%{status: :appended}),
+    do: "Added to the playlist."
+
+  def append_status_text(%{status: :unconfirmed}),
+    do:
+      "The outcome of this addition is uncertain. Check the Yoto app; an operator investigation is needed before it can be retried."
+
+  def append_status_text(%{status: status, failure_code: code})
+      when status in [:refused, :failed],
+      do: append_failure_message(code)
+
+  def append_status_text(_append), do: "The addition could not be completed."
+
+  @doc "The bounded reason of a refused or failed append, keyed by its safe code."
+  @spec append_failure_message(atom() | nil) :: String.t()
+  def append_failure_message(:master_unavailable),
+    do: "The master file is missing or unreadable."
+
+  def append_failure_message(:too_large),
+    do: "Yoto accepts audio no larger than 100,000,000 bytes."
+
+  def append_failure_message(:too_long),
+    do: "Yoto accepts audio shorter than 60 minutes."
+
+  def append_failure_message(:reconnect_required),
+    do: "Yoto must be reconnected before the audiobook can be added."
+
+  def append_failure_message(code) when code in [:not_connected, :connection_unavailable],
+    do: "The Yoto connection is unavailable."
+
+  def append_failure_message(:upload_failed),
+    do: "The upload to Yoto failed."
+
+  def append_failure_message(:transcode_failed),
+    do: "Yoto could not prepare the audio."
+
+  def append_failure_message(:transcode_timeout),
+    do: "Yoto took too long to prepare the audio."
+
+  def append_failure_message(:target_missing),
+    do: "The playlist no longer exists in the connected Yoto account."
+
+  def append_failure_message(code) when code in [:target_foreign, :target_owner_changed],
+    do: "The playlist is not owned by the connected Yoto account."
+
+  def append_failure_message(:target_deleted),
+    do: "The playlist was deleted in the Yoto account."
+
+  def append_failure_message(code) when code in [:target_shape, :target_unsupported],
+    do: "This playlist cannot be added to."
+
+  def append_failure_message(:target_unmeasurable),
+    do: "The playlist contents could not be measured."
+
+  def append_failure_message(:target_full),
+    do: "The playlist cannot fit this audiobook within Yoto's limits."
+
+  def append_failure_message(:write_rejected),
+    do: "Yoto refused the addition."
+
+  def append_failure_message(code)
+      when code in [:not_ready, :invalid_media, :unknown_duration, :not_found],
+      do: "This audiobook cannot be added to a playlist."
+
+  def append_failure_message(_code),
+    do: "The addition could not be completed."
+
+  @doc """
+  The fixed refusal text of an append acceptance that was not taken.
+
+  A duplicate is a race or a double click and needs no alarm; the fresh
+  read already shows the append the other caller owns.
+  """
+  @spec append_refusal_message(term()) :: String.t()
+  def append_refusal_message(error), do: append_refusal_text(refusal_code(error))
+
+  defp append_refusal_text(:duplicate),
+    do: "This audiobook is already being added to that playlist."
+
+  defp append_refusal_text(code) when code in [:not_connected, :reconnect_required],
+    do: connection_message(code)
+
+  defp append_refusal_text(:target_missing),
+    do: "The playlist no longer exists in the connected Yoto account."
+
+  defp append_refusal_text(code) when code in [:target_foreign, :target_owner_changed],
+    do: "The playlist is not owned by the connected Yoto account."
+
+  defp append_refusal_text(:target_deleted),
+    do: "The playlist was deleted in the Yoto account."
+
+  defp append_refusal_text(code) when code in [:target_shape, :target_unsupported],
+    do: "This playlist cannot be added to."
+
+  defp append_refusal_text(:target_unmeasurable),
+    do: "The playlist contents could not be measured."
+
+  defp append_refusal_text(:target_full),
+    do: "The playlist cannot fit this audiobook within Yoto's limits."
+
+  defp append_refusal_text(code)
+       when code in [
+              :not_ready,
+              :master_unavailable,
+              :invalid_media,
+              :unknown_duration,
+              :too_large,
+              :too_long,
+              :not_found
+            ],
+       do: "This audiobook cannot be added to a playlist."
+
+  defp append_refusal_text(_unknown), do: "The addition was not accepted."
+
+  @doc "Whether the picker error presentation links to Yoto settings."
+  @spec append_targets_link?(atom()) :: boolean()
+  def append_targets_link?(reason), do: reason in [:not_connected, :reconnect_required]
+
   defp direct_acceptance_code(%{vars: vars}) when is_list(vars), do: Keyword.get(vars, :code)
   defp direct_acceptance_code(%{vars: vars}) when is_map(vars), do: Map.get(vars, :code)
   defp direct_acceptance_code(_error), do: nil
