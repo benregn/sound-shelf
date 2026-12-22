@@ -1,0 +1,25 @@
+docs/design/chapter-artifacts.md
+  s_656821d1a7a5ff::t_30a6db68c91ea0 1-286
+docs/design/facades.md
+  s_656821d1a7a5ff::t_7b31cf28f03369 1-309
+docs/design/mutations.md
+  s_656821d1a7a5ff::t_fa9840d485f5a1 1-226
+docs/design/verification-contracts.md
+  s_656821d1a7a5ff::t_9348783a9e0468 1-272
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "f32919d1c07c16610cd9fd52ae1cd259e690f244",
+  "prompts": {},
+  "sessions": {
+    "s_656821d1a7a5ff": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "9c180515-ce8c-463c-bcd9-588a2947c3c9",
+        "model": "swe-2"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
