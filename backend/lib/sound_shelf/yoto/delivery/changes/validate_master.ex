@@ -58,10 +58,9 @@ defmodule SoundShelf.Yoto.Delivery.Changes.ValidateMaster do
   """
   @spec check_master(String.t(), keyword()) :: :ok | {:error, atom()}
   def check_master(audiobook_id, opts) when is_binary(audiobook_id) do
-    with {:available, path} <- master(audiobook_id, Keyword.get(opts, :storage_root)),
-         {:ok, size} <- size(path, Keyword.get(opts, :stat, &File.stat/1)),
-         :ok <- size_within_limit(size) do
-      probe(path, Keyword.get(opts, :probe, &Audio.probe/1))
+    case probed_master(audiobook_id, opts) do
+      {:ok, %{outcome: :available, media: media}} -> duration(media)
+      {:ok, %{outcome: outcome}} -> {:error, outcome}
     end
   end
 
@@ -159,15 +158,62 @@ defmodule SoundShelf.Yoto.Delivery.Changes.ValidateMaster do
     end
   end
 
-  defp master(audiobook_id, storage_root) do
-    private_arguments =
-      if is_binary(storage_root), do: %{storage_root: storage_root}, else: %{}
+  # The owned ready master, resolved and probed by the library's own
+  # composition. The probe it speaks with is the validation's own gate: the
+  # size is stated and bounded before the probe runs, exactly as the inlined
+  # chain ordered it, so an unreadable or oversized master never pays for a
+  # probe. The gate's own refusals become the composition's outcome
+  # untouched, because the probe is trusted application code; only a failure
+  # of the probe itself is invalid media.
+  defp probed_master(audiobook_id, opts) do
+    private_arguments = %{probe: probe_gate(opts)}
 
-    case Library.master_download(audiobook_id, private_arguments: private_arguments) do
-      {:ok, %{outcome: :available, path: path}} when is_binary(path) -> {:available, path}
-      {:ok, %{outcome: :not_found}} -> {:error, :not_found}
-      {:ok, %{outcome: :not_ready}} -> {:error, :not_ready}
-      {:ok, %{outcome: :unavailable}} -> {:error, :master_unavailable}
+    private_arguments =
+      case Keyword.get(opts, :storage_root) do
+        storage_root when is_binary(storage_root) ->
+          Map.put(private_arguments, :storage_root, storage_root)
+
+        _no_storage_root ->
+          private_arguments
+      end
+
+    Library.probed_master(audiobook_id, private_arguments: private_arguments)
+  end
+
+  defp probe_gate(opts) do
+    stat = Keyword.get(opts, :stat, &File.stat/1)
+    probe = Keyword.get(opts, :probe, &Audio.probe/1)
+
+    fn path ->
+      with :ok <- readable(path),
+           {:ok, size} <- size(path, stat),
+           :ok <- size_within_limit(size) do
+        probe_media(path, probe)
+      end
+    end
+  end
+
+  # The gate's own probe answer. The media truth passes through untouched;
+  # every failure of the probe itself is the bounded invalid media, and the
+  # raw substrate reason never leaves the gate.
+  defp probe_media(path, probe) do
+    case probe.(path) do
+      {:ok, media} -> {:ok, media}
+      {:error, _reason} -> {:error, :invalid_media}
+    end
+  end
+
+  # The delivery never probes a master it cannot even open: an unreadable
+  # master is the bounded unavailability of the master itself, exactly as
+  # the served resolution ordered it, never invalid media.
+  defp readable(path) do
+    case File.open(path, [:read, :binary, :non_blocking]) do
+      {:ok, file} ->
+        _closed = File.close(file)
+        :ok
+
+      {:error, _reason} ->
+        {:error, :master_unavailable}
     end
   end
 
@@ -180,13 +226,6 @@ defmodule SoundShelf.Yoto.Delivery.Changes.ValidateMaster do
 
   defp size_within_limit(size) when size <= @max_size_bytes, do: :ok
   defp size_within_limit(_size), do: {:error, :too_large}
-
-  defp probe(path, probe) do
-    case probe.(path) do
-      {:ok, media} -> duration(media)
-      {:error, _reason} -> {:error, :invalid_media}
-    end
-  end
 
   defp duration(media), do: MediaLimits.source_duration(media)
 

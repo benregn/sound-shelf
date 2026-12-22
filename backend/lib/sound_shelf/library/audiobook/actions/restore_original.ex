@@ -30,9 +30,7 @@ defmodule SoundShelf.Library.Audiobook.Actions.RestoreOriginal do
 
   use Ash.TypedStruct
 
-  alias SoundShelf.Audio
   alias SoundShelf.Library
-  alias SoundShelf.Library.Audiobook.Actions.ReadyMaster
   alias SoundShelf.Library.ChapterWriteWorker
   alias SoundShelf.Storage
 
@@ -70,27 +68,27 @@ defmodule SoundShelf.Library.Audiobook.Actions.RestoreOriginal do
 
   defp restore(audiobook_id, storage_root) do
     with :ok <- not_saving(audiobook_id),
-         {:ok, reference, _master_path, path} <- ready_master(audiobook_id, storage_root),
-         {:ok, media} <- probe(path),
+         {:ok, reference, media} <- probed_master(audiobook_id, storage_root),
          :ok <- chaptered(media),
          :ok <- claim_backup(reference, storage_root) do
       enqueue(audiobook_id)
     end
   end
 
-  # The shared resolution reloads the audiobook, accepts only a ready record
-  # and revalidates the owned master. Every failure of that truth is one
-  # fixed restore refusal; the action never exposes a path or storage detail.
-  defp ready_master(audiobook_id, storage_root) do
-    case ReadyMaster.resolve(audiobook_id, storage_root) do
-      {:ok, reference, master_path, path} ->
-        {:ok, reference, master_path, path}
+  # The library's own composition reloads the audiobook, accepts only a
+  # ready record, revalidates the owned master and probes it. Its outcome
+  # vocabulary is already the restore's own fixed refusals; the action never
+  # exposes a path or storage detail.
+  defp probed_master(audiobook_id, storage_root) do
+    private_arguments =
+      if is_binary(storage_root), do: %{storage_root: storage_root}, else: %{}
 
-      {:error, reason} when reason in [:not_found, :not_ready] ->
-        {:refused, reason}
+    case Library.probed_master(audiobook_id, private_arguments: private_arguments) do
+      {:ok, %{outcome: :available, reference: reference, media: media}} ->
+        {:ok, reference, media}
 
-      {:error, _reason} ->
-        {:refused, :master_unavailable}
+      {:ok, %{outcome: outcome}} ->
+        {:refused, outcome}
     end
   end
 
@@ -104,16 +102,6 @@ defmodule SoundShelf.Library.Audiobook.Actions.RestoreOriginal do
       {:refused, :saving}
     else
       :ok
-    end
-  end
-
-  # The master itself decides whether a restore is meaningful. A probe
-  # failure is a fixed invalid-media refusal; no path or chapter state of
-  # the caller is ever trusted.
-  defp probe(path) do
-    case Audio.probe(path) do
-      {:ok, media} -> {:ok, media}
-      {:error, _reason} -> {:refused, :invalid_media}
     end
   end
 
