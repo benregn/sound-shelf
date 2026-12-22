@@ -1,0 +1,50 @@
+backend/lib/sound_shelf/media/verification/source_contract.ex
+  s_a403eaf18a1f13::t_8cce1cddd4aa3a 1-72
+backend/test/sound_shelf/media/master_tags_artwork_test.exs
+  s_a403eaf18a1f13::t_a5e20c6c37dffe 117-167,170-178,180-198,201-209,211-214
+  s_a403eaf18a1f13::t_ff6d79846a8c65 168-169,179,199-200,210
+backend/test/support/master_helpers.ex
+  s_a403eaf18a1f13::t_2ec41b3bffbb52 153-217
+backend/lib/sound_shelf/media/chapters.ex
+  s_a403eaf18a1f13::t_73b146b8ff0930 282-285,291-301
+  s_a403eaf18a1f13::t_97ad88a197b513 198-205,207
+  s_a403eaf18a1f13::t_0fe797f8528e25 63-68
+  s_a403eaf18a1f13::t_360d08c42922af 47,50,58-62
+  s_a403eaf18a1f13::t_0c78e53f0bfc90 13
+  s_a403eaf18a1f13::t_1a8a853824c840 69-70
+backend/lib/sound_shelf/media.ex
+  s_a403eaf18a1f13::t_f79ecf05ca36c3 233-240
+backend/lib/sound_shelf/media/verification.ex
+  s_a403eaf18a1f13::t_a182f78a32ec32 5-10,19
+  s_a403eaf18a1f13::t_79dfe4eff7dd08 34-35,39-41,45,50-56,58,60-63,67-68,70,80,156-157,175
+backend/lib/sound_shelf/media/preparation.ex
+  s_a403eaf18a1f13::t_8b4070815fe3ed 72-73
+  s_a403eaf18a1f13::t_cf5337edb84f13 6-12,28-29,31,41,46,54-61,63-69,71,77-79,82-84,88,91,96,107-110,114-115,117-118,145,148-150,156,187,190,206
+backend/lib/sound_shelf/media/verification/preservation_contract.ex
+  s_a403eaf18a1f13::t_17df79b096f9b0 1-132,139-140
+  s_a403eaf18a1f13::t_14235e7fbb8ada 133-138
+backend/lib/sound_shelf/media/attempt.ex
+  s_a403eaf18a1f13::t_c812e483da94b5 3-4,6-8
+backend/lib/sound_shelf/media/ffmpeg.ex
+  s_a403eaf18a1f13::t_8593279a01a4d6 115-149
+  s_a403eaf18a1f13::t_9c4bb9d1084a6c 6-9
+backend/lib/sound_shelf/media/artwork.ex
+  s_a403eaf18a1f13::t_aa9ef582c01f50 109-134,149-151
+  s_a403eaf18a1f13::t_6af5fca236dfea 137-142
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "794aba30910b3463c3a660e4d4feae57e51b9c08",
+  "prompts": {},
+  "sessions": {
+    "s_a403eaf18a1f13": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a29c77-2411-702f-b830-e4b0494a1988",
+        "model": "swe-2-1"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
