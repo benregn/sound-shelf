@@ -79,7 +79,7 @@ defmodule SoundShelf.Yoto.Append do
       transition(:complete_append, from: [:appending], to: [:appended])
       transition(:mark_append_unconfirmed, from: [:appending], to: [:unconfirmed])
       transition(:confirm_append_applied, from: [:unconfirmed], to: [:appended])
-      transition(:confirm_append_not_applied, from: [:unconfirmed], to: [:failed])
+      transition(:confirm_append_not_applied, from: [:unconfirmed], to: [:failed, :appended])
     end
   end
 
@@ -264,9 +264,9 @@ defmodule SoundShelf.Yoto.Append do
 
     update :confirm_append_applied do
       description """
-      Operator recovery: confirms that the write reached the playlist after
-      a read-only canonical detail read proves the exact claimed outcome.
-      Never enqueues a job and never writes to the provider.
+      Operator recovery: resolves the write as applied after a read-only
+      canonical detail read proves the exact claimed outcome. Never enqueues
+      a job and never writes to the provider.
       """
 
       transaction? true
@@ -274,14 +274,16 @@ defmodule SoundShelf.Yoto.Append do
       accept []
 
       change {SoundShelf.Yoto.Append.Changes.VerifyRecovery, expected: :applied}
-      change transition_state(:appended)
     end
 
     update :confirm_append_not_applied do
       description """
-      Operator recovery: confirms that no write reached the playlist after
-      a read-only canonical detail read proves the exact pre-write state.
-      Never enqueues a job and never writes to the provider.
+      Operator recovery: resolves the write as failed only after two
+      read-only canonical detail reads, 60 seconds apart, both prove the
+      exact pre-write state. If either read proves the exact addition, the
+      append resolves as applied instead. The settle window bounds but does
+      not eliminate a delayed-application race. Never enqueues a job and
+      never writes to the provider.
       """
 
       transaction? true
@@ -300,7 +302,6 @@ defmodule SoundShelf.Yoto.Append do
       validate argument_equals(:confirm_not_applied, true)
 
       change {SoundShelf.Yoto.Append.Changes.VerifyRecovery, expected: :not_applied}
-      change transition_state(:failed)
     end
 
     action :append_topic, :string do

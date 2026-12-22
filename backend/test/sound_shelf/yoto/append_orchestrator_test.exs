@@ -15,6 +15,7 @@ defmodule SoundShelf.Yoto.AppendOrchestratorTest do
   alias SoundShelf.MediaFixtures
   alias SoundShelf.Repo
   alias SoundShelf.Yoto
+  alias SoundShelf.Yoto.Append.Changes.VerifyRecovery
   alias SoundShelf.Yoto.Append.Projection
   alias SoundShelf.Yoto.AppendOrchestrator
   alias SoundShelf.Yoto.Client
@@ -842,6 +843,12 @@ defmodule SoundShelf.Yoto.AppendOrchestratorTest do
   end
 
   describe "operator recovery" do
+    setup do
+      Process.put({VerifyRecovery, :sleep}, &send(self(), {:recovery_settle_delay, &1}))
+
+      :ok
+    end
+
     test "confirm applied settles an unconfirmed append", %{root: root} do
       {_fixture, append} = accepted_append(root)
 
@@ -895,16 +902,21 @@ defmodule SoundShelf.Yoto.AppendOrchestratorTest do
       ProviderStub.receive_provider_requests(6)
 
       unconfirmed = Yoto.get_append!(append.id)
-      stub_provider([ProviderStub.get_card_response(valid_card())])
+
+      stub_provider([
+        ProviderStub.get_card_response(valid_card()),
+        ProviderStub.get_card_response(valid_card())
+      ])
 
       assert {:ok, settled} =
                Yoto.confirm_append_not_applied(unconfirmed, %{confirm_not_applied: true})
 
       assert settled.status == :failed
-      assert ProviderStub.provider_request_kinds(1) == [:get_card]
+      assert ProviderStub.provider_request_kinds(2) == [:get_card, :get_card]
+      assert_received {:recovery_settle_delay, 60_000}
     end
 
-    test "confirm not-applied refuses a canonical playlist with the addition", %{root: root} do
+    test "confirm not-applied resolves an existing addition as applied", %{root: root} do
       {_fixture, append} = accepted_append(root)
 
       stub_provider(
@@ -919,11 +931,41 @@ defmodule SoundShelf.Yoto.AppendOrchestratorTest do
       unconfirmed = Yoto.get_append!(append.id)
       stub_provider([ProviderStub.get_card_response(updated_card())])
 
-      assert {:error, _applied} =
+      assert {:ok, settled} =
                Yoto.confirm_append_not_applied(unconfirmed, %{confirm_not_applied: true})
 
-      assert Yoto.get_append!(append.id).status == :unconfirmed
+      assert settled.status == :appended
       assert ProviderStub.provider_request_kinds(1) == [:get_card]
+      refute_received {:recovery_settle_delay, _milliseconds}
+    end
+
+    test "confirm not-applied resolves a delayed addition on the second read as applied", %{
+      root: root
+    } do
+      {_fixture, append} = accepted_append(root)
+
+      stub_provider(
+        pre_write_responses() ++
+          [{:update, {:empty, 500}}]
+      )
+
+      assert :ok = AppendOrchestrator.run(append.id)
+      assert Yoto.get_append!(append.id).status == :unconfirmed
+      ProviderStub.receive_provider_requests(6)
+
+      unconfirmed = Yoto.get_append!(append.id)
+
+      stub_provider([
+        ProviderStub.get_card_response(valid_card()),
+        ProviderStub.get_card_response(updated_card())
+      ])
+
+      assert {:ok, settled} =
+               Yoto.confirm_append_not_applied(unconfirmed, %{confirm_not_applied: true})
+
+      assert settled.status == :appended
+      assert ProviderStub.provider_request_kinds(2) == [:get_card, :get_card]
+      assert_received {:recovery_settle_delay, 60_000}
     end
 
     test "confirm applied refuses when the addition exists but prior content changed", %{
