@@ -150,6 +150,71 @@ defmodule SoundShelf.MasterHelpers do
     """
   end
 
+  # A test-owned wrapper that records every argument array FFmpeg receives
+  # and applies a control snippet to the cover-remux temporary after the
+  # real remux produced it, so a test can corrupt exactly what the
+  # preservation verification reads. The cover remux is the one invocation
+  # that maps the supplied picture input `1:v:0`; its output is the last
+  # argument.
+  def cover_remux_wrapper(root, log, snippet) do
+    path = Path.join(root, "cover-remux-ffmpeg")
+    ffmpeg = System.find_executable("ffmpeg")
+
+    File.write!(path, """
+    #!/bin/sh
+    {
+      printf 'invocation\\n'
+      for arg in "$@"; do printf '%s\\n' "$arg"; done
+    } >> '#{log}'
+    remux=no
+    for arg in "$@"; do
+      if [ "$arg" = '1:v:0' ]; then remux=yes; fi
+    done
+    if [ "$remux" = "yes" ]; then
+      output=""
+      for arg in "$@"; do output="$arg"; done
+      '#{ffmpeg}' "$@"
+      status=$?
+      if [ "$status" -eq 0 ]; then
+        #{snippet}
+      fi
+      exit $status
+    fi
+    exec '#{ffmpeg}' "$@"
+    """)
+
+    File.chmod!(path, 0o700)
+    path
+  end
+
+  # A control that drops every metadata tag of the remuxed temporary and
+  # keeps its audio, its picture and its chapters.
+  def drop_remuxed_tags_control do
+    """
+    case "$output" in
+      *.m4a) demuxer=mov; muxer=ipod ;;
+      *) demuxer=mp3; muxer=mp3 ;;
+    esac
+    stripped="$output.stripped"
+    '#{System.find_executable("ffmpeg")}' -nostdin -v error -y -copyts -protocol_whitelist file -f "$demuxer" -i "$output" -map 0:a:0 -map 0:v:0 -c copy -map_metadata -1 -map_chapters 0 -disposition:v:0 attached_pic -f "$muxer" "$stripped"
+    mv "$stripped" "$output"
+    """
+  end
+
+  # A control that drops every chapter of the remuxed temporary and keeps
+  # its audio, its picture and its tags.
+  def drop_remuxed_chapters_control do
+    """
+    case "$output" in
+      *.m4a) demuxer=mov; muxer=ipod ;;
+      *) demuxer=mp3; muxer=mp3 ;;
+    esac
+    stripped="$output.stripped"
+    '#{System.find_executable("ffmpeg")}' -nostdin -v error -y -copyts -protocol_whitelist file -f "$demuxer" -i "$output" -map 0:a:0 -map 0:v:0 -c copy -map_metadata 0 -map_chapters -1 -disposition:v:0 attached_pic -f "$muxer" "$stripped"
+    mv "$stripped" "$output"
+    """
+  end
+
   def invocations(log) do
     log
     |> File.read!()

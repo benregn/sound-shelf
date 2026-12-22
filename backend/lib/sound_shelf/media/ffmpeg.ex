@@ -3,10 +3,10 @@ defmodule SoundShelf.Media.FFmpeg do
   Internal FFmpeg invocation and media-format policy for the media namespace.
 
   This shared substrate resolves owned sources, validates the supported codec
-  and container pairs, builds shell-free measurement, encoding and verification
-  argument arrays, isolates MOV inputs, and parses FFmpeg progress,
-  diagnostics and loudness statistics. It is not part of the public media
-  facade.
+  and container pairs, builds shell-free measurement, encoding, verification
+  and stream-hashing argument arrays, isolates MOV inputs, and parses FFmpeg
+  progress, diagnostics and loudness statistics. It is not part of the public
+  media facade.
   """
 
   alias SoundShelf.Audio
@@ -109,6 +109,41 @@ defmodule SoundShelf.Media.FFmpeg do
       :ok
     else
       {:error, :invalid_candidate_media}
+    end
+  end
+
+  # The compressed audio stream is hashed without decoding, so identical
+  # hashes prove a stream copy kept the audio bytes exactly.
+  def audio_stream_hash(path, demuxer, opts) do
+    arguments =
+      ["-hide_banner", "-nostdin", "-v", "error"] ++
+        input_arguments(demuxer, path) ++
+        ["-map", "0:a:0", "-c", "copy", "-f", "streamhash", "-hash", "sha256", "-"]
+
+    with {:ok, executable} <- executable(opts),
+         {:ok, output} <- Audio.run(executable, arguments, runner_options(opts)) do
+      parse_stream_hash(output.stdout)
+    end
+  end
+
+  defp parse_stream_hash(stdout) do
+    line =
+      stdout
+      |> String.split("\n", trim: true)
+      |> Enum.find(&String.starts_with?(&1, "0,a,SHA256="))
+
+    case line do
+      nil ->
+        {:error, :invalid_media}
+
+      line ->
+        hash = String.replace_prefix(line, "0,a,SHA256=", "")
+
+        if Regex.match?(~r/^[0-9a-f]{64}$/, hash) do
+          {:ok, hash}
+        else
+          {:error, :invalid_media}
+        end
     end
   end
 

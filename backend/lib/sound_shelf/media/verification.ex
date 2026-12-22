@@ -2,10 +2,12 @@ defmodule SoundShelf.Media.Verification do
   @moduledoc """
   Internal strict media verification machinery for the media namespace.
 
-  This module owns the single decode-and-measure gate shared by prepared
-  candidates and published masters, the verification context contract, the
-  trusted pre-verification callback point, duration/loudness/true-peak checks
-  and published-master verification. It is not part of the public media facade.
+  This module owns the shared decode-and-measure gate typed against the
+  source contract, the trusted pre-verification callback point, the
+  duration, loudness and true-peak checks and published-master verification.
+  The contracts themselves live in `SoundShelf.Media.Verification.SourceContract`
+  and `SoundShelf.Media.Verification.PreservationContract`. It is not part
+  of the public media facade.
   """
 
   alias SoundShelf.Audio
@@ -14,6 +16,7 @@ defmodule SoundShelf.Media.Verification do
   alias SoundShelf.Media.Chapters
   alias SoundShelf.Media.FFmpeg
   alias SoundShelf.Media.Metadata
+  alias SoundShelf.Media.Verification.SourceContract
   alias SoundShelf.Storage
 
   @verified_loudness_tolerance 1.0
@@ -28,104 +31,53 @@ defmodule SoundShelf.Media.Verification do
     with {:ok, metadata} <- Metadata.metadata(supplied),
          {:ok, master_path, master_reference} <-
            resolve_published_master(reference, metadata.title, opts),
-         {:ok, source} <- FFmpeg.resolve(reference, opts),
-         {:ok, media} <- Audio.probe(source, FFmpeg.probe_options(opts)),
-         {:ok, format} <- FFmpeg.supported_format(media),
-         {:ok, artwork} <- Artwork.expected_artwork(source, media, opts),
-         {:ok, measurement} <- FFmpeg.measure(source, format, opts),
-         {:ok, observation} <-
-           verify_media(
-             master_path,
-             verification_context(
-               format,
-               measurement.duration,
-               Metadata.expected_tags(media.tags, metadata),
-               Chapters.supported_chapters(media.chapters),
-               artwork
-             ),
-             opts
-           ) do
+         {:ok, contract, _source} <- SourceContract.build(reference, metadata, opts),
+         {:ok, observation} <- verify_media(master_path, contract, opts) do
       {:ok,
        %Media.Verified{
          master_reference: master_reference,
-         sample_rate: format.sample_rate,
-         channels: format.channels,
-         source_duration: measurement.duration,
+         sample_rate: contract.sample_rate,
+         channels: contract.channels,
+         source_duration: contract.source_duration,
          duration: observation.duration,
          loudness: observation.loudness,
          true_peak: observation.true_peak,
-         artwork_warning: Artwork.artwork_warning(artwork)
+         artwork_warning: Artwork.artwork_warning(contract.expected_artwork)
        }}
     end
   end
 
-  # Verification reads the encoded candidate once. The same pass has to decode
-  # the whole file and measure the encoded loudness and true peak, so a
-  # candidate that only decodes partially never reaches the later checks.
-  # The trusted per-call callback runs immediately before that real check.
-  def verify(attempt, opts) do
-    context =
-      verification_context(
-        %{
-          codec: attempt.codec,
-          demuxer: attempt.demuxer,
-          sample_rate: attempt.sample_rate,
-          channels: attempt.channels
-        },
-        attempt.source_duration,
-        attempt.expected_tags,
-        attempt.expected_chapters,
-        attempt.expected_artwork
-      )
-
-    verify_media(attempt.attempt.candidate_path, context, opts)
-  end
-
-  # The shared strict gate. A prepared candidate and a published master both
-  # pass exactly these checks.
-  def verify_media(path, context, opts) do
+  # The shared strict gate, typed against the source contract. A prepared
+  # candidate and a published master both pass exactly these checks. The
+  # gate reads the encoded media once: the same pass has to decode the whole
+  # file and measure the encoded loudness and true peak, so a candidate that
+  # only decodes partially never reaches the later checks. The trusted
+  # per-call callback runs immediately before that real check.
+  def verify_media(path, %SourceContract{} = contract, opts) do
     with :ok <- before_verification(opts),
-         {:ok, observation} <- decode_candidate(path, context.demuxer, opts),
+         {:ok, observation} <- decode_candidate(path, contract.demuxer, opts),
          {:ok, media} <- FFmpeg.probe_candidate(path, opts),
-         :ok <- FFmpeg.check_candidate_codec(media, context),
-         :ok <- FFmpeg.check_candidate_layout(media, context),
-         :ok <- check_duration(observation.duration, context.source_duration, context),
-         :ok <- Metadata.check_tags(media.tags, context.expected_tags),
+         :ok <- FFmpeg.check_candidate_codec(media, contract),
+         :ok <- FFmpeg.check_candidate_layout(media, contract),
+         :ok <- check_duration(observation.duration, contract.source_duration, contract),
+         :ok <- Metadata.check_tags(media.tags, contract.expected_tags),
          :ok <-
            Chapters.check_chapters(
              media.chapters,
-             context.expected_chapters,
-             context.chapter_tolerance
+             contract.expected_chapters,
+             contract.chapter_tolerance
            ),
-         :ok <- Artwork.check_artwork(media, path, context, opts),
+         :ok <- Artwork.check_artwork(media, path, contract, opts),
          :ok <- check_loudness(observation.loudness),
          :ok <- check_true_peak(observation.true_peak) do
       {:ok, observation}
     end
   end
 
-  # The expected baseline of the verification: the codec, container and audio
-  # layout of the source, its freshly measured decoded duration, the tags the
-  # candidate has to carry, the supported chapters it has to preserve and the
-  # attached picture it has to keep.
-  def verification_context(format, source_duration, expected_tags, expected_chapters, artwork) do
-    %{
-      codec: format.codec,
-      demuxer: format.demuxer,
-      sample_rate: format.sample_rate,
-      channels: format.channels,
-      source_duration: source_duration,
-      expected_tags: expected_tags,
-      expected_chapters: expected_chapters,
-      expected_artwork: artwork,
-      chapter_tolerance: Chapters.chapter_tolerance(format)
-    }
-  end
-
   # The trusted per-call callback. It is application code supplied by the
   # caller for this call only: never a client value, a job argument or a
   # registered stage.
-  defp before_verification(opts) do
+  def before_verification(opts) do
     case Keyword.get(opts, :before_verification) do
       nil ->
         :ok
@@ -201,8 +153,8 @@ defmodule SoundShelf.Media.Verification do
     end
   end
 
-  defp check_duration(candidate, source, context) do
-    if candidate > 0 and abs(candidate - source) <= duration_tolerance(context, source) do
+  defp check_duration(candidate, source, contract) do
+    if candidate > 0 and abs(candidate - source) <= duration_tolerance(contract, source) do
       :ok
     else
       {:error, :duration_mismatch}
@@ -220,7 +172,7 @@ defmodule SoundShelf.Media.Verification do
     ])
   end
 
-  defp duration_tolerance(_attempt, source) do
+  defp duration_tolerance(_contract, source) do
     max(@duration_absolute_tolerance, @duration_relative_tolerance * source)
   end
 end
