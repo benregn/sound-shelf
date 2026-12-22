@@ -1,0 +1,51 @@
+backend/lib/sound_shelf/yoto/delivery/changes/validate_master.ex
+  s_1d241494357a42::t_d1fced571fcd89 62-63,165-167
+  s_1d241494357a42::t_a9614498d28fdf 188-189,203-213,215-216
+  s_a403eaf18a1f13::t_1808ca11b25b70 61,161-164,168-170,172-187,190,192
+  s_1d241494357a42::t_84e971cd13fccd 191,193-202
+backend/lib/sound_shelf_web/live/audiobook_live/chapters.ex
+  s_1d241494357a42::t_59e500d5c1145e 305-306
+backend/test/sound_shelf/library/audiobook_test.exs
+  s_1d241494357a42::t_225e682e924b3c 1882,1902,1913-1915,1923
+backend/lib/sound_shelf/library/audiobook/actions/probed_master.ex
+  s_1d241494357a42::t_a2c60d2595a05f 12,17-22,24-25,29-36,38-46,55,59-64,66-77
+  s_a403eaf18a1f13::t_ac70987ff409ca 1-11,13-16,23,26-28,37,47-54,56-58,65,78-104
+backend/lib/sound_shelf/library/chapter_mark/changes/master_eligibility.ex
+  s_a403eaf18a1f13::t_f247f8346d0f65 107-109,111
+  s_1d241494357a42::t_e95553e326c261 37,110,115-117
+backend/lib/sound_shelf/library/audiobook/actions/restore_original.ex
+  s_1d241494357a42::t_4c85aa0a356d19 71,78-84,86-88,90-91
+backend/lib/sound_shelf/library.ex
+  s_a403eaf18a1f13::t_597f6a3e14547c 37
+backend/lib/sound_shelf/library/chapter_write_worker.ex
+  s_1d241494357a42::t_92885e2d89fd48 109-111,125-126,136,146,150,159,164-165,167-185,193-194,211,213,216,220,226,233-234,266-270
+  s_1d241494357a42::t_24148b54e52e1e 271-273
+backend/lib/sound_shelf/library/audiobook.ex
+  s_a403eaf18a1f13::t_0167b84eac669c 119
+  s_1d241494357a42::t_a72482fd44f0d7 728
+  s_a403eaf18a1f13::t_584c71a4e98784 729-772
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "2da5461e1e0fa32c985cc27ac1580548f730a270",
+  "prompts": {},
+  "sessions": {
+    "s_1d241494357a42": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a29dc9-1455-702f-bd16-bf036930798e",
+        "model": "swe-2-1"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_a403eaf18a1f13": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a29c77-2411-702f-b830-e4b0494a1988",
+        "model": "swe-2-1"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
