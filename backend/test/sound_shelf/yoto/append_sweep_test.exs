@@ -58,6 +58,51 @@ defmodule SoundShelf.Yoto.AppendSweepTest do
   end
 
   describe "appending rows" do
+    test "a real worker crash after the claim becomes unconfirmed with an unrecorded write outcome",
+         %{
+           root: root
+         } do
+      {_fixture, append} = accepted_append(root)
+
+      crash =
+        {:before_dispatch,
+         fn _conn ->
+           raise "simulated worker crash after the append claim"
+         end}
+
+      Req.Test.stub(
+        self(),
+        ProviderStub.plug(self(), [
+          ProviderStub.upload_url_response(),
+          {:put, {:empty, 200}},
+          {:poll, {:json, 200, ProviderStub.ready_transcode()}},
+          ProviderStub.list_mine_response([{@playlist_id, @playlist_title}]),
+          ProviderStub.get_card_response(valid_card()),
+          {:update, crash}
+        ])
+      )
+
+      assert %{discard: 1} = Oban.drain_queue(queue: :yoto)
+
+      crashed = Yoto.get_append!(append.id)
+      assert crashed.status == :appending
+      assert crashed.claim_chapter_key == "02"
+      assert is_binary(crashed.claim_digest)
+      assert [%Oban.Job{state: "discarded"}] = all_jobs(append.id)
+
+      # The crash happened at update dispatch, after the durable claim and
+      # evidence commit. `before_dispatch` deliberately records nothing, so
+      # local evidence cannot prove whether the write reached the provider;
+      # the sweep still settles only to unconfirmed.
+      kinds = ProviderStub.provider_request_kinds(5)
+      assert kinds == [:upload_url, :put, :poll, :list_mine, :get_card]
+      refute_received {:provider_request, %{kind: :update}}
+
+      assert %{unconfirmed: 1} = AppendSweep.sweep()
+      assert Yoto.get_append!(append.id).status == :unconfirmed
+      refute_received {:provider_request, %{kind: :update}}
+    end
+
     test "an appending row whose executor is gone becomes unconfirmed", %{root: root} do
       {_fixture, append} = accepted_append(root)
       {:ok, claimed} = Yoto.claim_append_write(append)
@@ -76,7 +121,7 @@ defmodule SoundShelf.Yoto.AppendSweepTest do
       assert Yoto.get_append!(append.id).status == :appending
     end
 
-    test "an appending row older than the worker deadline is unconfirmed even with a live job", %{
+    test "an appending row older than the deadline margin is unconfirmed even with a live job", %{
       root: root
     } do
       {_fixture, append} = accepted_append(root)
@@ -200,6 +245,17 @@ defmodule SoundShelf.Yoto.AppendSweepTest do
 
   defp job_count(append_id) do
     append_id |> active_jobs() |> length()
+  end
+
+  defp all_jobs(append_id) do
+    query =
+      from(job in Oban.Job,
+        where:
+          job.worker == ^@worker and
+            fragment("?->>'append_id' = ?", job.args, ^append_id)
+      )
+
+    Repo.all(query)
   end
 
   defp active_jobs(append_id) do

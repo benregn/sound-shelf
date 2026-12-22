@@ -12,8 +12,10 @@ defmodule SoundShelf.Yoto.AppendOrchestratorTest do
 
   import SoundShelf.Yoto.VaultFixture, only: [install_synthetic_vault: 1]
 
+  alias SoundShelf.MediaFixtures
   alias SoundShelf.Repo
   alias SoundShelf.Yoto
+  alias SoundShelf.Yoto.Append.Projection
   alias SoundShelf.Yoto.AppendOrchestrator
   alias SoundShelf.Yoto.Client
   alias SoundShelf.Yoto.DeliveryFixture
@@ -126,6 +128,27 @@ defmodule SoundShelf.Yoto.AppendOrchestratorTest do
       refute_received {:provider_request, %{kind: :update}}
     end
 
+    test "a master replaced by an over-hour source after acceptance fails before upload", %{
+      root: root
+    } do
+      {fixture, append} = accepted_append(root)
+
+      # Acceptance validated the original short master. The worker must probe
+      # the exact stable view it uploads, not trust that acceptance-time read.
+      long_audio = MediaFixtures.looped_mp3(root)
+      master_path = Path.join(fixture.storage_root, fixture.master_path)
+      File.cp!(long_audio, master_path)
+      File.chmod!(master_path, 0o600)
+
+      assert :ok = AppendOrchestrator.run(append.id)
+
+      persisted = Yoto.get_append!(append.id)
+      assert persisted.status == :failed
+      assert persisted.failure_code == :too_long
+
+      refute_received {:provider_request, _request}
+    end
+
     test "target missing pre-write refuses with zero update POSTs", %{root: root} do
       {_fixture, append} = accepted_append(root)
 
@@ -212,6 +235,45 @@ defmodule SoundShelf.Yoto.AppendOrchestratorTest do
       assert_zero_write()
     end
 
+    test "a deleted target is refused with exactly zero writes", %{root: root} do
+      {_fixture, append} = accepted_append(root)
+      deleted = Map.put(valid_card(), "deleted", true)
+
+      stub_provider(pre_write_responses(deleted))
+
+      assert :ok = AppendOrchestrator.run(append.id)
+
+      persisted = Yoto.get_append!(append.id)
+      assert persisted.status == :refused
+      assert persisted.failure_code == :target_deleted
+      assert_zero_write()
+    end
+
+    test "an unpreservable target shape is refused with exactly zero writes", %{root: root} do
+      {_fixture, append} = accepted_append(root)
+
+      shaped =
+        update_in(valid_card(), ["content", "chapters"], fn [chapter] ->
+          [track] = chapter["tracks"]
+
+          [
+            %{
+              chapter
+              | "tracks" => [%{track | "trackUrl" => "https://signed.example.test/track"}]
+            }
+          ]
+        end)
+
+      stub_provider(pre_write_responses(shaped))
+
+      assert :ok = AppendOrchestrator.run(append.id)
+
+      persisted = Yoto.get_append!(append.id)
+      assert persisted.status == :refused
+      assert persisted.failure_code == :target_shape
+      assert_zero_write()
+    end
+
     test "an unmeasurable target is refused with exactly zero writes", %{root: root} do
       {_fixture, append} = accepted_append(root)
 
@@ -234,13 +296,12 @@ defmodule SoundShelf.Yoto.AppendOrchestratorTest do
     test "an unsupported target is refused with exactly zero writes", %{root: root} do
       {_fixture, append} = accepted_append(root)
 
-      # An existing occurrence beyond the per-track hour: the provider
-      # enforced nothing on the original write, so the target itself is
-      # unsupported regardless of what is being appended.
+      # An integral 3600 reads at most 3601 conservative seconds: the
+      # smallest representable step over the inclusive per-track ceiling.
       unsupported =
         update_in(valid_card(), ["content", "chapters"], fn [chapter] ->
           [track] = chapter["tracks"]
-          [%{chapter | "tracks" => [%{track | "duration" => 3601}]}]
+          [%{chapter | "tracks" => [%{track | "duration" => 3600}]}]
         end)
 
       stub_provider(pre_write_responses(unsupported))
@@ -251,6 +312,218 @@ defmodule SoundShelf.Yoto.AppendOrchestratorTest do
       assert persisted.status == :refused
       assert persisted.failure_code == :target_unsupported
       assert_zero_write()
+    end
+  end
+
+  describe "capacity write boundary" do
+    test "exactly one hundred track occurrences fits and writes", %{root: root} do
+      {_fixture, append} = accepted_append(root)
+      card = 99 |> repeated_track_specs() |> track_occurrences() |> card_with_tracks()
+
+      stub_provider(successful_write_responses(card))
+
+      assert :ok = AppendOrchestrator.run(append.id)
+      assert Yoto.get_append!(append.id).status == :appended
+
+      kinds = ProviderStub.provider_request_kinds(7)
+      assert kinds == [:upload_url, :put, :poll, :list_mine, :get_card, :update, :get_card]
+    end
+
+    test "one track occurrence over one hundred is refused with zero writes", %{root: root} do
+      {_fixture, append} = accepted_append(root)
+      card = 100 |> repeated_track_specs() |> track_occurrences() |> card_with_tracks()
+
+      stub_provider(pre_write_responses(card))
+
+      assert :ok = AppendOrchestrator.run(append.id)
+
+      persisted = Yoto.get_append!(append.id)
+      assert persisted.status == :refused
+      assert persisted.failure_code == :target_full
+      assert_zero_write()
+    end
+
+    test "exactly the playlist duration ceiling fits and writes", %{root: root} do
+      {_fixture, append} = accepted_append(root)
+
+      # Integral provider durations count with a +1 second conservative upper
+      # bound; the non-integral last occurrence is exact. Together with the
+      # 59.5-second new track the candidate is exactly 18,000 seconds.
+      card =
+        [
+          {3_587, 480_000},
+          {3_587, 480_000},
+          {3_587, 480_000},
+          {3_587, 480_000},
+          {3_588.5, 480_000}
+        ]
+        |> track_occurrences()
+        |> card_with_tracks()
+
+      stub_provider(successful_write_responses(card))
+
+      assert :ok = AppendOrchestrator.run(append.id)
+      assert Yoto.get_append!(append.id).status == :appended
+
+      kinds = ProviderStub.provider_request_kinds(7)
+      assert kinds == [:upload_url, :put, :poll, :list_mine, :get_card, :update, :get_card]
+    end
+
+    test "one conservative second over the playlist duration ceiling writes nothing", %{
+      root: root
+    } do
+      {_fixture, append} = accepted_append(root)
+
+      card =
+        [
+          {3_587, 480_000},
+          {3_587, 480_000},
+          {3_587, 480_000},
+          {3_587, 480_000},
+          {3_589.5, 480_000}
+        ]
+        |> track_occurrences()
+        |> card_with_tracks()
+
+      stub_provider(pre_write_responses(card))
+
+      assert :ok = AppendOrchestrator.run(append.id)
+
+      persisted = Yoto.get_append!(append.id)
+      assert persisted.status == :refused
+      assert persisted.failure_code == :target_full
+      assert_zero_write()
+    end
+
+    test "exactly the playlist byte ceiling fits and writes", %{root: root} do
+      {_fixture, append} = accepted_append(root)
+
+      card =
+        [
+          {60, 100_000_000},
+          {60, 100_000_000},
+          {60, 100_000_000},
+          {60, 100_000_000},
+          {60, 98_464_000}
+        ]
+        |> track_occurrences()
+        |> card_with_tracks()
+
+      stub_provider(successful_write_responses(card))
+
+      assert :ok = AppendOrchestrator.run(append.id)
+      assert Yoto.get_append!(append.id).status == :appended
+
+      kinds = ProviderStub.provider_request_kinds(7)
+      assert kinds == [:upload_url, :put, :poll, :list_mine, :get_card, :update, :get_card]
+    end
+
+    test "one byte over the playlist byte ceiling writes nothing", %{root: root} do
+      {_fixture, append} = accepted_append(root)
+
+      card =
+        [
+          {60, 100_000_000},
+          {60, 100_000_000},
+          {60, 100_000_000},
+          {60, 100_000_000},
+          {60, 98_464_001}
+        ]
+        |> track_occurrences()
+        |> card_with_tracks()
+
+      stub_provider(pre_write_responses(card))
+
+      assert :ok = AppendOrchestrator.run(append.id)
+
+      persisted = Yoto.get_append!(append.id)
+      assert persisted.status == :refused
+      assert persisted.failure_code == :target_full
+      assert_zero_write()
+    end
+
+    test "an existing track exactly at the per-track duration ceiling fits and writes", %{
+      root: root
+    } do
+      {_fixture, append} = accepted_append(root)
+      # Integral 3599 reads at most 3600 conservative seconds: exactly the
+      # inclusive per-track ceiling after the required rounding upper bound.
+      card = [{3_599, 480_000}] |> track_occurrences() |> card_with_tracks()
+
+      stub_provider(successful_write_responses(card))
+
+      assert :ok = AppendOrchestrator.run(append.id)
+      assert Yoto.get_append!(append.id).status == :appended
+
+      kinds = ProviderStub.provider_request_kinds(7)
+      assert kinds == [:upload_url, :put, :poll, :list_mine, :get_card, :update, :get_card]
+    end
+
+    test "an existing track one byte over the per-track ceiling is unsupported", %{root: root} do
+      {_fixture, append} = accepted_append(root)
+      card = [{60, 100_000_001}] |> track_occurrences() |> card_with_tracks()
+
+      stub_provider(pre_write_responses(card))
+
+      assert :ok = AppendOrchestrator.run(append.id)
+
+      persisted = Yoto.get_append!(append.id)
+      assert persisted.status == :refused
+      assert persisted.failure_code == :target_unsupported
+      assert_zero_write()
+    end
+
+    test "a returned track exactly at the per-track byte ceiling fits and writes", %{root: root} do
+      {_fixture, append} = accepted_append(root)
+      transcode = transcode_info(%{"fileSize" => 100_000_000})
+
+      stub_provider(successful_write_responses(valid_card(), transcode))
+
+      assert :ok = AppendOrchestrator.run(append.id)
+      assert Yoto.get_append!(append.id).status == :appended
+
+      kinds = ProviderStub.provider_request_kinds(7)
+      assert kinds == [:upload_url, :put, :poll, :list_mine, :get_card, :update, :get_card]
+    end
+
+    test "an exactly one-hour returned track is invalid and writes nothing", %{root: root} do
+      {_fixture, append} = accepted_append(root)
+      invalid_transcode = transcode_info(%{"duration" => 3_600})
+
+      stub_provider([
+        ProviderStub.upload_url_response(),
+        {:put, {:empty, 200}},
+        {:poll, {:json, 200, invalid_transcode}}
+      ])
+
+      assert :ok = AppendOrchestrator.run(append.id)
+
+      persisted = Yoto.get_append!(append.id)
+      assert persisted.status == :failed
+      assert persisted.failure_code == :transcode_failed
+
+      ProviderStub.receive_provider_requests(3)
+      refute_received {:provider_request, %{kind: :update}}
+    end
+
+    test "an over-ceiling returned track size is invalid and writes nothing", %{root: root} do
+      {_fixture, append} = accepted_append(root)
+      invalid_transcode = transcode_info(%{"fileSize" => 100_000_001})
+
+      stub_provider([
+        ProviderStub.upload_url_response(),
+        {:put, {:empty, 200}},
+        {:poll, {:json, 200, invalid_transcode}}
+      ])
+
+      assert :ok = AppendOrchestrator.run(append.id)
+
+      persisted = Yoto.get_append!(append.id)
+      assert persisted.status == :failed
+      assert persisted.failure_code == :transcode_failed
+
+      ProviderStub.receive_provider_requests(3)
+      refute_received {:provider_request, %{kind: :update}}
     end
   end
 
@@ -491,6 +764,39 @@ defmodule SoundShelf.Yoto.AppendOrchestratorTest do
     end
   end
 
+  describe "evidence guard" do
+    test "a row leaving appending before its evidence commit never writes", %{root: root} do
+      {_fixture, append} = accepted_append(root)
+
+      # The row leaves appending after the claim but before the evidence
+      # commit. Even though the racer settled it conservatively, the write
+      # boundary must stop: no playlist write may be sent from a row that is
+      # no longer appending.
+      settle_during_detail = fn conn ->
+        current = Yoto.get_append!(append.id)
+        assert current.status == :appending
+        {:ok, _unconfirmed} = Yoto.mark_append_unconfirmed(current)
+
+        ProviderStub.send_json(conn, 200, %{"card" => valid_card()})
+      end
+
+      stub_provider([
+        ProviderStub.upload_url_response(),
+        {:put, {:empty, 200}},
+        {:poll, {:json, 200, ProviderStub.ready_transcode()}},
+        ProviderStub.list_mine_response([{@playlist_id, @playlist_title}]),
+        {:get_card, settle_during_detail}
+      ])
+
+      assert :ok = AppendOrchestrator.run(append.id)
+      assert Yoto.get_append!(append.id).status == :unconfirmed
+
+      requests = ProviderStub.receive_provider_requests(5)
+      assert Enum.map(requests, & &1.kind) == [:upload_url, :put, :poll, :list_mine, :get_card]
+      refute_received {:provider_request, %{kind: :update}}
+    end
+  end
+
   describe "target hold" do
     test "snoozes when another append holds the same target", %{root: root} do
       {_fixture, first} = accepted_append(root)
@@ -549,8 +855,31 @@ defmodule SoundShelf.Yoto.AppendOrchestratorTest do
       ProviderStub.receive_provider_requests(6)
 
       unconfirmed = Yoto.get_append!(append.id)
+      stub_provider([ProviderStub.get_card_response(updated_card())])
+
       assert {:ok, settled} = Yoto.confirm_append_applied(unconfirmed)
       assert settled.status == :appended
+      assert ProviderStub.provider_request_kinds(1) == [:get_card]
+    end
+
+    test "confirm applied refuses a canonical playlist without the addition", %{root: root} do
+      {_fixture, append} = accepted_append(root)
+
+      stub_provider(
+        pre_write_responses() ++
+          [{:update, {:empty, 500}}]
+      )
+
+      assert :ok = AppendOrchestrator.run(append.id)
+      assert Yoto.get_append!(append.id).status == :unconfirmed
+      ProviderStub.receive_provider_requests(6)
+
+      unconfirmed = Yoto.get_append!(append.id)
+      stub_provider([ProviderStub.get_card_response(valid_card())])
+
+      assert {:error, _not_applied} = Yoto.confirm_append_applied(unconfirmed)
+      assert Yoto.get_append!(append.id).status == :unconfirmed
+      assert ProviderStub.provider_request_kinds(1) == [:get_card]
     end
 
     test "confirm not-applied settles an unconfirmed append as failed", %{root: root} do
@@ -566,11 +895,122 @@ defmodule SoundShelf.Yoto.AppendOrchestratorTest do
       ProviderStub.receive_provider_requests(6)
 
       unconfirmed = Yoto.get_append!(append.id)
+      stub_provider([ProviderStub.get_card_response(valid_card())])
 
       assert {:ok, settled} =
                Yoto.confirm_append_not_applied(unconfirmed, %{confirm_not_applied: true})
 
       assert settled.status == :failed
+      assert ProviderStub.provider_request_kinds(1) == [:get_card]
+    end
+
+    test "confirm not-applied refuses a canonical playlist with the addition", %{root: root} do
+      {_fixture, append} = accepted_append(root)
+
+      stub_provider(
+        pre_write_responses() ++
+          [{:update, {:empty, 500}}]
+      )
+
+      assert :ok = AppendOrchestrator.run(append.id)
+      assert Yoto.get_append!(append.id).status == :unconfirmed
+      ProviderStub.receive_provider_requests(6)
+
+      unconfirmed = Yoto.get_append!(append.id)
+      stub_provider([ProviderStub.get_card_response(updated_card())])
+
+      assert {:error, _applied} =
+               Yoto.confirm_append_not_applied(unconfirmed, %{confirm_not_applied: true})
+
+      assert Yoto.get_append!(append.id).status == :unconfirmed
+      assert ProviderStub.provider_request_kinds(1) == [:get_card]
+    end
+
+    test "confirm applied refuses when the addition exists but prior content changed", %{
+      root: root
+    } do
+      {_fixture, append} = accepted_append(root)
+
+      stub_provider(
+        pre_write_responses() ++
+          [{:update, {:empty, 500}}]
+      )
+
+      assert :ok = AppendOrchestrator.run(append.id)
+      assert Yoto.get_append!(append.id).status == :unconfirmed
+      ProviderStub.receive_provider_requests(6)
+
+      unconfirmed = Yoto.get_append!(append.id)
+      contradictory = valid_card() |> edit_first_chapter() |> updated_card()
+      stub_provider([ProviderStub.get_card_response(contradictory)])
+
+      assert {:error, _inconclusive} = Yoto.confirm_append_applied(unconfirmed)
+      assert Yoto.get_append!(append.id).status == :unconfirmed
+      assert ProviderStub.provider_request_kinds(1) == [:get_card]
+    end
+
+    test "confirm not-applied refuses when prior content changed without the addition", %{
+      root: root
+    } do
+      {_fixture, append} = accepted_append(root)
+
+      stub_provider(
+        pre_write_responses() ++
+          [{:update, {:empty, 500}}]
+      )
+
+      assert :ok = AppendOrchestrator.run(append.id)
+      assert Yoto.get_append!(append.id).status == :unconfirmed
+      ProviderStub.receive_provider_requests(6)
+
+      unconfirmed = Yoto.get_append!(append.id)
+      contradictory = edit_first_chapter(valid_card())
+      stub_provider([ProviderStub.get_card_response(contradictory)])
+
+      assert {:error, _inconclusive} =
+               Yoto.confirm_append_not_applied(unconfirmed, %{confirm_not_applied: true})
+
+      assert Yoto.get_append!(append.id).status == :unconfirmed
+      assert ProviderStub.provider_request_kinds(1) == [:get_card]
+    end
+
+    test "operator recovery refuses a canonical target owned by another identity", %{root: root} do
+      {_fixture, append} = accepted_append(root)
+      unconfirmed = unconfirmed_with_evidence(append)
+      foreign_card = Map.put(valid_card(), "userId", "auth0|someone-else")
+      stub_provider([ProviderStub.get_card_response(foreign_card)])
+
+      assert {:error, _foreign} =
+               Yoto.confirm_append_not_applied(unconfirmed, %{confirm_not_applied: true})
+
+      assert Yoto.get_append!(append.id).status == :unconfirmed
+      assert ProviderStub.provider_request_kinds(1) == [:get_card]
+    end
+
+    test "operator recovery refuses incomplete claim evidence", %{root: root} do
+      {_fixture, append} = accepted_append(root)
+      {:ok, claimed} = Yoto.claim_append_write(append)
+      {:ok, unconfirmed} = Yoto.mark_append_unconfirmed(claimed)
+      stub_provider([ProviderStub.get_card_response(valid_card())])
+
+      assert {:error, _incomplete} =
+               Yoto.confirm_append_not_applied(unconfirmed, %{confirm_not_applied: true})
+
+      assert Yoto.get_append!(append.id).status == :unconfirmed
+      assert ProviderStub.provider_request_kinds(1) == [:get_card]
+    end
+
+    test "operator recovery cannot release a live appending row", %{root: root} do
+      {_fixture, append} = accepted_append(root)
+      {:ok, claimed} = Yoto.claim_append_write(append)
+
+      assert {:error, _applied} = Yoto.confirm_append_applied(claimed)
+
+      assert {:error, _not_applied} =
+               Yoto.confirm_append_not_applied(claimed, %{confirm_not_applied: true})
+
+      assert Yoto.get_append!(append.id).status == :appending
+      refute_received {:provider_request, _request}
     end
 
     test "confirm not-applied requires explicit confirmation", %{root: root} do
@@ -589,6 +1029,8 @@ defmodule SoundShelf.Yoto.AppendOrchestratorTest do
 
       assert {:error, _error} =
                Yoto.confirm_append_not_applied(unconfirmed, %{confirm_not_applied: false})
+
+      refute_received {:provider_request, _request}
     end
   end
 
@@ -608,6 +1050,21 @@ defmodule SoundShelf.Yoto.AppendOrchestratorTest do
     ProviderStub.receive_provider_requests(2)
 
     {fixture, append}
+  end
+
+  defp unconfirmed_with_evidence(append) do
+    {:ok, claimed} = Yoto.claim_append_write(append)
+    {:ok, projection} = Projection.extract(valid_card())
+
+    {:ok, evidenced} =
+      Yoto.record_append_evidence(claimed, %{
+        claim_chapter_key: "02",
+        claim_track_reference: @track_reference,
+        claim_digest: Projection.digest(projection)
+      })
+
+    {:ok, unconfirmed} = Yoto.mark_append_unconfirmed(evidenced)
+    unconfirmed
   end
 
   # The master must live in the configured storage root so the orchestrator's
@@ -645,13 +1102,20 @@ defmodule SoundShelf.Yoto.AppendOrchestratorTest do
     {second_fixture, second_append}
   end
 
+  defp successful_write_responses(card, transcode \\ ProviderStub.ready_transcode()) do
+    updated = updated_card(card)
+
+    pre_write_responses(card, transcode) ++
+      [ProviderStub.update_response(), ProviderStub.get_card_response(updated)]
+  end
+
   # The controlled provider sequence for the media pipeline plus the
   # pre-write authorization reads.
-  defp pre_write_responses(card \\ valid_card()) do
+  defp pre_write_responses(card \\ valid_card(), transcode \\ ProviderStub.ready_transcode()) do
     [
       ProviderStub.upload_url_response(),
       {:put, {:empty, 200}},
-      {:poll, {:json, 200, ProviderStub.ready_transcode()}},
+      {:poll, {:json, 200, transcode}},
       ProviderStub.list_mine_response([{@playlist_id, @playlist_title}]),
       ProviderStub.get_card_response(card)
     ]
@@ -707,9 +1171,21 @@ defmodule SoundShelf.Yoto.AppendOrchestratorTest do
   # The post-write card: original chapters plus the appended chapter.
   # The appended chapter key is "02" because the original has one chapter
   # with key "01".
-  defp updated_card do
-    card = valid_card()
+  defp updated_card, do: updated_card(valid_card())
+
+  defp updated_card(card) do
     chapters = card["content"]["chapters"] ++ [appended_chapter()]
+    put_in(card, ["content", "chapters"], chapters)
+  end
+
+  defp edit_first_chapter(card) do
+    chapters =
+      List.update_at(
+        card["content"]["chapters"],
+        0,
+        &Map.put(&1, "title", "Edited outside SoundShelf")
+      )
+
     put_in(card, ["content", "chapters"], chapters)
   end
 
@@ -767,6 +1243,35 @@ defmodule SoundShelf.Yoto.AppendOrchestratorTest do
       "availableFrom" => nil,
       "ambient" => nil
     }
+  end
+
+  defp card_with_tracks(tracks) do
+    chapter = Map.put(first_chapter(), "tracks", tracks)
+    put_in(valid_card(), ["content", "chapters"], [chapter])
+  end
+
+  defp repeated_track_specs(count, duration \\ 60, bytes \\ 480_000) do
+    for _index <- 1..count, do: {duration, bytes}
+  end
+
+  defp track_occurrences(specs) do
+    specs
+    |> Enum.with_index(1)
+    |> Enum.map(fn {{duration, bytes}, index} ->
+      key = index |> Integer.to_string() |> String.pad_leading(2, "0")
+
+      first_chapter_track()
+      |> Map.put("key", key)
+      |> Map.put("trackUrl", "yoto:#existing-#{key}")
+      |> Map.put("duration", duration)
+      |> Map.put("fileSize", bytes)
+    end)
+  end
+
+  defp transcode_info(changes) do
+    response = ProviderStub.ready_transcode()
+    info = response |> get_in(["transcode", "transcodedInfo"]) |> Map.merge(changes)
+    put_in(response, ["transcode", "transcodedInfo"], info)
   end
 
   # One chapter whose track count times the byte size totals the given

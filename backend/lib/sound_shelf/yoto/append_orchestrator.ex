@@ -171,8 +171,15 @@ defmodule SoundShelf.Yoto.AppendOrchestrator do
   # can still be investigated read-only. The write goes out only after the
   # evidence commit; an evidence write that cannot commit sends nothing.
   defp record_evidence_and_write(claimed, uploaded, candidate) do
-    with {:ok, evidenced} <- record_evidence(claimed, candidate) do
-      write_once(evidenced, uploaded, candidate)
+    case record_evidence(claimed, candidate) do
+      {:ok, %{status: :appending} = evidenced} ->
+        write_once(evidenced, uploaded, candidate)
+
+      {:ok, _settled_elsewhere} ->
+        :ok
+
+      {:error, reason} ->
+        {:error, reason}
     end
   end
 
@@ -251,7 +258,7 @@ defmodule SoundShelf.Yoto.AppendOrchestrator do
 
     case List.last(chapters) do
       %{"key" => key, "tracks" => tracks} when key == evidenced.claim_chapter_key ->
-        if addition_track_matches?(tracks, evidenced.claim_track_reference) do
+        if Projection.track_reference?(tracks, evidenced.claim_track_reference) do
           :ok
         else
           {:error, :addition_mismatch}
@@ -261,15 +268,6 @@ defmodule SoundShelf.Yoto.AppendOrchestrator do
         {:error, :lag}
     end
   end
-
-  defp addition_track_matches?(tracks, expected_reference) when is_list(tracks) do
-    Enum.any?(tracks, fn
-      %{"trackUrl" => url} -> url == expected_reference
-      _other -> false
-    end)
-  end
-
-  defp addition_track_matches?(_tracks, _expected_reference), do: false
 
   defp check_preservation(card, evidenced, candidate) do
     original_count = projection_chapter_count(candidate)

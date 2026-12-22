@@ -427,6 +427,17 @@ defmodule SoundShelf.Yoto.Append.Projection do
   @spec chapters(projection()) :: [map()]
   def chapters(projection), do: content(projection)["chapters"] || []
 
+  @doc "Whether one track list contains the exact stable track reference."
+  @spec track_reference?([term()], String.t()) :: boolean()
+  def track_reference?(tracks, expected_reference) when is_list(tracks) do
+    Enum.any?(tracks, fn
+      %{"trackUrl" => url} -> url == expected_reference
+      _other -> false
+    end)
+  end
+
+  def track_reference?(_tracks, _expected_reference), do: false
+
   @doc "The content object of one projection."
   @spec content(projection()) :: map()
   def content(projection), do: projection["content"] || %{}

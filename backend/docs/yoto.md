@@ -197,11 +197,13 @@ actions names the same worker, queue, delivery argument and states.
 job remains ID-only. `DeliveryWorker` is the thin Oban shell and delegates the
 flow to the plain `DeliveryOrchestrator`, so orchestration can be tested
 without job mechanics. The orchestrator rereads the delivery, resolves the
-owned ready master again through `Library.master_download`, hashes and streams
-that file without probing, converting or writing it, obtains a token through
-`AccessToken.fetch/0`, uploads or reuses the checksum upload ID, validates the
-transcoded media, and only then uses `claim_delivery_creation` immediately
-before the single playlist-create POST. It uses `delivery_for_audiobook` and
+owned ready master again through `Library.master_download`, probes the exact
+stable view being uploaded for the strict source-duration rule, hashes and
+streams that same view without converting or writing it, obtains a token
+through `AccessToken.fetch/0`, uploads or reuses the checksum upload ID,
+validates the transcoded media, and only then uses `claim_delivery_creation`
+immediately before the single playlist-create POST. It uses
+`delivery_for_audiobook` and
 the read-only `delivery_eligibility` check for page state; the web layer reads
 stored connection metadata only and never refreshes or decrypts a credential.
 
@@ -447,10 +449,12 @@ A maintenance sweep reconciles stranded rows every fifteen minutes, so most
 interruptions need no operator action at all: a `pending` row whose job is
 gone is re-enqueued — it never reached any write — and an `appending` row
 whose executor is observably gone (its job ended without a settlement, or
-its claim is older than the worker deadline however the job row looks) is
-marked `unconfirmed` automatically. Wait for one sweep cycle before treating
-an `appending` row as stuck. Only `unconfirmed` rows — whether settled by
-the worker or the sweep — need this procedure.
+its claim-or-evidence timestamp is older than the conservative worker-deadline
+margin however the job row looks) is marked `unconfirmed` automatically. Wait
+for one sweep cycle before treating
+an `appending` row as stuck. Manual recovery actions refuse a live
+`appending` row; only `unconfirmed` rows — whether settled by the worker or
+the sweep — can be resolved.
 
 The write is the point of no return. Before it, every failure or refusal is
 provably write-free and settles `failed` or `refused` without a hold. Once
@@ -468,38 +472,49 @@ appends = SoundShelf.Yoto.appends_for_audiobook!(audiobook_id)
 
 Inspect the append row. The claim evidence fields (`claim_chapter_key`,
 `claim_track_reference`, `claim_digest`) identify exactly what was intended
-to be written. Then inspect the **correct connected Yoto account** in the
-Yoto app. Open the target playlist and check whether the intended final
-chapter is present and whether the pre-existing content is intact.
+to be written. Operator observation in the Yoto app is useful context, but
+it is never sufficient evidence by itself: both recovery actions reread the
+canonical playlist detail through the provider before they can commit. That
+read is the only provider call they make; it is read-only, inserts no job
+and sends no write. The detail must still belong to the frozen owner
+identity. If the read is unavailable, the evidence is incomplete, the owner
+or content shape changed, or the playlist matches neither exact outcome,
+the action is refused and the hold remains.
 
 #### Resolution A: the addition positively exists
 
-If the intended final chapter is present with its audio and the prior
-content is intact, confirm the write:
+Use this only when the intended final chapter is present with its audio and
+the prior content is intact. Reload the row and run exactly:
 
 ```elixir
 append = SoundShelf.Yoto.get_append!(append_id)
 SoundShelf.Yoto.confirm_append_applied(append)
 ```
 
-Expected success is `{:ok, append}` with status `appended`. This action
-performs no provider call and inserts no job. The target hold for this
-playlist is released.
+The action verifies the canonical detail before committing: the claimed
+chapter key must be the last chapter, one of its tracks must carry the
+claimed track reference, and every preceding chapter together must still
+match the claimed pre-write projection digest. Expected success is
+`{:ok, append}` with status `appended`. The target hold for this playlist is
+released. Any other canonical state is refused.
 
 #### Resolution B: no addition positively exists
 
-Use this only when absence is explicit and conclusive in the correct
-account. If investigation is inconclusive, take no action — the hold
-remains. Reload the row and run exactly:
+Use this only when absence is explicit and conclusive. Reload the row and
+run exactly:
 
 ```elixir
 append = SoundShelf.Yoto.get_append!(append_id)
 SoundShelf.Yoto.confirm_append_not_applied(append, %{confirm_not_applied: true})
 ```
 
-Expected success is `{:ok, append}` with status `failed`. The target hold
-is released, and a deliberate new request for the same pair is accepted
-again. A missing or false confirmation is refused.
+The explicit boolean is operator intent, not evidence. The action verifies
+the canonical detail before committing: the whole current projection must
+still match the claimed pre-write projection digest exactly, with no added
+chapter and no outside edit. Expected success is `{:ok, append}` with status
+`failed`. The target hold is released, and a deliberate new request for the
+same pair is accepted again. A missing or false confirmation is refused, as
+is every inconclusive or contradictory canonical state.
 
 ### Tested evidence for this runbook
 
@@ -511,6 +526,8 @@ FFmpeg prerequisites available:
 mix test test/sound_shelf/yoto/delivery_recovery_test.exs
 mix test test/sound_shelf/yoto/delivery_concurrency_test.exs
 mix test test/sound_shelf/yoto/delivery_worker_test.exs
+mix test test/sound_shelf/yoto/append_orchestrator_test.exs
+mix test test/sound_shelf/yoto/append_sweep_test.exs
 mix test test/sound_shelf_web/live/audiobook_live/show_test.exs
 ```
 

@@ -109,6 +109,8 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
       |> assign(:send_message, nil)
       |> assign(:send_availability, :unavailable)
       |> assign(:send_availability_key, nil)
+      |> assign(:append_availability, :unavailable)
+      |> assign(:append_availability_key, nil)
       |> assign(:retrying_delivery, false)
       |> assign(:delivery_retry_message, nil)
       |> assign(:poll_timer, nil)
@@ -170,11 +172,13 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
 
   @impl Phoenix.LiveView
   def handle_event("open_append_picker", _params, socket) do
+    socket = refresh_append_availability(socket, true)
+
     cond do
       socket.assigns.append_picker != :closed ->
         {:noreply, socket}
 
-      socket.assigns.audiobook.state != :ready ->
+      not append_clickable?(socket.assigns) ->
         {:noreply, socket}
 
       true ->
@@ -582,6 +586,7 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
   # or decrypted here, and no provider call is made from the web layer.
   defp refresh_send_availability(socket) do
     connection = connection_state()
+    socket = refresh_append_availability(socket)
 
     key = {
       socket.assigns.audiobook.id,
@@ -600,6 +605,45 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
     end
   end
 
+  # The append control uses the same owned-master eligibility as Send, but
+  # an existing delivery is irrelevant and the stored connection must also
+  # carry the content-view grant needed by target reads. The result is only
+  # advisory gating: acceptance remains the authoritative validation.
+  defp refresh_append_availability(socket, force \\ false) do
+    connection = RuntimeReadiness.append_readiness()
+
+    key = {
+      socket.assigns.audiobook.id,
+      socket.assigns.audiobook.state,
+      connection
+    }
+
+    if not force and key == socket.assigns[:append_availability_key] do
+      socket
+    else
+      socket
+      |> assign(:append_availability, compute_append_availability(socket, connection))
+      |> assign(:append_availability_key, key)
+    end
+  end
+
+  defp compute_append_availability(socket, connection) do
+    cond do
+      socket.assigns.audiobook.state != :ready ->
+        :not_ready
+
+      connection != :ok ->
+        elem(connection, 1)
+
+      true ->
+        eligibility_state(socket.assigns.audiobook.id)
+    end
+  end
+
+  defp append_clickable?(assigns) do
+    assigns.audiobook.state == :ready and assigns.append_availability == :eligible
+  end
+
   defp compute_send_availability(socket, connection) do
     cond do
       socket.assigns.delivery_unavailable ->
@@ -615,9 +659,21 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
         elem(connection, 1)
 
       true ->
-        # This advisory probe runs at most once for each distinct page input;
-        # acceptance remains the authoritative validation when Send is clicked.
+        master_eligibility_for_send(socket)
+    end
+  end
+
+  # The append availability was refreshed first with the stricter append
+  # connection. If it reached the master probe, its result is exactly the
+  # same advisory answer Send needs; only a connection short-circuit needs
+  # a separate probe here. Acceptance remains authoritative when clicked.
+  defp master_eligibility_for_send(socket) do
+    case socket.assigns.append_availability do
+      state when state in [:not_connected, :reconnect_required, :unavailable] ->
         eligibility_state(socket.assigns.audiobook.id)
+
+      state ->
+        state
     end
   end
 
@@ -1036,6 +1092,7 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
             id="open-append-picker"
             type="button"
             phx-click="open_append_picker"
+            disabled={@append_availability != :eligible}
             class="btn"
           >
             Add to an existing playlist

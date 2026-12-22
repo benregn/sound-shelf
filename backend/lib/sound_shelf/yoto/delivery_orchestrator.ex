@@ -20,9 +20,9 @@ defmodule SoundShelf.Yoto.DeliveryOrchestrator do
   after the upload; releasing it only removes the extra name, never the
   master itself.
 
-  Media reads, hashing, sleeps and HTTP stay outside database transactions.
-  The runner never probes, converts or writes the master, and it stores no
-  token, signed URL, path or provider response on the delivery row. It is a
+  Media reads, probing, hashing, sleeps and HTTP stay outside database
+  transactions. The runner never converts or writes the master, and it stores
+  no token, signed URL, path or provider response on the delivery row. It is a
   plain module so this orchestration can be tested without Oban job mechanics.
   """
 

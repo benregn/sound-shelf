@@ -19,9 +19,9 @@ defmodule SoundShelf.Yoto.Delivery.Changes.ValidateMaster do
   alias SoundShelf.Audio
   alias SoundShelf.Library
   alias SoundShelf.Yoto
+  alias SoundShelf.Yoto.MediaLimits
 
   @max_size_bytes 100_000_000
-  @max_duration_seconds 3_600
 
   @impl Ash.Resource.Change
   def change(changeset, _opts, _context) do
@@ -188,20 +188,7 @@ defmodule SoundShelf.Yoto.Delivery.Changes.ValidateMaster do
     end
   end
 
-  defp duration(media) when is_map(media) do
-    case Map.get(media, :duration) do
-      duration when is_number(duration) and duration > 0 and duration < @max_duration_seconds ->
-        :ok
-
-      duration when is_number(duration) and duration >= @max_duration_seconds ->
-        {:error, :too_long}
-
-      _unknown_or_invalid ->
-        {:error, :unknown_duration}
-    end
-  end
-
-  defp duration(_media), do: {:error, :unknown_duration}
+  defp duration(media), do: MediaLimits.source_duration(media)
 
   defp connection do
     case Yoto.connection_status() do

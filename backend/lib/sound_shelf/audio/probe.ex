@@ -7,7 +7,10 @@ defmodule SoundShelf.Audio.Probe do
   MOV external data references and absolute aliases are explicitly disabled;
   protocols are restricted to local files. These controls are paired, not a
   claim that a file-protocol allowlist alone prevents nested local reads.
-  Paths must already belong to the caller's storage boundary (T2).
+  Paths must already belong to the caller's storage boundary (T2). A caller
+  probing a stable view whose private name has no extension passes
+  `format_path` with the master filename whose extension selects the same
+  approved demuxer; the probed bytes are still only the trusted local path.
   """
 
   alias SoundShelf.Audio.Formats
@@ -61,7 +64,9 @@ defmodule SoundShelf.Audio.Probe do
 
   @spec probe(String.t(), keyword()) :: {:ok, t()} | {:error, atom()}
   def probe(path, opts \\ []) do
-    with {:ok, format} <- Formats.for_path(path),
+    format_path = Keyword.get(opts, :format_path, path)
+
+    with {:ok, format} <- Formats.for_path(format_path),
          executable when is_binary(executable) <-
            Keyword.get(opts, :executable, System.find_executable("ffprobe")),
          :ok <- detect_container(executable, path, format, runner_options(opts)),

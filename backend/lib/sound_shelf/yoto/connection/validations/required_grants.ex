@@ -2,8 +2,9 @@ defmodule SoundShelf.Yoto.Connection.Validations.RequiredGrants do
   @moduledoc """
   The stored scopes must include every grant SoundShelf needs: the caller
   supplies the grants the provider confirmed, and this check refuses a save
-  that would store a pair missing `user:content:manage` or `offline_access`.
-  Requested-but-unconfirmed scopes can never reach this attribute.
+  that would store a pair missing `user:content:manage`,
+  `user:content:view` or `offline_access`. Requested-but-unconfirmed scopes
+  can never reach this attribute.
   """
   use Ash.Resource.Validation
 

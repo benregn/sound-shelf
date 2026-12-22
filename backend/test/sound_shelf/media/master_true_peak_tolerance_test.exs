@@ -5,6 +5,11 @@ defmodule SoundShelf.Media.MasterTruePeakToleranceTest do
   alias SoundShelf.Media
   alias SoundShelf.MediaFixtures
 
+  # Sixteen real twelve-second media preparations are serial inside this one
+  # matrix test; under the full suite's parallel FFmpeg load they exceed the
+  # one-minute default even though each individual operation is healthy.
+  @moduletag timeout: 180_000
+
   setup {SoundShelf.TmpCase, :setup_tmp_dir}
 
   test "prepared and published MP3 and AAC use the inclusive true-peak tolerance", %{

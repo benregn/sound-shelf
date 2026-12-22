@@ -65,6 +65,11 @@ defmodule SoundShelf.Yoto.Append.TargetTest do
                Target.authorize("hyR7v", @mine, detail(%{"userId" => nil}), @owner)
     end
 
+    test "an unexpected detail error fails closed as unproven ownership" do
+      assert {:error, :target_foreign} =
+               Target.authorize("hyR7v", @mine, {:error, :timeout}, nil)
+    end
+
     test "detail refusal wins over membership and owner checks" do
       assert {:error, :target_missing} =
                Target.authorize("hyR7v", @mine, {:error, :not_found}, "auth0|other")

@@ -78,8 +78,8 @@ defmodule SoundShelf.Yoto.Append do
       transition(:refuse_append, from: [:pending, :appending], to: [:refused])
       transition(:complete_append, from: [:appending], to: [:appended])
       transition(:mark_append_unconfirmed, from: [:appending], to: [:unconfirmed])
-      transition(:confirm_append_applied, from: [:appending, :unconfirmed], to: [:appended])
-      transition(:confirm_append_not_applied, from: [:appending, :unconfirmed], to: [:failed])
+      transition(:confirm_append_applied, from: [:unconfirmed], to: [:appended])
+      transition(:confirm_append_not_applied, from: [:unconfirmed], to: [:failed])
     end
   end
 
@@ -181,6 +181,8 @@ defmodule SoundShelf.Yoto.Append do
         allow_nil? false
       end
 
+      validate attribute_equals(:status, :appending)
+
       change set_attribute(:claim_chapter_key, arg(:claim_chapter_key))
       change set_attribute(:claim_track_reference, arg(:claim_track_reference))
       change set_attribute(:claim_digest, arg(:claim_digest))
@@ -262,23 +264,28 @@ defmodule SoundShelf.Yoto.Append do
 
     update :confirm_append_applied do
       description """
-      Operator recovery: confirms that the write reached the playlist.
-      Never enqueues a job, never calls the provider.
+      Operator recovery: confirms that the write reached the playlist after
+      a read-only canonical detail read proves the exact claimed outcome.
+      Never enqueues a job and never writes to the provider.
       """
 
       transaction? true
+      require_atomic? false
       accept []
 
+      change {SoundShelf.Yoto.Append.Changes.VerifyRecovery, expected: :applied}
       change transition_state(:appended)
     end
 
     update :confirm_append_not_applied do
       description """
-      Operator recovery: confirms that no write reached the playlist.
-      Never enqueues a job, never calls the provider.
+      Operator recovery: confirms that no write reached the playlist after
+      a read-only canonical detail read proves the exact pre-write state.
+      Never enqueues a job and never writes to the provider.
       """
 
       transaction? true
+      require_atomic? false
       accept []
 
       argument :confirm_not_applied, :boolean do
@@ -292,6 +299,7 @@ defmodule SoundShelf.Yoto.Append do
 
       validate argument_equals(:confirm_not_applied, true)
 
+      change {SoundShelf.Yoto.Append.Changes.VerifyRecovery, expected: :not_applied}
       change transition_state(:failed)
     end
 

@@ -1,12 +1,13 @@
 defmodule SoundShelf.Yoto.Client do
   @moduledoc """
-  The narrow technical HTTP boundary for Yoto audiobook delivery.
+  The narrow technical HTTP boundary for Yoto audiobook delivery and append.
 
   The client uses the fixed Yoto API origin with ordinary verified TLS, no
   redirects and no automatic request retry. Signed upload URLs are separate
   provider capabilities: they are validated before use, never receive the
   Yoto bearer token and are never logged or returned in errors. Transcode
-  polling is the one explicit retry loop; playlist creation is single-shot.
+  polling is the one explicit retry loop; playlist creation and update are
+  single-shot.
 
   Transcode polling assumes no pending shape at all: only a present
   transcodedSha256 completes a result, per the guide, and everything else

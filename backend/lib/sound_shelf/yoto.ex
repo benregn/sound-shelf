@@ -3,8 +3,9 @@ defmodule SoundShelf.Yoto do
   Ash domain interface for the installation's Yoto connection.
 
   Exposes guarded credential replacement, reconnection marking, metadata-only
-  status reads, delivery actions and the trusted current-row read through the
-  resources' actions. Delivery announcements use the resource's Ash notifier.
+  status reads, delivery and append actions, and the trusted current-row reads
+  through the resources' actions. Delivery and append announcements use the
+  resources' Ash notifiers.
   """
 
   use Ash.Domain

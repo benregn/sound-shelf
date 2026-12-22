@@ -3,23 +3,26 @@ defmodule SoundShelf.Yoto.MediaUpload do
   The shared media upload pipeline for Yoto writes.
 
   Both delivery and append orchestrators need the same sequence: fetch the
-  owned ready master, hash and stream one stable view of it, and validate
-  the provider's transcode result. This module owns that pipeline so neither
-  orchestrator duplicates it.
+  owned ready master, probe, hash and stream one stable view of it, and
+  validate the provider's transcode result. This module owns that pipeline
+  so neither orchestrator duplicates it.
 
-  The size check, the checksum and the upload all read one private hard link
-  of the master in the master's own directory. A chapter write replaces the
-  master path atomically, so without the stable view a replacement between
-  the checksum and the upload would hash one version and upload another.
+  The size check, source probe, checksum and upload all read one private
+  hard link of the master in the master's own directory. A chapter write
+  replaces the master path atomically, so without the stable view a
+  replacement between acceptance and the upload could hash one version and
+  upload another — or upload a source whose duration was never validated.
 
   Media reads, hashing and HTTP stay outside database transactions. No token,
   signed URL, path or provider response is ever persisted.
   """
 
+  alias SoundShelf.Audio
   alias SoundShelf.Library
   alias SoundShelf.Storage
   alias SoundShelf.Yoto.AccessToken
   alias SoundShelf.Yoto.Client
+  alias SoundShelf.Yoto.MediaLimits
 
   require Logger
 
@@ -36,6 +39,9 @@ defmodule SoundShelf.Yoto.MediaUpload do
   @type failure ::
           :master_unavailable
           | :too_large
+          | :invalid_media
+          | :unknown_duration
+          | :too_long
           | :reconnect_required
           | :connection_unavailable
           | :upload_failed
@@ -114,6 +120,7 @@ defmodule SoundShelf.Yoto.MediaUpload do
 
   defp upload_stable_version(master) do
     with {:ok, size} <- master_size(master.path),
+         :ok <- master_media(master.path, master.filename),
          master = Map.put(master, :size, size),
          {:ok, checksum} <- master_checksum(master.path, size),
          {:ok, token} <- access_token(),
@@ -136,6 +143,18 @@ defmodule SoundShelf.Yoto.MediaUpload do
         {:error, :master_unavailable}
     end
   end
+
+  # The probe reads the stable view itself. Acceptance-time media facts are
+  # not evidence about this version: the master may have been replaced after
+  # acceptance, and this file is the exact bytes the upload below will send.
+  defp master_media(path, filename) do
+    case Audio.probe(path, format_path: filename) do
+      {:ok, media} -> master_duration(media)
+      {:error, _reason} -> {:error, :invalid_media}
+    end
+  end
+
+  defp master_duration(media), do: MediaLimits.source_duration(media)
 
   defp master_checksum(path, size) do
     case File.open(path, [:read, :binary, :raw]) do

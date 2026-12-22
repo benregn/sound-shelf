@@ -38,9 +38,9 @@ defmodule SoundShelf.Yoto.Delivery do
                        "yoto_deliveries_failure_code_safe",
                        check: """
                        failure_code IS NULL OR failure_code IN (
-                         'master_unavailable', 'too_large', 'reconnect_required',
-                         'connection_unavailable', 'upload_failed', 'transcode_failed',
-                         'transcode_timeout', 'invalid_playlist'
+                         'master_unavailable', 'too_large', 'invalid_media', 'unknown_duration',
+                         'too_long', 'reconnect_required', 'connection_unavailable', 'upload_failed',
+                         'transcode_failed', 'transcode_timeout', 'invalid_playlist'
                        )
                        """,
                        message: "must be a safe failure code"
@@ -163,6 +163,9 @@ defmodule SoundShelf.Yoto.Delivery do
         constraints one_of: [
                       :master_unavailable,
                       :too_large,
+                      :invalid_media,
+                      :unknown_duration,
+                      :too_long,
                       :reconnect_required,
                       :connection_unavailable,
                       :upload_failed,
@@ -360,6 +363,9 @@ defmodule SoundShelf.Yoto.Delivery do
       constraints one_of: [
                     :master_unavailable,
                     :too_large,
+                    :invalid_media,
+                    :unknown_duration,
+                    :too_long,
                     :reconnect_required,
                     :connection_unavailable,
                     :upload_failed,

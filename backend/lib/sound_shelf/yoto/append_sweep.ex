@@ -14,10 +14,10 @@ defmodule SoundShelf.Yoto.AppendSweep do
     the target hold is retained for operator resolution.
 
   The executor is gone when the queue no longer owns the job, or when the
-  claim is older than the worker deadline: no live worker survives its
-  timeout, however the job row looks on a node that died before Oban
-  could record the end. The sweep never touches a young row whose job the
-  queue still owns.
+  claim-or-evidence timestamp is older than the conservative worker
+  deadline margin: no live worker survives its timeout, however the job
+  row looks on a node that died before Oban could record the end. The
+  sweep never touches a young row whose job the queue still owns.
   """
 
   alias SoundShelf.Yoto
@@ -97,8 +97,9 @@ defmodule SoundShelf.Yoto.AppendSweep do
 
   # A claim older than the deadline cannot have a live executor: the worker
   # timeout kills every execution well before this, whether or not Oban
-  # recorded the end. updated_at of an appending row is its claim time —
-  # nothing updates the row between the claim and the settlement.
+  # recorded the end. updated_at is the claim time or the later evidence
+  # commit; both precede the write, and the one-hour margin still expires
+  # only after the 45-minute worker deadline.
   defp claim_expired?(append, now) do
     DateTime.diff(now, append.updated_at, :second) > @stale_claim_seconds
   end
