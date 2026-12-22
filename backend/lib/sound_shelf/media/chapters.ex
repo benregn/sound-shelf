@@ -57,7 +57,9 @@ defmodule SoundShelf.Media.Chapters do
   # same supported format and layout, no chapters, byte-identical compressed
   # audio and the same supported tags and artwork. The preservation contract
   # of the chaptered master carries exactly those expectations, with chapter
-  # absence as the restored shape, and the backup is verified against it.
+  # absence as the restored shape, and the backup is verified against it. A
+  # backup that itself carries chapters keeps the restore's own refusal:
+  # the absent-shape contract can only mismatch on chapters that exist.
   defp verify_original_backup(backup_path, master_path, master_media, opts) do
     with {:ok, contract} <-
            Verification.PreservationContract.build(
@@ -67,7 +69,10 @@ defmodule SoundShelf.Media.Chapters do
              :preserved,
              opts
            ) do
-      Verification.PreservationContract.check(contract, backup_path, opts)
+      case Verification.PreservationContract.check(contract, backup_path, opts) do
+        {:error, :chapter_mismatch} -> {:error, :chapters_exist}
+        other -> other
+      end
     end
   end
 

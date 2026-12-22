@@ -201,6 +201,18 @@ defmodule SoundShelf.MasterHelpers do
     """
   end
 
+  # A control that overwrites a slice of the remuxed temporary's middle with
+  # zeroes. The container stays probeable — the corruption lands inside the
+  # compressed audio, away from the headers and the trailer the demuxers
+  # read — but the copied stream no longer hashes to its input.
+  def corrupt_remuxed_audio_control do
+    """
+    size=$(wc -c < "$output" | tr -d ' ')
+    offset=$((size / 2))
+    dd if=/dev/zero of="$output" bs=1024 count=4 seek=$((offset / 1024)) conv=notrunc 2>/dev/null
+    """
+  end
+
   # A control that drops every chapter of the remuxed temporary and keeps
   # its audio, its picture and its tags.
   def drop_remuxed_chapters_control do

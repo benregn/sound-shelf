@@ -78,6 +78,32 @@ defmodule SoundShelf.Library.ChapterRestoreTest do
     assert write_jobs(ready) == []
   end
 
+  test "a backup that itself carries chapters is refused as chapters exist", %{tmp_dir: root} do
+    %{ready: ready, storage_root: storage_root, absolute_master_path: master_file} =
+      ready_book(root)
+
+    {:ok, _mark} = mark(ready, storage_root, 5_000)
+    assert {:ok, %{outcome: :started}} = save(ready, storage_root)
+    assert :ok = perform_write(ready, storage_root)
+    finish_jobs(ready)
+
+    chaptered_master = File.read!(master_file)
+    backup_file = sole_backup(master_file)
+    write_chapters_into!(root, backup_file)
+    assert probe_chapters(backup_file) != []
+
+    assert {:ok, %{outcome: :started}} = restore(ready, storage_root)
+
+    # The backup is not the original the write preserved: it carries
+    # chapters of its own, so the restore refuses it with the restore's own
+    # refusal instead of renaming it over the master. Nothing is consumed.
+    assert {:error, :chapters_exist} = perform_restore(ready, storage_root)
+
+    finish_jobs(ready)
+    assert File.read!(master_file) == chaptered_master
+    assert File.exists?(backup_file)
+  end
+
   test "a saved book without a backup refuses the restore and starts no job", %{tmp_dir: root} do
     %{ready: ready, storage_root: storage_root, absolute_master_path: master_file} =
       ready_book(root)
@@ -329,6 +355,62 @@ defmodule SoundShelf.Library.ChapterRestoreTest do
     backup_directory = master_file |> Path.dirname() |> Path.join(".pre-chapters")
     assert [backup] = File.ls!(backup_directory)
     Path.join(backup_directory, backup)
+  end
+
+  # Writes chapters into a real audio file by stream copy, so its compressed
+  # audio, its tags and its artwork stay byte-identical and only the chapter
+  # metadata is gained — exactly the corruption a foreign backup carries.
+  defp write_chapters_into!(root, path) do
+    metadata = Path.join(root, "backup-chapters-#{Path.basename(path)}.txt")
+
+    File.write!(metadata, """
+    ;FFMETADATA1
+    [CHAPTER]
+    TIMEBASE=1/1000
+    START=0
+    END=1000
+    title=Opening
+    """)
+
+    chaptered = path <> ".chaptered"
+    ffmpeg = System.find_executable("ffmpeg")
+
+    {_output, 0} =
+      System.cmd(
+        ffmpeg,
+        [
+          "-nostdin",
+          "-v",
+          "error",
+          "-y",
+          "-protocol_whitelist",
+          "file",
+          "-f",
+          "mp3",
+          "-i",
+          path,
+          "-f",
+          "ffmetadata",
+          "-i",
+          metadata,
+          "-map",
+          "0",
+          "-c",
+          "copy",
+          "-map_metadata",
+          "0",
+          "-map_chapters",
+          "1",
+          "-f",
+          "mp3",
+          chaptered
+        ],
+        stderr_to_stdout: true
+      )
+
+    contents = File.read!(chaptered)
+    File.write!(path, contents)
+    File.rm!(chaptered)
   end
 
   defp age_backup_name(path, days) do

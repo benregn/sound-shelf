@@ -51,6 +51,16 @@ following symlinks.
 
 ## Chapter-write arc
 
+**chapter-write arc** — the whole lifecycle of the chapters written into
+one book's master: the frozen draft positions become a codec-aware write,
+a verified stream-copy remux embeds them while the untouched original is
+kept as the book's chapter backup, and a restore returns the verified
+original over the chaptered master. `SoundShelf.Media.Chapters` owns the
+arc's decisions whole: one operation reads the file's own truth and performs
+exactly what it owes — writing only a chapterless master, finishing an
+interrupted write without rewriting, refusing foreign chapters, restoring
+only a chaptered master.
+
 **chapter backup** — the untouched original master, hard-linked into the
 book's `.pre-chapters` namespace before a verified replacement is renamed
 over the master path. Its strict backup name carries the creation time
@@ -92,3 +102,20 @@ extra name while the master path may be atomically replaced. Created,
 released and interpreted only by Storage; its strict name carries its
 creation time because the link shares the master's inode and can never
 carry its own age.
+
+## Media verification
+
+**source contract** — the expectations a normalized candidate or published
+master must satisfy, derived once from the owned source and the approved
+metadata: the approved codec, container, sample rate and channel layout,
+the freshly measured decoded source duration and its encode tolerances,
+the loudness and true-peak gates, the exact expected tags, the supported
+source chapters and the artwork expectation. Built and checked only
+inside the media namespace.
+
+**preservation contract** — the expectations a stream-copy remux must
+satisfy against its input plus its one intended change: the compressed
+audio byte-identical, the codec, container and layout unchanged, the
+supported tags and artwork preserved except an explicit replacement, and
+the chapters exactly as written, absent as restored, or unchanged as
+copied.
