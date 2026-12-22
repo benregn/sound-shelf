@@ -302,17 +302,10 @@ defmodule SoundShelfWeb.AudiobookLive.Chapters do
   end
 
   defp probe_write_state(%{assigns: %{audiobook: audiobook}} = socket) do
-    case Library.master_download(audiobook.id) do
-      {:ok, %{outcome: :available, path: path}} -> probe_state(socket, path)
+    case Library.probed_master(audiobook.id) do
+      {:ok, %{outcome: :available, media: media}} -> media_state(socket, media)
       {:ok, _unavailable} -> assign(socket, :write_state, :unavailable)
       {:error, _error} -> assign(socket, :write_state, :unavailable)
-    end
-  end
-
-  defp probe_state(socket, path) do
-    case Audio.probe(path) do
-      {:ok, media} -> media_state(socket, media)
-      {:error, _reason} -> assign(socket, :write_state, :unavailable)
     end
   end
 
