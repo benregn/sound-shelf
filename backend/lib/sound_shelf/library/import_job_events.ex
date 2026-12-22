@@ -83,10 +83,25 @@ defmodule SoundShelf.Library.ImportJobEvents do
     timeout: @timeout_message
   }
 
+  # The candidate-phase messages of the seven shared gate atoms. A
+  # preparation failure is tagged `{:candidate, atom}` by the worker, so the
+  # same atom projects to the prepared-audio wording of the candidate phase;
+  # the untagged atom keeps the published-master wording of the master
+  # phase.
+  @candidate_messages %{
+    decode_failed: "The prepared audio could not be decoded completely.",
+    duration_mismatch: "The prepared audio does not match the length of the source.",
+    metadata_mismatch: "The prepared audio does not match the book.",
+    chapter_mismatch: "The prepared audio lost its chapters.",
+    artwork_mismatch: "The prepared audio lost the attached artwork.",
+    loudness_out_of_range: "The prepared audio is not loudness normalized.",
+    true_peak_too_high: "The prepared audio is too loud."
+  }
+
   @internal_message "The import failed with an unexpected error."
 
   # The fixed messages of the allowlist, as they are stored on a record.
-  @safe_message_texts Map.values(@safe_messages)
+  @safe_message_texts Map.values(@safe_messages) ++ Map.values(@candidate_messages)
 
   @doc """
   Attaches the one handler that persists the import job outcomes.
@@ -215,10 +230,15 @@ defmodule SoundShelf.Library.ImportJobEvents do
     end
   end
 
-  # Only a fixed, allowlisted message is stored. A recorded timeout has its
-  # own message, an unknown reason becomes the internal error message.
+  # Only a fixed, allowlisted message is stored. A tagged candidate-phase
+  # failure of the preparation projects to the prepared-audio wording, a
+  # recorded timeout has its own message, an unknown reason becomes the
+  # internal error message.
   defp message(metadata) do
     case metadata do
+      %{result: {:error, {:candidate, reason}}} when is_atom(reason) ->
+        Map.get(@candidate_messages, reason, @internal_message)
+
       %{result: {:error, reason}} when is_atom(reason) ->
         Map.get(@safe_messages, reason, @internal_message)
 

@@ -155,6 +155,53 @@ defmodule SoundShelf.Library.ImportJobEventsTest do
     end
   end
 
+  test "maps the tagged candidate-phase failures to the prepared-audio messages" do
+    audiobook = accept_upload()
+
+    for {reason, message} <- [
+          decode_failed: "The prepared audio could not be decoded completely.",
+          duration_mismatch: "The prepared audio does not match the length of the source.",
+          metadata_mismatch: "The prepared audio does not match the book.",
+          chapter_mismatch: "The prepared audio lost its chapters.",
+          artwork_mismatch: "The prepared audio lost the attached artwork.",
+          loudness_out_of_range: "The prepared audio is not loudness normalized.",
+          true_peak_too_high: "The prepared audio is too loud."
+        ] do
+      ImportJobEvents.handle_event(
+        [:oban, :job, :exception],
+        %{},
+        failure_event(audiobook.id, %{result: {:error, {:candidate, reason}}}),
+        nil
+      )
+
+      assert Library.get_audiobook!(audiobook.id).last_error == message
+
+      # a stored candidate message survives the re-projection when it is read
+      assert ImportJobEvents.safe_message(message) == message
+    end
+
+    # the untagged atom keeps the published-master wording of the master phase
+    ImportJobEvents.handle_event(
+      [:oban, :job, :exception],
+      %{},
+      failure_event(audiobook.id, %{result: {:error, :decode_failed}}),
+      nil
+    )
+
+    assert Library.get_audiobook!(audiobook.id).last_error ==
+             "The published master could not be decoded completely."
+
+    # a tagged atom outside the seven gate atoms becomes the internal error
+    ImportJobEvents.handle_event(
+      [:oban, :job, :exception],
+      %{},
+      failure_event(audiobook.id, %{result: {:error, {:candidate, :invalid_media}}}),
+      nil
+    )
+
+    assert Library.get_audiobook!(audiobook.id).last_error == @internal_error
+  end
+
   test "maps a recorded timeout to a fixed safe error" do
     audiobook = accept_upload()
 
