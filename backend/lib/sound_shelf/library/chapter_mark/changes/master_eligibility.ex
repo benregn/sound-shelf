@@ -17,6 +17,7 @@ defmodule SoundShelf.Library.ChapterMark.Changes.MasterEligibility do
 
   alias SoundShelf.Audio
   alias SoundShelf.Library
+  alias SoundShelf.Library.MasterProbeGate
 
   @doc """
   Verifies the master of one audiobook is eligible for review edits.
@@ -109,13 +110,13 @@ defmodule SoundShelf.Library.ChapterMark.Changes.MasterEligibility do
   # composition. The composition reads the record's own state, so a
   # processing or failed book is refused before any file is probed, and its
   # outcome vocabulary is already the eligibility's own. The probe it speaks
-  # with is the eligibility's own gate: a master that cannot even be opened,
-  # or that holds nothing, is the bounded unavailability the resolution
-  # always promised rather than invalid media — exactly as the served
-  # resolution ordered it before the composition — and only a failure of
-  # the probe itself is invalid media.
+  # with is the shared standard gate of the owned master read: a master that
+  # cannot even be opened, or that holds nothing, is never probed — it is
+  # the master itself that is unavailable, exactly as the served resolution
+  # ordered it before the composition — and only a failure of the probe
+  # itself is invalid media.
   defp probed_master(audiobook_id, storage_root) do
-    private_arguments = %{probe: &eligibility_probe/1}
+    private_arguments = %{probe: MasterProbeGate.readable_probe(&Audio.probe/1)}
 
     private_arguments =
       if is_binary(storage_root) do
@@ -127,37 +128,6 @@ defmodule SoundShelf.Library.ChapterMark.Changes.MasterEligibility do
     case Library.probed_master(audiobook_id, private_arguments: private_arguments) do
       {:ok, %{outcome: :available, media: media}} -> {:ok, media}
       {:ok, %{outcome: outcome}} -> {:error, outcome}
-    end
-  end
-
-  # The gate the eligibility probes through. An unreadable or empty master
-  # is never probed: it is the master itself that is unavailable, and the
-  # review stays editable for no one while the file cannot even be read.
-  defp eligibility_probe(path) do
-    with :ok <- readable(path) do
-      case Audio.probe(path) do
-        {:ok, media} -> {:ok, media}
-        {:error, _reason} -> {:error, :invalid_media}
-      end
-    end
-  end
-
-  # The master has to be readable and it has to hold something, exactly the
-  # served resolution's own availability contract: open failure is
-  # unavailable, and so is a master that holds no bytes at all.
-  defp readable(path) do
-    case File.open(path, [:read, :binary, :non_blocking]) do
-      {:ok, file} ->
-        size = :file.position(file, :eof)
-        _closed = File.close(file)
-
-        case size do
-          {:ok, bytes} when is_integer(bytes) and bytes > 0 -> :ok
-          _empty_or_unknown -> {:error, :master_unavailable}
-        end
-
-      {:error, _reason} ->
-        {:error, :master_unavailable}
     end
   end
 

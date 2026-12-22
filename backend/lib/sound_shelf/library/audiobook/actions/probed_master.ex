@@ -26,6 +26,7 @@ defmodule SoundShelf.Library.Audiobook.Actions.ProbedMaster do
 
   alias SoundShelf.Audio
   alias SoundShelf.Library.Audiobook.Actions.ReadyMaster
+  alias SoundShelf.Library.MasterProbeGate
 
   typed_struct do
     field :outcome, :atom, allow_nil?: false
@@ -93,12 +94,8 @@ defmodule SoundShelf.Library.Audiobook.Actions.ProbedMaster do
     end
   end
 
-  # The default probe of the composition. A master that does not probe is
-  # invalid media; the raw substrate reason never leaves the composition.
-  defp probe(path) do
-    case Audio.probe(path) do
-      {:ok, media} -> {:ok, media}
-      {:error, _reason} -> {:error, :invalid_media}
-    end
-  end
+  # The default probe of the composition is the shared probe adaptation and
+  # nothing more: a master that does not probe is invalid media, with no
+  # readability gate of its own, exactly as the restore was always answered.
+  defp probe(path), do: MasterProbeGate.probe_media(path, &Audio.probe/1)
 end
