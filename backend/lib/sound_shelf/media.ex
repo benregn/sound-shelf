@@ -251,7 +251,9 @@ defmodule SoundShelf.Media do
   one and converted to seconds. MP3 preserves the first marked start; AAC/M4A
   writes its first chapter at zero because the muxer cannot carry a nonzero
   first chapter start. The chapter review and the write operation share this
-  derivation so the confirmed preview is what lands in the file.
+  derivation so the confirmed preview is what lands in the file. This is the
+  pure derivation for already typed server-side input; `write_chapters/3`
+  owns positions validation.
   """
   @spec chapter_plan([integer()], String.t()) :: [map()]
   defdelegate chapter_plan(positions_ms, codec), to: SoundShelf.Media.Chapters
@@ -279,6 +281,10 @@ defmodule SoundShelf.Media do
   singular `:chapter_mismatch` error remains the verification failure of a
   produced remux and keeps its retriable meaning.
 
+  Failure of the initial master probe is the explicit tagged error
+  `{:error, {:initial_probe, reason}}`: the tag lets the job preserve its
+  master-unavailability answer while keeping the concrete probe atom.
+
   The write remuxes the master with `-c copy`, so the compressed audio, the
   supported tags and the attached artwork are copied, never re-encoded. The
   remuxed candidate is verified against the current master before anything
@@ -294,7 +300,7 @@ defmodule SoundShelf.Media do
   missing.
   """
   @spec write_chapters(Storage.Master.t(), [integer()], keyword()) ::
-          {:ok, map()} | {:error, atom()}
+          {:ok, map()} | {:error, atom()} | {:error, {:initial_probe, atom()}}
   defdelegate write_chapters(reference, positions_ms, opts \\ []), to: SoundShelf.Media.Chapters
 
   @doc """
@@ -319,10 +325,12 @@ defmodule SoundShelf.Media do
   with a fresh hard-link claim for the live attempt. Once verified, that
   claim is atomically renamed over the master path, so the master path is
   never missing. A restored result carries the consumed backup's owned
-  relative path under `:restored_backup_path`.
+  relative path under `:restored_backup_path`. Failure of the initial
+  master probe uses the same explicit `{:initial_probe, reason}` error tag
+  as the write.
   """
   @spec restore_original_master(Storage.Master.t(), keyword()) ::
-          {:ok, map()} | {:error, atom()}
+          {:ok, map()} | {:error, atom()} | {:error, {:initial_probe, atom()}}
   defdelegate restore_original_master(reference, opts \\ []), to: SoundShelf.Media.Chapters
 
   @doc """

@@ -36,7 +36,7 @@ defmodule SoundShelf.Media.Chapters do
 
   def write_chapters(reference, positions_ms, opts \\ []) do
     with {:ok, master_path} <- Storage.resolve_master(reference, FFmpeg.storage_options(opts)),
-         {:ok, media} <- Audio.probe(master_path, FFmpeg.probe_options(opts)),
+         {:ok, media} <- probe_master(master_path, opts),
          {:ok, plan} <- write_plan(positions_ms, media) do
       case state_of(media.chapters, plan) do
         :match ->
@@ -73,7 +73,7 @@ defmodule SoundShelf.Media.Chapters do
 
   def restore_original_master(reference, opts \\ []) do
     with {:ok, master_path} <- Storage.resolve_master(reference, FFmpeg.storage_options(opts)),
-         {:ok, master_media} <- Audio.probe(master_path, FFmpeg.probe_options(opts)) do
+         {:ok, master_media} <- probe_master(master_path, opts) do
       case Map.get(master_media, :chapters) do
         chapters when chapters in [[], nil] ->
           {:ok, %{outcome: :already_chapterless}}
@@ -133,6 +133,18 @@ defmodule SoundShelf.Media.Chapters do
     end
   end
 
+  # The initial master probe is the operation's boundary with the job's
+  # old master-read composition. Its failure is tagged with the concrete
+  # probe atom so the worker can keep the master-unavailability retry
+  # contract without guessing the phase from atoms that later verification
+  # steps also use.
+  defp probe_master(master_path, opts) do
+    case Audio.probe(master_path, FFmpeg.probe_options(opts)) do
+      {:ok, media} -> {:ok, media}
+      {:error, reason} -> {:error, {:initial_probe, reason}}
+    end
+  end
+
   # The restore's own early chapter check of the backup: probe, codec and
   # layout first — a backup that fails them is answered with the contract's
   # own atoms — then the embedded-chapters refusal, before the contract
@@ -164,7 +176,10 @@ defmodule SoundShelf.Media.Chapters do
   # The AAC/M4A muxer writes the first chapter at zero no matter which start
   # the metadata carries, so a nonzero first start can never verify. It is
   # refused before the remux with its own reason instead of spending the
-  # remux to discover the same fact as a generic chapter mismatch.
+  # remux to discover the same fact as a generic chapter mismatch. Positions
+  # input makes that unreachable through the public operation — the shared
+  # derivation always writes the AAC zero — so the guard remains only as the
+  # invariant beside the rule it protects.
   defp check_first_chapter_start(%{codec: "aac"}, [%{start_ms: start_ms} | _rest])
        when start_ms != 0,
        do: {:error, :first_chapter_not_at_zero}

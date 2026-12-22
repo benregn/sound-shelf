@@ -132,6 +132,9 @@ defmodule SoundShelf.Library.ChapterWriteWorker do
       {:ok, %{outcome: :chapters_mismatch}} ->
         {:discard, :chapters_mismatch}
 
+      {:error, {:initial_probe, reason}} ->
+        initial_probe_failed(audiobook_id, reason)
+
       {:error, reason} ->
         operation_failed(audiobook_id, reason)
     end
@@ -155,6 +158,9 @@ defmodule SoundShelf.Library.ChapterWriteWorker do
 
       {:error, :backup_missing} ->
         {:discard, :no_backup}
+
+      {:error, {:initial_probe, reason}} ->
+        initial_probe_failed(audiobook_id, reason)
 
       {:error, reason} ->
         operation_failed(audiobook_id, reason)
@@ -241,6 +247,15 @@ defmodule SoundShelf.Library.ChapterWriteWorker do
       root when is_binary(root) -> %{storage_root: root}
       _root -> %{}
     end
+  end
+
+  # The initial probe belonged to the master-read composition before the
+  # operations were deepened. Its worker-facing answer stays the old
+  # retriable master unavailability, while the warning keeps the concrete
+  # probe atom the operation carried across the boundary.
+  defp initial_probe_failed(audiobook_id, reason) do
+    warning(audiobook_id, reason)
+    {:error, :master_unavailable}
   end
 
   defp operation_failed(audiobook_id, reason) do
