@@ -257,42 +257,45 @@ defmodule SoundShelf.Media do
   defdelegate chapter_plan(positions_ms, codec), to: SoundShelf.Media.Chapters
 
   @doc """
-  Writes chapter metadata into the book's published master without re-encoding.
+  Writes the chapters of a book's draft positions into its published master
+  without re-encoding.
 
-  The reference is the book's owned master reference. `chapters` is a
-  nonempty list of `%{start: seconds, title: label}` marks in playback order:
-  starts are non-negative, finite, strictly increasing at least one
-  millisecond apart and inside the master's duration, and labels are
-  nonempty bounded text without control characters. Each chapter ends where
-  the next one starts; the last ends at the master's container duration.
+  The reference is the book's owned master reference. `positions_ms` is a
+  nonempty list of distinct non-negative integer millisecond positions inside
+  the master's duration. The operation probes the master once, derives the
+  codec-adjusted `"Chapter N"` write plan itself and answers the file's own
+  truth before it writes:
 
-  The operation remuxes the master with `-c copy`, so the compressed audio,
-  the supported tags and the attached artwork are copied, never re-encoded.
-  The remuxed candidate is verified against the current master before
-  anything is replaced: the compressed audio stream hash must be identical,
-  the supported tags and the artwork must match, and the probed chapters
-  must carry exactly the requested ordered times and labels within one
-  millisecond — the container timebase the generated fixtures proved. A
-  failed verification leaves the master byte-identical.
+  - `%{outcome: :already_written}` — the embedded chapters already are that
+    pending write, so an interrupted attempt has nothing left to do;
+  - `%{outcome: :chapters_mismatch}` — the master carries other chapters,
+    which are never silently replaced;
+  - `%{outcome: :written, backup_path: path}` — a chapterless master was
+    remuxed and replaced, and the original is the private backup at `path`.
 
-  A master that already carries embedded chapters is refused with
-  `:chapters_exist` before anything is written: the chapter helper exists
-  for chapterless books, and rewriting would silently replace them.
+  Empty, malformed, duplicate, negative or out-of-duration positions are
+  refused with `{:error, :invalid_chapters}`. The plural
+  `:chapters_mismatch` outcome is the pre-write file classification; the
+  singular `:chapter_mismatch` error remains the verification failure of a
+  produced remux and keeps its retriable meaning.
+
+  The write remuxes the master with `-c copy`, so the compressed audio, the
+  supported tags and the attached artwork are copied, never re-encoded. The
+  remuxed candidate is verified against the current master before anything
+  is replaced: the compressed audio stream hash must be identical, the
+  supported tags and the artwork must match, and the probed chapters must
+  carry exactly the derived ordered times and titles within one millisecond.
+  A failed verification leaves the master byte-identical.
 
   AAC/M4A muxers write the first chapter at 0:00 no matter which start the
-  metadata carries, so an AAC/M4A caller passes its format-specific starts
-  with chapter 1 at 0.0 — anything else is refused with
-  `:first_chapter_not_at_zero` before the remux is even attempted. MP3
-  preserves a nonzero first start.
-
-  The replacement itself is `SoundShelf.Storage.replace_master/3`: the
-  original is kept as a private backup inside the book's `.pre-chapters`
-  directory and the master path is never missing. The result carries the
-  backup's owned relative path under `:backup_path`.
+  metadata carries, so the derivation writes chapter 1 at zero there. MP3
+  preserves a nonzero first start. The replacement itself is
+  `SoundShelf.Storage.replace_master/3`, so the master path is never
+  missing.
   """
-  @spec write_chapters(Storage.Master.t(), [map()], keyword()) ::
+  @spec write_chapters(Storage.Master.t(), [integer()], keyword()) ::
           {:ok, map()} | {:error, atom()}
-  defdelegate write_chapters(reference, chapters, opts \\ []), to: SoundShelf.Media.Chapters
+  defdelegate write_chapters(reference, positions_ms, opts \\ []), to: SoundShelf.Media.Chapters
 
   @doc """
   Restores the verified pre-chapters original of a book's published master.
@@ -304,39 +307,23 @@ defmodule SoundShelf.Media do
   the same supported codec, container, sample rate and channel layout as the
   current master, carry no embedded chapters, keep the compressed audio
   stream byte-identical and preserve the same supported tags and attached
-  artwork. A failed verification leaves the chaptered master untouched.
+  artwork. A failed verification leaves the chaptered master untouched. A
+  backup that itself carries chapters is refused with `:chapters_exist`;
+  that atom now belongs only to this backup corruption, never to chapters
+  already present in the master being written.
 
-  No remux or copy is needed: the backup already is the original file. The
-  storage operation protects it with a fresh hard-link claim for the live
-  attempt. Once verified, that claim is atomically renamed over the master
-  path, so the master path is never missing. The result carries the consumed
-  backup's owned relative path under `:restored_backup_path`.
+  The operation probes the master once and answers the file's own truth
+  first: a chapterless master is `%{outcome: :already_chapterless}` and no
+  backup is consumed. For a chaptered master, no remux or copy is needed:
+  the backup already is the original file. The storage operation protects it
+  with a fresh hard-link claim for the live attempt. Once verified, that
+  claim is atomically renamed over the master path, so the master path is
+  never missing. A restored result carries the consumed backup's owned
+  relative path under `:restored_backup_path`.
   """
   @spec restore_original_master(Storage.Master.t(), keyword()) ::
           {:ok, map()} | {:error, atom()}
   defdelegate restore_original_master(reference, opts \\ []), to: SoundShelf.Media.Chapters
-
-  @doc """
-  Compares the master's embedded chapters against a write the caller intends.
-
-  The chapters are the same write-shaped list `write_chapters/3` accepts —
-  starts in seconds, format-adjusted by the caller — and the comparison is
-  the write's own verification: the same plan against the probed duration,
-  the same one-millisecond tolerance. The answer is one of three states:
-
-  - `:absent` — the master carries no chapters, so the write is still owed;
-  - `:match` — the master's chapters are the intended write, so an
-    interrupted attempt has nothing left to do;
-  - `:mismatch` — the master carries other chapters, so the intended write
-    must not be attempted: rewriting would silently replace them.
-
-  The job layer asks this question on every attempt, so a retry after an
-  interruption past the replacement finishes without rewriting and a book
-  that drifted away from its draft is refused instead of clobbered.
-  """
-  @spec chapters_state(Storage.Master.t(), [map()], keyword()) ::
-          {:ok, :absent | :match | :mismatch} | {:error, atom()}
-  defdelegate chapters_state(reference, chapters, opts \\ []), to: SoundShelf.Media.Chapters
 
   @doc """
   Verifies an already published master against the retained owned source.

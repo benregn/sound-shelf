@@ -117,6 +117,7 @@ defmodule SoundShelf.Library.Audiobook do
   alias SoundShelf.Library.Audiobook.Actions.ExecutionStatus
   alias SoundShelf.Library.Audiobook.Actions.MasterDownload
   alias SoundShelf.Library.Audiobook.Actions.ProbedMaster
+  alias SoundShelf.Library.Audiobook.Actions.ReadyMaster
   alias SoundShelf.Library.Audiobook.Actions.RestoreOriginal
   alias SoundShelf.Library.Audiobook.Actions.RestoreOriginalStatus
   alias SoundShelf.Library.Audiobook.Actions.SaveChapters
@@ -695,6 +696,33 @@ defmodule SoundShelf.Library.Audiobook do
 
       run fn input, _context ->
         ExecutionStatus.read(input.arguments.audiobook_id)
+      end
+    end
+
+    action :ready_master, ReadyMaster do
+      description "Resolves the owned ready-master reference of an audiobook."
+
+      argument :audiobook_id, :string do
+        allow_nil? false
+
+        description """
+        The ID of the audiobook whose owned master reference is resolved. It is
+        the only ordinary input: no caller chooses a path, a filename or a root.
+        """
+      end
+
+      argument :storage_root, :string do
+        allow_nil? true
+        public? false
+
+        description """
+        The storage root of this call. Production leaves it unset and uses the
+        configured root.
+        """
+      end
+
+      run fn input, _context ->
+        ReadyMaster.outcome(input.arguments.audiobook_id, input.arguments[:storage_root])
       end
     end
 

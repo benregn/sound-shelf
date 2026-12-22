@@ -5,9 +5,11 @@ defmodule SoundShelf.Library.Audiobook.Actions.ProbedMaster do
   One reload, ready check and owned resolution through `ReadyMaster`, then
   one probe of the resolved master. Every consumer that needs the master's
   own media truth — the chapter-write eligibility, the delivery validation,
-  the restore, the chapters page and the chapter-write worker — reads it
-  through this one composition instead of rebuilding the resolution and
-  probe chain itself.
+  the restore action and the chapters page — reads it through this one
+  composition instead of rebuilding the resolution and probe chain itself.
+  The chapter-write worker is deliberately not one of them: it needs only
+  the owned reference because the media operation now probes and decides
+  the file whole.
 
   The outcome vocabulary is the composition's own: an absent record is
   `:not_found`, a record that is not ready is `:not_ready`, every other
