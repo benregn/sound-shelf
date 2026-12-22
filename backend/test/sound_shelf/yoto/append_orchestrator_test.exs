@@ -1,0 +1,682 @@
+defmodule SoundShelf.Yoto.AppendOrchestratorTest do
+  @moduledoc """
+  Crash, replay, verification and target-hold coverage of the append
+  orchestrator against a controlled HTTP provider.
+
+  Every test uses the controlled provider boundary. No real network
+  traffic occurs. Playlist-update POST counts are exact: a write the
+  provider never recorded cannot exist, and one it recorded was written.
+  """
+
+  use SoundShelf.DataCase, async: false
+
+  import SoundShelf.Yoto.VaultFixture, only: [install_synthetic_vault: 1]
+
+  alias SoundShelf.Repo
+  alias SoundShelf.Yoto
+  alias SoundShelf.Yoto.AppendOrchestrator
+  alias SoundShelf.Yoto.Client
+  alias SoundShelf.Yoto.DeliveryFixture
+  alias SoundShelf.Yoto.ProviderStub
+
+  setup :install_synthetic_vault
+  setup {SoundShelf.TmpCase, :setup_tmp_dir}
+
+  @playlist_id "hyR7v"
+  @playlist_title "Bedtime Stories"
+  @owner_user_id "auth0|owner-123"
+  @other_playlist_id "3JJ14"
+  @transcoded_hash "ZCLKqoOhYCsXwwANZyIoaKSPHO8np9ohLD36dtGfjQE"
+  @track_reference "yoto:#" <> @transcoded_hash
+
+  setup %{tmp_dir: root} do
+    Req.Test.verify_on_exit!()
+    Process.put({Client, :req_test_options}, plug: {Req.Test, self()})
+
+    {:ok, root: root}
+  end
+
+  describe "successful append" do
+    test "orchestrator runs the full flow without Oban mechanics", %{root: root} do
+      {_fixture, append} = accepted_append(root)
+      stub_provider(happy_responses())
+
+      assert :ok = AppendOrchestrator.run(append.id)
+
+      persisted = Yoto.get_append!(append.id)
+      assert persisted.status == :appended
+      assert persisted.failure_code == nil
+      assert persisted.claim_chapter_key == "02"
+      assert persisted.claim_track_reference == @track_reference
+      assert is_binary(persisted.claim_digest)
+
+      kinds = ProviderStub.provider_request_kinds(7)
+      assert kinds == [:upload_url, :put, :poll, :list_mine, :get_card, :update, :get_card]
+    end
+
+    test "drains the real job through the queue", %{root: root} do
+      {_fixture, append} = accepted_append(root)
+      stub_provider(happy_responses())
+
+      assert %{success: 1, failure: 0} = drain_yoto()
+
+      persisted = Yoto.get_append!(append.id)
+      assert persisted.status == :appended
+    end
+
+    test "checksum reuse skips PUT but still writes and verifies", %{root: root} do
+      {_fixture, append} = accepted_append(root)
+      stub_provider(happy_reuse_responses())
+
+      assert :ok = AppendOrchestrator.run(append.id)
+      assert Yoto.get_append!(append.id).status == :appended
+
+      kinds = ProviderStub.provider_request_kinds(6)
+      assert kinds == [:upload_url, :poll, :list_mine, :get_card, :update, :get_card]
+    end
+
+    test "a non-pending append is a no-op", %{root: root} do
+      {_fixture, append} = accepted_append(root)
+      stub_provider(happy_responses())
+      assert :ok = AppendOrchestrator.run(append.id)
+      assert Yoto.get_append!(append.id).status == :appended
+      ProviderStub.receive_provider_requests(7)
+
+      # Running again on the settled append sends nothing.
+      assert :ok = AppendOrchestrator.run(append.id)
+      refute_received {:provider_request, _request}
+    end
+  end
+
+  describe "pre-write failure" do
+    test "master upload failure fails the append with zero update POSTs", %{root: root} do
+      {_fixture, append} = accepted_append(root)
+
+      stub_provider([
+        {:upload_url, {:transport, :econnrefused}}
+      ])
+
+      assert :ok = AppendOrchestrator.run(append.id)
+
+      persisted = Yoto.get_append!(append.id)
+      assert persisted.status == :failed
+      assert persisted.failure_code == :upload_failed
+      assert persisted.claim_chapter_key == nil
+
+      ProviderStub.receive_provider_requests(1)
+      refute_received {:provider_request, %{kind: :update}}
+    end
+
+    test "transcode failure fails the append with zero update POSTs", %{root: root} do
+      {_fixture, append} = accepted_append(root)
+
+      stub_provider([
+        ProviderStub.upload_url_response(),
+        {:put, {:empty, 200}},
+        {:poll, {:json, 200, %{"transcode" => %{"error" => "bad audio"}}}}
+      ])
+
+      assert :ok = AppendOrchestrator.run(append.id)
+
+      persisted = Yoto.get_append!(append.id)
+      assert persisted.status == :failed
+      assert persisted.failure_code == :transcode_failed
+
+      ProviderStub.receive_provider_requests(3)
+      refute_received {:provider_request, %{kind: :update}}
+    end
+
+    test "target missing pre-write refuses with zero update POSTs", %{root: root} do
+      {_fixture, append} = accepted_append(root)
+
+      stub_provider([
+        ProviderStub.upload_url_response(),
+        {:put, {:empty, 200}},
+        {:poll, {:json, 200, ProviderStub.ready_transcode()}},
+        ProviderStub.list_mine_response([]),
+        ProviderStub.get_card_not_found_response()
+      ])
+
+      assert :ok = AppendOrchestrator.run(append.id)
+
+      persisted = Yoto.get_append!(append.id)
+      assert persisted.status == :refused
+      assert persisted.failure_code == :target_missing
+
+      ProviderStub.receive_provider_requests(5)
+      refute_received {:provider_request, %{kind: :update}}
+    end
+
+    test "target foreign pre-write refuses with zero update POSTs", %{root: root} do
+      {_fixture, append} = accepted_append(root)
+
+      stub_provider([
+        ProviderStub.upload_url_response(),
+        {:put, {:empty, 200}},
+        {:poll, {:json, 200, ProviderStub.ready_transcode()}},
+        ProviderStub.list_mine_response([]),
+        ProviderStub.get_card_forbidden_response()
+      ])
+
+      assert :ok = AppendOrchestrator.run(append.id)
+
+      persisted = Yoto.get_append!(append.id)
+      assert persisted.status == :refused
+      assert persisted.failure_code == :target_foreign
+
+      ProviderStub.receive_provider_requests(5)
+      refute_received {:provider_request, %{kind: :update}}
+    end
+
+    test "target owner changed refuses with zero update POSTs", %{root: root} do
+      {_fixture, append} = accepted_append(root)
+
+      changed_card = Map.put(valid_card(), "userId", "auth0|different-owner")
+
+      stub_provider([
+        ProviderStub.upload_url_response(),
+        {:put, {:empty, 200}},
+        {:poll, {:json, 200, ProviderStub.ready_transcode()}},
+        ProviderStub.list_mine_response([{@playlist_id, @playlist_title}]),
+        ProviderStub.get_card_response(changed_card)
+      ])
+
+      assert :ok = AppendOrchestrator.run(append.id)
+
+      persisted = Yoto.get_append!(append.id)
+      assert persisted.status == :refused
+      assert persisted.failure_code == :target_owner_changed
+
+      ProviderStub.receive_provider_requests(5)
+      refute_received {:provider_request, %{kind: :update}}
+    end
+  end
+
+  describe "post-claim write outcomes" do
+    test "validated 4xx write rejection is refused, not unconfirmed", %{root: root} do
+      {_fixture, append} = accepted_append(root)
+
+      stub_provider(
+        pre_write_responses() ++
+          [ProviderStub.update_rejected_response()]
+      )
+
+      assert :ok = AppendOrchestrator.run(append.id)
+
+      persisted = Yoto.get_append!(append.id)
+      assert persisted.status == :refused
+      assert persisted.failure_code == :write_rejected
+
+      requests = ProviderStub.receive_provider_requests(6)
+
+      assert Enum.map(requests, & &1.kind) == [
+               :upload_url,
+               :put,
+               :poll,
+               :list_mine,
+               :get_card,
+               :update
+             ]
+    end
+
+    test "ambiguous write outcome becomes unconfirmed", %{root: root} do
+      {_fixture, append} = accepted_append(root)
+
+      stub_provider(
+        pre_write_responses() ++
+          [{:update, {:empty, 500}}]
+      )
+
+      assert :ok = AppendOrchestrator.run(append.id)
+
+      persisted = Yoto.get_append!(append.id)
+      assert persisted.status == :unconfirmed
+      assert persisted.failure_code == nil
+      assert persisted.claim_chapter_key == "02"
+
+      requests = ProviderStub.receive_provider_requests(6)
+
+      assert Enum.map(requests, & &1.kind) == [
+               :upload_url,
+               :put,
+               :poll,
+               :list_mine,
+               :get_card,
+               :update
+             ]
+    end
+
+    test "transport failure on write becomes unconfirmed", %{root: root} do
+      {_fixture, append} = accepted_append(root)
+
+      stub_provider(
+        pre_write_responses() ++
+          [{:update, {:transport, :timeout}}]
+      )
+
+      assert :ok = AppendOrchestrator.run(append.id)
+
+      persisted = Yoto.get_append!(append.id)
+      assert persisted.status == :unconfirmed
+
+      requests = ProviderStub.receive_provider_requests(6)
+
+      assert Enum.map(requests, & &1.kind) == [
+               :upload_url,
+               :put,
+               :poll,
+               :list_mine,
+               :get_card,
+               :update
+             ]
+    end
+
+    test "no second write is ever sent after unconfirmed", %{root: root} do
+      {_fixture, append} = accepted_append(root)
+
+      stub_provider(
+        pre_write_responses() ++
+          [{:update, {:empty, 500}}]
+      )
+
+      assert :ok = AppendOrchestrator.run(append.id)
+      assert Yoto.get_append!(append.id).status == :unconfirmed
+      ProviderStub.receive_provider_requests(6)
+
+      # Re-running the orchestrator on the unconfirmed append is a no-op.
+      assert :ok = AppendOrchestrator.run(append.id)
+      refute_received {:provider_request, _request}
+    end
+  end
+
+  describe "verification" do
+    test "verification lag then consistency succeeds", %{root: root} do
+      {_fixture, append} = accepted_append(root)
+      Process.put({AppendOrchestrator, :sleep}, fn _ms -> :ok end)
+
+      stale_card = valid_card()
+
+      stub_provider(
+        pre_write_responses() ++
+          [
+            ProviderStub.update_response(),
+            ProviderStub.get_card_response(stale_card),
+            ProviderStub.get_card_response(stale_card),
+            ProviderStub.get_card_response(updated_card())
+          ]
+      )
+
+      assert :ok = AppendOrchestrator.run(append.id)
+
+      persisted = Yoto.get_append!(append.id)
+      assert persisted.status == :appended
+
+      requests = ProviderStub.receive_provider_requests(9)
+      kinds = Enum.map(requests, & &1.kind)
+
+      assert kinds == [
+               :upload_url,
+               :put,
+               :poll,
+               :list_mine,
+               :get_card,
+               :update,
+               :get_card,
+               :get_card,
+               :get_card
+             ]
+    end
+
+    test "verification mismatch becomes unconfirmed", %{root: root} do
+      {_fixture, append} = accepted_append(root)
+      Process.put({AppendOrchestrator, :sleep}, fn _ms -> :ok end)
+
+      damaged_card = damage_first_chapter(updated_card())
+
+      stub_provider(
+        pre_write_responses() ++
+          [
+            ProviderStub.update_response(),
+            ProviderStub.get_card_response(damaged_card)
+          ]
+      )
+
+      assert :ok = AppendOrchestrator.run(append.id)
+
+      persisted = Yoto.get_append!(append.id)
+      assert persisted.status == :unconfirmed
+
+      # A mismatch is final, not lag: one verification read suffices.
+      ProviderStub.receive_provider_requests(7)
+    end
+  end
+
+  describe "target hold" do
+    test "snoozes when another append holds the same target", %{root: root} do
+      {_fixture, first} = accepted_append(root)
+      {second_fixture, _second} = accepted_second_append(root, first)
+
+      # Manually claim the first append to simulate an in-progress write.
+      {:ok, claimed} =
+        Yoto.claim_append_write(first, %{
+          claim_chapter_key: "02",
+          claim_track_reference: @track_reference,
+          claim_digest: "abc123"
+        })
+
+      assert claimed.status == :appending
+
+      # The second append for the same playlist snoozes.
+      second_append = Repo.get_by!(SoundShelf.Yoto.Append, audiobook_id: second_fixture.ready.id)
+      assert {:snooze, seconds} = AppendOrchestrator.run(second_append.id)
+      assert seconds > 0
+
+      # No requests were made for the second append.
+      refute_received {:provider_request, %{kind: :update}}
+    end
+
+    test "unrelated target proceeds despite hold on another target", %{root: root} do
+      {_fixture, first} = accepted_append(root)
+
+      # Claim the first append.
+      {:ok, _claimed} =
+        Yoto.claim_append_write(first, %{
+          claim_chapter_key: "02",
+          claim_track_reference: @track_reference,
+          claim_digest: "abc123"
+        })
+
+      # Accept an append to a different playlist.
+      other_fixture = ready_fixture(root)
+      stub_other_target_valid()
+
+      assert {:ok, other_append} =
+               Yoto.accept_append(other_fixture.ready.id, @other_playlist_id,
+                 private_arguments: %{storage_root: other_fixture.storage_root}
+               )
+
+      # Drain the acceptance-time provider reads.
+      ProviderStub.receive_provider_requests(2)
+
+      # The unrelated target proceeds despite the hold.
+      stub_provider(happy_responses(@other_playlist_id))
+      assert :ok = AppendOrchestrator.run(other_append.id)
+      assert Yoto.get_append!(other_append.id).status == :appended
+    end
+  end
+
+  describe "operator recovery" do
+    test "confirm applied settles an unconfirmed append", %{root: root} do
+      {_fixture, append} = accepted_append(root)
+
+      stub_provider(
+        pre_write_responses() ++
+          [{:update, {:empty, 500}}]
+      )
+
+      assert :ok = AppendOrchestrator.run(append.id)
+      assert Yoto.get_append!(append.id).status == :unconfirmed
+      ProviderStub.receive_provider_requests(6)
+
+      unconfirmed = Yoto.get_append!(append.id)
+      assert {:ok, settled} = Yoto.confirm_append_applied(unconfirmed)
+      assert settled.status == :appended
+    end
+
+    test "confirm not-applied settles an unconfirmed append as failed", %{root: root} do
+      {_fixture, append} = accepted_append(root)
+
+      stub_provider(
+        pre_write_responses() ++
+          [{:update, {:empty, 500}}]
+      )
+
+      assert :ok = AppendOrchestrator.run(append.id)
+      assert Yoto.get_append!(append.id).status == :unconfirmed
+      ProviderStub.receive_provider_requests(6)
+
+      unconfirmed = Yoto.get_append!(append.id)
+
+      assert {:ok, settled} =
+               Yoto.confirm_append_not_applied(unconfirmed, %{confirm_not_applied: true})
+
+      assert settled.status == :failed
+    end
+
+    test "confirm not-applied requires explicit confirmation", %{root: root} do
+      {_fixture, append} = accepted_append(root)
+
+      stub_provider(
+        pre_write_responses() ++
+          [{:update, {:empty, 500}}]
+      )
+
+      assert :ok = AppendOrchestrator.run(append.id)
+      assert Yoto.get_append!(append.id).status == :unconfirmed
+      ProviderStub.receive_provider_requests(6)
+
+      unconfirmed = Yoto.get_append!(append.id)
+
+      assert {:error, _error} =
+               Yoto.confirm_append_not_applied(unconfirmed, %{confirm_not_applied: false})
+    end
+  end
+
+  # -- Fixtures --
+
+  defp accepted_append(root) do
+    fixture = ready_fixture(root)
+    DeliveryFixture.connect()
+    stub_target_valid()
+
+    assert {:ok, append} =
+             Yoto.accept_append(fixture.ready.id, @playlist_id,
+               private_arguments: %{storage_root: fixture.storage_root}
+             )
+
+    # Drain the acceptance-time provider reads.
+    ProviderStub.receive_provider_requests(2)
+
+    {fixture, append}
+  end
+
+  # The master must live in the configured storage root so the orchestrator's
+  # media pipeline can read it. Only the input staging uses the temp dir.
+  defp ready_fixture(root) do
+    storage_root = DeliveryFixture.configured_storage_root()
+    input_root = Path.join(root, "input-#{System.unique_integer([:positive])}")
+
+    fixture =
+      DeliveryFixture.ready_audiobook_in_storage(storage_root, input_root, nil)
+
+    ExUnit.Callbacks.on_exit(fn ->
+      File.rm_rf(Path.join(storage_root, fixture.ready.storage_directory))
+    end)
+
+    fixture
+  end
+
+  defp accepted_second_append(root, first_append) do
+    second_fixture = ready_fixture(root)
+    stub_target_valid()
+
+    assert {:ok, second_append} =
+             Yoto.accept_append(second_fixture.ready.id, @playlist_id,
+               private_arguments: %{storage_root: second_fixture.storage_root}
+             )
+
+    # Drain the acceptance-time provider reads.
+    ProviderStub.receive_provider_requests(2)
+
+    # Suppress unused variable warning — the pair constraint means the second
+    # append is only useful once the first settles.
+    _unused = first_append
+
+    {second_fixture, second_append}
+  end
+
+  # The controlled provider sequence for the media pipeline plus the
+  # pre-write authorization reads.
+  defp pre_write_responses do
+    [
+      ProviderStub.upload_url_response(),
+      {:put, {:empty, 200}},
+      {:poll, {:json, 200, ProviderStub.ready_transcode()}},
+      ProviderStub.list_mine_response([{@playlist_id, @playlist_title}]),
+      ProviderStub.get_card_response(valid_card())
+    ]
+  end
+
+  defp happy_responses(playlist_id \\ @playlist_id) do
+    card = if playlist_id == @playlist_id, do: valid_card(), else: other_valid_card()
+    updated = if playlist_id == @playlist_id, do: updated_card(), else: other_updated_card()
+
+    [
+      ProviderStub.upload_url_response(),
+      {:put, {:empty, 200}},
+      {:poll, {:json, 200, ProviderStub.ready_transcode()}},
+      ProviderStub.list_mine_response([{playlist_id, @playlist_title}]),
+      ProviderStub.get_card_response(card),
+      ProviderStub.update_response(),
+      ProviderStub.get_card_response(updated)
+    ]
+  end
+
+  defp happy_reuse_responses do
+    [
+      ProviderStub.reuse_upload_url_response(),
+      {:poll, {:json, 200, ProviderStub.ready_transcode()}},
+      ProviderStub.list_mine_response([{@playlist_id, @playlist_title}]),
+      ProviderStub.get_card_response(valid_card()),
+      ProviderStub.update_response(),
+      ProviderStub.get_card_response(updated_card())
+    ]
+  end
+
+  # -- Card fixtures --
+
+  defp valid_card do
+    %{
+      "cardId" => @playlist_id,
+      "title" => @playlist_title,
+      "userId" => @owner_user_id,
+      "content" => %{
+        "chapters" => [first_chapter()],
+        "playbackType" => "linear",
+        "config" => %{"resumeTimeout" => 2_592_000}
+      },
+      "metadata" => %{
+        "cover" => %{"imageL" => "https://card-content.example.test/cover"},
+        "media" => %{"duration" => 60, "fileSize" => 480_000}
+      },
+      "createdAt" => "2026-12-21T19:53:05.879Z",
+      "updatedAt" => "2026-12-21T19:53:06.028Z"
+    }
+  end
+
+  # The post-write card: original chapters plus the appended chapter.
+  # The appended chapter key is "02" because the original has one chapter
+  # with key "01".
+  defp updated_card do
+    card = valid_card()
+    chapters = card["content"]["chapters"] ++ [appended_chapter()]
+    put_in(card, ["content", "chapters"], chapters)
+  end
+
+  defp first_chapter do
+    %{
+      "key" => "01",
+      "title" => "Chapter 01",
+      "tracks" => [
+        %{
+          "key" => "01",
+          "title" => "A track",
+          "trackUrl" => "yoto:#gGjBUzB6qONorFiFFe9QXV1iZmbp65-5ty6hCzIA_LQ",
+          "type" => "audio",
+          "duration" => 60,
+          "fileSize" => 480_000,
+          "channels" => "mono",
+          "format" => "opus",
+          "overlayLabel" => "1",
+          "display" => nil,
+          "ambient" => nil
+        }
+      ],
+      "display" => %{"icon16x16" => nil},
+      "duration" => 60,
+      "fileSize" => 480_000,
+      "availableFrom" => nil,
+      "ambient" => nil
+    }
+  end
+
+  defp appended_chapter do
+    %{
+      "key" => "02",
+      "title" => "The Long Book",
+      "tracks" => [
+        %{
+          "key" => "01",
+          "title" => "The Long Book",
+          "trackUrl" => @track_reference,
+          "type" => "audio",
+          "duration" => 59.5,
+          "fileSize" => 1_536_000,
+          "channels" => "stereo",
+          "format" => "aac",
+          "overlayLabel" => "1",
+          "display" => nil,
+          "ambient" => nil
+        }
+      ],
+      "display" => %{"icon16x16" => nil},
+      "duration" => 59.5,
+      "fileSize" => 1_536_000,
+      "availableFrom" => nil,
+      "ambient" => nil
+    }
+  end
+
+  # Damages the first chapter title in the updated card so the digest
+  # mismatches: the addition is present but preservation is broken.
+  defp damage_first_chapter(card) do
+    chapters =
+      List.update_at(card["content"]["chapters"], 0, &Map.put(&1, "title", "DAMAGED"))
+
+    put_in(card, ["content", "chapters"], chapters)
+  end
+
+  defp other_valid_card do
+    valid_card() |> Map.put("cardId", @other_playlist_id)
+  end
+
+  defp other_updated_card do
+    updated_card() |> Map.put("cardId", @other_playlist_id)
+  end
+
+  defp stub_target_valid do
+    Req.Test.stub(
+      self(),
+      ProviderStub.plug(self(), [
+        ProviderStub.list_mine_response([{@playlist_id, @playlist_title}]),
+        ProviderStub.get_card_response(valid_card())
+      ])
+    )
+  end
+
+  defp stub_other_target_valid do
+    Req.Test.stub(
+      self(),
+      ProviderStub.plug(self(), [
+        ProviderStub.list_mine_response([{@other_playlist_id, @playlist_title}]),
+        ProviderStub.get_card_response(other_valid_card())
+      ])
+    )
+  end
+
+  defp stub_provider(responses) do
+    Req.Test.stub(self(), ProviderStub.plug(self(), responses))
+  end
+
+  defp drain_yoto, do: Oban.drain_queue(queue: :yoto)
+end

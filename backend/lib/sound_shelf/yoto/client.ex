@@ -216,6 +216,28 @@ defmodule SoundShelf.Yoto.Client do
   end
 
   @doc """
+  Updates one existing playlist. The payload must carry the target's `cardId`;
+  this function never creates. A validated 4xx is a definite refusal — the
+  provider understood and rejected the write. Everything else is ambiguous
+  because the request may have reached Yoto.
+  """
+  @spec update_playlist(String.t(), map()) :: :ok | {:error, :rejected | :ambiguous}
+  def update_playlist(token, payload) when is_binary(token) and is_map(payload) do
+    options = [method: :post, url: "/content", json: payload]
+
+    case api_request(token, @api_timeout_ms, options) do
+      {:ok, %{status: 200}} ->
+        :ok
+
+      {:ok, %{status: status}} when status in 400..499 ->
+        {:error, :rejected}
+
+      _unproven_response_or_error ->
+        {:error, :ambiguous}
+    end
+  end
+
+  @doc """
   Lists the owned MYO cards of the authenticated account.
 
   The vendored schema exposes no pagination: the one `cards` array is the

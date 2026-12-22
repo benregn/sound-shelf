@@ -28,15 +28,12 @@ defmodule SoundShelf.Yoto.DeliveryOrchestrator do
 
   alias SoundShelf.AshError
   alias SoundShelf.Library
-  alias SoundShelf.Storage
   alias SoundShelf.Yoto
-  alias SoundShelf.Yoto.AccessToken
   alias SoundShelf.Yoto.Client
+  alias SoundShelf.Yoto.MediaUpload
 
   require Logger
 
-  @max_size_bytes 100_000_000
-  @hash_chunk_bytes 1_048_576
   @title_length 140
 
   @doc "Runs the delivery flow for one persisted pending delivery ID."
@@ -55,58 +52,22 @@ defmodule SoundShelf.Yoto.DeliveryOrchestrator do
   end
 
   defp deliver(delivery) do
-    case prepare_delivery(delivery) do
-      {:ok, prepared} -> claim_and_create(delivery, prepared)
+    case MediaUpload.upload(delivery.audiobook_id) do
+      {:ok, uploaded} -> build_create_payload(delivery, uploaded)
       {:error, code} -> fail_before_create(delivery, code)
     end
   end
 
-  defp prepare_delivery(delivery) do
-    with {:ok, master} <- master(delivery.audiobook_id) do
-      master_view_delivery(delivery, master)
-    end
-  end
-
-  # The storage bracket owns the view's creation and release: the checksum,
-  # the upload and everything downstream read exactly the one consistent
-  # version it names. An acquisition failure is the same unavailable master
-  # it has always been.
-  defp master_view_delivery(delivery, master) do
-    case Storage.with_stable_view(
-           master.reference,
-           &prepare_stable_delivery(delivery, %{master | path: &1})
-         ) do
-      {:error, reason}
-      when reason in [
-             :master_missing,
-             :not_owned,
-             :unsafe_file,
-             :unsafe_storage_root,
-             :invalid_reference,
-             :view_failed
-           ] ->
-        {:error, :master_unavailable}
-
-      result ->
-        result
-    end
-  end
-
-  defp prepare_stable_delivery(delivery, master) do
-    # The size check runs on the view before any network I/O, so the
-    # checksum and the upload below describe exactly the version the
-    # provider is told about.
-    with {:ok, size} <- master_size(master.path),
-         master = Map.put(master, :size, size),
-         {:ok, checksum} <- master_checksum(master.path, master.size),
-         {:ok, token} <- access_token(),
-         {:ok, upload} <- request_upload(token, checksum, master.filename),
-         :ok <- put_master(upload, master),
-         {:ok, media} <- await_transcode(token, upload.upload_id),
-         {:ok, title} <- destination_title(master.title),
-         {:ok, payload} <- playlist_payload(title, media) do
-      enriched = cover_enriched_payload(delivery, token, payload)
-      {:ok, %{token: token, title: title, payload: enriched}}
+  # The media pipeline is shared with the append orchestrator through
+  # MediaUpload. What remains here is delivery-specific: bounding the
+  # title, building the create payload and enriching it with the cover.
+  defp build_create_payload(delivery, uploaded) do
+    with {:ok, title} <- destination_title(uploaded.title),
+         {:ok, payload} <- playlist_payload(title, uploaded.media) do
+      enriched = cover_enriched_payload(delivery, uploaded.token, payload)
+      claim_and_create(delivery, %{token: uploaded.token, title: title, payload: enriched})
+    else
+      {:error, code} -> fail_before_create(delivery, code)
     end
   end
 
@@ -160,130 +121,9 @@ defmodule SoundShelf.Yoto.DeliveryOrchestrator do
     end
   end
 
-  defp master(audiobook_id) do
-    with {:ok,
-          %{
-            outcome: :available,
-            path: path,
-            reference: reference,
-            filename: filename,
-            media_type: media_type
-          }} <- Library.master_download(audiobook_id),
-         {:ok, title} <- audiobook_title(audiobook_id) do
-      {:ok,
-       %{
-         reference: reference,
-         path: path,
-         filename: filename,
-         media_type: media_type,
-         title: title
-       }}
-    else
-      {:ok, _unavailable_download} -> {:error, :master_unavailable}
-      {:error, code} -> {:error, code}
-    end
-  end
-
-  defp audiobook_title(audiobook_id) do
-    case Library.get_audiobook(audiobook_id) do
-      {:ok, %{title: title}} when is_binary(title) -> {:ok, title}
-      _unavailable -> {:error, :master_unavailable}
-    end
-  end
-
-  defp master_size(path) do
-    case File.stat(path) do
-      {:ok, %{size: size}} when is_integer(size) and size > @max_size_bytes ->
-        {:error, :too_large}
-
-      {:ok, %{size: size}} when is_integer(size) and size > 0 ->
-        {:ok, size}
-
-      _unavailable ->
-        {:error, :master_unavailable}
-    end
-  end
-
-  defp master_checksum(path, size) do
-    case File.open(path, [:read, :binary, :raw]) do
-      {:ok, file} ->
-        result = hash_exact(file, :crypto.hash_init(:sha256), size)
-        close_result = File.close(file)
-
-        case {result, close_result} do
-          {{:ok, checksum}, :ok} -> {:ok, checksum}
-          _unreadable_or_changed -> {:error, :master_unavailable}
-        end
-
-      {:error, _reason} ->
-        {:error, :master_unavailable}
-    end
-  end
-
-  defp hash_exact(file, state, remaining) when remaining > 0 do
-    case :file.read(file, min(@hash_chunk_bytes, remaining)) do
-      {:ok, data} when is_binary(data) and byte_size(data) > 0 and byte_size(data) <= remaining ->
-        hash_exact(file, :crypto.hash_update(state, data), remaining - byte_size(data))
-
-      {:ok, _short_or_empty} ->
-        {:error, :short_file}
-
-      :eof ->
-        {:error, :short_file}
-
-      {:error, _reason} ->
-        {:error, :read_failed}
-    end
-  end
-
-  defp hash_exact(file, state, 0) do
-    case :file.read(file, 1) do
-      :eof -> {:ok, state |> :crypto.hash_final() |> Base.encode16(case: :lower)}
-      {:ok, _extra} -> {:error, :oversized_file}
-      {:error, _reason} -> {:error, :read_failed}
-    end
-  end
-
-  defp access_token do
-    case AccessToken.fetch() do
-      {:ok, token} -> {:ok, token}
-      {:error, :reconnect_required} -> {:error, :reconnect_required}
-      {:error, :unavailable} -> {:error, :connection_unavailable}
-    end
-  end
-
-  defp request_upload(token, checksum, filename) do
-    case Client.request_upload(token, checksum, filename) do
-      {:ok, upload} -> {:ok, upload}
-      {:error, reason} -> collapsed(reason, :upload_failed)
-    end
-  end
-
-  defp put_master(%{upload_url: nil}, _master), do: :ok
-
-  defp put_master(%{upload_url: upload_url}, master) when is_binary(upload_url) do
-    case Client.put_master(upload_url, master.path, master.media_type, master.size) do
-      :ok -> :ok
-      {:error, reason} -> collapsed(reason, :upload_failed)
-    end
-  end
-
-  defp await_transcode(token, upload_id) do
-    case Client.await_transcode(token, upload_id) do
-      {:ok, media} -> {:ok, media}
-      {:error, :transcode_timeout} -> {:error, :transcode_timeout}
-      {:error, reason} -> collapsed(reason, :transcode_failed)
-    end
-  end
-
-  # The stored failure code stays collapsed and safe, but the bounded
-  # fine-grained reason atom is the only evidence a post-hoc operator
-  # investigation has: outbound responses are never logged or stored.
-  defp collapsed(reason, code) do
-    bounded = if is_atom(reason), do: reason, else: :unclassified
-    Logger.warning("event=yoto_delivery_step_failed code=#{code} reason=#{bounded}")
-    {:error, code}
-  end
+  # Media pipeline helpers extracted to MediaUpload — shared with the
+  # append orchestrator. The delivery-specific cover read remains here
+  # because only delivery enriches the create payload.
 
   # SQL counts code points, while String operations in Elixir usually count
   # grapheme clusters. The hard limit therefore accounts for the code points of
