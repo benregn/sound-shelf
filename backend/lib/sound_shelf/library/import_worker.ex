@@ -104,6 +104,21 @@ defmodule SoundShelf.Library.ImportWorker do
   # preparation path, which uses three separate six-hour invocations.
   @default_timeout 20 * 60 * 60 * 1_000
 
+  # The seven atoms of the shared source-verification gate. The gate has
+  # exactly two consumers and the preparation is always its candidate phase,
+  # so a gate failure of the preparation is tagged structurally for the
+  # context-aware message projection; every other failure passes through
+  # untouched.
+  @candidate_gate_atoms [
+    :decode_failed,
+    :duration_mismatch,
+    :metadata_mismatch,
+    :chapter_mismatch,
+    :artwork_mismatch,
+    :loudness_out_of_range,
+    :true_peak_too_high
+  ]
+
   @impl Oban.Worker
   def perform(%Oban.Job{} = job), do: perform(job, [])
 
@@ -142,7 +157,8 @@ defmodule SoundShelf.Library.ImportWorker do
   after the ready commit and before anything is removed. The callback returns
   `:ok` or `{:error, reason}`, and an error keeps the source.
   """
-  @spec import_audiobook(String.t(), keyword()) :: :ok | {:error, atom()}
+  @spec import_audiobook(String.t(), keyword()) ::
+          :ok | {:error, atom() | {:candidate, atom()}}
   def import_audiobook(audiobook_id, opts \\ []) do
     case Library.get_audiobook(audiobook_id) do
       {:ok, record} -> import_record(record, opts)
@@ -497,7 +513,11 @@ defmodule SoundShelf.Library.ImportWorker do
 
   defp prepare_source(record, reference, metadata, opts) do
     callback = fn -> record_activity(record, :verifying, opts) end
-    Media.prepare_source(reference, metadata, media_options(opts, callback, nil))
+
+    case Media.prepare_source(reference, metadata, media_options(opts, callback, nil)) do
+      {:error, reason} when reason in @candidate_gate_atoms -> {:error, {:candidate, reason}}
+      outcome -> outcome
+    end
   end
 
   defp embed_cover(record, reference, prepared, {:ok, _cover} = result, opts) do
