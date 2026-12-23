@@ -33,13 +33,34 @@ defmodule SoundShelf.Media.MasterAacPreparationTest do
     assert_in_delta prepared.loudness, -16.0, 1.0
     assert prepared.true_peak <= -0.95
 
-    assert [measurement, encode, verification] = invocations(log)
+    assert [measurement, calibration, encode, verification] = invocations(log)
     assert option(measurement, "-af") =~ "TP=-4.125"
+    assert option(calibration, "-af") =~ "measured_I="
+    assert option(calibration, "-c:a") == nil
     assert option(encode, "-af") =~ "TP=-4.125"
     assert option(encode, "-c:a") == "aac"
     assert option(verification, "-af") =~ "TP=-2.0"
     assert {:ok, retained_source} = Storage.resolve_source(reference, root: storage_root)
     assert File.read!(retained_source) == source_bytes
+  end
+
+  test "calibrates a peak-constrained dynamic AAC normalization into both encoded gates", %{
+    tmp_dir: root
+  } do
+    storage_root = Path.join(root, "storage")
+    reference = stage!(storage_root, MediaFixtures.dynamic_undershoot_m4a(root), "book.m4a")
+
+    assert {:ok, prepared} =
+             Media.prepare_source(
+               reference,
+               %{title: "Dynamic Undershoot", author: "Fixture"},
+               root: storage_root
+             )
+
+    assert_in_delta prepared.source_loudness, -34.5, 1.0
+    assert prepared.normalization_type == :dynamic
+    assert_in_delta prepared.loudness, -16.0, 1.0
+    assert prepared.true_peak <= -0.95
   end
 
   test "prepares and verifies a normalized mono AAC candidate with the entered title and author",

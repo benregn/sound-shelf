@@ -58,6 +58,23 @@ defmodule SoundShelf.MediaFixtures do
   end
 
   @doc """
+  A generated peak-constrained mono AAC/M4A whose dynamic normalization
+  undershoots the loudness target without offset calibration.
+  """
+  def dynamic_undershoot_m4a(root, name \\ "dynamic-undershoot.m4a") do
+    generate_tagged_m4a(
+      root,
+      name,
+      "anoisesrc=d=12:r=22050:a=0.02:seed=42",
+      "Source Title",
+      "Source Artist",
+      22_050,
+      1,
+      ["-af", "volume='if(lt(mod(t,4),0.5),8,1)':eval=frame,lowpass=f=3000"]
+    )
+  end
+
+  @doc """
   A real stereo AAC/M4A with a varying level, long enough to measure loudness.
 
   The source carries its own title and artist so a preparation has to prove

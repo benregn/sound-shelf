@@ -16,8 +16,11 @@ defmodule SoundShelf.Media do
   MP3 muxer for MP3, or the native `aac` encoder at `aac_low` profile into
   the `ipod` muxer for AAC/M4A, requesting 64k for mono and 128k for stereo.
   The measurement pass writes no file: it measures the source and discards
-  the audio. The single encode pass applies the measured values, so no lossy
-  intermediate exists.
+  the audio. When loudnorm has to use its dynamic mode, up to three
+  null-output calibration passes adjust that mode's offset before encoding.
+  Calibration writes no media and is not an encode. The single lossy encode
+  pass applies the measured or calibrated values, so no lossy intermediate
+  exists.
 
   Normalization targets -16 LUFS integrated loudness. MP3 uses a -2 dBTP
   normalization target; AAC uses a -4.125 dBTP target to leave empirically
@@ -26,9 +29,12 @@ defmodule SoundShelf.Media do
   same encoded-master gate of -16 LUFS ±1 LU and nominal -1 dBTP true peak,
   with a +0.05 dB tolerance (at most -0.95 dBTP).
   `loudnorm` applies its linear mode when every measured value is supplied and
-  the linear constraints hold, and reverts to its dynamic mode otherwise. The
-  dynamic mode works at 192 kHz, so the encode sets the output sample rate
-  explicitly to the source rate and keeps the source channel layout.
+  the linear constraints hold, and reverts to its dynamic mode otherwise.
+  Dynamic loudnorm does not guarantee the integrated target when its true
+  peak limiter is active, so the preparation calibrates its offset with the
+  exact encode filter chain before the encode. The dynamic mode works at
+  192 kHz, so the encode sets the output sample rate explicitly to the source
+  rate and keeps the source channel layout.
 
   The encoded candidate is verified before it is reported as prepared. One
   strict decode pass over the whole candidate also measures the encoded
