@@ -13,7 +13,10 @@ defmodule SoundShelf.Media.FFmpeg do
   alias SoundShelf.Storage
 
   @target_loudness -16.0
+  @target_lra 7.0
   @target_true_peak -2.0
+  @max_loudness_calibration_passes 3
+  @calibrated_loudness_tolerance 0.5
   # Native AAC can overshoot the post-loudnorm PCM true peak. This target is
   # measured against the high-crest fixture and the authorized recording.
   @aac_target_true_peak -4.125
@@ -250,6 +253,96 @@ defmodule SoundShelf.Media.FFmpeg do
         "0:a:0",
         "-af",
         loudnorm_filter("print_format=json:stats_file=-"),
+        "-f",
+        "null",
+        "-"
+      ]
+  end
+
+  # Dynamic loudnorm does not guarantee its integrated output when the true
+  # peak constraint forces limiting. Measure the exact encode filter to null
+  # and adjust its offset a bounded number of times before the one lossy
+  # encode. Linear normalization already applies the required gain exactly,
+  # so it needs no calibration.
+  def calibrate_measurement(source, format, measurement, opts) do
+    if linear_normalization?(format, measurement) do
+      {:ok, measurement}
+    else
+      calibrate_dynamic_measurement(source, format, measurement, opts)
+    end
+  end
+
+  defp linear_normalization?(format, measurement) do
+    gain = @target_loudness - measurement.input_i
+
+    measurement.input_tp + gain <= target_true_peak(format) and
+      measurement.input_lra <= @target_lra
+  end
+
+  defp calibrate_dynamic_measurement(source, format, measurement, opts) do
+    calibration_passes(source, format, measurement, opts, @max_loudness_calibration_passes, nil)
+  end
+
+  defp calibration_passes(source, format, measurement, opts, passes_left, best) do
+    with {:ok, executable} <- executable(opts),
+         {:ok, output} <-
+           Audio.run(
+             executable,
+             calibration_arguments(source, format, measurement),
+             runner_options(opts)
+           ),
+         {:ok, stats} <- parse_stats(output.stdout),
+         {:ok, output_i} <- measured_number(stats, "output_i"),
+         {:ok, residual} <- measured_number(stats, "target_offset") do
+      error = abs(output_i - @target_loudness)
+      best = closer_calibration(best, measurement, error)
+
+      cond do
+        normalization_type(stats) == :linear or error <= @calibrated_loudness_tolerance ->
+          {:ok, measurement}
+
+        passes_left == 1 ->
+          {best_measurement, _error} = best
+          {:ok, best_measurement}
+
+        true ->
+          adjusted_offset =
+            (measurement.target_offset + residual)
+            |> max(-99.0)
+            |> min(99.0)
+
+          adjusted = %{measurement | target_offset: adjusted_offset}
+          calibration_passes(source, format, adjusted, opts, passes_left - 1, best)
+      end
+    end
+  end
+
+  defp closer_calibration(nil, measurement, error), do: {measurement, error}
+
+  defp closer_calibration({_best_measurement, best_error} = best, measurement, error) do
+    if error < best_error, do: {measurement, error}, else: best
+  end
+
+  # The calibration output is null, but the input isolation, audio mapping,
+  # loudnorm filter and output layout are exactly those of the encode. Only
+  # metadata, artwork, the lossy encoder and the candidate path are absent.
+  defp calibration_arguments(source, format, measurement) do
+    [
+      "-hide_banner",
+      "-nostdin",
+      "-v",
+      "error"
+    ] ++
+      input_arguments(format.demuxer, source) ++
+      [
+        "-map",
+        "0:a:0",
+        "-af",
+        loudnorm_filter(encode_filter_options(measurement), target_true_peak(format)),
+        "-ar",
+        Integer.to_string(format.sample_rate),
+        "-ac",
+        Integer.to_string(format.channels),
         "-f",
         "null",
         "-"

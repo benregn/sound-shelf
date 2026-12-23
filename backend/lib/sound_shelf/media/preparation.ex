@@ -4,9 +4,10 @@ defmodule SoundShelf.Media.Preparation do
   namespace.
 
   This module owns the preparation orchestration: the source contract
-  construction the verification shares, the single normalization encode,
-  private candidate-attempt construction and cleanup, verified-candidate
-  result assembly, and the bounded stream-copy cover remux whose result is
+  construction the verification shares, bounded null-output loudness
+  calibration for dynamic normalization, the single lossy encode, private
+  candidate-attempt construction and cleanup, verified-candidate result
+  assembly, and the bounded stream-copy cover remux whose result is
   verified against the preservation contract before storage replaces the
   candidate. The preparation attempt context stays inside the media
   namespace; callers receive only the facade's safe prepared result.
@@ -80,15 +81,17 @@ defmodule SoundShelf.Media.Preparation do
   defp prepare(reference, supplied, opts) do
     with {:ok, metadata} <- Metadata.metadata(supplied),
          {:ok, contract, source} <- Verification.SourceContract.build(reference, metadata, opts),
-         {:ok, attempt} <- encode_candidate(reference, source, contract, opts) do
+         {:ok, measurement} <-
+           FFmpeg.calibrate_measurement(source, contract, contract.measurement, opts),
+         {:ok, attempt} <- encode_candidate(reference, source, contract, measurement, opts) do
       {:ok, attempt, contract}
     end
   end
 
-  defp encode_candidate(reference, source, contract, opts) do
+  defp encode_candidate(reference, source, contract, measurement, opts) do
     with {:ok, attempt} <-
            Storage.allocate_candidate_attempt(reference, FFmpeg.storage_options(opts)) do
-      case encode(source, contract, attempt, opts) do
+      case encode(source, contract, measurement, attempt, opts) do
         {:ok, stats} ->
           {:ok,
            %SoundShelf.Media.Attempt{
@@ -107,12 +110,12 @@ defmodule SoundShelf.Media.Preparation do
   # The encode consumes the contract's own expectations: the approved format
   # chooses the encoder, the measurement feeds the loudnorm filter, and the
   # expected tags and artwork are the values the verification checks.
-  defp encode(source, contract, attempt, opts) do
+  defp encode(source, contract, measurement, attempt, opts) do
     arguments =
       FFmpeg.encode_arguments(
         source,
         contract,
-        contract.measurement,
+        measurement,
         attempt.candidate_path,
         contract.expected_tags,
         contract.expected_artwork
