@@ -1,0 +1,38 @@
+backend/lib/sound_shelf/media.ex
+  s_db428b05e68660::t_bb08dd884d07cb 19-23,32-37
+backend/docs/local-media.md
+  s_db428b05e68660::t_1c1c99fb27d13b 446-447
+  s_db428b05e68660::t_01c0a7e3ab7dda 266,415,423,468
+backend/test/support/media_fixtures.ex
+  s_db428b05e68660::t_a6a27c086dd403 61-76
+  s_db428b05e68660::t_1e26913daa3d31 60
+backend/lib/sound_shelf/media/preparation.ex
+  s_db428b05e68660::t_2d19b23005d758 7-10
+  s_db428b05e68660::t_9ea9d3c6315c61 84-86,91,94,113,118
+backend/lib/sound_shelf/media/ffmpeg.ex
+  s_db428b05e68660::t_c127d77e83cb63 305-306
+  s_db428b05e68660::t_f3c4517c55c684 329
+  s_db428b05e68660::t_f1b423238fcb01 16,18-19,262-304,307-308,315-328,330-345,350
+  s_db428b05e68660::t_df53e7449bd535 309-314
+  s_db428b05e68660::t_c951aa4e70486e 346-349
+  s_db428b05e68660::t_dbd692eca70958 351
+backend/test/sound_shelf/media/master_aac_preparation_test.exs
+  s_db428b05e68660::t_9a958b0188f234 47-65
+  s_db428b05e68660::t_d5d97e8f3ac82b 36,38-39
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "0719e2351d6b21d7ae6cdb7f42babe80a13ec2b9",
+  "prompts": {},
+  "sessions": {
+    "s_db428b05e68660": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a2a1ea-a0f3-75fc-85fe-2762c80ef5ba",
+        "model": "swe-2-1"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
