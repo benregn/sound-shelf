@@ -54,6 +54,7 @@ backend/test/sound_shelf/library/chapter_restore_test.exs
 SPEC-chapter-helper.md
   s_4b4f854ba374e1::t_e8f73b8df6dc0e 17
   s_4b4f854ba374e1::t_8d0bbf62cc0629 49-50
+  s_7f5f875f40b64a::t_c13aaa038722fb 16
 backend/assets/js/browser_storage.js
   s_4b4f854ba374e1::t_457b0fa39f75d6 11
   s_4b4f854ba374e1::t_08ba4e758aa1bb 1-10,12-26
@@ -91,6 +92,14 @@ backend/assets/js/app.js
         "tool": "pi",
         "id": "01a2aa68-abbb-71f5-94f6-81358a03459e",
         "model": "swe-2-1"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_7f5f875f40b64a": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a2adf2-def2-7075-8102-476ad53d81b8",
+        "model": "gpt-6.1-terra"
       },
       "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
     },
