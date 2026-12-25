@@ -103,6 +103,50 @@ defmodule SoundShelf.Yoto.Append.CandidateTest do
     end
   end
 
+  describe "build_many/2" do
+    test "builds ordered noncolliding suffix chapters and digest witness entries" do
+      parts = [
+        %{title: "Introduction", media: @valid_media},
+        %{title: "Chapter 1", media: @valid_media}
+      ]
+
+      original_card = card([chapter("01", [track(%{})])])
+      assert {:ok, candidate} = Candidate.build_many(original_card, parts)
+
+      chapters = candidate.payload["content"]["chapters"]
+      suffix_chapters = Enum.drop(chapters, 1)
+      assert Enum.map(chapters, & &1["key"]) == ["01", "02", "03"]
+      assert Enum.map(suffix_chapters, & &1["title"]) == ["Introduction", "Chapter 1"]
+      assert [_introduction, _first_chapter] = candidate.suffix
+      assert byte_size(candidate.digest) == 64
+
+      assert Enum.all?(suffix_chapters, fn chapter ->
+               [track] = chapter["tracks"]
+
+               track["key"] == "01" and
+                 track["trackUrl"] == "yoto:#" <> @valid_media.transcoded_sha256
+             end)
+    end
+
+    test "repeated transcode URLs count once per occurrence for duration capacity" do
+      fitting_media = %{@valid_media | duration: 1_799}
+      fitting = for index <- 1..10, do: %{title: "Chapter #{index}", media: fitting_media}
+      over = fitting ++ [%{title: "Chapter 11", media: fitting_media}]
+
+      assert {:ok, _candidate} = [] |> card() |> Candidate.build_many(fitting)
+      assert {:error, :target_full} = [] |> card() |> Candidate.build_many(over)
+    end
+
+    test "repeated transcode URLs count once per occurrence for byte capacity" do
+      fitting_media = %{@valid_media | fileSize: 100_000_000}
+      fitting = for index <- 1..5, do: %{title: "Chapter #{index}", media: fitting_media}
+      over = fitting ++ [%{title: "Chapter 6", media: fitting_media}]
+
+      assert {:ok, _candidate} = [] |> card() |> Candidate.build_many(fitting)
+      assert {:error, :target_full} = [] |> card() |> Candidate.build_many(over)
+    end
+  end
+
   describe "build/3 refusals" do
     test "stream and non-stable references refuse as shape" do
       card = card([chapter("01", [track(%{"trackUrl" => "https://stream.example.test/x"})])])

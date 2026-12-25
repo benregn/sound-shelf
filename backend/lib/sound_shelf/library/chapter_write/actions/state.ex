@@ -39,6 +39,7 @@ defmodule SoundShelf.Library.ChapterWrite.Actions.State do
       constraints: [one_of: [:write, :restore]]
 
     field :terminal_write_id, :integer, allow_nil?: true
+    field :latest_job_id, :integer, allow_nil?: true
   end
 
   @doc """
@@ -64,7 +65,8 @@ defmodule SoundShelf.Library.ChapterWrite.Actions.State do
           draft_frozen: active? or (state == "completed" and operation == :write),
           active_operation: if(active?, do: operation),
           terminal_failure: if(state == "discarded", do: operation),
-          terminal_write_id: terminal_write_id(state, operation, job_id)
+          terminal_write_id: terminal_write_id(state, operation, job_id),
+          latest_job_id: job_id
         }
     end
   end
@@ -75,7 +77,8 @@ defmodule SoundShelf.Library.ChapterWrite.Actions.State do
       draft_frozen: false,
       active_operation: nil,
       terminal_failure: nil,
-      terminal_write_id: nil
+      terminal_write_id: nil,
+      latest_job_id: nil
     }
   end
 

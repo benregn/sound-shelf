@@ -411,12 +411,12 @@ defmodule SoundShelf.Media.FFmpeg do
   defp mov_isolation("mov"), do: ["-enable_drefs", "0", "-use_absolute_path", "0"]
   defp mov_isolation(_demuxer), do: []
 
-  defp encoder_arguments(%{codec: "mp3"}), do: ["-c:a", "libmp3lame", "-q:a", "2"]
+  def encoder_arguments(%{codec: "mp3"}), do: ["-c:a", "libmp3lame", "-q:a", "2"]
 
-  defp encoder_arguments(%{codec: "aac", channels: 1}),
+  def encoder_arguments(%{codec: "aac", channels: 1}),
     do: ["-c:a", "aac", "-profile:a", "aac_low", "-b:a", "64k"]
 
-  defp encoder_arguments(%{codec: "aac", channels: 2}),
+  def encoder_arguments(%{codec: "aac", channels: 2}),
     do: ["-c:a", "aac", "-profile:a", "aac_low", "-b:a", "128k"]
 
   def output_muxer("mp3"), do: "mp3"

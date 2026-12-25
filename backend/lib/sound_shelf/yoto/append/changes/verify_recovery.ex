@@ -27,6 +27,7 @@ defmodule SoundShelf.Yoto.Append.Changes.VerifyRecovery do
 
   alias Ash.Error.Changes.InvalidArgument
   alias SoundShelf.Yoto.AccessToken
+  alias SoundShelf.Yoto.Append.Evidence
   alias SoundShelf.Yoto.Append.Projection
   alias SoundShelf.Yoto.Client
   alias SoundShelf.Yoto.RuntimeReadiness
@@ -68,10 +69,11 @@ defmodule SoundShelf.Yoto.Append.Changes.VerifyRecovery do
   # One unchanged read proves only what was visible at that instant. Wait a
   # documented 60-second settle window and read again before releasing the
   # target hold as failed.
-  defp resolve_observed(append, token, :not_applied, :not_applied) do
+  defp resolve_observed(append, _token, :not_applied, :not_applied) do
     settle_sleep()
 
-    with {:ok, second} <- canonical_card(token, append.playlist_id),
+    with {:ok, second_token} <- access_token(),
+         {:ok, second} <- canonical_card(second_token, append.playlist_id),
          :ok <- same_owner(second, append.owner_user_id),
          {:ok, second_observed} <- classify(second, append) do
       case second_observed do
@@ -124,6 +126,10 @@ defmodule SoundShelf.Yoto.Append.Changes.VerifyRecovery do
     else
       {:error, recovery_error(:outcome_unconfirmed, "The playlist does not confirm that outcome.")}
     end
+  end
+
+  defp classify(card, %{marked_positions_ms: positions} = append) when is_list(positions) do
+    {:ok, Evidence.classify_marked(card, append)}
   end
 
   defp classify(card, append) do

@@ -245,6 +245,76 @@ the `delivery_topic` action. A separate Oban settlement listener emits the
 same ID-only invalidation when a delivery job completes or is discarded,
 including a crash that sends no worker result notification.
 
+## Marked-chapter delivery and append modes (#241)
+
+Whole book remains the default everywhere: an ordinary Send, an ordinary
+whole-book append, existing rows and every action call without an explicit
+`segmentation: :marked_chapters` keep the one-chapter behavior unchanged.
+The web page exposes separate explicit **Send using marked chapters** and
+**Add using marked chapters** controls. Browser events without a mode are
+whole-book events; a forged or unknown mode is rejected rather than treated
+as an alias for either mode.
+
+Marked mode uses only ordered server-side `ChapterMark.position_ms` values.
+At acceptance the action reads them once and persists that exact snapshot in
+the row's private `marked_positions_ms` array. Later draft edits do not
+rewrite an accepted row. Ordinary retry and confirmed-absence retry
+revalidate the stored snapshot itself; they never reread the current draft
+or replace it. `nil` means whole book. A non-null malformed list is invalid,
+never a whole-book fallback.
+
+Each mark starts `Chapter 1`, `Chapter 2`, and so on. A chapter ends at the
+next mark and the last chapter ends at EOF. When the first mark is after
+zero, `[0, first_mark)` becomes a separate `Introduction` chapter; the mark
+is not moved and the opening audio is not dropped. This delivery rule is
+separate from the AAC file-write rule that places the first embedded chapter
+at zero. Draft marks on a chapterless master are usable without saving them
+to the file. After a chapter save, the stable master must contain exactly
+the helper's matching write plan (including the AAC comparison adjustment);
+foreign, malformed, partial or extra embedded chapters, and any active or
+newly started chapter write/restore, are a conflict. Restore returns to the
+ordinary draft path.
+
+The worker transcodes one interval at a time from one stable master inode
+into a private temporary `.replace-*` file beside the master. The master is
+never renamed, published, normalized again or edited. Metadata, artwork and
+embedded chapters are stripped; output keeps the approved codec, sample
+rate and channel layout and is strictly decoded before upload. Every part
+must be independently playable, have positive duration and be at most
+100,000,000 bytes. The whole source may
+exceed the whole-master byte ceiling in marked mode, but its duration still
+must fit the 18,000-second playlist ceiling and every generated part plus
+playlist aggregate must fit the same 100-track / 18,000-second /
+500,000,000-byte capacity policy. Capacity counts every occurrence, even
+when two parts reuse one transcode URL. Over-capacity create is
+`marked_chapters_do_not_fit`; over-capacity append remains `target_full`.
+Local preparation failure is `chapter_audio_failed`; empty marks are
+`no_chapter_marks`; chapter state disagreement is `chapter_conflict`.
+
+Marked media preparation is serial inside one 40-minute monotonic budget.
+Access tokens are fetched through the normal rotate-once `AccessToken`
+flow after local encoding/hashing, before authenticated upload/transcode
+reads, again for the playlist stage, and again at the final write boundary
+when the existing token may have aged. Signed PUTs never carry bearer
+credentials. Whole-book media keeps its preexisting token flow.
+
+A marked Send creates one playlist whose chapters correspond one-to-one to
+the ordered parts (`01`, `02`, ... chapter keys, one `01` track in each).
+A marked append still sends exactly one playlist update and preserves the
+freshly read target. Before that write it persists marked evidence:
+`claim_digest` for the untouched prefix plus `claim_suffix_count` and
+`claim_suffix_digest` for the ordered suffix witness. Whole-book appends
+keep the original `claim_chapter_key` / `claim_track_reference` evidence.
+The marked witness digests ordered
+`[chapter_key, chapter_title, track_key, track_title, track_reference]`
+tuples and ignores provider-derived numerics or injected display/default
+fields. Verification and recovery split exactly the last
+`claim_suffix_count` chapters after proving the untouched prefix digest:
+the unchanged target is `not_applied`, the complete exact suffix is
+`applied`, and every partial, reordered, extra, title-altered or otherwise
+conflicting shape is inconclusive. An inconclusive post-write outcome
+remains `unconfirmed`, retains the target hold and is never rewritten.
+
 The controlled implementation contract is not live-provider evidence. The
 lowercase-hex source SHA256 encoding and the explicit numeric `1/2` to
 `"mono"`/`"stereo"` channel mapping remain controlled assumptions whose live
@@ -328,10 +398,13 @@ from a browser.
 - Downloads and import behavior are unchanged by Yoto delivery. Delivery never
   edits, converts, normalizes or replaces the master; a failed or uncertain
   delivery does not make the download unavailable.
-- The source master and the returned transcoded track must each be at most
-  **100,000,000 bytes**. The source duration must be a positive number, at
-  any length — there is no duration maximum since #240. Missing, zero,
-  negative or otherwise untrustworthy duration metadata is ineligible.
+- In whole-book mode the source master and the returned transcoded track
+  must each be at most **100,000,000 bytes**. The source duration must be a
+  positive number, at any length — there is no duration maximum since #240.
+  Missing, zero, negative or otherwise untrustworthy duration metadata is
+  ineligible. In marked mode those gates apply to each generated part; the
+  source may be oversized but must still have known positive duration within
+  the playlist ceiling and usable chapter marks.
 - Runtime ceilings are: ordinary API request 30 seconds, signed upload PUT 10
   minutes, transcode polling 30 minutes, and the whole worker 45 minutes.
 - Run exactly one `yoto` consumer on one queue-consuming node. Oban is
@@ -508,9 +581,12 @@ audiobook_id = "<local audiobook UUID>"
 appends = SoundShelf.Yoto.appends_for_audiobook!(audiobook_id)
 ```
 
-Inspect the append row. The claim evidence fields (`claim_chapter_key`,
-`claim_track_reference`, `claim_digest`) identify exactly what was intended
-to be written. Operator observation in the Yoto app is useful context, but
+Inspect the append row. For a whole-book append the claim evidence fields
+(`claim_chapter_key`, `claim_track_reference`, `claim_digest`) identify
+exactly what was intended to be written. For a marked append
+`claim_digest`, `claim_suffix_count` and `claim_suffix_digest` identify the
+untouched prefix and complete ordered suffix instead. Operator observation
+in the Yoto app is useful context, but
 it is never sufficient evidence by itself: both recovery actions reread the
 canonical playlist detail through the provider before they can commit. The
 applied action performs one positive read. The not-applied action performs
@@ -531,15 +607,22 @@ append = SoundShelf.Yoto.get_append!(append_id)
 SoundShelf.Yoto.confirm_append_applied(append)
 ```
 
-The action verifies the canonical detail before committing: the claimed
-chapter key must be the last chapter, one of its tracks must carry the
-claimed track reference, and the projection formed by removing that last
-chapter must digest-match the claimed pre-write projection. This is a
-normalized comparison, not byte-for-byte proof: the digest excludes every
-`duration` and `fileSize` member at any level and all of `metadata.media`,
-and it neither verifies the whole added chapter nor excludes the possibility
-of an outside-edit race. Extra preceding chapters do not evade the check; they
-make the digest mismatch and the outcome inconclusive. Expected success is
+The action verifies the canonical detail before committing. For a
+whole-book append, the claimed chapter key must be the last chapter, one
+of its tracks must carry the claimed track reference, and the projection
+formed by removing that last chapter must digest-match the claimed
+pre-write projection. For a marked append, the untouched prefix must match
+`claim_digest` under the same normalized projection digest, and the final
+`claim_suffix_count` chapters must match the exact ordered
+`claim_suffix_digest` witness of chapter and track keys, titles and stable
+track references. This is a normalized comparison, not byte-for-byte proof:
+the projection digest excludes every `duration` and `fileSize` member at any
+level and all of `metadata.media`, and the marked suffix witness excludes
+provider-derived numerics and injected display/default fields. The check
+neither verifies the whole added chapter or chapters nor excludes the
+possibility of an outside-edit race. Extra preceding chapters do not evade
+the check; they make the digest mismatch and the outcome inconclusive.
+Expected success is
 `{:ok, append}` with status `appended`. The target hold for this playlist is
 released. Any other canonical state is refused.
 
@@ -563,19 +646,22 @@ SoundShelf.Yoto.confirm_append_not_applied(append, %{confirm_not_applied: true})
 The explicit boolean is operator intent, not evidence. The action verifies
 the canonical detail before committing: the whole normalized projection must
 digest-match the claimed pre-write projection on two reads 60 seconds apart.
-The same exclusions apply as in Resolution A, so a matching digest is not a
-byte-for-byte unchanged read and cannot prove absence of every outside edit
-or later provider effect. Only when both reads match does expected success
-become `{:ok, append}` with status `failed`. The target hold is then
+For a marked append the same test is the unchanged pre-write target with no
+suffix. The same exclusions apply as in Resolution A, so a matching digest is
+not a byte-for-byte unchanged read and cannot prove absence of every outside
+edit or later provider effect. Only when both reads match does expected
+success become `{:ok, append}` with status `failed`. The target hold is then
 released, and a deliberate new request for the same pair is accepted again;
 the old operation is never retried. That implemented release is precisely the
 step not authorized by the current approved gate without the proof or explicit
 owner-approved change described above.
 
-If either read satisfies the implemented applied check — the claimed last
-chapter key/track reference plus a matching projection after that chapter is
-removed — the action resolves the append as `appended` instead: the
-canonical evidence contradicts the operator's absence claim. A positive
+If either read satisfies the implemented applied check — for a whole-book
+append, the claimed last chapter key/track reference plus a matching
+projection after that chapter is removed; for a marked append, the untouched
+prefix plus the exact complete ordered suffix — the action resolves the
+append as `appended` instead: the canonical evidence contradicts the
+operator's absence claim. A positive
 first read resolves immediately; it does not wait for the settle delay. A
 changed but contradictory or incomplete shape remains inconclusive, keeps
 status `unconfirmed`, and retains the hold.

@@ -36,6 +36,7 @@ defmodule SoundShelf.Yoto.AppendOrchestratorTest do
   setup %{tmp_dir: root} do
     Req.Test.verify_on_exit!()
     Process.put({Client, :req_test_options}, plug: {Req.Test, self()})
+    Process.put({SoundShelf.Yoto.TokenClient, :req_test_options}, plug: {Req.Test, self()})
 
     {:ok, root: root}
   end
@@ -56,6 +57,227 @@ defmodule SoundShelf.Yoto.AppendOrchestratorTest do
 
       kinds = ProviderStub.provider_request_kinds(7)
       assert kinds == [:upload_url, :put, :poll, :list_mine, :get_card, :update, :get_card]
+    end
+
+    test "a marked append uploads ordered parts, writes one suffix and verifies it", %{root: root} do
+      fixture = ready_fixture(root)
+      DeliveryFixture.connect()
+
+      assert {:ok, _mark} =
+               SoundShelf.Library.mark_chapter(fixture.ready.id, %{position_ms: 100},
+                 private_arguments: %{storage_root: fixture.storage_root}
+               )
+
+      stub_target_valid()
+
+      assert {:ok, append} =
+               Yoto.accept_append(
+                 fixture.ready.id,
+                 @playlist_id,
+                 %{segmentation: :marked_chapters},
+                 private_arguments: %{storage_root: fixture.storage_root}
+               )
+
+      assert append.marked_positions_ms == [100]
+      ProviderStub.receive_provider_requests(2)
+
+      stub_provider(marked_happy_responses())
+
+      assert :ok = AppendOrchestrator.run(append.id)
+
+      persisted = Yoto.get_append!(append.id)
+      assert persisted.status == :appended
+      assert persisted.claim_chapter_key == nil
+      assert persisted.claim_track_reference == nil
+      assert persisted.claim_suffix_count == 2
+      assert is_binary(persisted.claim_suffix_digest)
+
+      kinds = ProviderStub.provider_request_kinds(10)
+
+      assert kinds == [
+               :upload_url,
+               :put,
+               :poll,
+               :upload_url,
+               :put,
+               :poll,
+               :list_mine,
+               :get_card,
+               :update,
+               :get_card
+             ]
+    end
+
+    test "a marked append refreshes expired credentials immediately before its single write", %{
+      root: root
+    } do
+      fixture = ready_fixture(root)
+      DeliveryFixture.connect_expired()
+
+      assert {:ok, _mark} =
+               SoundShelf.Library.mark_chapter(fixture.ready.id, %{position_ms: 100},
+                 private_arguments: %{storage_root: fixture.storage_root}
+               )
+
+      stub_provider([
+        {:token, {:json, 200, refreshed_token_response("rotated-access-one")}},
+        ProviderStub.list_mine_response([{@playlist_id, @playlist_title}]),
+        ProviderStub.get_card_response(valid_card())
+      ])
+
+      assert {:ok, append} =
+               Yoto.accept_append(
+                 fixture.ready.id,
+                 @playlist_id,
+                 %{segmentation: :marked_chapters},
+                 private_arguments: %{storage_root: fixture.storage_root}
+               )
+
+      ProviderStub.receive_provider_requests(3)
+
+      expire_during_list = fn conn ->
+        Repo.query!("UPDATE yoto_connection SET expires_at = '2020-01-01 00:00:00+00'")
+
+        ProviderStub.send_json(conn, 200, %{
+          "cards" => [%{"cardId" => @playlist_id, "title" => @playlist_title}]
+        })
+      end
+
+      expire_during_detail = fn conn ->
+        Repo.query!("UPDATE yoto_connection SET expires_at = '2020-01-01 00:00:00+00'")
+        ProviderStub.send_json(conn, 200, %{"card" => valid_card()})
+      end
+
+      expire_during_update = fn conn ->
+        Repo.query!("UPDATE yoto_connection SET expires_at = '2020-01-01 00:00:00+00'")
+        ProviderStub.send_json(conn, 200, %{"card" => %{"cardId" => @playlist_id}})
+      end
+
+      expire_during_pending_poll = fn conn ->
+        Repo.query!("UPDATE yoto_connection SET expires_at = '2020-01-01 00:00:00+00'")
+        ProviderStub.send_json(conn, 200, %{})
+      end
+
+      stub_provider([
+        ProviderStub.upload_url_response(),
+        {:put, {:empty, 200}},
+        {:poll, expire_during_pending_poll},
+        {:token, {:json, 200, refreshed_token_response("rotated-access-media")}},
+        {:poll, {:json, 200, ProviderStub.ready_transcode()}},
+        ProviderStub.upload_url_response(),
+        {:put, {:empty, 200}},
+        {:poll, {:json, 200, ProviderStub.ready_transcode()}},
+        {:list_mine, expire_during_list},
+        {:token, {:json, 200, refreshed_token_response("rotated-access-detail")}},
+        {:get_card, expire_during_detail},
+        {:token, {:json, 200, refreshed_token_response("rotated-access-two")}},
+        {:update, expire_during_update},
+        {:token, {:json, 200, refreshed_token_response("rotated-access-verify")}},
+        ProviderStub.get_card_response(marked_updated_card())
+      ])
+
+      assert :ok = AppendOrchestrator.run(append.id)
+      assert Yoto.get_append!(append.id).status == :appended
+
+      requests = ProviderStub.receive_provider_requests(15)
+
+      assert Enum.map(requests, & &1.kind) == [
+               :upload_url,
+               :put,
+               :poll,
+               :token,
+               :poll,
+               :upload_url,
+               :put,
+               :poll,
+               :list_mine,
+               :token,
+               :get_card,
+               :token,
+               :update,
+               :token,
+               :get_card
+             ]
+
+      assert Enum.at(requests, 0).authorization == "Bearer rotated-access-one"
+      assert Enum.at(requests, 2).authorization == "Bearer rotated-access-one"
+      assert Enum.at(requests, 4).authorization == "Bearer rotated-access-media"
+      assert Enum.at(requests, 5).authorization == "Bearer rotated-access-media"
+      assert Enum.at(requests, 8).authorization == "Bearer rotated-access-media"
+      assert Enum.at(requests, 10).authorization == "Bearer rotated-access-detail"
+
+      update = Enum.find(requests, &(&1.kind == :update))
+      assert update.authorization == "Bearer rotated-access-two"
+      assert List.last(requests).authorization == "Bearer rotated-access-verify"
+
+      put_requests = Enum.filter(requests, &(&1.kind == :put))
+      assert Enum.all?(put_requests, &is_nil(&1.authorization))
+    end
+
+    test "a failed final marked append refresh writes nothing and settles safely", %{root: root} do
+      fixture = ready_fixture(root)
+      DeliveryFixture.connect_expired()
+
+      assert {:ok, _mark} =
+               SoundShelf.Library.mark_chapter(fixture.ready.id, %{position_ms: 100},
+                 private_arguments: %{storage_root: fixture.storage_root}
+               )
+
+      stub_provider([
+        {:token, {:json, 200, refreshed_token_response("rotated-access-one")}},
+        ProviderStub.list_mine_response([{@playlist_id, @playlist_title}]),
+        ProviderStub.get_card_response(valid_card())
+      ])
+
+      assert {:ok, append} =
+               Yoto.accept_append(
+                 fixture.ready.id,
+                 @playlist_id,
+                 %{segmentation: :marked_chapters},
+                 private_arguments: %{storage_root: fixture.storage_root}
+               )
+
+      ProviderStub.receive_provider_requests(3)
+
+      expire_during_detail = fn conn ->
+        Repo.query!("UPDATE yoto_connection SET expires_at = '2020-01-01 00:00:00+00'")
+        ProviderStub.send_json(conn, 200, %{"card" => valid_card()})
+      end
+
+      stub_provider([
+        ProviderStub.upload_url_response(),
+        {:put, {:empty, 200}},
+        {:poll, {:json, 200, ProviderStub.ready_transcode()}},
+        ProviderStub.upload_url_response(),
+        {:put, {:empty, 200}},
+        {:poll, {:json, 200, ProviderStub.ready_transcode()}},
+        ProviderStub.list_mine_response([{@playlist_id, @playlist_title}]),
+        {:get_card, expire_during_detail},
+        {:token, {:json, 400, %{"error" => "invalid_grant"}}}
+      ])
+
+      assert :ok = AppendOrchestrator.run(append.id)
+
+      persisted = Yoto.get_append!(append.id)
+      assert persisted.status == :failed
+      assert persisted.failure_code == :reconnect_required
+      assert Yoto.current_connection!().reconnect_required
+
+      requests = ProviderStub.receive_provider_requests(9)
+
+      assert Enum.map(requests, & &1.kind) == [
+               :upload_url,
+               :put,
+               :poll,
+               :upload_url,
+               :put,
+               :poll,
+               :list_mine,
+               :get_card,
+               :token
+             ]
+
+      refute Enum.any?(requests, &(&1.kind in [:create, :update]))
     end
 
     test "drains the real job through the queue", %{root: root} do
@@ -944,6 +1166,31 @@ defmodule SoundShelf.Yoto.AppendOrchestratorTest do
     end
   end
 
+  describe "marked verification evidence" do
+    test "a changed marked track title stays unconfirmed and never writes again", %{root: root} do
+      {_fixture, append} = accepted_marked_append(root)
+
+      stub_provider(
+        marked_pre_write_responses() ++
+          [
+            ProviderStub.update_response(),
+            ProviderStub.get_card_response(marked_updated_card_with_changed_track_title())
+          ]
+      )
+
+      assert :ok = AppendOrchestrator.run(append.id)
+
+      persisted = Yoto.get_append!(append.id)
+      assert persisted.status == :unconfirmed
+
+      requests = ProviderStub.receive_provider_requests(10)
+      assert Enum.count(requests, &(&1.kind == :update)) == 1
+
+      assert :ok = AppendOrchestrator.run(append.id)
+      refute_received {:provider_request, _request}
+    end
+  end
+
   describe "operator recovery" do
     setup do
       Process.put({VerifyRecovery, :sleep}, &send(self(), {:recovery_settle_delay, &1}))
@@ -1144,6 +1391,113 @@ defmodule SoundShelf.Yoto.AppendOrchestratorTest do
       assert ProviderStub.provider_request_kinds(1) == [:get_card]
     end
 
+    test "marked recovery settles an applied suffix as appended", %{root: root} do
+      {_fixture, append} = accepted_marked_append(root)
+
+      stub_provider(
+        marked_pre_write_responses() ++
+          [{:update, {:empty, 500}}]
+      )
+
+      assert :ok = AppendOrchestrator.run(append.id)
+      assert Yoto.get_append!(append.id).status == :unconfirmed
+      ProviderStub.receive_provider_requests(9)
+
+      unconfirmed = Yoto.get_append!(append.id)
+      stub_provider([ProviderStub.get_card_response(marked_updated_card())])
+
+      assert {:ok, settled} = Yoto.confirm_append_applied(unconfirmed)
+      assert settled.status == :appended
+      assert ProviderStub.provider_request_kinds(1) == [:get_card]
+    end
+
+    test "marked recovery resolves a delayed complete suffix on the second absence read", %{
+      root: root
+    } do
+      {_fixture, append} = accepted_marked_append(root)
+
+      stub_provider(
+        marked_pre_write_responses() ++
+          [{:update, {:empty, 500}}]
+      )
+
+      assert :ok = AppendOrchestrator.run(append.id)
+      assert Yoto.get_append!(append.id).status == :unconfirmed
+      ProviderStub.receive_provider_requests(9)
+
+      unconfirmed = Yoto.get_append!(append.id)
+
+      stub_provider([
+        ProviderStub.get_card_response(valid_card()),
+        ProviderStub.get_card_response(marked_updated_card())
+      ])
+
+      assert {:ok, settled} =
+               Yoto.confirm_append_not_applied(unconfirmed, %{confirm_not_applied: true})
+
+      assert settled.status == :appended
+      assert ProviderStub.provider_request_kinds(2) == [:get_card, :get_card]
+      assert_received {:recovery_settle_delay, 60_000}
+    end
+
+    test "marked recovery refuses partial, reordered and title-altered suffixes", %{root: root} do
+      shapes = [
+        {"mkA01", partial_marked_card()},
+        {"mkB02", reordered_marked_card()},
+        {"mkC03", marked_updated_card_with_changed_track_title()}
+      ]
+
+      for {playlist_id, shape} <- shapes do
+        {_fixture, append} = accepted_marked_append(root, playlist_id)
+
+        stub_provider(
+          marked_pre_write_responses(playlist_id) ++
+            [{:update, {:empty, 500}}]
+        )
+
+        assert :ok = AppendOrchestrator.run(append.id)
+        assert Yoto.get_append!(append.id).status == :unconfirmed
+        ProviderStub.receive_provider_requests(9)
+
+        unconfirmed = Yoto.get_append!(append.id)
+        shape = Map.put(shape, "cardId", playlist_id)
+        stub_provider([ProviderStub.get_card_response(shape)])
+
+        assert {:error, _inconclusive} = Yoto.confirm_append_applied(unconfirmed)
+        assert Yoto.get_append!(append.id).status == :unconfirmed
+        assert ProviderStub.provider_request_kinds(1) == [:get_card]
+      end
+    end
+
+    test "marked recovery requires the unchanged target before settling not-applied", %{
+      root: root
+    } do
+      {_fixture, append} = accepted_marked_append(root)
+
+      stub_provider(
+        marked_pre_write_responses() ++
+          [{:update, {:empty, 500}}]
+      )
+
+      assert :ok = AppendOrchestrator.run(append.id)
+      assert Yoto.get_append!(append.id).status == :unconfirmed
+      ProviderStub.receive_provider_requests(9)
+
+      unconfirmed = Yoto.get_append!(append.id)
+
+      stub_provider([
+        ProviderStub.get_card_response(valid_card()),
+        ProviderStub.get_card_response(valid_card())
+      ])
+
+      assert {:ok, settled} =
+               Yoto.confirm_append_not_applied(unconfirmed, %{confirm_not_applied: true})
+
+      assert settled.status == :failed
+      assert ProviderStub.provider_request_kinds(2) == [:get_card, :get_card]
+      assert_received {:recovery_settle_delay, 60_000}
+    end
+
     test "operator recovery cannot release a live appending row", %{root: root} do
       {_fixture, append} = accepted_append(root)
       {:ok, claimed} = Yoto.claim_append_write(append)
@@ -1179,6 +1533,27 @@ defmodule SoundShelf.Yoto.AppendOrchestratorTest do
   end
 
   # -- Fixtures --
+
+  defp accepted_marked_append(root, playlist_id \\ @playlist_id) do
+    fixture = ready_fixture(root)
+    DeliveryFixture.connect()
+
+    assert {:ok, _mark} =
+             SoundShelf.Library.mark_chapter(fixture.ready.id, %{position_ms: 100},
+               private_arguments: %{storage_root: fixture.storage_root}
+             )
+
+    stub_target_valid(playlist_id)
+
+    assert {:ok, append} =
+             Yoto.accept_append(fixture.ready.id, playlist_id, %{segmentation: :marked_chapters},
+               private_arguments: %{storage_root: fixture.storage_root}
+             )
+
+    ProviderStub.receive_provider_requests(2)
+
+    {fixture, append}
+  end
 
   defp accepted_append(root) do
     fixture = ready_fixture(root)
@@ -1253,6 +1628,16 @@ defmodule SoundShelf.Yoto.AppendOrchestratorTest do
       [ProviderStub.update_response(), ProviderStub.get_card_response(updated)]
   end
 
+  defp refreshed_token_response(access_token) do
+    %{
+      "access_token" => access_token,
+      "refresh_token" => access_token <> "-refresh",
+      "token_type" => "Bearer",
+      "expires_in" => 3_600,
+      "scope" => "user:content:manage user:content:view offline_access"
+    }
+  end
+
   # The controlled provider sequence for the media pipeline plus the
   # pre-write authorization reads.
   defp pre_write_responses(card \\ valid_card(), transcode \\ ProviderStub.ready_transcode()) do
@@ -1261,6 +1646,21 @@ defmodule SoundShelf.Yoto.AppendOrchestratorTest do
       {:put, {:empty, 200}},
       {:poll, {:json, 200, transcode}},
       ProviderStub.list_mine_response([{@playlist_id, @playlist_title}]),
+      ProviderStub.get_card_response(card)
+    ]
+  end
+
+  defp marked_pre_write_responses(playlist_id \\ @playlist_id) do
+    card = playlist_card(playlist_id)
+
+    [
+      ProviderStub.upload_url_response(),
+      {:put, {:empty, 200}},
+      {:poll, {:json, 200, ProviderStub.ready_transcode()}},
+      ProviderStub.upload_url_response(),
+      {:put, {:empty, 200}},
+      {:poll, {:json, 200, ProviderStub.ready_transcode()}},
+      ProviderStub.list_mine_response([{playlist_id, @playlist_title}]),
       ProviderStub.get_card_response(card)
     ]
   end
@@ -1277,6 +1677,21 @@ defmodule SoundShelf.Yoto.AppendOrchestratorTest do
       ProviderStub.get_card_response(card),
       ProviderStub.update_response(),
       ProviderStub.get_card_response(updated)
+    ]
+  end
+
+  defp marked_happy_responses do
+    [
+      ProviderStub.upload_url_response(),
+      {:put, {:empty, 200}},
+      {:poll, {:json, 200, ProviderStub.ready_transcode()}},
+      ProviderStub.upload_url_response(),
+      {:put, {:empty, 200}},
+      {:poll, {:json, 200, ProviderStub.ready_transcode()}},
+      ProviderStub.list_mine_response([{@playlist_id, @playlist_title}]),
+      ProviderStub.get_card_response(valid_card()),
+      ProviderStub.update_response(),
+      ProviderStub.get_card_response(marked_updated_card())
     ]
   end
 
@@ -1336,6 +1751,66 @@ defmodule SoundShelf.Yoto.AppendOrchestratorTest do
       )
 
     put_in(card, ["content", "chapters"], chapters)
+  end
+
+  defp marked_updated_card do
+    chapters =
+      valid_card()["content"]["chapters"] ++
+        [marked_chapter("02", "Introduction"), marked_chapter("03", "Chapter 1")]
+
+    put_in(valid_card(), ["content", "chapters"], chapters)
+  end
+
+  defp partial_marked_card do
+    chapters = valid_card()["content"]["chapters"] ++ [marked_chapter("02", "Introduction")]
+    put_in(valid_card(), ["content", "chapters"], chapters)
+  end
+
+  defp reordered_marked_card do
+    chapters =
+      valid_card()["content"]["chapters"] ++
+        [marked_chapter("03", "Chapter 1"), marked_chapter("02", "Introduction")]
+
+    put_in(valid_card(), ["content", "chapters"], chapters)
+  end
+
+  defp marked_updated_card_with_changed_track_title do
+    card = marked_updated_card()
+
+    chapters =
+      List.update_at(card["content"]["chapters"], 1, fn chapter ->
+        [track] = chapter["tracks"]
+        Map.put(chapter, "tracks", [Map.put(track, "title", "Changed outside SoundShelf")])
+      end)
+
+    put_in(card, ["content", "chapters"], chapters)
+  end
+
+  defp marked_chapter(key, title) do
+    track = %{
+      "key" => "01",
+      "title" => title,
+      "trackUrl" => @track_reference,
+      "type" => "audio",
+      "duration" => 59.5,
+      "fileSize" => 1_536_000,
+      "channels" => "stereo",
+      "format" => "aac",
+      "overlayLabel" => "1",
+      "display" => nil,
+      "ambient" => nil
+    }
+
+    %{
+      "key" => key,
+      "title" => title,
+      "tracks" => [track],
+      "display" => %{"icon16x16" => nil},
+      "duration" => 59.5,
+      "fileSize" => 1_536_000,
+      "availableFrom" => nil,
+      "ambient" => nil
+    }
   end
 
   defp first_chapter_track do
@@ -1495,11 +1970,23 @@ defmodule SoundShelf.Yoto.AppendOrchestratorTest do
     updated_card() |> Map.put("cardId", @other_playlist_id)
   end
 
-  defp stub_target_valid(card \\ valid_card()) do
+  defp playlist_card(playlist_id), do: Map.put(valid_card(), "cardId", playlist_id)
+
+  defp stub_target_valid(card_or_playlist_id \\ @playlist_id)
+
+  defp stub_target_valid(card) when is_map(card) do
+    stub_target_read(Map.get(card, "cardId", @playlist_id), card)
+  end
+
+  defp stub_target_valid(playlist_id) when is_binary(playlist_id) do
+    stub_target_read(playlist_id, playlist_card(playlist_id))
+  end
+
+  defp stub_target_read(playlist_id, card) do
     Req.Test.stub(
       self(),
       ProviderStub.plug(self(), [
-        ProviderStub.list_mine_response([{@playlist_id, @playlist_title}]),
+        ProviderStub.list_mine_response([{playlist_id, @playlist_title}]),
         ProviderStub.get_card_response(card)
       ])
     )

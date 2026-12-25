@@ -51,11 +51,16 @@ defmodule SoundShelf.Yoto.TokenClient do
   the provider even when this returns an error, so callers must never send it again.
   """
   @spec refresh(String.t(), configuration()) :: {:ok, grant()} | {:error, failure()}
-  def refresh(refresh_token, %{client_id: client_id}) when is_binary(refresh_token) do
-    request_grant(grant_type: "refresh_token", client_id: client_id, refresh_token: refresh_token)
+  def refresh(refresh_token, %{client_id: client_id}, opts \\ []) when is_binary(refresh_token) do
+    request_grant(
+      [grant_type: "refresh_token", client_id: client_id, refresh_token: refresh_token],
+      opts
+    )
   end
 
-  defp request_grant(form) do
+  defp request_grant(form, opts \\ []) do
+    timeout = Keyword.get(opts, :timeout, 30_000)
+
     options = [
       method: :post,
       url: Provider.token_url(),
@@ -64,8 +69,9 @@ defmodule SoundShelf.Yoto.TokenClient do
       decode_body: false,
       redirect: false,
       retry: false,
-      connect_options: [timeout: 15_000],
-      receive_timeout: 30_000
+      connect_options: [timeout: min(15_000, timeout)],
+      receive_timeout: timeout,
+      request_timeout: timeout
     ]
 
     case options |> merge_test_transport() |> Req.new() |> Req.request() do

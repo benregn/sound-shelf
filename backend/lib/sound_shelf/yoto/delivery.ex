@@ -40,7 +40,9 @@ defmodule SoundShelf.Yoto.Delivery do
                        failure_code IS NULL OR failure_code IN (
                          'master_unavailable', 'too_large', 'invalid_media', 'unknown_duration',
                          'too_long', 'reconnect_required', 'connection_unavailable', 'upload_failed',
-                         'transcode_failed', 'transcode_timeout', 'invalid_playlist'
+                         'transcode_failed', 'transcode_timeout', 'invalid_playlist',
+                         'no_chapter_marks', 'chapter_conflict', 'marked_chapters_do_not_fit',
+                         'chapter_audio_failed'
                        )
                        """,
                        message: "must be a safe failure code"
@@ -54,6 +56,16 @@ defmodule SoundShelf.Yoto.Delivery do
                        "yoto_deliveries_playlist_title_bounded",
                        check: "playlist_title IS NULL OR length(playlist_title) <= 140",
                        message: "must be at most 140 characters"
+
+      check_constraint :marked_positions_ms,
+                       "yoto_deliveries_marked_positions_valid",
+                       check: """
+                       marked_positions_ms IS NULL OR (
+                         cardinality(marked_positions_ms) BETWEEN 1 AND 100 AND
+                         0 <= ALL(marked_positions_ms)
+                       )
+                       """,
+                       message: "must be one to one hundred nonnegative positions"
     end
   end
 
@@ -92,6 +104,17 @@ defmodule SoundShelf.Yoto.Delivery do
         description """
         The ID of the audiobook to deliver. It is the only ordinary input:
         no caller chooses a path, a filename or a root.
+        """
+      end
+
+      argument :segmentation, :atom do
+        allow_nil? true
+        constraints one_of: [:whole_book, :marked_chapters]
+
+        description """
+        The explicit upload segmentation. Missing and `:whole_book` are the
+        unchanged one-track whole-book delivery; `:marked_chapters` snapshots
+        the server-read chapter marks at acceptance.
         """
       end
 
@@ -171,7 +194,11 @@ defmodule SoundShelf.Yoto.Delivery do
                       :upload_failed,
                       :transcode_failed,
                       :transcode_timeout,
-                      :invalid_playlist
+                      :invalid_playlist,
+                      :no_chapter_marks,
+                      :chapter_conflict,
+                      :marked_chapters_do_not_fit,
+                      :chapter_audio_failed
                     ]
       end
 
@@ -371,7 +398,11 @@ defmodule SoundShelf.Yoto.Delivery do
                     :upload_failed,
                     :transcode_failed,
                     :transcode_timeout,
-                    :invalid_playlist
+                    :invalid_playlist,
+                    :no_chapter_marks,
+                    :chapter_conflict,
+                    :marked_chapters_do_not_fit,
+                    :chapter_audio_failed
                   ]
     end
 
@@ -381,6 +412,10 @@ defmodule SoundShelf.Yoto.Delivery do
 
     attribute :playlist_title, :string do
       constraints max_length: 140
+    end
+
+    attribute :marked_positions_ms, {:array, :integer} do
+      constraints items: [min: 0], min_length: 1, max_length: 100
     end
 
     create_timestamp :inserted_at

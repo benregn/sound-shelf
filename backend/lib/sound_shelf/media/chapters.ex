@@ -186,13 +186,43 @@ defmodule SoundShelf.Media.Chapters do
 
   defp check_first_chapter_start(_format, _plan), do: :ok
 
+  @doc """
+  Checks embedded chapters against the exact write plan without writing.
+
+  A chapterless file is usable for the positions. A chaptered file must carry
+  exactly the helper's write plan: malformed or extra raw chapters are a
+  mismatch even when the supported-chapter parser would discard them. The
+  media layout must still be one of the supported MP3 or AAC/M4A layouts.
+  """
+  @spec check_marked_chapters(map(), [integer()]) :: :ok | {:error, atom()}
+  def check_marked_chapters(media, positions_ms) when is_map(media) do
+    with {:ok, plan} <- write_plan(positions_ms, media),
+         {:ok, _format} <- FFmpeg.supported_format(media) do
+      embedded_chapters_match(Map.get(media, :chapters), plan)
+    end
+  end
+
+  def check_marked_chapters(_media, _positions_ms), do: {:error, :invalid_chapters}
+
+  defp embedded_chapters_match(chapters, _plan) when chapters in [[], nil], do: :ok
+
+  defp embedded_chapters_match(chapters, plan) when is_list(chapters) do
+    if length(chapters) == length(plan) do
+      ChapterShape.check_remuxed_chapters(chapters, plan)
+    else
+      {:error, :chapter_mismatch}
+    end
+  end
+
+  defp embedded_chapters_match(_chapters, _plan), do: {:error, :chapter_mismatch}
+
   # The operation's positions are the listener's draft marks in whole
   # milliseconds: a nonempty set of non-negative integers. Sorting is part of
   # the shared derivation, while a duplicate position can never become a
   # strictly increasing chapter sequence. The raw positions are validated
   # before the codec adjustment so an AAC first start cannot hide input the
   # write never accepted.
-  defp write_plan(positions_ms, media) do
+  def write_plan(positions_ms, media) do
     with {:ok, positions_ms} <- valid_positions(positions_ms),
          :ok <- positions_within_duration(positions_ms, media.duration) do
       marks = chapter_plan(positions_ms, media.codec)

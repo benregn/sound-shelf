@@ -31,9 +31,11 @@
       app: [:web, :domain, :yoto, :data, :storage],
       web: [:domain, :yoto, :storage, :audio],
       domain: [:hls, :shared, :data, :jobs, :infrastructure, :media, :storage, :audio],
-      # Delivery acceptance reuses the library's trusted master resolution and
-      # the bounded audio probe; it never reconstructs either policy in Yoto.
-      yoto: [:domain, :audio, :jobs, :infrastructure, :shared, :storage],
+      # Delivery acceptance reuses the library's trusted master resolution,
+      # and Yoto media preparation reuses the media layer's strict interval
+      # extraction and chapter comparison; neither policy is reconstructed in
+      # the Yoto layer.
+      yoto: [:domain, :media, :audio, :jobs, :infrastructure, :shared, :storage],
       hls: [:shared, :storage, :audio],
       data: [],
       jobs: [:data],
@@ -64,6 +66,10 @@
       # inside the facade itself; the implementation modules stay internal.
       "SoundShelf.Media",
       "SoundShelf.Media.Cover",
+      # The strict interval extraction contract consumed by the Yoto upload
+      # pipeline. Keeping it public makes that cross-layer dependency explicit
+      # while the FFmpeg argument construction remains inside the media layer.
+      "SoundShelf.Media.YotoTracks",
       # The storage facade and the reference/descriptor modules that already
       # cross its public contract.
       "SoundShelf.Storage",

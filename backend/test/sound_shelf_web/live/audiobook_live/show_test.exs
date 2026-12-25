@@ -1235,6 +1235,35 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
       refute_has(reopened, "button#send-to-yoto:not([disabled])")
     end
 
+    test "Send using marked chapters explicitly snapshots the server-side marks", %{
+      conn: conn,
+      fixture: fixture
+    } do
+      DeliveryFixture.connect()
+
+      assert {:ok, _mark} =
+               SoundShelf.Library.mark_chapter(fixture.ready.id, %{position_ms: 100},
+                 private_arguments: %{storage_root: fixture.storage_root}
+               )
+
+      session =
+        conn
+        |> visit("/audiobooks/#{fixture.ready.id}")
+        |> assert_has("button#send-marked-to-yoto", text: "Send using marked chapters")
+        |> assert_has("#yoto-delivery",
+          text: "Audio before the first mark becomes an Introduction"
+        )
+        |> refute_has("button#send-marked-to-yoto[disabled]")
+
+      session = click_button(session, "Send using marked chapters")
+
+      assert_has(session, "#yoto-delivery-status", text: "being sent to Yoto", timeout: 2_000)
+
+      assert {:ok, delivery} = Yoto.delivery_for_audiobook(fixture.ready.id)
+      assert delivery.status == :pending
+      assert delivery.marked_positions_ms == [100]
+    end
+
     test "a real failed drain reports failure and preserves the library", %{
       conn: conn,
       fixture: fixture
@@ -1292,8 +1321,8 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
       assert_has(second, "#yoto-delivery-status", text: "being sent to Yoto", timeout: 2_000)
 
       {:noreply, pending_socket} = Show.handle_event("send_to_yoto", %{}, stale_socket)
-      assert_receive :send_to_yoto
-      {:noreply, _refused_socket} = Show.handle_info(:send_to_yoto, pending_socket)
+      assert_receive {:send_to_yoto, :whole_book}
+      {:noreply, _refused_socket} = Show.handle_info({:send_to_yoto, :whole_book}, pending_socket)
 
       assert [%Oban.Job{}] = yoto_jobs(delivery.id)
       assert {:error, _refusal} = Yoto.accept_delivery(fixture.ready.id)
@@ -1411,6 +1440,28 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
       |> assert_has("#yoto-delivery", text: "no larger than 100,000,000 bytes")
     end
 
+    test "marked chapters stay reachable when the whole master is oversized", %{
+      conn: conn,
+      tmp_dir: tmp_dir
+    } do
+      fixture = sparse_marked_fixture(tmp_dir)
+      DeliveryFixture.connect()
+
+      session =
+        conn
+        |> visit("/audiobooks/#{fixture.ready.id}")
+        |> assert_has("button#send-to-yoto[disabled]")
+        |> assert_has("#yoto-delivery", text: "Whole-book upload accepts audio no larger")
+        |> refute_has("button#send-marked-to-yoto[disabled]")
+
+      session = click_button(session, "Send using marked chapters")
+
+      assert_has(session, "#yoto-delivery-status", text: "being sent to Yoto", timeout: 2_000)
+      assert {:ok, delivery} = Yoto.delivery_for_audiobook(fixture.ready.id)
+      assert delivery.status == :pending
+      assert delivery.marked_positions_ms == [100]
+    end
+
     test "acceptance rechecks a master removed after the page was opened", %{
       conn: conn,
       fixture: fixture
@@ -1422,10 +1473,27 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
       File.rm!(master_file)
 
       {:noreply, pending_socket} = Show.handle_event("send_to_yoto", %{}, socket)
-      assert_receive :send_to_yoto
-      {:noreply, refused_socket} = Show.handle_info(:send_to_yoto, pending_socket)
+      assert_receive {:send_to_yoto, :whole_book}
+      {:noreply, refused_socket} = Show.handle_info({:send_to_yoto, :whole_book}, pending_socket)
 
       assert_has(page_of(conn, refused_socket), "#yoto-delivery-status", text: "cannot be sent")
+      assert {:ok, nil} = Yoto.delivery_for_audiobook(fixture.ready.id)
+      assert yoto_jobs_for_book(fixture.ready.id) == []
+    end
+
+    test "a forged send segmentation is rejected instead of becoming whole-book", %{
+      conn: conn,
+      fixture: fixture
+    } do
+      DeliveryFixture.connect()
+      session = visit(conn, "/audiobooks/#{fixture.ready.id}")
+      socket = live_socket(session)
+
+      {:noreply, refused_socket} =
+        Show.handle_event("send_to_yoto", %{"segmentation" => "whole_book"}, socket)
+
+      refute_receive {:send_to_yoto, _segmentation}
+      assert_has(page_of(conn, refused_socket), "#yoto-send-message", text: "could not be sent")
       assert {:ok, nil} = Yoto.delivery_for_audiobook(fixture.ready.id)
       assert yoto_jobs_for_book(fixture.ready.id) == []
     end
@@ -1829,6 +1897,62 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
       end
     end
 
+    test "marked retry is labeled and reuses its snapshot on an oversized master", %{
+      conn: conn,
+      tmp_dir: tmp_dir
+    } do
+      fixture = sparse_marked_fixture(tmp_dir, sparse?: false)
+      DeliveryFixture.connect()
+
+      assert {:ok, delivery} =
+               Yoto.accept_delivery(fixture.ready.id, %{segmentation: :marked_chapters})
+
+      finish_delivery_job(delivery.id)
+      assert {:ok, _failed} = Yoto.fail_pending_delivery(delivery, :upload_failed)
+
+      # The live draft changed after acceptance, while the persisted snapshot
+      # remains the only starts retry may use. The sparse valid AAC master is
+      # over the whole-book byte ceiling but not over the marked-source gate.
+      assert {:ok, _later_mark} =
+               Library.mark_chapter(fixture.ready.id, %{position_ms: 200},
+                 private_arguments: %{storage_root: fixture.storage_root}
+               )
+
+      make_sparse_oversize(Path.join(fixture.storage_root, fixture.master_path))
+
+      session =
+        conn
+        |> visit("/audiobooks/#{fixture.ready.id}")
+        |> assert_has("button#retry-yoto-delivery", text: "Retry the marked-chapter delivery")
+
+      session = click_button(session, "Retry the marked-chapter delivery")
+
+      assert_has(session, "#yoto-delivery-status", text: "being sent to Yoto", timeout: 2_000)
+      assert {:ok, retried} = Yoto.delivery_for_audiobook(fixture.ready.id)
+      assert retried.id == delivery.id
+      assert retried.status == :pending
+      assert retried.marked_positions_ms == [100]
+
+      assert [%Oban.Job{}, %Oban.Job{state: "available", args: args}] = yoto_jobs(delivery.id)
+      assert args == %{"delivery_id" => delivery.id}
+    end
+
+    test "an oversized failed whole-book delivery still hides retry", %{
+      conn: conn,
+      fixture: fixture
+    } do
+      DeliveryFixture.connect()
+      assert {:ok, delivery} = Yoto.accept_delivery(fixture.ready.id)
+      finish_delivery_job(delivery.id)
+      assert {:ok, _failed} = Yoto.fail_pending_delivery(delivery, :upload_failed)
+      make_sparse_oversize(Path.join(fixture.storage_root, fixture.master_path))
+
+      conn
+      |> visit("/audiobooks/#{fixture.ready.id}")
+      |> assert_has("#yoto-delivery-status", text: "could not be sent")
+      |> refute_has("button#retry-yoto-delivery")
+    end
+
     test "a retry accepted in one tab removes the control in the other", %{
       conn: conn,
       fixture: fixture
@@ -2031,7 +2155,7 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
       assert_has(session, "#yoto-append-confirm", text: @append_playlist_title)
       assert_has(session, "#yoto-append-confirm", text: fixture.ready.title)
 
-      session = click_button(session, "Confirm the addition")
+      session = click_button(session, "Add the whole book")
 
       # The accepted append renders its in-flight state, and the picker closed.
       assert_has(session, "#yoto-append-list",
@@ -2080,6 +2204,70 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
       assert_has(reopened, "#yoto-append-list", text: @append_playlist_title)
     end
 
+    test "Add using marked chapters accepts the marked snapshot explicitly", %{
+      conn: conn,
+      fixture: fixture
+    } do
+      DeliveryFixture.connect()
+
+      assert {:ok, _mark} =
+               SoundShelf.Library.mark_chapter(fixture.ready.id, %{position_ms: 100},
+                 private_arguments: %{storage_root: fixture.storage_root}
+               )
+
+      stub_append_provider([
+        ProviderStub.list_mine_response([{@append_playlist_id, @append_playlist_title}]),
+        ProviderStub.list_mine_response([{@append_playlist_id, @append_playlist_title}]),
+        ProviderStub.get_card_response(append_valid_card())
+      ])
+
+      session =
+        conn
+        |> visit("/audiobooks/#{fixture.ready.id}")
+        |> click_button("Add to an existing playlist")
+        |> click_button(@append_playlist_title)
+
+      assert_has(session, "button#confirm-append", text: "Add the whole book")
+      assert_has(session, "button#confirm-append-marked", text: "Add using marked chapters")
+
+      session = click_button(session, "Add using marked chapters")
+
+      assert_has(session, "#yoto-append-list",
+        text: "being added to the playlist",
+        timeout: 2_000
+      )
+
+      assert {:ok, [append]} = Yoto.appends_for_audiobook(fixture.ready.id)
+      assert append.status == :pending
+      assert append.marked_positions_ms == [100]
+    end
+
+    test "a forged append segmentation is rejected instead of becoming whole-book", %{
+      conn: conn,
+      fixture: fixture
+    } do
+      DeliveryFixture.connect()
+
+      stub_append_provider([
+        ProviderStub.list_mine_response([{@append_playlist_id, @append_playlist_title}])
+      ])
+
+      session =
+        conn
+        |> visit("/audiobooks/#{fixture.ready.id}")
+        |> click_button("Add to an existing playlist")
+        |> click_button(@append_playlist_title)
+
+      socket = live_socket(session)
+
+      {:noreply, refused_socket} =
+        Show.handle_event("confirm_append", %{"segmentation" => "whole_book"}, socket)
+
+      refute_receive {:perform_append, _segmentation}
+      assert_has(page_of(conn, refused_socket), "#yoto-append-message", text: "not accepted")
+      assert {:ok, []} = Yoto.appends_for_audiobook(fixture.ready.id)
+    end
+
     test "the picker button is disabled without a connection", %{conn: conn, fixture: fixture} do
       # No DeliveryFixture.connect(): there is no connection at all, so the
       # control is gated instead of opening a picker that can only fail.
@@ -2120,7 +2308,7 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
         |> visit("/audiobooks/#{fixture.ready.id}")
         |> click_button("Add to an existing playlist")
         |> click_button(@append_playlist_title)
-        |> click_button("Confirm the addition")
+        |> click_button("Add the whole book")
 
       assert_has(session, "#yoto-append-message",
         text: "not owned by the connected Yoto account",
@@ -2622,8 +2810,37 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
     assert ["audio/mpeg" <> _rest] = get_resp_header(download, "content-type")
   end
 
+  # A valid sparse AAC master: the trailing zero makes it too large for the
+  # whole-book byte gate while the MOV duration stays short, which is exactly
+  # the case marked delivery is allowed to handle by generating bounded parts.
+  defp sparse_marked_fixture(tmp_dir, opts \\ []) do
+    storage_root = DeliveryFixture.configured_storage_root()
+    input_root = Path.join(tmp_dir, "sparse-input-#{System.unique_integer([:positive])}")
+
+    fixture =
+      DeliveryFixture.ready_audiobook_in_storage(storage_root, input_root, nil,
+        extension: "m4a",
+        codec: "aac"
+      )
+
+    ExUnit.Callbacks.on_exit(fn ->
+      File.rm_rf(Path.join(storage_root, fixture.ready.storage_directory))
+    end)
+
+    assert {:ok, _mark} =
+             Library.mark_chapter(fixture.ready.id, %{position_ms: 100},
+               private_arguments: %{storage_root: fixture.storage_root}
+             )
+
+    if Keyword.get(opts, :sparse?, true) do
+      make_sparse_oversize(Path.join(fixture.storage_root, fixture.master_path))
+    end
+
+    fixture
+  end
+
   defp make_sparse_oversize(path) do
-    File.open!(path, [:write, :raw], fn file ->
+    File.open!(path, [:read, :write, :raw], fn file ->
       :ok = :file.pwrite(file, 100_000_000, <<0>>)
     end)
   end

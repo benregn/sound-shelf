@@ -93,15 +93,15 @@ defmodule SoundShelf.Yoto.Delivery.Actions.DeliveryControls do
 
   defp retry(_audiobook_id, %{status: :failed}, true), do: :active_job
 
-  defp retry(audiobook_id, %{status: :failed}, false) do
+  defp retry(audiobook_id, %{status: :failed} = delivery, false) do
     case RuntimeReadiness.connection() do
-      :ok -> master_retry(audiobook_id)
+      :ok -> master_retry(audiobook_id, delivery.marked_positions_ms)
       {:error, code} -> code
     end
   end
 
-  defp master_retry(audiobook_id) do
-    case ValidateMaster.check_master(audiobook_id, []) do
+  defp master_retry(audiobook_id, positions) do
+    case ValidateMaster.check_stored_selection(audiobook_id, positions, []) do
       :ok -> :available
       {:error, code} -> code
     end

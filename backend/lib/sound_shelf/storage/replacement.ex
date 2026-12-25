@@ -158,6 +158,76 @@ defmodule SoundShelf.Storage.Replacement do
 
   def with_stable_view(_reference, _view_use, _opts), do: {:error, :invalid_reference}
 
+  @doc false
+  def with_part_temporary(reference, produce, consume, opts)
+      when is_function(produce, 1) and is_function(consume, 2) do
+    stat_fun = PrivateTree.stat_fun(opts)
+
+    with {:ok, root} <- PrivateTree.storage_root(opts),
+         {:ok, identity, directory} <- PrivateTree.reservation_parts(reference),
+         {:ok, master} <- Publication.master_reference_parts(reference, directory),
+         :ok <- PrivateTree.validate_root(root, stat_fun),
+         book_path = Path.join(root, directory),
+         :ok <- PrivateTree.validate_owned_book(book_path, identity, directory, stat_fun),
+         {:ok, temporary} <- absent_replacement_path(book_path, master),
+         :ok <- create_exclusive_temporary(temporary, stat_fun) do
+      consume_part_temporary(temporary, produce, consume, stat_fun)
+    else
+      {:error, reason} -> {:error, view_reason(reason)}
+    end
+  end
+
+  def with_part_temporary(_reference, _produce, _consume, _opts), do: {:error, :invalid_reference}
+
+  # The part temporary follows the replacement grammar, but it is not a
+  # replacement: no marker, backup, rename or publication. Its exclusive
+  # empty reservation makes a racing foreign file impossible inside the
+  # already private book directory, and FFmpeg may overwrite exactly this
+  # reserved file. Production validates it again before any read or upload.
+  defp create_exclusive_temporary(temporary, stat_fun) do
+    case File.open(temporary, [:write, :exclusive]) do
+      {:ok, file} ->
+        with :ok <- File.close(file),
+             :ok <- File.chmod(temporary, 0o600),
+             :ok <- PrivateTree.regular_private_file(temporary, stat_fun) do
+          :ok
+        else
+          {:error, _reason} ->
+            File.rm(temporary)
+            {:error, :view_failed}
+        end
+
+      {:error, _reason} ->
+        {:error, :view_failed}
+    end
+  end
+
+  defp consume_part_temporary(temporary, produce, consume, stat_fun) do
+    result =
+      case produce.(temporary) do
+        {:ok, produced} ->
+          with :ok <- File.chmod(temporary, 0o600),
+               :ok <- PrivateTree.regular_private_file(temporary, stat_fun) do
+            consume.(temporary, produced)
+          else
+            {:error, reason} when is_atom(reason) -> {:error, reason}
+            _unexpected -> {:error, :unsafe_file}
+          end
+
+        {:error, reason} when is_atom(reason) ->
+          {:error, reason}
+
+        _invalid_result ->
+          {:error, :view_failed}
+      end
+
+    # The ordinary return path removes exactly the one reserved name. A hard
+    # process crash may leave that private `.replace-*` file behind; the
+    # existing guarded storage sweep owns crash cleanup.
+    File.rm(temporary)
+    result
+  end
+
   # The replacement temporary is one private name inside the reserved
   # directory. It starts absent so the callback's encoder can refuse to
   # overwrite, and the generated name keeps the replaced file's extension.

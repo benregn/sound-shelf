@@ -63,6 +63,49 @@ defmodule SoundShelf.Yoto.AppendTest do
       assert Enum.map(requests, & &1.kind) == [:list_mine, :get_card]
     end
 
+    test "marked acceptance snapshots positions and still freezes the target", %{root: root} do
+      fixture = DeliveryFixture.ready_audiobook(root)
+      DeliveryFixture.connect()
+
+      assert {:ok, _mark} =
+               SoundShelf.Library.mark_chapter(fixture.ready.id, %{position_ms: 100},
+                 private_arguments: %{storage_root: fixture.storage_root}
+               )
+
+      stub_target_valid()
+
+      assert {:ok, append} =
+               Yoto.accept_append(
+                 fixture.ready.id,
+                 @playlist_id,
+                 %{segmentation: :marked_chapters},
+                 private_arguments: %{storage_root: fixture.storage_root}
+               )
+
+      assert append.marked_positions_ms == [100]
+      assert append.playlist_id == @playlist_id
+      assert append.owner_user_id == @owner_user_id
+      assert [job] = append_jobs(append.id)
+      assert job.args == %{"append_id" => append.id}
+    end
+
+    test "marked acceptance without marks refuses before target reads", %{root: root} do
+      fixture = DeliveryFixture.ready_audiobook(root)
+      DeliveryFixture.connect()
+
+      assert {:error, error} =
+               Yoto.accept_append(
+                 fixture.ready.id,
+                 @playlist_id,
+                 %{segmentation: :marked_chapters},
+                 private_arguments: %{storage_root: fixture.storage_root}
+               )
+
+      assert error_code(error) == :no_chapter_marks
+      assert_no_append_write()
+      refute_received {:provider_request, _request}
+    end
+
     test "exposes only audiobook ID and playlist ID as ordinary inputs", %{root: root} do
       fixture = DeliveryFixture.ready_audiobook(root)
       DeliveryFixture.connect()
@@ -72,7 +115,7 @@ defmodule SoundShelf.Yoto.AppendTest do
       public_arguments = Enum.filter(action.arguments, & &1.public?)
 
       assert action.accept == []
-      assert Enum.map(public_arguments, & &1.name) == [:audiobook_id, :playlist_id]
+      assert Enum.map(public_arguments, & &1.name) == [:audiobook_id, :playlist_id, :segmentation]
 
       assert {:error, error} =
                Yoto.accept_append(

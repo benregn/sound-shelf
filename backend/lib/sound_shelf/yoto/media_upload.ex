@@ -19,21 +19,27 @@ defmodule SoundShelf.Yoto.MediaUpload do
 
   alias SoundShelf.Audio
   alias SoundShelf.Library
+  alias SoundShelf.Media.YotoTracks
   alias SoundShelf.Storage
   alias SoundShelf.Yoto.AccessToken
   alias SoundShelf.Yoto.Client
+  alias SoundShelf.Yoto.MarkedChapters
   alias SoundShelf.Yoto.MediaLimits
 
   require Logger
 
   @max_size_bytes 100_000_000
   @hash_chunk_bytes 1_048_576
+  @marked_budget_ms 40 * 60 * 1_000
+
+  @type part :: %{title: String.t(), media: Client.media()}
 
   @type uploaded :: %{
-          media: Client.media(),
-          token: String.t(),
+          media: Client.media() | nil,
+          token: String.t() | nil,
           title: String.t(),
-          size: pos_integer()
+          size: pos_integer() | nil,
+          parts: [part()]
         }
 
   @type failure ::
@@ -46,6 +52,10 @@ defmodule SoundShelf.Yoto.MediaUpload do
           | :upload_failed
           | :transcode_failed
           | :transcode_timeout
+          | :no_chapter_marks
+          | :chapter_conflict
+          | :marked_chapters_do_not_fit
+          | :chapter_audio_failed
 
   @doc """
   Uploads the owned master of one audiobook through the Yoto transcode
@@ -54,10 +64,15 @@ defmodule SoundShelf.Yoto.MediaUpload do
   Returns the validated transcode media, the access token, the audiobook
   title, and the master byte size. Every failure is a bounded safe code.
   """
-  @spec upload(String.t()) :: {:ok, uploaded()} | {:error, failure()}
-  def upload(audiobook_id) when is_binary(audiobook_id) do
+  @spec upload(String.t(), [non_neg_integer()] | nil, keyword()) ::
+          {:ok, uploaded()} | {:error, failure()}
+  def upload(audiobook_id, marked_positions_ms \\ nil, opts \\ []) when is_binary(audiobook_id) do
     with {:ok, master} <- fetch_master(audiobook_id) do
-      stable_upload(master)
+      if marked_positions_ms == nil do
+        stable_upload(master)
+      else
+        marked_upload(master, marked_positions_ms, opts)
+      end
     end
   end
 
@@ -73,6 +88,7 @@ defmodule SoundShelf.Yoto.MediaUpload do
          {:ok, title} <- audiobook_title(audiobook_id) do
       {:ok,
        %{
+         audiobook_id: audiobook_id,
          reference: reference,
          path: path,
          filename: filename,
@@ -126,7 +142,149 @@ defmodule SoundShelf.Yoto.MediaUpload do
          {:ok, upload} <- request_upload(token, checksum, master.filename),
          :ok <- put_master(upload, master),
          {:ok, media} <- await_transcode(token, upload.upload_id) do
-      {:ok, %{media: media, token: token, title: master.title, size: size}}
+      part = %{title: master.title, media: media}
+      {:ok, %{media: media, token: token, title: master.title, size: size, parts: [part]}}
+    end
+  end
+
+  # The marked media stage owns one monotonic budget across local encoding,
+  # signed PUTs, refreshes and transcode polling. The shared stable bracket
+  # stays open for every part, so even a master replacement between parts
+  # cannot change the inode they are cut from.
+  defp marked_upload(master, positions, opts) do
+    # The zero-or-positive budget override is a trusted internal test seam;
+    # production callers receive the fixed forty-minute ceiling.
+    default_budget = Process.get({__MODULE__, :marked_budget_ms}, @marked_budget_ms)
+    budget = Keyword.get(opts, :marked_budget_ms, default_budget)
+    deadline = System.monotonic_time(:millisecond) + budget
+
+    MarkedChapters.with_stable(
+      master.audiobook_id,
+      positions,
+      opts,
+      &upload_parts(master, &1, deadline, opts)
+    )
+  end
+
+  defp upload_parts(master, stable, deadline, opts) do
+    result =
+      Enum.reduce_while(stable.intervals, {:ok, []}, fn interval, {:ok, parts} ->
+        case upload_part(master, stable, interval, deadline, opts) do
+          {:ok, media} -> {:cont, {:ok, [%{title: interval.title, media: media} | parts]}}
+          {:error, code} -> {:halt, {:error, code}}
+        end
+      end)
+
+    case result do
+      {:ok, parts} ->
+        {:ok,
+         %{
+           media: nil,
+           token: nil,
+           title: master.title,
+           size: nil,
+           parts: Enum.reverse(parts)
+         }}
+
+      error ->
+        error
+    end
+  end
+
+  defp upload_part(master, stable, interval, deadline, opts) do
+    with {:ok, _remaining} <- remaining_budget(deadline, :chapter_audio_failed) do
+      master.reference
+      |> Storage.with_part_temporary(
+        &produce_part(stable, &1, interval, deadline, opts),
+        &consume_part(master, &1, &2, deadline),
+        storage_options(opts)
+      )
+      |> part_storage_result()
+    end
+  end
+
+  defp part_storage_result({:error, reason})
+       when reason in [
+              :master_missing,
+              :not_owned,
+              :unsafe_file,
+              :unsafe_storage_root,
+              :invalid_reference,
+              :view_failed
+            ],
+       do: {:error, :master_unavailable}
+
+  defp part_storage_result(result), do: result
+
+  defp produce_part(stable, temporary, interval, deadline, opts) do
+    with {:ok, remaining} <- remaining_budget(deadline, :chapter_audio_failed) do
+      extraction_opts = Keyword.merge(opts, timeout: remaining, deadline_ms: deadline)
+
+      case YotoTracks.extract(stable.path, stable.media, temporary, interval, extraction_opts) do
+        {:ok, prepared} -> {:ok, prepared}
+        {:error, _reason} -> {:error, :chapter_audio_failed}
+      end
+    end
+  end
+
+  defp consume_part(master, temporary, prepared, deadline) do
+    with {:ok, checksum} <- part_checksum(temporary, prepared.size),
+         {:ok, remaining} <- remaining_budget(deadline, :transcode_timeout),
+         {:ok, token} <- access_token(min(30_000, remaining)),
+         {:ok, remaining} <- remaining_budget(deadline, :transcode_timeout),
+         {:ok, upload} <-
+           request_upload(token, checksum, master.filename, timeout: min(30_000, remaining)),
+         {:ok, remaining} <- remaining_budget(deadline, :transcode_timeout),
+         :ok <-
+           put_master(
+             upload,
+             %{path: temporary, media_type: master.media_type, size: prepared.size},
+             timeout: min(10 * 60 * 1_000, remaining)
+           ) do
+      await_marked_transcode(token, upload.upload_id, deadline)
+    end
+  end
+
+  defp part_checksum(path, size) do
+    case master_checksum(path, size) do
+      {:ok, checksum} -> {:ok, checksum}
+      {:error, _reason} -> {:error, :chapter_audio_failed}
+    end
+  end
+
+  defp await_marked_transcode(token, upload_id, deadline) do
+    token_fetch = fn ->
+      with {:ok, remaining} <- remaining_budget(deadline, :transcode_timeout) do
+        access_token(min(30_000, remaining))
+      end
+    end
+
+    case Client.await_transcode(token, upload_id,
+           token_fetch: token_fetch,
+           deadline_ms: deadline
+         ) do
+      {:ok, media} -> {:ok, media}
+      {:error, :reconnect_required} -> {:error, :reconnect_required}
+      {:error, :connection_unavailable} -> {:error, :connection_unavailable}
+      {:error, :transcode_timeout} -> {:error, :transcode_timeout}
+      {:error, reason} -> collapsed(reason, :transcode_failed)
+    end
+  end
+
+  defp remaining_budget(deadline, code) do
+    remaining = deadline - System.monotonic_time(:millisecond)
+
+    if remaining > 0 do
+      {:ok, remaining}
+    else
+      {:error, code}
+    end
+  end
+
+  defp storage_options(opts) do
+    case Keyword.get(opts, :storage_root) do
+      storage_root when is_binary(storage_root) -> [root: storage_root]
+      _default -> []
     end
   end
 
@@ -195,25 +353,24 @@ defmodule SoundShelf.Yoto.MediaUpload do
     end
   end
 
-  defp access_token do
-    case AccessToken.fetch() do
-      {:ok, token} -> {:ok, token}
-      {:error, :reconnect_required} -> {:error, :reconnect_required}
-      {:error, :unavailable} -> {:error, :connection_unavailable}
-    end
+  defp access_token(timeout \\ nil) do
+    opts = if is_integer(timeout) and timeout > 0, do: [timeout: timeout], else: []
+    AccessToken.fetch_for_api(opts)
   end
 
-  defp request_upload(token, checksum, filename) do
-    case Client.request_upload(token, checksum, filename) do
+  defp request_upload(token, checksum, filename, opts \\ []) do
+    case Client.request_upload(token, checksum, filename, opts) do
       {:ok, upload} -> {:ok, upload}
       {:error, reason} -> collapsed(reason, :upload_failed)
     end
   end
 
-  defp put_master(%{upload_url: nil}, _master), do: :ok
+  defp put_master(upload, master, opts \\ [])
 
-  defp put_master(%{upload_url: upload_url}, master) when is_binary(upload_url) do
-    case Client.put_master(upload_url, master.path, master.media_type, master.size) do
+  defp put_master(%{upload_url: nil}, _master, _opts), do: :ok
+
+  defp put_master(%{upload_url: upload_url}, master, opts) when is_binary(upload_url) do
+    case Client.put_master(upload_url, master.path, master.media_type, master.size, opts) do
       :ok -> :ok
       {:error, reason} -> collapsed(reason, :upload_failed)
     end

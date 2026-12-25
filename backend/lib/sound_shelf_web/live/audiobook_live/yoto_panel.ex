@@ -79,6 +79,18 @@ defmodule SoundShelfWeb.AudiobookLive.YotoPanel do
   def failure_message(%{failure_code: :invalid_playlist}),
     do: "The playlist details could not be used."
 
+  def failure_message(%{failure_code: :no_chapter_marks}),
+    do: "Mark a chapter before using marked chapters."
+
+  def failure_message(%{failure_code: :chapter_conflict}),
+    do: "Chapter marks and the master file disagree, or a chapter save is in progress."
+
+  def failure_message(%{failure_code: :marked_chapters_do_not_fit}),
+    do: "The marked chapters cannot fit the Yoto playlist constraints."
+
+  def failure_message(%{failure_code: :chapter_audio_failed}),
+    do: "A playable chapter part could not be prepared."
+
   def failure_message(_delivery),
     do: "The audiobook could not be sent to Yoto."
 
@@ -116,6 +128,15 @@ defmodule SoundShelfWeb.AudiobookLive.YotoPanel do
              :too_large
            ] ->
         "This audiobook cannot be sent to Yoto."
+
+      code
+      when code in [
+             :no_chapter_marks,
+             :chapter_conflict,
+             :marked_chapters_do_not_fit,
+             :chapter_audio_failed
+           ] ->
+        failure_message(%{failure_code: code})
 
       code when code in [:duplicate, :active_job] ->
         nil
@@ -179,6 +200,15 @@ defmodule SoundShelfWeb.AudiobookLive.YotoPanel do
              :too_large
            ],
       do: "This audiobook cannot be sent to Yoto."
+
+  def send_refusal_message(code)
+      when code in [
+             :no_chapter_marks,
+             :chapter_conflict,
+             :marked_chapters_do_not_fit,
+             :chapter_audio_failed
+           ],
+      do: failure_message(%{failure_code: code})
 
   def send_refusal_message(_code), do: "The audiobook could not be sent. Please try again."
 
@@ -303,6 +333,18 @@ defmodule SoundShelfWeb.AudiobookLive.YotoPanel do
   def append_failure_message(:target_full),
     do: "The playlist cannot fit this audiobook within Yoto's limits."
 
+  def append_failure_message(:no_chapter_marks),
+    do: "Mark a chapter before using marked chapters."
+
+  def append_failure_message(:chapter_conflict),
+    do: "Chapter marks and the master file disagree, or a chapter save is in progress."
+
+  def append_failure_message(:marked_chapters_do_not_fit),
+    do: "The marked chapters cannot fit the Yoto playlist constraints."
+
+  def append_failure_message(:chapter_audio_failed),
+    do: "A playable chapter part could not be prepared."
+
   def append_failure_message(code)
       when code in [:not_ready, :invalid_media, :unknown_duration, :not_found],
       do: "This audiobook cannot be added to a playlist."
@@ -342,6 +384,18 @@ defmodule SoundShelfWeb.AudiobookLive.YotoPanel do
 
   defp append_refusal_text(:target_full),
     do: "The playlist cannot fit this audiobook within Yoto's limits."
+
+  defp append_refusal_text(:no_chapter_marks),
+    do: "Mark a chapter before using marked chapters."
+
+  defp append_refusal_text(:chapter_conflict),
+    do: "Chapter marks and the master file disagree, or a chapter save is in progress."
+
+  defp append_refusal_text(:marked_chapters_do_not_fit),
+    do: "The marked chapters cannot fit the Yoto playlist constraints."
+
+  defp append_refusal_text(:chapter_audio_failed),
+    do: "A playable chapter part could not be prepared."
 
   defp append_refusal_text(code)
        when code in [
