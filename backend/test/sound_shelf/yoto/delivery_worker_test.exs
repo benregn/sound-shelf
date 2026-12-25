@@ -8,8 +8,10 @@ defmodule SoundShelf.Yoto.DeliveryWorkerTest do
   import ExUnit.CaptureLog
   import SoundShelf.Yoto.VaultFixture, only: [install_synthetic_vault: 1]
 
+  alias SoundShelf.Audio
   alias SoundShelf.Library
   alias SoundShelf.Library.ChapterWriteWorker
+  alias SoundShelf.MediaFixtures
   alias SoundShelf.Repo
   alias SoundShelf.Yoto
   alias SoundShelf.Yoto.Client
@@ -112,6 +114,63 @@ defmodule SoundShelf.Yoto.DeliveryWorkerTest do
 
       assert {:error, _not_failed} =
                delivery.id |> Yoto.get_delivery!() |> Yoto.retry_delivery()
+    end
+
+    test "an over-hour book delivers with its returned duration and an unchanged master", %{
+      root: root
+    } do
+      fixture = ready_fixture(root)
+      master_path = Path.join(fixture.storage_root, fixture.master_path)
+
+      # The real over-hour master replaces the short fixture before
+      # acceptance: every eligibility read probes these exact bytes.
+      long_audio = MediaFixtures.looped_mp3(root, 3_660)
+      File.cp!(long_audio, master_path)
+      File.chmod!(master_path, 0o600)
+
+      assert {:ok, probed} = Audio.probe(master_path)
+      assert probed.duration > 3_600
+      assert File.stat!(master_path).size <= 100_000_000
+
+      # The public eligibility read takes only the ID: no probe seam, no
+      # root override. The real over-hour master is eligible as it is.
+      assert {:ok, :eligible} = Yoto.delivery_eligibility(fixture.ready.id)
+
+      DeliveryFixture.connect()
+      assert {:ok, delivery} = Yoto.accept_delivery(fixture.ready.id)
+
+      checksum_before = :crypto.hash(:sha256, File.read!(master_path))
+
+      long_transcode =
+        put_in(ready_transcode(), ["transcode", "transcodedInfo", "duration"], 3_660.5)
+
+      stub_provider([
+        upload_url_response(),
+        {:put, {:empty, 200}},
+        {:poll, {:json, 200, long_transcode}},
+        create_response()
+      ])
+
+      assert %{success: 1, failure: 0} = drain_yoto()
+
+      persisted = Yoto.get_delivery!(delivery.id)
+      assert persisted.status == :delivered
+      assert persisted.playlist_id == @card_id
+      assert persisted.playlist_title == fixture.ready.title
+      assert persisted.failure_code == nil
+
+      requests = receive_provider_requests(4)
+      assert Enum.map(requests, & &1.kind) == [:upload_url, :put, :poll, :create]
+
+      create = List.last(requests)
+      refute Map.has_key?(create.json, "cardId")
+      assert [chapter] = create.json["content"]["chapters"]
+      assert [track] = chapter["tracks"]
+      assert track["duration"] == 3_660.5
+      assert track["trackUrl"] == "yoto:#" <> @transcoded_hash
+      assert create.json["metadata"]["media"]["duration"] == 3_660.5
+
+      assert :crypto.hash(:sha256, File.read!(master_path)) == checksum_before
     end
 
     test "a long Unicode title is bounded without changing the library title", %{root: root} do
@@ -735,7 +794,7 @@ defmodule SoundShelf.Yoto.DeliveryWorkerTest do
         %{"transcode" => %{"transcodedSha256" => 42}},
         %{"error" => %{"code" => "rejected"}},
         put_in(ready_transcode(), ["transcode", "transcodedInfo", "fileSize"], 100_000_001),
-        put_in(ready_transcode(), ["transcode", "transcodedInfo", "duration"], 3_600)
+        put_in(ready_transcode(), ["transcode", "transcodedInfo", "duration"], 0)
       ]
 
       for body <- failure_bodies do
@@ -813,7 +872,7 @@ defmodule SoundShelf.Yoto.DeliveryWorkerTest do
 
     test "checksum reuse applies the same transcode validation", %{root: root} do
       {_fixture, delivery} = accepted_delivery(root)
-      body = put_in(ready_transcode(), ["transcode", "transcodedInfo", "duration"], 3_600)
+      body = put_in(ready_transcode(), ["transcode", "transcodedInfo", "duration"], 0)
 
       stub_provider([
         reuse_upload_url_response(),

@@ -532,7 +532,7 @@ defmodule SoundShelf.Yoto.ClientTest do
     test "present but invalid partial media information fails immediately" do
       transcode = %{
         "transcodedSha256" => @transcoded_hash,
-        "transcodedInfo" => %{"duration" => 3_600}
+        "transcodedInfo" => %{"duration" => 0}
       }
 
       poll_stub([%{"transcode" => transcode}, ready_response()])
@@ -544,7 +544,6 @@ defmodule SoundShelf.Yoto.ClientTest do
 
       invalid_infos = [
         %{"duration" => 0, "fileSize" => 1, "channels" => 2, "format" => "aac"},
-        %{"duration" => 3600, "fileSize" => 1, "channels" => 2, "format" => "aac"},
         %{"duration" => 1, "fileSize" => 0, "channels" => 2, "format" => "aac"},
         %{"duration" => 1, "fileSize" => 100_000_001, "channels" => 2, "format" => "aac"},
         %{"duration" => 1, "fileSize" => 1.5, "channels" => 2, "format" => "aac"},
@@ -556,6 +555,15 @@ defmodule SoundShelf.Yoto.ClientTest do
         body = put_in(base, ["transcode", "transcodedInfo"], info)
         poll_stub([body])
         assert {:error, :invalid_response} = Client.await_transcode(@token, @upload_id)
+      end
+
+      # Exactly one hour and fractional over-hour durations are ordinary
+      # positive media values: they pass through unchanged.
+      for duration <- [3600, 3600.000001, 3660.5] do
+        body = put_in(base, ["transcode", "transcodedInfo", "duration"], duration)
+        poll_stub([body])
+        assert {:ok, media} = Client.await_transcode(@token, @upload_id)
+        assert media.duration == duration
       end
 
       for {channels, expected} <- [

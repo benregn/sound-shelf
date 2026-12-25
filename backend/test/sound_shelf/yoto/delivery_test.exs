@@ -15,6 +15,7 @@ defmodule SoundShelf.Yoto.DeliveryTest do
   alias SoundShelf.Storage
   alias SoundShelf.Yoto
   alias SoundShelf.Yoto.Delivery
+  alias SoundShelf.Yoto.Delivery.Changes.ValidateMaster
   alias SoundShelf.Yoto.DeliveryFixture
 
   setup :install_synthetic_vault
@@ -296,9 +297,6 @@ defmodule SoundShelf.Yoto.DeliveryTest do
     connect()
 
     cases = [
-      {{:ok, %{duration: 3600}}, :too_long},
-      {{:ok, %{duration: 3600.0}}, :too_long},
-      {{:ok, %{duration: 3600.000001}}, :too_long},
       {{:ok, %{duration: 0.0}}, :unknown_duration},
       {{:ok, %{duration: -0.1}}, :unknown_duration},
       {{:ok, %{duration: nil}}, :unknown_duration},
@@ -321,13 +319,29 @@ defmodule SoundShelf.Yoto.DeliveryTest do
 
     assert_no_delivery_write()
 
-    assert {:ok, _delivery} =
+    # One hour and beyond is ordinary positive duration metadata now: the
+    # source check accepts every numeric representation of it.
+    for duration <- [3600, 3600.0, 3600.000001] do
+      assert :ok =
+               ValidateMaster.check_master(fixture.ready.id,
+                 storage_root: fixture.storage_root,
+                 probe: probe_reply({:ok, %{duration: duration}})
+               )
+
+      assert_received {:probe_ran, ^expected_path, false}
+    end
+
+    assert_no_delivery_write()
+
+    assert {:ok, delivery} =
              accept(fixture.ready, fixture.storage_root, %{
-               probe: probe_reply({:ok, %{duration: 3599.999999}})
+               probe: probe_reply({:ok, %{duration: 3_660}})
              })
 
     assert_received {:probe_ran, ^expected_path, false}
     assert delivery_count() == 1
+    assert [job] = delivery_jobs(delivery.id)
+    assert job.args == %{"delivery_id" => delivery.id}
     assert delivery_worker_job_count() == 1
   end
 
@@ -607,11 +621,11 @@ defmodule SoundShelf.Yoto.DeliveryTest do
     finish_delivery_job(delivery.id)
     failed = mark_failed(delivery)
 
-    probe = probe_reply({:ok, %{duration: 3600.0}})
+    probe = probe_reply({:ok, %{duration: 0.0}})
 
     assert {:error, error} = retry(failed, fixture.storage_root, %{probe: probe})
 
-    assert error_code(error) == :too_long
+    assert error_code(error) == :unknown_duration
     assert_received {:probe_ran, ^expected_path, false}
 
     persisted = Yoto.get_delivery!(delivery.id)

@@ -53,8 +53,10 @@ defmodule SoundShelfWeb.AudiobookLive.YotoPanel do
   def failure_message(%{failure_code: :too_large}),
     do: "Yoto accepts audio no larger than 100,000,000 bytes."
 
+  # Historical rows only: the duration cutoff was SoundShelf's own former
+  # gate, removed in #240. Current media validation never produces it.
   def failure_message(%{failure_code: :too_long}),
-    do: "Yoto accepts audio shorter than 60 minutes."
+    do: "This attempt was blocked by SoundShelf's former audio duration limit."
 
   def failure_message(%{failure_code: code}) when code in [:invalid_media, :unknown_duration],
     do: "The master audio could not be validated."
@@ -111,8 +113,7 @@ defmodule SoundShelfWeb.AudiobookLive.YotoPanel do
              :master_unavailable,
              :invalid_media,
              :unknown_duration,
-             :too_large,
-             :too_long
+             :too_large
            ] ->
         "This audiobook cannot be sent to Yoto."
 
@@ -148,8 +149,7 @@ defmodule SoundShelfWeb.AudiobookLive.YotoPanel do
              :master_unavailable,
              :invalid_media,
              :unknown_duration,
-             :too_large,
-             :too_long
+             :too_large
            ],
       do: code
 
@@ -176,8 +176,7 @@ defmodule SoundShelfWeb.AudiobookLive.YotoPanel do
              :master_unavailable,
              :invalid_media,
              :unknown_duration,
-             :too_large,
-             :too_long
+             :too_large
            ],
       do: "This audiobook cannot be sent to Yoto."
 
@@ -202,8 +201,6 @@ defmodule SoundShelfWeb.AudiobookLive.YotoPanel do
   def availability_reason(:reconnect_required), do: "Reconnect Yoto before sending."
 
   def availability_reason(:too_large), do: "Yoto accepts audio no larger than 100,000,000 bytes."
-
-  def availability_reason(:too_long), do: "Yoto accepts audio shorter than 60 minutes."
 
   def availability_reason(:unavailable), do: "Yoto sending is unavailable."
 
@@ -271,7 +268,7 @@ defmodule SoundShelfWeb.AudiobookLive.YotoPanel do
     do: "Yoto accepts audio no larger than 100,000,000 bytes."
 
   def append_failure_message(:too_long),
-    do: "Yoto accepts audio shorter than 60 minutes."
+    do: "This attempt was blocked by SoundShelf's former audio duration limit."
 
   def append_failure_message(:reconnect_required),
     do: "Yoto must be reconnected before the audiobook can be added."
@@ -353,7 +350,6 @@ defmodule SoundShelfWeb.AudiobookLive.YotoPanel do
               :invalid_media,
               :unknown_duration,
               :too_large,
-              :too_long,
               :not_found
             ],
        do: "This audiobook cannot be added to a playlist."

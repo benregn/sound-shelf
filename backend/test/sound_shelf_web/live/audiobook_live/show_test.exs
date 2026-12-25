@@ -1940,7 +1940,7 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
       expectations = [
         {:master_unavailable, "The master file is missing or unreadable.", false},
         {:too_large, "no larger than 100,000,000 bytes", false},
-        {:too_long, "shorter than 60 minutes", false},
+        {:too_long, "SoundShelf's former audio duration limit", false},
         {:invalid_media, "master audio could not be validated", false},
         {:unknown_duration, "master audio could not be validated", false},
         {:reconnect_required, "Yoto must be reconnected", true},

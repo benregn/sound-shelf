@@ -16,8 +16,15 @@ defmodule SoundShelf.Yoto.Append.Projection do
   unique track URLs. Provider durations are integral seconds whose precision
   is not conservative, so each integral occurrence contributes an upper
   bound of `duration + 1` seconds. Missing or untrustworthy measurements,
-  references that are not stable `yoto:#` track URLs, and per-track ceiling
-  violations are refusals, never estimates.
+  references that are not stable `yoto:#` track URLs, and per-track byte
+  ceiling violations are refusals, never estimates.
+
+  Duration addition is bounded: a huge finite measurement is valid media,
+  but mixed integer/float addition can raise before any comparison, and
+  large floats can overflow when added. Every duration total therefore
+  saturates to the over-capacity sentinel `@max_playlist_duration + 1`
+  instead of ever adding operands that individually exceed the inclusive
+  ceiling. Totals up through the ceiling are exact.
 
   The comparison digest covers the normalized projection minus the numeric
   fields the provider derives or normalizes — `duration`, `fileSize` and
@@ -29,7 +36,6 @@ defmodule SoundShelf.Yoto.Append.Projection do
   @max_tracks 100
   @max_playlist_duration 18_000
   @max_playlist_bytes 500_000_000
-  @max_track_duration 3_600
   @max_track_bytes 100_000_000
   @title_length 140
 
@@ -129,12 +135,16 @@ defmodule SoundShelf.Yoto.Append.Projection do
   @doc """
   Measures every existing track occurrence of one projection.
 
-  Each occurrence needs a positive finite numeric duration no greater than
-  the per-track ceiling under its conservative upper bound, and a positive
-  integer byte size within the per-track ceiling. Occurrences are counted
+  Each occurrence needs a positive numeric duration and a positive integer
+  byte size within the per-track byte ceiling. Occurrences are counted
   independently, so a repeated reference contributes its conservative
   duration and its bytes once per occurrence. An empty playlist measures
   zero: it is a valid destination, never an unmeasurable one.
+
+  The duration total is exact up through the inclusive playlist ceiling
+  and the over-capacity sentinel above it; every occurrence is still
+  measured for count, byte and shape validation after the duration
+  saturates.
   """
   @spec measure(projection()) ::
           {:ok, measurement()} | {:error, :target_unmeasurable | :target_unsupported}
@@ -154,7 +164,7 @@ defmodule SoundShelf.Yoto.Append.Projection do
            {:ok,
             %{
               occurrences: acc.occurrences + 1,
-              duration: acc.duration + duration,
+              duration: bounded_duration_total(acc.duration, duration),
               bytes: acc.bytes + bytes
             }}}
 
@@ -170,7 +180,6 @@ defmodule SoundShelf.Yoto.Append.Projection do
 
   defp measure_track(track) do
     with {:ok, duration} <- conservative_duration(Map.get(track, "duration")),
-         :ok <- within_track_duration(duration),
          {:ok, bytes} <- track_bytes(Map.get(track, "fileSize")),
          :ok <- within_track_bytes(bytes) do
       {:ok, duration, bytes}
@@ -191,9 +200,6 @@ defmodule SoundShelf.Yoto.Append.Projection do
 
   defp conservative_duration(_duration), do: {:error, :target_unmeasurable}
 
-  defp within_track_duration(duration) when duration <= @max_track_duration, do: :ok
-  defp within_track_duration(_duration), do: {:error, :target_unsupported}
-
   defp track_bytes(bytes) when is_integer(bytes) and bytes > 0, do: {:ok, bytes}
   defp track_bytes(_bytes), do: {:error, :target_unmeasurable}
 
@@ -208,6 +214,9 @@ defmodule SoundShelf.Yoto.Append.Projection do
   conservative duration upper bound as existing occurrences and its exact
   transcoded byte size. A candidate that cannot fit is `:target_full`; the
   measurement already proved the existing playlist itself is supported.
+
+  The duration comparison uses the bounded addition of `measure/1`: exact
+  totals up through the ceiling, the over-capacity sentinel above it.
   """
   @spec fits?(measurement(), number(), pos_integer()) :: :ok | {:error, :target_full}
   def fits?(measurement, new_duration, new_bytes)
@@ -215,10 +224,17 @@ defmodule SoundShelf.Yoto.Append.Projection do
     conservative_new = conservative_new_duration(new_duration)
 
     cond do
-      measurement.occurrences + 1 > @max_tracks -> {:error, :target_full}
-      measurement.duration + conservative_new > @max_playlist_duration -> {:error, :target_full}
-      measurement.bytes + new_bytes > @max_playlist_bytes -> {:error, :target_full}
-      true -> :ok
+      measurement.occurrences + 1 > @max_tracks ->
+        {:error, :target_full}
+
+      bounded_duration_total(measurement.duration, conservative_new) > @max_playlist_duration ->
+        {:error, :target_full}
+
+      measurement.bytes + new_bytes > @max_playlist_bytes ->
+        {:error, :target_full}
+
+      true ->
+        :ok
     end
   end
 
@@ -226,6 +242,21 @@ defmodule SoundShelf.Yoto.Append.Projection do
 
   defp conservative_new_duration(duration) when is_integer(duration), do: duration + 1
   defp conservative_new_duration(duration) when is_float(duration), do: duration
+
+  # The bounded duration addition of the capacity oracle. Both operands are
+  # already conservative contributions. Mixed integer/float addition raises
+  # when a huge integer cannot convert to a float, and large finite floats
+  # overflow when added — so no addition ever happens unless both operands
+  # are within the inclusive ceiling, where the sum is small and exactly
+  # representable. Anything over the ceiling saturates to the same sentinel.
+  defp bounded_duration_total(total, contribution) do
+    if total > @max_playlist_duration or contribution > @max_playlist_duration do
+      @max_playlist_duration + 1
+    else
+      sum = total + contribution
+      if sum > @max_playlist_duration, do: @max_playlist_duration + 1, else: sum
+    end
+  end
 
   @doc """
   The noncolliding key of the appended chapter.

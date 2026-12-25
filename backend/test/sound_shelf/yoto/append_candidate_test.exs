@@ -124,12 +124,7 @@ defmodule SoundShelf.Yoto.Append.CandidateTest do
       end
     end
 
-    test "existing tracks over per-track ceilings refuse as unsupported" do
-      over_duration = card([chapter("01", [track(%{"duration" => 3_600})])])
-
-      assert {:error, :target_unsupported} =
-               Candidate.build(over_duration, @valid_media, "The Book")
-
+    test "existing tracks over the per-track byte ceiling refuse as unsupported" do
       over_bytes = card([chapter("01", [track(%{"fileSize" => 100_000_001})])])
       assert {:error, :target_unsupported} = Candidate.build(over_bytes, @valid_media, "The Book")
     end
@@ -142,8 +137,8 @@ defmodule SoundShelf.Yoto.Append.CandidateTest do
 
       assert {:error, :target_full} = Candidate.build(full_count, @valid_media, "The Book")
 
-      # Five tracks of integral 3599s are each within the per-track ceiling
-      # (conservative 3600s), but already total 18_000 conservative seconds.
+      # Five tracks of integral 3599s already total 18_000 conservative
+      # seconds (3,600 each), so nothing more fits the aggregate ceiling.
       long_tracks = for index <- 1..5, do: track(%{"duration" => 3_599, "key" => "0#{index}"})
       full_duration = card([chapter("01", long_tracks)])
       assert {:error, :target_full} = Candidate.build(full_duration, @valid_media, "The Book")
@@ -151,8 +146,6 @@ defmodule SoundShelf.Yoto.Append.CandidateTest do
 
     test "invalid transcode results refuse before any candidate exists" do
       invalid_media = [
-        %{@valid_media | duration: 3_600},
-        %{@valid_media | duration: 3_600.5},
         %{@valid_media | duration: 0},
         %{@valid_media | duration: nil},
         %{@valid_media | fileSize: 100_000_001},
@@ -171,14 +164,16 @@ defmodule SoundShelf.Yoto.Append.CandidateTest do
       end
     end
 
-    test "the strict duration boundary refuses exactly one hour" do
+    test "durations at and beyond one hour build a candidate" do
       empty_card = card([])
 
-      assert {:error, :invalid_media} =
-               Candidate.build(empty_card, %{@valid_media | duration: 3_600}, "The Book")
+      for duration <- [3_600, 3_600.5, 7_200] do
+        assert {:ok, candidate} =
+                 Candidate.build(empty_card, %{@valid_media | duration: duration}, "The Book")
 
-      assert {:ok, _candidate} =
-               Candidate.build(empty_card, %{@valid_media | duration: 3_599.9}, "The Book")
+        [new_track] = List.last(candidate.payload["content"]["chapters"])["tracks"]
+        assert new_track["duration"] == duration
+      end
     end
 
     test "malformed inputs never build" do
