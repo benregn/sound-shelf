@@ -19,6 +19,18 @@ Tags:
 Citations use `vendor:` for `docs/vendor/yoto/` and jq paths into
 `vendor:openapi.json`.
 
+**Status note:** passages below about pre-live implementation gates,
+first-real-delivery assumptions, permission gates and unverified account facts are
+historical context from before the 2026-12-18/19 v0.1 run. Defer to the
+verification record for what that run proved and what remains open. The runtime
+configuration, delivery behavior and append-recovery procedure below remain
+current operations; append recovery has controlled evidence only, not
+live-provider proof, and its not-applied resolution is outside the approved
+safety contract as noted at the action point. The implemented append action
+also remains unreleased for ordinary playlists under the spec's real-provider
+release gate: until the required round-trip, preservation, capacity and
+stale-target proofs exist, use it only on disposable test-account playlists.
+
 ## Runtime Configuration And Token Key
 
 The backend reads `SOUND_SHELF_YOTO_CLIENT_ID`,
@@ -33,7 +45,8 @@ registered callback URI. SoundShelf accepts HTTPS, or HTTP only on
 `127.0.0.1`, `[::1]`, or `localhost`; it rejects userinfo, queries, fragments,
 wildcards, whitespace/control characters and backslashes. The original URI
 is retained unchanged. Validation does not establish callback registration,
-routing or reachability; those remain OAuth implementation gates.
+routing or reachability; those are operational registration/deployment facts,
+not something configuration validation can prove.
 
 Provision one CSPRNG-generated 32-byte token key, encoded as canonical standard
 padded Base64 (44 characters), through the private environment/secret mechanism.
@@ -109,18 +122,7 @@ params and results to any attached handler; at the documented revision only
 timing metrics are emitted and no payload exporter is enabled — any future
 exporter must be audited for this channel separately.
 
-Token refresh lives in `SoundShelf.Yoto.AccessToken.fetch/0`, the shared trusted
-server-side token consumer used by the serial `yoto` worker path and by server-side
-read-only append validation/recovery. Browser code does not call it. In one
-uncontended attempt it marks the row reconnect-required, sends the refresh token
-once, and saves the rotated pair (clearing the mark) before returning the new
-access token. There is no row lock, replacement guard, or cross-process refresh
-serialization. Concurrent trusted callers can both read the same unmarked expired
-connection and send the same refresh token; one caller's successful save can clear
-the mark before another caller fails, so a failed race does not necessarily leave
-the mark set. Treat that as a credential-invalidation/reconnect risk, not a
-one-shot guarantee. Reconnect simply replaces the pair (see
-`SPEC-yoto-connection.md`).
+Token refresh lives in `SoundShelf.Yoto.AccessToken.fetch/0`, the shared trusted server-side token consumer used by the serial `yoto` worker path and by the audiobook-page append picker, append acceptance, and shell append recovery outside that queue; browser code does not call it. In one uncontended attempt it marks the row reconnect-required, sends the refresh token once, and saves the rotated pair (clearing the mark) before returning the new access token. Any failure leaves the mark unless a competing successful refresh clears it. There is no row lock, replacement guard, or cross-process refresh serialization. Concurrent trusted callers can both read the same unmarked expired connection and send the same refresh token; one caller's successful save can clear the mark before another caller fails, so a failed race does not necessarily leave the mark set. Those outside-queue callers are an implementation mismatch with the single-consumer refresh contract in `SPEC-yoto-connection.md`, not an approved relaxation. Treat that as a credential-invalidation/reconnect risk, not a one-shot guarantee. Reconnect simply replaces the pair.
 
 ### Required Security Gates For #167
 
@@ -157,9 +159,7 @@ one-shot guarantee. Reconnect simply replaces the pair (see
   successful GCM authentication. Whole-pair replay remains outside this cipher's
   guarantees. A multi-field design requires a separate binding/security review.
 
-These were #167 acceptance/review requirements. Connection persistence and the
-settings/refresh slices are now implemented; current product behavior is
-summarized in [SPEC-yoto-connection.md](../../SPEC-yoto-connection.md).
+These were #167 acceptance/review requirements during the pre-live implementation sequence. Connection persistence and the settings/refresh slices are now implemented; controlled and live outcomes are traced in the verification record and summarized in [SPEC-yoto-connection.md](../../SPEC-yoto-connection.md).
 
 Library references: [AshCloak setup](https://hexdocs.pm/ash_cloak/0.5.0/getting-started-with-ash-cloak.html)
 and [Cloak vault](https://hexdocs.pm/cloak/1.1.4/Cloak.Vault.html).
@@ -223,8 +223,10 @@ through `AccessToken.fetch/0`, uploads or reuses the checksum upload ID,
 validates the transcoded media, and only then uses `claim_delivery_creation`
 immediately before the single playlist-create POST. It uses
 `delivery_for_audiobook` and
-the read-only `delivery_eligibility` check for page state; the web layer reads
-stored connection metadata only and never refreshes or decrypts a credential.
+the read-only `delivery_eligibility` check for page state. That create-delivery
+page state reads stored connection metadata only and never refreshes or decrypts
+a credential; the separate append picker/acceptance paths are outside-queue
+`AccessToken.fetch/0` callers, as noted above.
 
 Persisted outcomes are deliberate and narrow. Pre-create failures move
 `pending` to `failed` with one safe fixed code. A valid create response moves
@@ -311,9 +313,10 @@ from a browser.
    library, deliveries or database. Client-registration changes likewise
    require reconnection.
 5. Use `/settings/yoto` to Connect or Reconnect. Reconnect uses the same
-   settings flow; no library or delivery reset is part of it. The web layer
-   reads connection metadata only and never decrypts or refreshes token
-   material.
+   settings flow; no library or delivery reset is part of it. The settings page
+   reads connection metadata only and never decrypts or refreshes token material.
+   The separate append picker/acceptance paths can refresh through
+   `AccessToken.fetch/0` outside the queue, as noted above.
 
 ### Ordinary operation and limits
 
@@ -471,9 +474,13 @@ The approved product gates remain stricter than this implemented procedure:
 provider-backed proof that a stale/foreign write cannot write through, and
 provider-backed proof that an uncertain write never occurred and cannot still
 apply, are both still open. No tracked product decision relaxing them is recorded.
-Resolution B is the controlled mitigation for operator recovery, not evidence
-that those approved gates are satisfied; `SPEC-yoto-append.md` owns the exact
-divergence and residual risk.
+Resolution B's two-read mechanism is implemented behavior only. It cannot
+provide the approved proof, so it is not authorized as a hold-release procedure
+under the current gate unless the required provider-backed proof exists or the
+owner explicitly approves a tracked product change. Until then, operators must
+retain the target hold even if two reads match. Resolution B below documents
+what the implemented action does, not permission to use it to release the hold;
+`SPEC-yoto-append.md` owns the exact divergence and residual risk.
 
 A maintenance sweep reconciles stranded rows every fifteen minutes, so most
 interruptions need no operator action at all: a `pending` row whose job is
@@ -482,9 +489,10 @@ whose executor is observably gone (its job ended without a settlement, or
 its claim-or-evidence timestamp is older than the conservative worker-deadline
 margin however the job row looks) is marked `unconfirmed` automatically. Wait
 for one sweep cycle before treating
-an `appending` row as stuck. Manual recovery actions refuse a live
+an `appending` row as stuck. The implemented manual recovery actions refuse a live
 `appending` row; only `unconfirmed` rows — whether settled by the worker or
-the sweep — can be resolved.
+the sweep — are accepted by those actions. Acceptance by the implementation is
+not authorization to use Resolution B contrary to the approved gate above.
 
 The write is the point of no return. Before it, every failure or refusal is
 provably write-free and settles `failed` or `refused` without a hold. Once
@@ -535,10 +543,17 @@ make the digest mismatch and the outcome inconclusive. Expected success is
 `{:ok, append}` with status `appended`. The target hold for this playlist is
 released. Any other canonical state is refused.
 
-#### Resolution B: no addition positively exists
+#### Resolution B: implementation-only not-applied recovery
 
-Use this only when absence is explicit and conclusive. Reload the row and
-run exactly:
+**Not authorized as a hold-release procedure under the current approved gate.**
+Two unchanged normalized reads cannot prove that an uncertain write never
+occurred and cannot still apply. Unless provider-backed proof or an explicit
+owner-approved change in tracked product documentation exists, do not run this
+action to release the hold; retain the hold and continue investigation. The
+rest of this section records implemented behavior for audit and a future
+product decision, not permission to use it now.
+
+When invoked, the implemented action has this shape:
 
 ```elixir
 append = SoundShelf.Yoto.get_append!(append_id)
@@ -553,7 +568,9 @@ byte-for-byte unchanged read and cannot prove absence of every outside edit
 or later provider effect. Only when both reads match does expected success
 become `{:ok, append}` with status `failed`. The target hold is then
 released, and a deliberate new request for the same pair is accepted again;
-the old operation is never retried.
+the old operation is never retried. That implemented release is precisely the
+step not authorized by the current approved gate without the proof or explicit
+owner-approved change described above.
 
 If either read satisfies the implemented applied check — the claimed last
 chapter key/track reference plus a matching projection after that chapter is
@@ -566,10 +583,7 @@ status `unconfirmed`, and retains the hold.
 The 60-second second read bounds, but does not eliminate, the delayed-write
 race. Yoto provides no provider-backed way to prove that a timed-out POST
 can never apply. The residual window is a write whose effect becomes visible
-only after the second matching read — more than 60 seconds after the first
-matching read, whether the write applied late or read-after-write lag hid it.
-A missing or false confirmation is refused, as is every inconclusive or
-contradictory canonical state.
+only after the second matching read — more than 60 seconds after the first matching read, whether the write applied late or read-after-write lag hid it. A successful Resolution B is therefore implementation-specific risk acceptance, not satisfaction of the approved hold-release standard. A missing or false confirmation is refused, as is every inconclusive or contradictory canonical state.
 
 ### Tested evidence for this runbook
 
@@ -819,7 +833,7 @@ documented required scope `user:content:manage`
    `stereo|mono` (optional); the OpenAPI create property is a plain string
    with example `"mono"`. The transcode response's actual `channels`
    representation is unverified. **Implemented choice, still live-unverified**
-   [policy]: accept `stereo|mono` strings and explicitly map numeric `1`/`2`
+   [policy] accept `stereo|mono` strings and explicitly map numeric `1`/`2`
    to `mono`/`stereo`; emit the string representation on create. No
    numeric→string mapping is provider-documented. One live delivery using the
    emitted shape was accepted, but the actual wire payload and transcode
@@ -894,6 +908,10 @@ documented required scope `user:content:manage`
 
 ## Callback registration prerequisites
 
+These were the pre-live registration prerequisites. The v0.1 verification record
+reports the registration and callback facts actually observed; use it for the
+current evidence.
+
 - A client must exist in the developer portal
   (`https://dashboard.yoto.dev/`), yielding the `client_id` used by
   authorize/token calls. The portal offers **public or confidential**
@@ -913,16 +931,11 @@ documented required scope `user:content:manage`
   [unverified] the permitted/locked scope set for this app is an account
   fact to confirm. [doc] `vendor:get-started/verification-status.md`
 - [unverified] The actual client ID, registered callback, and granted scope
-  set for the private SoundShelf deployment — implementation gates.
+  set for the private SoundShelf deployment were pre-live implementation gates.
 
 ## Permission gates for real operations
 
-This cache review itself required none of these, and none occurred while it was
-written. Later approved live operations are recorded separately in the
-verification documents. Per the spec's "Ask first"/"Never" boundaries and issue
-#165, each of the following needs **separate explicit operator approval** before
-it happens. Operator permission, provider app verification, OAuth consent/grants,
-and user delivery approval are distinct gates — none substitutes for another:
+This cache review itself required none of these, and none occurred while it was written. Later approved live operations are recorded separately in the verification documents; that run was not blanket approval. Per the spec's "Ask first"/"Never" boundaries and issue #165, each of the following needs **separate explicit operator approval** before it happens. Operator permission, provider app verification, OAuth consent/grants, and user delivery approval are distinct gates — none substitutes for another:
 
 - Real browser consent/login against the operator's Yoto account.
 - Real token exchange or refresh using that account.
@@ -930,21 +943,23 @@ and user delivery approval are distinct gates — none substitutes for another:
   cover uploads, or `POST /content` creates.
 - Any developer-portal change: client registration/type change, callback
   registration, or verification submission.
-- First-real-delivery verification gates (spec): registered client/callback
-  config on the private deployment, signed-upload destination behavior, MYO
-  byte-limit interpretation, actual transcode response/channel
-  representation/accepted source formats/minimal playlist payload (incl.
-  cover `imageL` retention).
+- The pre-live first-real-delivery verification gates were registered
+  client/callback config on the private deployment, signed-upload destination
+  behavior, MYO byte-limit interpretation, actual transcode response/channel
+  representation/accepted source formats/minimal playlist payload (incl. cover
+  `imageL` retention). Their outcomes and residual gaps are in the verification
+  record.
 - Never regardless of approval: committing credentials or signed URLs,
   logging secrets/codes/verifiers/signed query strings, client-supplied
   paths, automatic delivery, playlist overwrite in v0.1, blind retry of
   uncertain creates (no provider idempotency guarantee is documented),
   master modification.
 
-## Unverified account facts
+## Pre-live account facts not established by the cache
 
-Not established by the cache; confirm during the first approved real
-operations:
+These facts were not established by the cache when this contract was first
+recorded. Consult the verification record for what the first approved real run
+established and what remains open; do not read this list as current status:
 
 - Registered public-client ID, client type, and exact registered redirect
   URI; app verification status and permitted/locked scope set.
