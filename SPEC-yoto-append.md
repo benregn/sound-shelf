@@ -1,6 +1,20 @@
 # Spec: Add books to Yoto playlists
 
-Status: Scope confirmed. The append flow is implemented with automated coverage, including controlled-provider tests, across acceptance, durable pair/target guards, write claiming, read-only verification, target holds, the sweep, the audiobook-page flow, and operator recovery. **Real-provider append is not established by the in-tree evidence.** Current operations and recovery are documented in [backend/docs/yoto.md](backend/docs/yoto.md#append-recovery); the indefinite-hold implementation gap in “Limits and safety” is part of the current status.
+Status: Scope confirmed. The append flow is implemented with automated coverage, including controlled-provider tests, across acceptance, durable pair/target guards, write claiming, read-only verification, target holds, the sweep, the audiobook-page flow, and operator recovery. **Real-provider append is not established by the in-tree evidence.** The implementation is callable, but ordinary-playlist use remains held by the [real-provider release gate](#real-provider-release-gate) below. Current operations and recovery are documented in [backend/docs/yoto.md](backend/docs/yoto.md#append-recovery); the indefinite-hold implementation gap in “Limits and safety” is part of the current status.
+
+## Real-provider release gate
+
+Implementation is not authorization to use append on ordinary playlists. Until real-provider verification establishes every condition below, exercise the action only on disposable playlists created for testing on the authorized test account; do not use it on a regular playlist. Cover both playlist origins: a disposable app-made MYO playlist with a cover, more than one chapter, a multi-track chapter and playback settings worth preserving, and a SoundShelf-created playlist. Retain the disposable evidence target rather than deleting it as cleanup.
+
+GO requires all of the following evidence:
+
+- The same playlist ID round-trips without losing existing content, cover, ordering or settings, and the old and new audio play in order.
+- The exact addition and the preserved projection are both observable on a canonical reread, not merely echoed in a write response or implied by a returned ID. Read-after-write lag or pending behavior must be understood well enough that waiting never turns lag into a rewrite.
+- The writable representation is neither lossy nor ambiguous. Every field in the canonical writable shape is classified as provider-managed, preserved, or proven irrelevant; an unrecognized field must not be silently omitted if dropping it can lose writable state. In particular, the current implementation projects only `chapters`, `playbackType` and `config` within `content`; unrecognized sibling `content` fields are therefore still an unproven preservation risk. Stable provider-supported references for existing tracks must be proven usable in the write body; if the provider requires temporary URLs instead, that is a blocker or explicit design decision before ordinary use, not a rule to relax silently.
+- Existing-track duration, byte, count, unit and precision measurements — including repeated track references as separate occurrences and conservative rounding — are trustworthy enough for the capacity oracle. Controlled fixtures must establish each capacity limit at its exact boundary and at the smallest representable step above it without filling a live account.
+- An ID-bearing write to a stale, deleted or foreign target is proven not to create, resurrect or write through. A successful ordinary update or a pre-write ownership check does not settle that question. If it cannot be settled, the affected shape or the feature holds.
+
+If any required proof is unavailable, document what failed and hold the affected shape or the feature; never fall back to creating a new playlist. These release conditions are additive to the stale/foreign-target hold and the unconfirmed-write hold in “Limits and safety”.
 
 ## Objective
 
@@ -25,7 +39,7 @@ Add a whole book from SoundShelf to the end of a Make Your Own (MYO) playlist ow
 
 ## Acceptance checks
 
-Controlled implementation coverage does not answer the remaining real-provider questions embedded below: preservation and playable order/settings for both app-made and SoundShelf-made targets, whether stable provider references and capacity inputs are trustworthy on the real service, and what happens when an update targets a now-deleted or foreign ID. Those questions remain open live verification, not completed evidence.
+Controlled implementation coverage does not answer the remaining real-provider questions embedded below: preservation and playable order/settings for both app-made and SoundShelf-made targets, whether stable provider references and capacity inputs are trustworthy on the real service, and what happens when an update targets a now-deleted or foreign ID. Those questions remain open live verification, not completed evidence. Passing the applicable checks is required to lift the release gate; until then, completed implementation coverage is not permission to use append on ordinary playlists.
 
 - **YA1 — Destination and identity.** Append to a disposable playlist made in the Yoto app. Verify the same ID, original title, cover, playable tracks and order (including a multi-track chapter), playback settings, and the added audio at the end. An owned SoundShelf-created playlist works too. A missing, foreign, or deleted target produces no update and creates nothing.
 - **YA2 — Concurrent requests.** Add one book to two different playlists. Repeated clicks or requests while one add is pending produce a single job; once it settles, the same book can be added to the same playlist again as a deliberate new request. Two different books sent to the same destination through SoundShelf both survive in order of application.
