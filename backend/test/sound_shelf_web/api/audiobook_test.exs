@@ -72,11 +72,17 @@ defmodule SoundShelfWeb.Api.AudiobookTest do
              "last_error" => nil
            }
 
-    refute conn.resp_body =~ Integer.to_string(job.id)
-    refute conn.resp_body =~ DateTime.to_iso8601(attempted_at)
-    refute conn.resp_body =~ observed.import_stage["reached_at"]
     refute Map.has_key?(attributes, "import_stage")
     refute Map.has_key?(attributes, "import_finished_at")
+
+    # The private values are no JSON value of their own. A search of the raw
+    # body would also match the digits of an unrelated UUID or URL, so the
+    # response is searched as decoded scalars instead.
+    scalars = conn.resp_body |> Jason.decode!() |> json_scalars()
+
+    refute Integer.to_string(job.id) in scalars
+    refute DateTime.to_iso8601(attempted_at) in scalars
+    refute observed.import_stage["reached_at"] in scalars
   end
 
   test "the projection carries no private value", %{conn: conn} do
@@ -197,6 +203,15 @@ defmodule SoundShelfWeb.Api.AudiobookTest do
     |> where([job], job.args["audiobook_id"] == ^audiobook_id)
     |> Repo.one!()
   end
+
+  # Every scalar of a decoded JSON document, in its textual form.
+  defp json_scalars(value) when is_map(value) do
+    value |> Map.values() |> Enum.flat_map(&json_scalars/1)
+  end
+
+  defp json_scalars(value) when is_list(value), do: Enum.flat_map(value, &json_scalars/1)
+
+  defp json_scalars(value), do: [to_string(value)]
 
   defp exposed_operations do
     SoundShelf.Library

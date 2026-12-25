@@ -85,7 +85,11 @@ defmodule SoundShelfWeb.AudiobookComponents do
         </time>
       </p>
 
-      <p :if={@progress.stage} class="text-base-content/70">
+      <p
+        :if={@progress.context == :last_recorded}
+        id="import-stage-note"
+        class="text-base-content/70"
+      >
         Stages are recorded only at milestones, so the work may already have advanced farther.
         An older record means that no newer milestone was observed, not that the worker has stopped.
       </p>

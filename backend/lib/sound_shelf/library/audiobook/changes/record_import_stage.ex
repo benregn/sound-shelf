@@ -9,8 +9,9 @@ defmodule SoundShelf.Library.Audiobook.Changes.RecordImportStage do
 
   The atomic update compares the persisted snapshot in the same write. An
   identical observation of the same attempt is left untouched, while an
-  identity older than the stored one is refused. Malformed or absent history
-  cannot block a fresh trusted observation.
+  identity older than the stored one is refused. Only the identity orders
+  writes, so history whose identity is absent or malformed cannot block a
+  fresh trusted observation.
   """
 
   use Ash.Resource.Change
@@ -18,6 +19,21 @@ defmodule SoundShelf.Library.Audiobook.Changes.RecordImportStage do
   import Ash.Expr
 
   alias Ash.Error.Changes.InvalidArgument
+
+  # The fixed stages an import observation may record. The read side accepts
+  # exactly this list, so a stored stage is never unreadable.
+  @stages [
+    :acquiring,
+    :preparing,
+    :encoding,
+    :checking_candidate,
+    :publishing,
+    :checking_published,
+    :checking_existing
+  ]
+
+  @doc "The stages an import observation may record."
+  def stages, do: @stages
 
   @canonical_time_shape "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[.][0-9]{6}Z$"
 
@@ -115,20 +131,8 @@ defmodule SoundShelf.Library.Audiobook.Changes.RecordImportStage do
 
   defp stage(changeset) do
     case argument(changeset, :stage) do
-      {:ok, stage}
-      when stage in [
-             :acquiring,
-             :preparing,
-             :encoding,
-             :checking_candidate,
-             :publishing,
-             :checking_published,
-             :checking_existing
-           ] ->
-        {:ok, stage}
-
-      _invalid ->
-        {:error, invalid_error(:stage)}
+      {:ok, stage} when stage in @stages -> {:ok, stage}
+      _invalid -> {:error, invalid_error(:stage)}
     end
   end
 
