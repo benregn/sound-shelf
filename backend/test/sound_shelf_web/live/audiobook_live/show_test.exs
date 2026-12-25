@@ -23,6 +23,7 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
   import SoundShelf.Yoto.VaultFixture, only: [install_synthetic_vault: 1]
 
   alias SoundShelf.Library
+  alias SoundShelf.Library.ImportProgress
   alias SoundShelf.Repo
   alias SoundShelf.Yoto
   alias SoundShelf.Yoto.Client
@@ -131,6 +132,310 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
       |> assert_has("#import-status", text: "Last recorded stage: Checking prepared audio")
       |> assert_has("#import-milestones", text: "Done: Audio prepared")
       |> refute_has("#import-status", text: "Checking prepared audio now")
+    end
+
+    test "shows the live audio position of the executing pass", %{conn: conn} do
+      book = generate(audiobook(title: "Encoding Book"))
+      job = executing_job(book.id)
+      runner = owner()
+      worker = owner()
+
+      key = {book.id, job.id, job.attempt, job.attempted_at}
+      ImportProgress.advance(key, :encode, 1_294_000_000, runner, worker)
+
+      conn
+      |> visit("/audiobooks/#{book.id}")
+      |> assert_has("#import-status", text: "Encoding audio · Audio position 00:21:34")
+      # no percentage and no remaining time joins the position
+      |> refute_has("#import-status", text: "%")
+
+      stop_owner(runner)
+      stop_owner(worker)
+    end
+
+    test "labels every pass with its operation", %{conn: conn} do
+      for {pass, label} <- [
+            {:measure_source, "Measuring source audio"},
+            {:measure_verification_source, "Measuring source for verification"},
+            {{:calibrate, 2}, "Calibrating loudness (pass 2)"},
+            {:verify_candidate, "Checking prepared audio"},
+            {:verify_published, "Checking published audio"}
+          ] do
+        book = generate(audiobook())
+        job = executing_job(book.id)
+        runner = owner()
+        worker = owner()
+
+        key = {book.id, job.id, job.attempt, job.attempted_at}
+        ImportProgress.advance(key, pass, 3_600_000_000, runner, worker)
+
+        conn
+        |> visit("/audiobooks/#{book.id}")
+        |> assert_has("#import-status", text: "#{label} · Audio position 01:00:00")
+
+        stop_owner(runner)
+        stop_owner(worker)
+      end
+    end
+
+    test "follows the advancing position on its periodic checks", %{conn: conn} do
+      book = generate(audiobook(title: "Advancing Book"))
+      job = executing_job(book.id)
+      runner = owner()
+      worker = owner()
+
+      key = {book.id, job.id, job.attempt, job.attempted_at}
+      ImportProgress.advance(key, :measure_source, 5_000_000, runner, worker)
+
+      session =
+        conn
+        |> visit("/audiobooks/#{book.id}")
+        |> assert_has("#import-status", text: "Audio position 00:00:05")
+
+      ImportProgress.advance(key, :measure_source, 12_000_000, runner, worker)
+
+      assert_has(session, "#import-status", text: "Audio position 00:00:12", timeout: 3_500)
+
+      stop_owner(runner)
+      stop_owner(worker)
+    end
+
+    test "a cleared pass stops showing its position", %{conn: conn} do
+      book = generate(audiobook(title: "Clearing Book"))
+      job = executing_job(book.id)
+      runner = owner()
+      worker = owner()
+
+      key = {book.id, job.id, job.attempt, job.attempted_at}
+      ImportProgress.advance(key, :encode, 5_000_000, runner, worker)
+
+      session =
+        conn
+        |> visit("/audiobooks/#{book.id}")
+        |> assert_has("#import-status", text: "Audio position 00:00:05")
+
+      ImportProgress.clear(key, runner)
+
+      refute_has(session, "#import-status", text: "Audio position", timeout: 3_500)
+
+      stop_owner(runner)
+      stop_owner(worker)
+    end
+
+    test "a second visit during the same live pass gets the current position", %{conn: conn} do
+      book = generate(audiobook(title: "Second Visit Book"))
+      job = executing_job(book.id)
+      runner = owner()
+      worker = owner()
+
+      key = {book.id, job.id, job.attempt, job.attempted_at}
+      ImportProgress.advance(key, :encode, 5_000_000, runner, worker)
+
+      session =
+        conn
+        |> visit("/audiobooks/#{book.id}")
+        |> assert_has("#import-status", text: "Audio position 00:00:05")
+
+      ImportProgress.advance(key, :encode, 12_000_000, runner, worker)
+      assert_has(session, "#import-status", text: "Audio position 00:00:12", timeout: 3_500)
+
+      build_conn()
+      |> PhoenixTest.put_endpoint(SoundShelfWeb.Endpoint)
+      |> visit("/audiobooks/#{book.id}")
+      |> assert_has("#import-status", text: "Audio position 00:00:12")
+
+      stop_owner(runner)
+      stop_owner(worker)
+    end
+
+    test "a new attempt starts blank and then shows its own lower position", %{conn: conn} do
+      book = generate(audiobook(title: "Second Attempt Book"))
+      first_job = executing_job(book.id, 1)
+      first_runner = owner()
+      first_worker = owner()
+
+      first_key = {book.id, first_job.id, first_job.attempt, first_job.attempted_at}
+      ImportProgress.advance(first_key, :encode, 12_000_000, first_runner, first_worker)
+
+      session =
+        conn
+        |> visit("/audiobooks/#{book.id}")
+        |> assert_has("#import-status", text: "Encoding audio · Audio position 00:00:12")
+
+      second_job = executing_job(book.id, 2)
+
+      refute_has(session, "#import-ffmpeg-progress", timeout: 3_500)
+
+      second_runner = owner()
+      second_worker = owner()
+      second_key = {book.id, second_job.id, second_job.attempt, second_job.attempted_at}
+      ImportProgress.advance(second_key, :encode, 4_000_000, second_runner, second_worker)
+
+      assert_has(session, "#import-status",
+        text: "Encoding audio · Audio position 00:00:04",
+        timeout: 3_500
+      )
+
+      refute_has(session, "#import-status", text: "Audio position 00:00:12")
+
+      stop_owner(first_runner)
+      stop_owner(first_worker)
+      stop_owner(second_runner)
+      stop_owner(second_worker)
+    end
+
+    test "failure and ready never show a lingering position", %{conn: conn} do
+      for finish <- [:failed, :ready] do
+        book = generate(audiobook(title: "Settling #{finish}"))
+        job = executing_job(book.id)
+        runner = owner()
+        worker = owner()
+
+        key = {book.id, job.id, job.attempt, job.attempted_at}
+        ImportProgress.advance(key, :encode, 5_000_000, runner, worker)
+
+        session =
+          conn
+          |> visit("/audiobooks/#{book.id}")
+          |> assert_has("#import-status", text: "Audio position 00:00:05")
+
+        case finish do
+          :failed ->
+            assert {:ok, _failed} =
+                     Library.mark_failed(book, %{}, private_arguments: %{last_error: "The import ran out of time."})
+
+            assert_has(session, "#import-status", text: "Failed", timeout: 3_500)
+
+          :ready ->
+            assert {:ok, _ready} =
+                     Library.mark_ready(book, %{}, private_arguments: %{master_path: master_path(book)})
+
+            assert_has(session, "#import-status", text: "Ready", timeout: 3_500)
+        end
+
+        refute_has(session, "#import-ffmpeg-progress")
+
+        stop_owner(runner)
+        stop_owner(worker)
+      end
+    end
+
+    test "a status-read error never shows a lingering position", %{conn: conn} do
+      book = generate(audiobook(title: "Unreadable Position Book"))
+      job = executing_job(book.id)
+      runner = owner()
+      worker = owner()
+
+      key = {book.id, job.id, job.attempt, job.attempted_at}
+      ImportProgress.advance(key, :encode, 5_000_000, runner, worker)
+
+      session =
+        conn
+        |> visit("/audiobooks/#{book.id}")
+        |> assert_has("#import-status", text: "Audio position 00:00:05")
+
+      Repo.query!("ALTER TABLE audiobooks RENAME COLUMN last_error TO last_error_unreadable")
+
+      assert_has(session, "#import-status", text: "Status unavailable", timeout: 3_500)
+      refute_has(session, "#import-ffmpeg-progress")
+
+      Repo.query!("ALTER TABLE audiobooks RENAME COLUMN last_error_unreadable TO last_error")
+
+      stop_owner(runner)
+      stop_owner(worker)
+    end
+
+    test "a waiting retry shows no position of the finished attempt", %{conn: conn} do
+      book = generate(audiobook(title: "Retry Position Book"))
+      job = executing_job(book.id)
+      runner = owner()
+      worker = owner()
+
+      key = {book.id, job.id, job.attempt, job.attempted_at}
+      ImportProgress.advance(key, :encode, 5_000_000, runner, worker)
+
+      job_state(book.id, "retryable")
+
+      conn
+      |> visit("/audiobooks/#{book.id}")
+      |> assert_has("#import-status", text: "Waiting to retry")
+      |> refute_has("#import-ffmpeg-progress")
+
+      stop_owner(runner)
+      stop_owner(worker)
+    end
+
+    test "another book never shows the position of this one", %{conn: conn} do
+      book = generate(audiobook(title: "Positioned Book"))
+      other = generate(audiobook(title: "Other Book"))
+      job = executing_job(book.id)
+      executing_job(other.id)
+      runner = owner()
+      worker = owner()
+
+      key = {book.id, job.id, job.attempt, job.attempted_at}
+      ImportProgress.advance(key, :encode, 5_000_000, runner, worker)
+
+      conn
+      |> visit("/audiobooks/#{other.id}")
+      |> refute_has("#import-ffmpeg-progress")
+
+      stop_owner(runner)
+      stop_owner(worker)
+    end
+
+    test "no diagnostic, path or command text reaches the page", %{conn: conn} do
+      book = generate(audiobook(title: "Canary Book"))
+      job = executing_job(book.id)
+      runner = owner()
+      worker = owner()
+
+      key = {book.id, job.id, job.attempt, job.attempted_at}
+      ImportProgress.advance(key, :encode, 5_000_000, runner, worker)
+
+      session = visit(conn, "/audiobooks/#{book.id}")
+
+      assert_has(session, "#import-ffmpeg-progress", text: "Encoding audio · Audio position 00:00:05")
+
+      for canary <- [
+            "out_time_us",
+            "out_time_ms",
+            "pipe:2",
+            "-progress",
+            "stats_period",
+            "bitrate=",
+            "speed=",
+            "dup_frames",
+            "/tmp",
+            "ffmpeg"
+          ] do
+        refute_has(session, "#import-ffmpeg-progress", text: canary)
+      end
+
+      stop_owner(runner)
+      stop_owner(worker)
+    end
+
+    test "a queued import shows no position even when one was observed", %{conn: conn} do
+      book = generate(audiobook(title: "Queued Position Book"))
+      job = executing_job(book.id)
+      runner = owner()
+      worker = owner()
+
+      key = {book.id, job.id, job.attempt, job.attempted_at}
+      ImportProgress.advance(key, :encode, 5_000_000, runner, worker)
+
+      # the job is not executing any more: the queue owns it in its
+      # available state and the position is nothing the page may show
+      job_state(book.id, "available")
+
+      conn
+      |> visit("/audiobooks/#{book.id}")
+      |> assert_has("#import-status", text: "Queued")
+      |> refute_has("#import-status", text: "Audio position")
+
+      stop_owner(runner)
+      stop_owner(worker)
     end
 
     test "never reports an acquisition stage for an upload", %{conn: conn} do
@@ -2753,6 +3058,31 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
              )
 
     updated
+  end
+
+  # The import job of the audiobook as the queue executes it: state,
+  # attempt and attempt time, reloaded as the queue would hold it.
+  defp executing_job(audiobook_id, attempt \\ 1) do
+    attempted_at = DateTime.utc_now()
+
+    query = from(job in Oban.Job, where: job.args["audiobook_id"] == ^audiobook_id)
+
+    Repo.update_all(query,
+      set: [state: "executing", attempt: attempt, attempted_at: attempted_at]
+    )
+
+    query = from(job in Oban.Job, where: job.args["audiobook_id"] == ^audiobook_id)
+
+    Repo.one!(query)
+  end
+
+  # A live owner process with a controlled lifetime.
+  defp owner do
+    spawn(fn -> Process.sleep(30_000) end)
+  end
+
+  defp stop_owner(pid) do
+    if Process.alive?(pid), do: Process.exit(pid, :kill)
   end
 
   # The job of the audiobook waits for its next attempt. Its persisted

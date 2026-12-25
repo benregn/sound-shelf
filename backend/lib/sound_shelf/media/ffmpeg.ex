@@ -41,6 +41,10 @@ defmodule SoundShelf.Media.FFmpeg do
   # FFmpeg writes a progress block at most this often. One block per hour
   # keeps the diagnostic output of a long recording bounded.
   @progress_period_seconds 3600
+  # An invocation the caller taps reports more often, so a person watching
+  # the import sees the position move. The reports are exempt from the
+  # diagnostic budget, so their count never threatens the capture.
+  @live_progress_period_seconds 5
   @default_timeout 6 * 60 * 60 * 1_000
   @default_output_limit 262_144
   @default_diagnostic_limit 262_144
@@ -157,14 +161,21 @@ defmodule SoundShelf.Media.FFmpeg do
          {:ok, output} <-
            Audio.run(
              executable,
-             measurement_arguments(source, format),
-             runner_options(opts)
+             measurement_arguments(source, format, opts),
+             tracked_runner_options(opts, measurement_pass(opts))
            ),
          {:ok, stats} <- parse_stats(output.stdout),
          {:ok, values} <- measured_values(stats),
          {:ok, duration} <- decoded_duration(output.stderr) do
       {:ok, %{values: values, duration: duration}}
     end
+  end
+
+  # The measurement purpose of this call. The preparation measures the
+  # source; the published-master verification measures it again for its
+  # own baseline. Media-internal and trusted, never a job argument.
+  defp measurement_pass(opts) do
+    Keyword.get(opts, :measurement_pass, :measure_source)
   end
 
   defp measured_values(stats) do
@@ -212,14 +223,16 @@ defmodule SoundShelf.Media.FFmpeg do
   # explicitly. An automatic stream selection would also select an attached
   # picture, and the reported output timestamp would then describe the
   # picture instead of the decoded audio.
-  defp measurement_arguments(source, format) do
+  defp measurement_arguments(source, format, opts) do
+    period = opts |> progress_period() |> Integer.to_string()
+
     [
       "-hide_banner",
       "-nostdin",
       "-v",
       "error",
       "-stats_period",
-      Integer.to_string(@progress_period_seconds),
+      period,
       "-progress",
       "pipe:2"
     ] ++
@@ -235,7 +248,9 @@ defmodule SoundShelf.Media.FFmpeg do
       ]
   end
 
-  def verification_arguments(path, demuxer) do
+  def verification_arguments(path, demuxer, opts \\ []) do
+    period = opts |> progress_period() |> Integer.to_string()
+
     [
       "-hide_banner",
       "-nostdin",
@@ -243,7 +258,7 @@ defmodule SoundShelf.Media.FFmpeg do
       "error",
       "-xerror",
       "-stats_period",
-      Integer.to_string(@progress_period_seconds),
+      period,
       "-progress",
       "pipe:2"
     ] ++
@@ -284,12 +299,14 @@ defmodule SoundShelf.Media.FFmpeg do
   end
 
   defp calibration_passes(source, format, measurement, opts, passes_left, best) do
+    pass = {:calibrate, @max_loudness_calibration_passes - passes_left + 1}
+
     with {:ok, executable} <- executable(opts),
          {:ok, output} <-
            Audio.run(
              executable,
-             calibration_arguments(source, format, measurement),
-             runner_options(opts)
+             calibration_arguments(source, format, measurement, opts),
+             tracked_runner_options(opts, pass)
            ),
          {:ok, stats} <- parse_stats(output.stdout),
          {:ok, output_i} <- measured_number(stats, "output_i"),
@@ -326,13 +343,14 @@ defmodule SoundShelf.Media.FFmpeg do
   # The calibration output is null, but the input isolation, audio mapping,
   # loudnorm filter and output layout are exactly those of the encode. Only
   # metadata, artwork, the lossy encoder and the candidate path are absent.
-  defp calibration_arguments(source, format, measurement) do
+  defp calibration_arguments(source, format, measurement, opts) do
     [
       "-hide_banner",
       "-nostdin",
       "-v",
       "error"
     ] ++
+      progress_arguments(opts) ++
       input_arguments(format.demuxer, source) ++
       [
         "-map",
@@ -349,7 +367,7 @@ defmodule SoundShelf.Media.FFmpeg do
       ]
   end
 
-  def encode_arguments(source, format, measurement, path, expected_tags, artwork) do
+  def encode_arguments(source, format, measurement, path, expected_tags, artwork, opts \\ []) do
     [
       "-hide_banner",
       "-nostdin",
@@ -357,6 +375,7 @@ defmodule SoundShelf.Media.FFmpeg do
       "error",
       "-n"
     ] ++
+      progress_arguments(opts) ++
       input_arguments(format.demuxer, source) ++
       [
         "-map",
@@ -524,6 +543,52 @@ defmodule SoundShelf.Media.FFmpeg do
       _other -> {:error, :executable_not_found}
     end
   end
+
+  # The progress flags of one tracked invocation. Measurement and strict
+  # verification always report on the diagnostic pipe with the one-hour
+  # period, so for them only the period changes. Calibration and encoding
+  # report only when the caller taps this invocation; without the tap
+  # their argument array is exactly the one it always was.
+  def progress_arguments(opts) do
+    if progress_opted_in?(opts) do
+      [
+        "-stats_period",
+        Integer.to_string(@live_progress_period_seconds),
+        "-progress",
+        "pipe:2"
+      ]
+    else
+      []
+    end
+  end
+
+  # The runner options of one tracked invocation, binding the exact pass
+  # into the tap. Only the `(runner_pid, event)` pair crosses the capture
+  # boundary. Without the trusted per-call callback the options — and
+  # therefore the capture path — are exactly the untapped ones.
+  def tracked_runner_options(opts, pass) do
+    case Keyword.get(opts, :on_progress) do
+      callback when is_function(callback, 3) ->
+        opts
+        |> runner_options()
+        |> Keyword.put(:on_ffmpeg_progress, &callback.(pass, &1, &2))
+
+      _not_opted_in ->
+        runner_options(opts)
+    end
+  end
+
+  # The reporting period of the always-reporting measurement and
+  # verification passes: live when tapped, one hour otherwise.
+  defp progress_period(opts) do
+    if progress_opted_in?(opts) do
+      @live_progress_period_seconds
+    else
+      @progress_period_seconds
+    end
+  end
+
+  defp progress_opted_in?(opts), do: is_function(Keyword.get(opts, :on_progress), 3)
 
   def runner_options(opts) do
     [

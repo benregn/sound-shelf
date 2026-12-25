@@ -205,7 +205,12 @@ defmodule SoundShelf.Library.ImportWorkerLogTest do
   defp measurement_count(log) do
     log
     |> invocations()
-    |> Enum.count(fn args -> "-progress" in args and "-xerror" not in args end)
+    |> Enum.count(fn args ->
+      "-progress" in args and
+        "-xerror" not in args and
+        "-c:a" not in args and
+        Enum.all?(args, &(not String.contains?(&1, "measured_I=")))
+    end)
   end
 
   # The recorded invocations, in order.

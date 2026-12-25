@@ -9,9 +9,11 @@ defmodule SoundShelf.Library.ImportWorkerTest do
   # ImportWorkerLogTest, so these tests run beside other tests.
   use SoundShelf.DataCase, async: true
 
+  alias Ecto.Adapters.SQL.Sandbox
   alias SoundShelf.Audio
   alias SoundShelf.HLS.Client
   alias SoundShelf.Library
+  alias SoundShelf.Library.ImportProgress
   alias SoundShelf.Library.ImportWorker
   alias SoundShelf.Media
   alias SoundShelf.MediaFixtures
@@ -225,7 +227,7 @@ defmodule SoundShelf.Library.ImportWorkerTest do
           end
         end)
 
-      Ecto.Adapters.SQL.Sandbox.allow(Repo, self(), pid)
+      Sandbox.allow(Repo, self(), pid)
       send(pid, :run)
 
       assert_receive {:imported, :ok}, 120_000
@@ -1331,6 +1333,169 @@ defmodule SoundShelf.Library.ImportWorkerTest do
     File.write!(path, Enum.join(script, "\n"))
     File.chmod!(path, 0o700)
     path
+  end
+
+  test "reports the live FFmpeg progress of the exact executing attempt through perform/2", %{
+    tmp_dir: tmp_dir,
+    storage_root: storage_root
+  } do
+    fixture = MediaFixtures.mono_mp3(tmp_dir)
+    {audiobook, reference} = accept_upload(tmp_dir, storage_root, fixture)
+
+    # a real persisted executing job fixture: the row the queue owns, in
+    # the executing state with its attempt and attempt time
+    job = committed_job(audiobook.id)
+    execute(job.id, 1)
+    job = Repo.get!(Oban.Job, job.id)
+
+    gate = Path.join(tmp_dir, "progress-gate")
+    File.mkdir_p!(gate)
+    wrapper = gating_executable(tmp_dir, gate)
+
+    parent = self()
+
+    pid =
+      spawn(fn ->
+        receive do
+          :run ->
+            result =
+              ImportWorker.perform(job, root: storage_root, media_opts: [executable: wrapper])
+
+            send(parent, {:imported, result})
+        end
+      end)
+
+    Sandbox.allow(Repo, self(), pid)
+    send(pid, :run)
+
+    key = {audiobook.id, job.id, job.attempt, job.attempted_at}
+
+    # the measurement pass reaches its gate mid-report and the exact
+    # attempt projects its position
+    eventually(fn -> gate |> Path.join("marker") |> File.exists?() end)
+
+    eventually(fn ->
+      ImportProgress.read(key) == %{pass: :measure_source, position_us: 1_000_000}
+    end)
+
+    # the book's own detail view projects the same live position
+    assert {:ok, detail} = Library.import_progress(audiobook.id)
+    assert detail.status == :running
+    assert detail.ffmpeg == %{pass: :measure_source, position_us: 1_000_000}
+
+    # the import finishes once the gate opens, and nothing lingers
+    gate |> Path.join("open") |> File.touch()
+    assert_receive {:imported, :ok}, 120_000
+
+    assert ImportProgress.read(key) == nil
+
+    assert {:ok, detail} = Library.import_progress(audiobook.id)
+    assert detail.status == :ready
+    assert detail.ffmpeg == nil
+
+    ready = Library.get_audiobook!(audiobook.id)
+    assert ready.state == :ready
+    refute source_exists?(storage_root, reference)
+  end
+
+  test "a job the queue does not execute projects no live progress", %{
+    tmp_dir: tmp_dir,
+    storage_root: storage_root
+  } do
+    fixture = MediaFixtures.mono_mp3(tmp_dir)
+    {audiobook, _reference} = accept_upload(tmp_dir, storage_root, fixture)
+
+    # the same committed job, but still in its available state: it carries
+    # no executing identity, so perform/2 binds nothing
+    job = committed_job(audiobook.id)
+    assert job.state == "available"
+
+    gate = Path.join(tmp_dir, "progress-gate")
+    File.mkdir_p!(gate)
+    wrapper = gating_executable(tmp_dir, gate)
+
+    parent = self()
+
+    pid =
+      spawn(fn ->
+        receive do
+          :run ->
+            result =
+              ImportWorker.perform(job, root: storage_root, media_opts: [executable: wrapper])
+
+            send(parent, {:imported, result})
+        end
+      end)
+
+    Sandbox.allow(Repo, self(), pid)
+    send(pid, :run)
+
+    # the measurement pass reports and waits at its gate, yet no identity
+    # ever projects a position for the book
+    eventually(fn -> gate |> Path.join("marker") |> File.exists?() end)
+
+    key = {audiobook.id, job.id, job.attempt, job.attempted_at}
+    assert ImportProgress.read(key) == nil
+
+    assert {:ok, detail} = Library.import_progress(audiobook.id)
+    assert detail.ffmpeg == nil
+
+    gate |> Path.join("open") |> File.touch()
+    assert_receive {:imported, :ok}, 120_000
+  end
+
+  # A test-owned ffmpeg wrapper whose first invocation writes one
+  # well-formed progress report to the diagnostic stream and then waits at
+  # its gate. The report shapes are the exact bytes the pinned ffmpeg
+  # prints. Every later invocation runs straight through.
+  defp gating_executable(root, gate) do
+    path = Path.join(root, "gating-ffmpeg")
+    real = System.find_executable("ffmpeg")
+
+    script = [
+      "#!/bin/sh",
+      "count_file='#{Path.join(gate, "count")}'",
+      ~s{n=$(cat "$count_file" 2>/dev/null || echo 0)},
+      "n=$((n + 1))",
+      ~s{echo "$n" > "$count_file"},
+      ~s{if [ "$n" = "1" ]; then},
+      "  printf 'bitrate=N/A\ntotal_size=N/A\nout_time_us=1000000\nout_time_ms=1000000\nout_time=00:00:01.000000\ndup_frames=0\ndrop_frames=0\nspeed=1.0x\nprogress=continue\n' >&2",
+      "  touch '#{Path.join(gate, "marker")}'",
+      ~s{  while [ ! -f '#{Path.join(gate, "open")}' ]; do sleep 0.01; done},
+      "fi",
+      ~s|exec '#{real}' "$@"|
+    ]
+
+    File.write!(path, Enum.join(script, "\n"))
+    File.chmod!(path, 0o700)
+    path
+  end
+
+  # Marks a committed import job as the executing attempt of its queue,
+  # the way the queue holds it while the worker runs.
+  defp execute(job_id, attempt) do
+    attempted_at = DateTime.utc_now()
+
+    {1, _result} =
+      Oban.Job
+      |> where([row], row.id == ^job_id)
+      |> Repo.update_all(set: [state: "executing", attempt: attempt, attempted_at: attempted_at])
+
+    :ok
+  end
+
+  # Waits for a deterministic condition with a bounded deadline.
+  defp eventually(fun, deadline \\ System.monotonic_time(:millisecond) + 3_000) do
+    if fun.() do
+      true
+    else
+      if System.monotonic_time(:millisecond) > deadline do
+        raise "condition never became true"
+      else
+        Process.sleep(5)
+        eventually(fun, deadline)
+      end
+    end
   end
 
   # The recorded invocations, in order.

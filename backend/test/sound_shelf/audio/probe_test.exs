@@ -24,6 +24,301 @@ defmodule SoundShelf.Audio.ProbeTest do
     end
   end
 
+  test "progress callbacks arrive from split and coalesced frames before exit", %{tmp_dir: root} do
+    gate = Path.join(root, "gate")
+    File.mkdir_p!(gate)
+
+    # The fake emits one frame split across a handshake boundary, stays
+    # alive for it, then writes two coalesced frames and its result.
+    executable =
+      progress_fake(root, """
+      printf 'bitrate=N/A\\ntotal_size=N/A\\nout_time_us=1000000\\nout_' >&2
+      wait_for_gate '#{Path.join(gate, "one")}'
+      printf 'time_ms=1000000\\nout_time=00:00:01.000000\\ndup_frames=0\\ndrop_frames=0\\nspeed=1.0x\\nprogress=continue\\n' >&2
+      printf 'bitrate=N/A\\ntotal_size=N/A\\nout_time_us=2000000\\nout_time_ms=2000000\\nout_time=00:00:02.000000\\ndup_frames=0\\ndrop_frames=0\\nspeed=1.0x\\nprogress=continue\\nbitrate=N/A\\ntotal_size=N/A\\nout_time_us=3000000\\nout_time_ms=3000000\\nout_time=00:00:03.000000\\ndup_frames=0\\ndrop_frames=0\\nspeed=1.0x\\nprogress=continue\\n' >&2
+      printf '{"input_i":"-20.0"}'
+      exit 0
+      """)
+
+    tap = progress_tap()
+
+    task =
+      Task.async(fn ->
+        Runner.run(executable, [], on_ffmpeg_progress: tap, timeout: 10_000)
+      end)
+
+    refute_receive {:progress, _pid, _event}, 200
+    gate |> Path.join("one") |> File.touch!()
+
+    assert_receive {:progress, pid, {:position, 1_000_000}}, 3_000
+    assert_receive {:progress, ^pid, {:position, 2_000_000}}, 3_000
+    assert_receive {:progress, ^pid, {:position, 3_000_000}}, 3_000
+    assert_receive {:progress, ^pid, :clear}, 3_000
+
+    assert {:ok, output} = Task.await(task, 5_000)
+    assert output.stdout == ~s({"input_i":"-20.0"})
+    # without a final frame the latest intermediate report stays parked
+    assert output.stderr =~ "out_time_us=3000000"
+    refute output.stderr =~ "out_time_us=1000000"
+    refute output.stderr =~ "out_time_us=2000000"
+  end
+
+  test "progress positions reject malformed, regressing and duplicate values", %{tmp_dir: root} do
+    frames = [
+      {"1000000", true},
+      {"2000000", true},
+      {"1000000", false},
+      {"2000000", false},
+      {"0", false},
+      {"-5", false},
+      {"N/A", false},
+      {"9223372036854775808", false},
+      {"3000000junk", false},
+      {"3000000", true}
+    ]
+
+    # real newlines inside the single-quoted shell string: printf '%s'
+    # does not interpret backslash escapes in its argument
+    body =
+      Enum.map_join(frames, fn {position, _live} ->
+        "bitrate=N/A\ntotal_size=N/A\nout_time_us=#{position}\nout_time_ms=#{position}\nout_time=00:00:01.000000\ndup_frames=0\ndrop_frames=0\nspeed=1.0x\nprogress=continue\n"
+      end)
+
+    executable =
+      progress_fake(root, """
+      printf '%s' '#{body}' >&2
+      exit 0
+      """)
+
+    assert {:ok, _output} =
+             Runner.run(executable, [], on_ffmpeg_progress: progress_tap(), timeout: 5_000)
+
+    assert positions_of(collected_events()) == [1_000_000, 2_000_000, 3_000_000]
+  end
+
+  test "progress end clears and freezes the positions of its invocation", %{tmp_dir: root} do
+    executable =
+      progress_fake(root, """
+      printf 'bitrate=N/A\\ntotal_size=N/A\\nout_time_us=1000000\\nout_time_ms=1000000\\nout_time=00:00:01.000000\\ndup_frames=0\\ndrop_frames=0\\nspeed=1.0x\\nprogress=continue\\n' >&2
+      printf 'bitrate=N/A\\ntotal_size=N/A\\nout_time_us=2000000\\nout_time_ms=2000000\\nout_time=00:00:02.000000\\ndup_frames=0\\ndrop_frames=0\\nspeed=1.0x\\nprogress=end\\n' >&2
+      printf 'bitrate=N/A\\ntotal_size=N/A\\nout_time_us=3000000\\nout_time_ms=3000000\\nout_time=00:00:03.000000\\ndup_frames=0\\ndrop_frames=0\\nspeed=1.0x\\nprogress=continue\\n' >&2
+      exit 0
+      """)
+
+    assert {:ok, output} =
+             Runner.run(executable, [], on_ffmpeg_progress: progress_tap(), timeout: 5_000)
+
+    # the position of the end frame is never live and no sample is
+    # accepted after it; the latest recognized report stays parked
+    events = collected_events()
+    assert positions_of(events) == [1_000_000]
+    assert clears_of(events) == [:clear, :clear]
+    assert output.stderr =~ "out_time_us=3000000"
+    refute output.stderr =~ "out_time_us=1000000"
+    refute output.stderr =~ "out_time_us=2000000"
+  end
+
+  test "progress clears on nonzero exit", %{tmp_dir: root} do
+    executable =
+      progress_fake(root, """
+      printf 'bitrate=N/A\\ntotal_size=N/A\\nout_time_us=1000000\\nout_time_ms=1000000\\nout_time=00:00:01.000000\\ndup_frames=0\\ndrop_frames=0\\nspeed=1.0x\\nprogress=continue\\n' >&2
+      exit 3
+      """)
+
+    assert {:error, :command_failed} =
+             Runner.run(executable, [], on_ffmpeg_progress: progress_tap(), timeout: 5_000)
+
+    events = collected_events()
+    assert positions_of(events) == [1_000_000]
+    assert clears_of(events) == [:clear]
+  end
+
+  test "progress clears on timeout before termination", %{tmp_dir: root} do
+    executable =
+      progress_fake(root, """
+      printf 'bitrate=N/A\\ntotal_size=N/A\\nout_time_us=1000000\\nout_time_ms=1000000\\nout_time=00:00:01.000000\\ndup_frames=0\\ndrop_frames=0\\nspeed=1.0x\\nprogress=continue\\n' >&2
+      exec sleep 30
+      """)
+
+    assert {:error, :timeout} =
+             Runner.run(executable, [],
+               on_ffmpeg_progress: progress_tap(),
+               timeout: 500
+             )
+
+    events = collected_events()
+    assert positions_of(events) == [1_000_000]
+    assert clears_of(events) == [:clear]
+  end
+
+  test "progress clears when the caller dies", %{tmp_dir: root} do
+    executable =
+      progress_fake(root, """
+      printf 'bitrate=N/A\\ntotal_size=N/A\\nout_time_us=1000000\\nout_time_ms=1000000\\nout_time=00:00:01.000000\\ndup_frames=0\\ndrop_frames=0\\nspeed=1.0x\\nprogress=continue\\n' >&2
+      exec sleep 30
+      """)
+
+    tap = progress_tap()
+
+    caller =
+      spawn(fn ->
+        Runner.run(executable, [], on_ffmpeg_progress: tap, timeout: 30_000)
+      end)
+
+    on_exit(fn -> Process.exit(caller, :kill) end)
+
+    assert_receive {:progress, _pid, {:position, 1_000_000}}, 3_000
+    Process.exit(caller, :kill)
+    assert_receive {:progress, _pid, :clear}, 3_000
+  end
+
+  test "progress-only stderr succeeds at a zero diagnostic limit and keeps the final timestamp",
+       %{tmp_dir: root} do
+    executable =
+      progress_fake(root, """
+      printf 'bitrate=N/A\\ntotal_size=N/A\\nout_time_us=1000000\\nout_time_ms=1000000\\nout_time=00:00:01.000000\\ndup_frames=0\\ndrop_frames=0\\nspeed=1.0x\\nprogress=continue\\n' >&2
+      printf 'bitrate=N/A\\ntotal_size=N/A\\nout_time_us=2000000\\nout_time_ms=2000000\\nout_time=00:00:02.000000\\ndup_frames=0\\ndrop_frames=0\\nspeed=1.0x\\nprogress=continue\\n' >&2
+      printf 'bitrate=N/A\\ntotal_size=N/A\\nout_time_us=12000000\\nout_time_ms=12000000\\nout_time=00:00:12.000000\\ndup_frames=0\\ndrop_frames=0\\nspeed=  67x\\nprogress=end\\n' >&2
+      printf '{"input_i":"-20.0"}'
+      exit 0
+      """)
+
+    assert {:ok, output} =
+             Runner.run(executable, [],
+               on_ffmpeg_progress: progress_tap(),
+               diagnostic_limit: 0,
+               timeout: 5_000
+             )
+
+    assert output.stdout == ~s({"input_i":"-20.0"})
+
+    # the intermediate reports are gone; the real-shaped final report keeps
+    # the final timestamp exactly where the diagnostic readers expect it
+    assert output.stderr ==
+             "bitrate=N/A\ntotal_size=N/A\nout_time_us=12000000\nout_time_ms=12000000\nout_time=00:00:12.000000\ndup_frames=0\ndrop_frames=0\nspeed=  67x\nprogress=end\n"
+
+    # the untapped invocation charges every byte of the same output
+    assert {:error, :output_limit} =
+             Runner.run(executable, [], diagnostic_limit: 0, timeout: 5_000)
+  end
+
+  test "genuine diagnostics charge the tight limit beside exempt progress frames", %{
+    tmp_dir: root
+  } do
+    # diagnostic before the frame, diagnostic after it: the frame is exempt
+    # and returns to its byte offset between them.
+    executable =
+      progress_fake(root, """
+      printf 'aa\\n' >&2
+      printf 'bitrate=N/A\\ntotal_size=N/A\\nout_time_us=12000000\\nout_time_ms=12000000\\nout_time=00:00:12.000000\\ndup_frames=0\\ndrop_frames=0\\nspeed=1.0x\\nprogress=end\\n' >&2
+      printf 'bbb\\n' >&2
+      exit 0
+      """)
+
+    assert {:ok, output} =
+             Runner.run(executable, [],
+               on_ffmpeg_progress: progress_tap(),
+               diagnostic_limit: 7,
+               timeout: 5_000
+             )
+
+    assert output.stderr ==
+             "aa\nbitrate=N/A\ntotal_size=N/A\nout_time_us=12000000\nout_time_ms=12000000\nout_time=00:00:12.000000\ndup_frames=0\ndrop_frames=0\nspeed=1.0x\nprogress=end\nbbb\n"
+
+    # one byte less of allowance fails the invocation at the runner boundary
+    assert {:error, :output_limit} =
+             Runner.run(executable, [],
+               on_ffmpeg_progress: progress_tap(),
+               diagnostic_limit: 6,
+               timeout: 5_000
+             )
+
+    # without the tap the same bytes are ordinary diagnostics and the same
+    # limit fails the invocation as well
+    assert {:error, :output_limit} =
+             Runner.run(executable, [], diagnostic_limit: 7, timeout: 5_000)
+  end
+
+  test "the untapped capture path keeps every progress byte", %{tmp_dir: root} do
+    frame =
+      "bitrate=N/A\ntotal_size=N/A\nout_time_us=1000000\nout_time_ms=1000000\nout_time=00:00:01.000000\ndup_frames=0\ndrop_frames=0\nspeed=1.0x\nprogress=continue\n"
+
+    executable =
+      progress_fake(root, """
+      printf '%s' '#{frame}' >&2
+      printf '%s' '#{frame}' >&2
+      exit 0
+      """)
+
+    assert {:ok, output} = Runner.run(executable, [], timeout: 5_000)
+    assert output.stderr == frame <> frame
+  end
+
+  test "progress frames of the video form are parked without a position", %{tmp_dir: root} do
+    # An encode with attached art reports N/A for the whole pass: nothing
+    # ever becomes a live position, but the final report stays parked.
+    executable =
+      progress_fake(root, """
+      printf 'frame=1\\nfps=1.00\\nstream_0_1_q=-1.0\\nbitrate=N/A\\ntotal_size=231967\\nout_time_us=N/A\\nout_time_ms=N/A\\nout_time=N/A\\ndup_frames=0\\ndrop_frames=0\\nspeed=N/A\\nprogress=continue\\n' >&2
+      printf 'frame=1\\nfps=0.07\\nstream_0_1_q=-1.0\\nbitrate=N/A\\ntotal_size=3467018\\nout_time_us=N/A\\nout_time_ms=N/A\\nout_time=N/A\\ndup_frames=0\\ndrop_frames=0\\nspeed=N/A\\nprogress=end\\n' >&2
+      exit 0
+      """)
+
+    assert {:ok, output} =
+             Runner.run(executable, [],
+               on_ffmpeg_progress: progress_tap(),
+               diagnostic_limit: 0,
+               timeout: 5_000
+             )
+
+    assert positions_of(collected_events()) == []
+    assert output.stderr =~ "progress=end"
+    refute output.stderr =~ "fps=1.00"
+  end
+
+  # A test-owned fake executable whose stderr script can block on gate
+  # files the test creates, so frame splits are explicit handshakes and
+  # never timing-dependent sleeps.
+  defp progress_fake(root, script) do
+    path = Path.join(root, "progress-fake-#{System.unique_integer([:positive])}")
+
+    File.write!(path, """
+    #!/bin/sh
+    wait_for_gate() {
+      while [ ! -f "$1" ]; do sleep 0.01; done
+    }
+    #{script}
+    """)
+
+    File.chmod!(path, 0o700)
+    path
+  end
+
+  # The tapped callback forwards every event here with its runner pid.
+  defp progress_tap do
+    test = self()
+    &send(test, {:progress, &1, &2})
+  end
+
+  # Every tapped event in order. Draining once keeps positions and clears
+  # in their arrival order instead of consuming one kind while looking
+  # for the other.
+  defp collected_events(acc \\ []) do
+    receive do
+      {:progress, _pid, event} -> collected_events([event | acc])
+    after
+      0 -> Enum.reverse(acc)
+    end
+  end
+
+  defp positions_of(events) do
+    events
+    |> Enum.filter(&match?({:position, _position}, &1))
+    |> Enum.map(fn {:position, position} -> position end)
+  end
+
+  defp clears_of(events), do: Enum.filter(events, &(&1 == :clear))
+
   test "output limit kills and reaps a TERM-resistant child", %{
     tmp_dir: root
   } do

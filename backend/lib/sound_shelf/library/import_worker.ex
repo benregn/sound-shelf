@@ -92,6 +92,7 @@ defmodule SoundShelf.Library.ImportWorker do
   alias SoundShelf.Audio
   alias SoundShelf.HLS
   alias SoundShelf.Library
+  alias SoundShelf.Library.ImportProgress
   alias SoundShelf.Media
   alias SoundShelf.Media.Cover
   alias SoundShelf.Storage
@@ -138,7 +139,8 @@ defmodule SoundShelf.Library.ImportWorker do
   """
   def perform(%Oban.Job{args: %{"audiobook_id" => audiobook_id} = args} = job, opts)
       when is_binary(audiobook_id) and map_size(args) == 1 do
-    import_audiobook(audiobook_id, execution_identity_options(job, opts))
+    opts = execution_identity_options(job, opts)
+    import_audiobook(audiobook_id, progress_options(opts, audiobook_id, job))
   end
 
   def perform(%Oban.Job{}, _opts), do: {:error, :invalid_arguments}
@@ -159,6 +161,35 @@ defmodule SoundShelf.Library.ImportWorker do
       Keyword.delete(opts, :import_identity)
     end
   end
+
+  # The live progress binding of one executing Oban attempt. The exact
+  # identity the queue owns — job, attempt and attempt time — keys every
+  # observation of this run, and this worker process proves the attempt
+  # still executes. A synthetic job and a direct `import_audiobook/2` call
+  # carry no executing identity and project nothing.
+  defp progress_options(opts, audiobook_id, job) do
+    case execution_key(audiobook_id, job) do
+      nil ->
+        opts
+
+      key ->
+        worker = self()
+
+        Keyword.put(opts, :on_progress, &ImportProgress.report(key, &1, &2, worker, &3))
+    end
+  end
+
+  defp execution_key(audiobook_id, %Oban.Job{
+         state: "executing",
+         id: job_id,
+         attempt: attempt,
+         attempted_at: attempted_at
+       })
+       when is_integer(job_id) and is_integer(attempt) and not is_nil(attempted_at) do
+    {audiobook_id, job_id, attempt, attempted_at}
+  end
+
+  defp execution_key(_audiobook_id, _job), do: nil
 
   @impl Oban.Worker
   def timeout(%Oban.Job{}) do
@@ -985,6 +1016,12 @@ defmodule SoundShelf.Library.ImportWorker do
       |> Keyword.delete(:root)
       |> Keyword.merge(storage_options(opts))
       |> Keyword.put(:before_verification, callback)
+
+    media_opts =
+      case Keyword.get(opts, :on_progress) do
+        nil -> media_opts
+        on_progress -> Keyword.put(media_opts, :on_progress, on_progress)
+      end
 
     if is_binary(supplied_cover) do
       Keyword.put(media_opts, :supplied_cover, supplied_cover)

@@ -1009,6 +1009,7 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
         <AudiobookComponents.live_status
           :if={not @status_unavailable}
           status={@status.status}
+          progress={@status.ffmpeg}
         />
         <AudiobookComponents.import_progress
           :if={not @status_unavailable}

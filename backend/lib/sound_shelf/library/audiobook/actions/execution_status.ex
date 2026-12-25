@@ -70,6 +70,22 @@ defmodule SoundShelf.Library.Audiobook.Actions.ExecutionStatus do
     end
   end
 
+  # The live position of the one executing attempt, keyed by its exact
+  # identity: job, attempt and attempt time. Anything else — a record
+  # whose state is not processing, a job the queue does not own or does
+  # not execute, a pruned history — has no position. The projection is the
+  # allowlisted pass and positive microsecond position only: never a
+  # process identity, a job reference, a timestamp or a raw string.
+  defp ffmpeg_progress(record, %Oban.Job{state: "executing"} = job) do
+    if record.state == :processing do
+      SoundShelf.Library.ImportProgress.read({record.id, job.id, job.attempt, job.attempted_at})
+    else
+      nil
+    end
+  end
+
+  defp ffmpeg_progress(_record, _job), do: nil
+
   @doc false
   @spec progress(String.t()) :: {:ok, map()} | {:error, Ash.Error.t()}
   def progress(audiobook_id) when is_binary(audiobook_id) do
@@ -141,7 +157,8 @@ defmodule SoundShelf.Library.Audiobook.Actions.ExecutionStatus do
       last_error: summary.last_error,
       stage: nil,
       timestamp: nil,
-      context: nil
+      context: nil,
+      ffmpeg: ffmpeg_progress(record, active_job)
     }
 
     case summary.status do

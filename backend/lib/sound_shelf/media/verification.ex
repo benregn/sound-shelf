@@ -28,6 +28,11 @@ defmodule SoundShelf.Media.Verification do
   @aac_frame_samples 2048
 
   def verify_published_master(reference, supplied, opts \\ []) do
+    opts =
+      opts
+      |> Keyword.put(:measurement_pass, :measure_verification_source)
+      |> Keyword.put(:verification_pass, :verify_published)
+
     with {:ok, metadata} <- Metadata.metadata(supplied),
          {:ok, master_path, master_reference} <-
            resolve_published_master(reference, metadata.title, opts),
@@ -121,8 +126,8 @@ defmodule SoundShelf.Media.Verification do
          {:ok, output} <-
            Audio.run(
              executable,
-             FFmpeg.verification_arguments(path, demuxer),
-             FFmpeg.runner_options(opts)
+             FFmpeg.verification_arguments(path, demuxer, opts),
+             FFmpeg.tracked_runner_options(opts, verification_pass(opts))
            ),
          true <- FFmpeg.clean_diagnostics?(output.stderr),
          {:ok, stats} <- FFmpeg.parse_stats(output.stdout),
@@ -135,6 +140,10 @@ defmodule SoundShelf.Media.Verification do
       {:error, :command_failed} -> {:error, :decode_failed}
       {:error, reason} -> {:error, reason}
     end
+  end
+
+  defp verification_pass(opts) do
+    Keyword.get(opts, :verification_pass, :verify_candidate)
   end
 
   defp check_loudness(loudness) do

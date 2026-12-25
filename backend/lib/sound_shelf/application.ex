@@ -46,6 +46,10 @@ defmodule SoundShelf.Application do
           # PubSub starts before the queue: a job may settle as soon as Oban
           # starts, and its settlement announcement needs the registry.
           {Phoenix.PubSub, name: SoundShelf.PubSub},
+          # The live import progress starts before the queue: a job may
+          # report as soon as Oban starts executing it. Its snapshots are
+          # ephemeral, so a restart loses nothing durable.
+          SoundShelf.Library.ImportProgress,
           # Oban needs the repo, so it starts after it. The queue, engine and rescue settings come
           # from the application environment.
           {Oban, Application.fetch_env!(:sound_shelf, Oban)},
