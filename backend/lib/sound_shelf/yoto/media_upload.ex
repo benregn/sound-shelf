@@ -41,7 +41,6 @@ defmodule SoundShelf.Yoto.MediaUpload do
           | :too_large
           | :invalid_media
           | :unknown_duration
-          | :too_long
           | :reconnect_required
           | :connection_unavailable
           | :upload_failed

@@ -24,7 +24,6 @@ defmodule SoundShelf.Yoto.Client do
   @poll_deadline_ms 30 * 60 * 1_000
   @initial_backoff_ms 1_000
   @max_backoff_ms 15_000
-  @max_duration_seconds 3_600
   @max_file_size 100_000_000
   @stream_chunk_bytes 65_536
   @max_url_bytes 8_192
@@ -684,8 +683,9 @@ defmodule SoundShelf.Yoto.Client do
     end
   end
 
-  defp transcode_duration(duration)
-       when is_number(duration) and duration > 0 and duration < @max_duration_seconds do
+  # Any positive numeric duration is preserved as returned: the byte,
+  # channel and format checks bound the result, length alone does not.
+  defp transcode_duration(duration) when is_number(duration) and duration > 0 do
     {:ok, duration}
   end
 

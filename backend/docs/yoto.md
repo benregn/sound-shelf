@@ -166,9 +166,15 @@ performs a remote Yoto call:
   connection status in that transaction, and commits one `pending` row
   together with one job. Refusals use the fixed bounded reasons `not_found`,
   `not_ready`,
-  `master_unavailable`, `invalid_media`, `unknown_duration`, `too_long`,
+  `master_unavailable`, `invalid_media`, `unknown_duration`,
   `too_large`, `not_connected`, `reconnect_required`, `duplicate`,
   `active_job`, and `job_not_started`.
+
+  `too_long` remains valid in the failure-code constraint so historical
+  rows stay readable, but no runtime path produces it any more: it records
+  SoundShelf's former 60-minute gate, removed in #240 after first-party
+  evidence showed over-hour audio under the byte ceiling working on Yoto's
+  own website. Current media validation never refuses duration alone.
 - `retry_delivery(delivery)` — atomically requires the persisted row to be
   `failed`, reruns the same eligibility and connection checks, clears the safe
   failure code, moves the same delivery ID back to `pending`, and inserts one
@@ -198,7 +204,7 @@ job remains ID-only. `DeliveryWorker` is the thin Oban shell and delegates the
 flow to the plain `DeliveryOrchestrator`, so orchestration can be tested
 without job mechanics. The orchestrator rereads the delivery, resolves the
 owned ready master again through `Library.master_download`, probes the exact
-stable view being uploaded for the strict source-duration rule, hashes and
+stable view being uploaded for the source-duration rule, hashes and
 streams that same view without converting or writing it, obtains a token
 through `AccessToken.fetch/0`, uploads or reuses the checksum upload ID,
 validates the transcoded media, and only then uses `claim_delivery_creation`
@@ -305,8 +311,9 @@ from a browser.
   edits, converts, normalizes or replaces the master; a failed or uncertain
   delivery does not make the download unavailable.
 - The source master and the returned transcoded track must each be at most
-  **100,000,000 bytes**. The source duration must be finite and **strictly
-  under 3,600 seconds**. Unknown size/duration is ineligible.
+  **100,000,000 bytes**. The source duration must be a positive number, at
+  any length — there is no duration maximum since #240. Missing, zero,
+  negative or otherwise untrustworthy duration metadata is ineligible.
 - Runtime ceilings are: ordinary API request 30 seconds, signed upload PUT 10
   minutes, transcode polling 30 minutes, and the whole worker 45 minutes.
 - Run exactly one `yoto` consumer on one queue-consuming node. Oban is
@@ -815,14 +822,20 @@ documented required scope `user:content:manage`
 
 [policy] From the approved spec:
 
-- Duration: finite positive, **strictly less than 3,600 s**; exactly 3,600 s
-  is ineligible; decide on the unrounded FFprobe value.
+- Duration: positive numeric, **no maximum**; decide on the unrounded
+  FFprobe value. (Before #240: strictly less than 3,600 s, with exactly
+  3,600 s ineligible — the historical v0.1 gate.)
 - Bytes: conservative ceiling of **100,000,000 bytes** for both the source
   upload and the transcoded track; unknown size/duration is ineligible.
 - Basis: MYO support limits (support.yotoplay.com article cited in the
   spec, consulted 2026-11-06; not part of the vendored cache) — 100 MB and
   60 min per track, 100 tracks and 500 MB / 5 h per card. The provider's
-  "1Gb" upload ceiling is looser, so the MYO limits govern. [unverified]
+  "1Gb" upload ceiling is looser, so the MYO byte limit governs. The
+  60-minute per-track line is contradicted as a hard API limit by the
+  owner's first-party website test in #240 (61-minute and roughly two-hour
+  files under 100 MB), so it is no longer a SoundShelf gate; the per-card
+  totals remain documented MYO guidance SoundShelf applies on append, not
+  proven API enforcement. [unverified]
   Exact byte-unit interpretation on both sides ("MB"/"Gb" = 10^6 vs 2^20,
   bit vs byte as literally written).
 - Shape: v0.1 sends exactly one chapter with one `audio` track.

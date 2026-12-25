@@ -234,16 +234,22 @@ defmodule SoundShelf.Yoto.Append.ProjectionTest do
       end
     end
 
-    test "an existing track at the conservative duration ceiling is supported" do
-      # Integral 3599 reads at most 3600 conservative seconds: at the inclusive ceiling.
-      {:ok, projection} = extract([chapter("01", [track(%{"duration" => 3_599})])])
-      assert {:ok, _measurement} = Projection.measure(projection)
+    test "an over-hour existing track measures as duration plus one and stays supported" do
+      # There is no per-track duration ceiling: an integral 3660 contributes
+      # its 3661 conservative seconds and the target remains a valid one.
+      {:ok, projection} = extract([chapter("01", [track(%{"duration" => 3_660})])])
+      assert {:ok, measurement} = Projection.measure(projection)
+      assert measurement.duration == 3_661
     end
 
-    test "an existing track over the conservative duration ceiling is unsupported" do
-      # Integral 3600 reads up to 3601 conservative seconds: over the inclusive ceiling.
-      {:ok, projection} = extract([chapter("01", [track(%{"duration" => 3_600})])])
-      assert {:error, :target_unsupported} = Projection.measure(projection)
+    test "huge finite durations saturate to the over-capacity sentinel without overflowing" do
+      # Two 1.0e308 tracks would overflow to infinity in float addition; the
+      # bounded capacity arithmetic never adds them.
+      huge = track(%{"duration" => 1.0e308})
+      {:ok, projection} = extract([chapter("01", [huge, %{huge | "key" => "02"}])])
+      assert {:ok, measurement} = Projection.measure(projection)
+      assert measurement.duration == 18_001
+      assert measurement.occurrences == 2
     end
 
     test "existing track byte ceilings are inclusive" do
@@ -308,6 +314,16 @@ defmodule SoundShelf.Yoto.Append.ProjectionTest do
       assert :ok = Projection.fits?(measurement, 10, 1)
       # Integral 11 new seconds contribute 12 conservative: over.
       assert {:error, :target_full} = Projection.fits?(measurement, 11, 1)
+    end
+
+    test "a huge finite returned float refuses without overflowing the capacity arithmetic" do
+      # 1.0e308 is positive and finite, so it is valid media — but no playlist
+      # fits it, and the mixed addition that would raise is never attempted.
+      measurement = %{occurrences: 1, duration: 1.5, bytes: 0}
+      assert {:error, :target_full} = Projection.fits?(measurement, 1.0e308, 1)
+
+      huge_integer = Integer.pow(10, 400)
+      assert {:error, :target_full} = Projection.fits?(measurement, huge_integer, 1)
     end
   end
 

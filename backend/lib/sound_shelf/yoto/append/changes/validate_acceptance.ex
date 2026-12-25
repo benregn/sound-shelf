@@ -219,7 +219,6 @@ defmodule SoundShelf.Yoto.Append.Changes.ValidateAcceptance do
   defp message(:master_unavailable), do: "The master file is missing or unreadable"
   defp message(:invalid_media), do: "The master audio could not be validated"
   defp message(:unknown_duration), do: "A valid audio duration could not be determined"
-  defp message(:too_long), do: "Audio must be shorter than 60 minutes"
   defp message(:too_large), do: "Audio must be no larger than 100,000,000 bytes"
   defp message(:not_connected), do: "Yoto is not connected"
   defp message(:reconnect_required), do: "Yoto must be reconnected"
