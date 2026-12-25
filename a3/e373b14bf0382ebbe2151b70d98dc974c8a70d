@@ -1,0 +1,23 @@
+SPEC-yoto-delivery.md
+  s_ed0cb7acadef37::t_f75785919b6635 22,53,98
+SPEC-yoto-append.md
+  s_ed0cb7acadef37::t_041fe3c600f7d2 23,53,59,100
+tasks/plan.md
+  s_ed0cb7acadef37::t_a95a739e3b8616 7,104
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a3e373b14bf0382ebbe2151b70d98dc974c8a70d",
+  "prompts": {},
+  "sessions": {
+    "s_ed0cb7acadef37": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a2ad23-4490-757c-a1a2-d1a2f97a3078",
+        "model": "deepseek-v4.1-flash"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
