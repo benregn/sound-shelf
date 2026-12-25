@@ -1,0 +1,64 @@
+backend/test/sound_shelf/yoto/append_candidate_test.exs
+  s_13a7090d1b938b::t_7ddbb1b63b1e2f 127,167,170-172,174-176
+  s_13a7090d1b938b::t_e1afafc510c7a8 140-141
+SPEC-yoto-delivery.md
+  s_13a7090d1b938b::t_c73dde689d45e8 17,40,51,64,112,115
+backend/test/sound_shelf/yoto/delivery_worker_test.exs
+  s_13a7090d1b938b::t_3fbf6d54d1b1ab 11,14,119-175,797,875
+SPEC.md
+  s_13a7090d1b938b::t_944d4715bc35c9 24
+backend/lib/sound_shelf_web/live/audiobook_live/yoto_panel.ex
+  s_13a7090d1b938b::t_e4856bb85547f2 56-57,59,116,152,179,271
+backend/test/sound_shelf_web/live/audiobook_live/show_test.exs
+  s_13a7090d1b938b::t_503cb0af45535a 1943
+SPEC-yoto-append.md
+  s_13a7090d1b938b::t_c026f371c6fb5e 17,21,27
+backend/test/sound_shelf/yoto/delivery_test.exs
+  s_13a7090d1b938b::t_e73cca42b9abf0 18,322-336,338,343-344,624,628
+backend/test/sound_shelf/yoto/append_projection_test.exs
+  s_13a7090d1b938b::t_773251de354cba 237-242,245-252,318-326
+  s_13a7090d1b938b::t_c04c7bfef789d7 327
+backend/lib/sound_shelf/yoto/append/projection.ex
+  s_13a7090d1b938b::t_78b8dd6a5b7904 19-27,138-139,143-147,167,217-219,227-237,246-253
+  s_13a7090d1b938b::t_ac5350e1caa119 254-260
+backend/test/sound_shelf/yoto/client_test.exs
+  s_13a7090d1b938b::t_00c402553761c7 535,560-566
+  s_b21eed4d082da0::t_d5197b82d4fa5d 567-568
+backend/test/sound_shelf/yoto/append_orchestrator_test.exs
+  s_13a7090d1b938b::t_0b69955f94bd36 15,95-173,572-632,1325-1329,1370,1380,1390,1444-1459,1498,1503
+  s_13a7090d1b938b::t_311d95e212ae21 212,220,227,531,533
+backend/docs/yoto.md
+  s_13a7090d1b938b::t_816a83fac82742 169,172-177,207,314-316,825-827,833-838
+docs/yoto-v0.1-verification.md
+  s_13a7090d1b938b::t_c0887891fbb224 12-13,130,168
+backend/lib/sound_shelf/yoto/media_limits.ex
+  s_13a7090d1b938b::t_f0119079ac8c09 5,12-15,17,20
+backend/lib/sound_shelf/yoto/client.ex
+  s_13a7090d1b938b::t_e7c0db4e15d0c3 686-688
+backend/lib/sound_shelf/yoto/append/candidate.ex
+  s_13a7090d1b938b::t_f32c2841ab8b48 14-16,70-73,76
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "8f5ef2f08271d41c5a8e38c5b7cc352e714e9e38",
+  "prompts": {},
+  "sessions": {
+    "s_13a7090d1b938b": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a2aa68-10f6-736f-af56-9688d785d1d0",
+        "model": "swe-2-1"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_b21eed4d082da0": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a2aa68-1125-7474-ba09-cddc46fefb3e",
+        "model": "swe-2-1"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
