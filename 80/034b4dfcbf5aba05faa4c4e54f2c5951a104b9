@@ -1,0 +1,57 @@
+docs/system-design.md
+  s_6643724c4b42c2::t_b1a913ef909c89 43
+tasks/plan.md
+  s_6643724c4b42c2::t_c5a9a9fb3cf90c 49
+SPEC-yoto-connection.md
+  s_6643724c4b42c2::t_906be9667179f9 51
+  s_6643724c4b42c2::t_8a2ead119e5fd4 29,53,55,84,89
+  s_6643724c4b42c2::t_77830f62aed4ab 27
+  s_b21eed4d082da0::t_6d1f6c90c977c3 28,52
+SPEC-yoto-append.md
+  s_6643724c4b42c2::t_5203c07c8a5d7a 29-35,37
+  s_6643724c4b42c2::t_18f6a003180c48 36,86
+  s_6643724c4b42c2::t_bee178bf6c4296 25
+  s_6643724c4b42c2::t_0558c5834dabbc 74
+  s_6643724c4b42c2::t_15e6199708f11f 76,78
+  s_6643724c4b42c2::t_3d118e5f38e34e 96,101,105
+SPEC.md
+  s_6643724c4b42c2::t_0b3252b0dc983e 71,73
+backend/docs/yoto.md
+  s_6643724c4b42c2::t_efa32fcb54fe6f 114-122
+  s_6643724c4b42c2::t_fc3a7638222ce5 473,632-633
+  s_6643724c4b42c2::t_ad8ea430dbc69f 630-631,634-635
+  s_6643724c4b42c2::t_cabef67b2b6c55 470-472,474-477
+  s_6643724c4b42c2::t_f4f702953bef01 287-291
+tasks/yoto-append-plan.md
+  s_6643724c4b42c2::t_8aa6c4571ab4ff 9,12,33
+  s_6643724c4b42c2::t_f1cbe4fe647020 3,32,35,50
+  s_6643724c4b42c2::t_f69f45b2237fcc 22,28
+SPEC-extension-import.md
+  s_6643724c4b42c2::t_f00cb81428ae4b 6
+SPEC-audiobook-backend.md
+  s_6643724c4b42c2::t_455aaf405ef908 152
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "80034b4dfcbf5aba05faa4c4e54f2c5951a104b9",
+  "prompts": {},
+  "sessions": {
+    "s_6643724c4b42c2": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a2aa68-ac5c-7116-b445-92594e99ceef",
+        "model": "swe-2-1"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_b21eed4d082da0": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a2aa68-1125-7474-ba09-cddc46fefb3e",
+        "model": "swe-2-1"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}

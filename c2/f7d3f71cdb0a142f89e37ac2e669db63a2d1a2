@@ -1,0 +1,38 @@
+SPEC-yoto-append.md
+  s_6643724c4b42c2::t_08024edcd73034 27,83,86,107
+backend/docs/yoto.md
+  s_6643724c4b42c2::t_9240fdbef49f14 474-480,489,491-492,545-553,568-570
+SPEC-extension-import.md
+  s_6643724c4b42c2::t_d22f99813bbae6 91-92
+SPEC-web-library.md
+  s_6643724c4b42c2::t_97e3f98fa4d369 71-72
+SPEC-audiobook-backend.md
+  s_6643724c4b42c2::t_211129137b6996 95,97,211,215
+  s_a264a721a673c0::t_861da78c121eca 216
+tasks/yoto-append-plan.md
+  s_6643724c4b42c2::t_70aea558774589 8-11
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "c2f7d3f71cdb0a142f89e37ac2e669db63a2d1a2",
+  "prompts": {},
+  "sessions": {
+    "s_6643724c4b42c2": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a2aa68-ac5c-7116-b445-92594e99ceef",
+        "model": "swe-2-1"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_a264a721a673c0": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a2ac5d-88ce-779b-9de4-10e82114df7a",
+        "model": "swe-2-1"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
