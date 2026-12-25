@@ -1,7 +1,7 @@
 # Spec: Chapter helper
 
 - Module id: `chapter-helper`
-- Status: Approved product contract; implemented with the controlled verification and limits linked below
+- Status: Approved product contract; phase-4 verification passed and the phase is complete, with the controlled verification and limits linked below
 - Depends on: `audiobook-backend` and the web library's owned ready-master access
 - Initiative: [SPEC.md](SPEC.md)
 
@@ -9,7 +9,7 @@
 
 Help the SoundShelf user find and mark real chapter starts in a ready book that has no embedded chapters. The result is one audio file in the existing library folder, with chapters that a compatible player can read. No Yoto account is needed to do this.
 
-This is a local library capability. It depends on the owned ready master, not the Yoto connection. The phased implementation record is [tasks/chapter-helper-plan.md](tasks/chapter-helper-plan.md), and the dated verification record is [docs/chapter-helper-verification.md](docs/chapter-helper-verification.md).
+This is a local library capability. It depends on the owned ready master, not the Yoto connection. The dated verification record is [docs/chapter-helper-verification.md](docs/chapter-helper-verification.md).
 
 ## What the user can do
 
@@ -55,4 +55,4 @@ Use the verification record's narrow support statement: verified current master 
 
 - Keep one permanent master. Reuse Phoenix/LiveView, Ash/Postgres, Oban, and the pinned FFmpeg/FFprobe. Persist draft marks in SoundShelf; the finished chapter metadata belongs in the audio file. Use the existing owned-master access policy and never accept a browser-supplied path.
 - No waveform editor, chapter title editor, automatic marking or publishing, direct editing of embedded chapters, new public API, or extension change. Changing written chapters means restoring the original first. Format support is for verified current master formats, not a promise about every player or input format.
-- Delivery to existing playlists is the separate implemented append capability in [SPEC-yoto-append.md](SPEC-yoto-append.md), not part of this helper. Chapter-aware or marked-chapter delivery of longer books remains separate and unimplemented. No wider Yoto eligibility, automatic length-based chunks, or other Yoto account writes are authorized here.
+- Delivery to existing playlists is the separate implemented append capability in [SPEC-yoto-append.md](SPEC-yoto-append.md), not part of this helper. Chapter-aware or marked-chapter delivery of longer books remains separate and unimplemented; the chapter helper performs no Yoto writes. The confirmed chapter-first order takes precedence over the earlier future-milestone order in [the Yoto delivery spec](SPEC-yoto-delivery.md); v0.1 policy stays unchanged. No wider Yoto eligibility, automatic length-based chunks, or other Yoto account writes are authorized here.

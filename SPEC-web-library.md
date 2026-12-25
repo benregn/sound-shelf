@@ -68,6 +68,8 @@ Automated coverage is required for each case:
 6. **W6 — Files and covers:** Ready items expose the correct master download; other states do not. Missing masters fail clearly. A ready audiobook with a cover warning or leftover staging files remains usable/downloadable without presenting whole-import failure.
 7. **W7 — Safe accessible UI:** Untrusted metadata is escaped; browser protections reject unsafe mutations. Form errors, busy/status feedback, and controls are accessible, with automated markup/interaction assertions and no long-content overflow in the tested layouts.
 
+The approved real-browser acceptance instructions remain requirements: perform real-browser HLS and upload flows, close/reopen the browser during processing, observe live progress and retry/error behavior, download/play a finished master, and check keyboard operation, narrow/desktop layout, console errors, and network failures, capturing secret-free evidence. They are not closed by the partial evidence below, and restating them here is not authorization for a new live run.
+
 Tracked browser evidence is narrower than the full acceptance text:
 
 - [backend/docs/web-import-verification.md](backend/docs/web-import-verification.md) records dated form behavior, acceptance observations, keyboard/focus/layout observations, and explicit unverified items. In particular, that record does not establish a real end-to-end HLS import, screen-reader announcements, or browser-independent backend continuation.

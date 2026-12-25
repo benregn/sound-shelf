@@ -102,7 +102,7 @@ Open design questions and work items belong in `tasks/`; they do not become appr
 
 ## Acceptance and verification policy
 
-Capability specs keep stable acceptance-case IDs. Do not delete or rewrite those IDs when implementation evolves. When implementation diverges from an approved requirement, document both the requirement and the implemented gap; do not edit the requirement merely to match code. Do not mark a checkbox or close a gate from code presence alone. Cite automated results only when they were actually run and recorded, and separate controlled evidence from real browser/provider observations.
+Capability specs keep stable acceptance-case IDs. Do not delete or rewrite those IDs when implementation evolves. When implementation diverges from an approved requirement, document both the requirement and the implemented gap; do not edit the requirement merely to match code. Do not mark a checkbox or close a gate from code presence alone. Cite automated results only when they were actually run and recorded, and separate controlled evidence from real browser/provider observations. Installed-extension submission verification belongs to the extension-import capability and must not be claimed complete by backend API tests.
 
 Historical verification records remain dated evidence, not current truth beyond what they observed. Current tracked records include:
 

@@ -10,7 +10,7 @@
 
 From an authorized Helsingør audiobook (`helsbib.dk`/`www.helsbib.dk`) book-details page, let the SoundShelf user send a completed recording plus editable metadata into the SoundShelf import pipeline as one explicit action. The popup is the one approval and review surface. The backend owns playlist acquisition, transcoding, normalization, storage, and processing from that point. Progress, retry, and completed-file download happen in the existing SoundShelf web library, not in the extension.
 
-The implementation lives in `extension/`. Its narrower format-extraction requirements remain in [extension/SPEC.md](extension/SPEC.md); this file covers the product-facing import boundary.
+The implementation lives in `extension/`. Its narrower format-extraction requirements remain in [extension/SPEC.md](extension/SPEC.md); this file covers the product-facing import boundary. The explicit approval and configured backend submission flow described here is implemented; [extension/docs/verification.md](extension/docs/verification.md) records controlled coverage, partial installed-extension acceptance evidence, and remaining live gaps rather than establishing that every installed-toolbar or processing check is complete. Availability of status/retry APIs does not add extension polling, retry controls, or a progress dashboard to this scope.
 
 ## Tech stack and configuration
 
@@ -73,7 +73,7 @@ Closing the popup does not cancel committed backend work. Reopening performs a f
 
 Use exactly the [extension HTTP boundary](SPEC-audiobook-backend.md#extension-http-boundary): no extra endpoints, listing, upload, retry, or internal lifecycle actions. The backend owns validation, reservation, job insertion, media work, states, retry, and downloads. The web library is the later progress/result interface and must not ask the user to approve an extension import again.
 
-The approved backend boundary includes the extension request marker. The extension sends it; as documented in the backend spec, the merged backend does not yet enforce its absence as a 403. Keep this as a documented residual backend gap rather than weakening either contract.
+The approved backend boundary includes the extension request marker. The extension sends it; as documented in the backend spec, the merged backend does not yet enforce its absence as a 403. Keep this as a documented residual backend gap rather than weakening either contract. Follow the backend's approved minimal request-protection contract: do not add an origin allowlist or CORS framework unless installed-extension verification proves CORS necessary; then permit only that exact extension origin and document the configuration.
 
 ## Testing strategy and acceptance criteria
 
@@ -87,6 +87,8 @@ Automated Vitest coverage and production build checks are required for the popup
 6. **E6 — Safety and accessibility:** Untrusted text/links/responses cannot inject HTML or navigate outside the configured backend. Permissions remain constrained as described above. Import is the prominent primary action; Copy URL is secondary. Controls and feedback remain keyboard-accessible and robust with long metadata/URLs, with live-region feedback where implemented.
 7. **E7 — Regression:** Existing supported-page extraction, ambiguity/staleness protection, timeout/cancellation, missing optional metadata, and production build behavior remain intact. Copy URL copies the exact hidden playlist URL and reports success only after the write succeeds; failure preserves the result and permits another explicit copy attempt. No extension-side media requests occur. Malformed identifiers/messages, missing/ambiguous players, unreadable pages, and invalid playlist URLs fail closed.
 8. **E8 — Source and cover extraction:** The source-page URL identifies the current book-details page. An unambiguous cover URL from that page is prefilled; missing, malformed, or ambiguous cover data leaves the optional field blank without failing extraction or blocking Import. Edited/cleared cover values determine submission. Cover extraction stays bound to the current material, makes no image request, and does not broaden supported source domains.
+
+The approved installed-extension acceptance instructions remain requirements: verify the installed Chrome extension on a representative helsbib.dk page with permission to use the signed-in session: check source/cover extraction, review/edit the visible fields, explicitly submit to the real backend, inspect the protected request/response, and confirm the popup stays open with acceptance feedback and a working item link. Confirm no automatic navigation or further submission after acceptance, close the popup, find the same item in the web library, and confirm processing continues. Check the primary/secondary button hierarchy, console/network failures, keyboard operation, and Copy URL regression. Do not save private session data or signed URLs as fixtures. These instructions are not closed by the narrower evidence below, and restating them here is not authorization for another live run.
 
 Tracked verification evidence:
 
