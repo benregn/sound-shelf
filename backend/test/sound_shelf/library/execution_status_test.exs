@@ -86,7 +86,27 @@ defmodule SoundShelf.Library.ExecutionStatusTest do
     assert status.activity == nil
   end
 
-  test "an executing import job with an activity reports a running audiobook" do
+  test "an executing import job reports the matching recorded stage as its activity" do
+    audiobook = generate(audiobook())
+    attempted_at = DateTime.utc_now(:microsecond)
+    job = claim_executing(audiobook.id, attempted_at)
+
+    {:ok, _record} =
+      Library.record_import_stage(audiobook, %{},
+        private_arguments: %{
+          stage: :encoding,
+          job_id: job.id,
+          attempt: job.attempt,
+          attempted_at: attempted_at
+        }
+      )
+
+    assert {:ok, status} = Library.execution_status(audiobook.id)
+    assert status.status == :running
+    assert status.activity == :preparing
+  end
+
+  test "untied legacy activity is never reported as the activity of an executing attempt" do
     audiobook = generate(audiobook())
 
     {:ok, _record} =
@@ -96,7 +116,7 @@ defmodule SoundShelf.Library.ExecutionStatusTest do
 
     assert {:ok, status} = Library.execution_status(audiobook.id)
     assert status.status == :running
-    assert status.activity == :preparing
+    assert status.activity == nil
   end
 
   test "an executing import job without an activity reports a running audiobook" do
@@ -257,6 +277,285 @@ defmodule SoundShelf.Library.ExecutionStatusTest do
     end)
   end
 
+  test "detailed progress of a fresh queued job carries only its queue facts" do
+    audiobook = generate(audiobook())
+    job = import_job(audiobook.id)
+
+    assert {:ok, progress} = Library.import_progress(audiobook.id)
+
+    assert progress == %{
+             status: :queued,
+             last_error: nil,
+             stage: nil,
+             timestamp: DateTime.to_iso8601(job.inserted_at),
+             context: :queued
+           }
+  end
+
+  test "detailed running progress shows the matching observation with only safe facts" do
+    audiobook = generate(audiobook())
+    attempted_at = DateTime.utc_now(:microsecond)
+    job = claim_executing(audiobook.id, attempted_at)
+
+    {:ok, observed} =
+      Library.record_import_stage(audiobook, %{},
+        private_arguments: %{
+          stage: :checking_candidate,
+          job_id: job.id,
+          attempt: job.attempt,
+          attempted_at: attempted_at
+        }
+      )
+
+    assert {:ok, progress} = Library.import_progress(audiobook.id)
+
+    assert progress == %{
+             status: :running,
+             last_error: nil,
+             stage: :checking_candidate,
+             timestamp: observed.import_stage["reached_at"],
+             context: :last_recorded
+           }
+
+    refute inspect(progress) =~ "job_id"
+    refute inspect(progress) =~ "attempted_at"
+  end
+
+  test "a newly claimed attempt immediately hides the prior attempt's observation" do
+    audiobook = generate(audiobook())
+    first_attempted_at = DateTime.utc_now(:microsecond)
+    job = claim_executing(audiobook.id, first_attempted_at)
+
+    {:ok, _record} =
+      Library.record_import_stage(audiobook, %{},
+        private_arguments: %{
+          stage: :encoding,
+          job_id: job.id,
+          attempt: job.attempt,
+          attempted_at: first_attempted_at
+        }
+      )
+
+    next_attempted_at = DateTime.add(first_attempted_at, 5, :second)
+
+    Oban.Job
+    |> where([row], row.id == ^job.id)
+    |> Repo.update_all(set: [attempt: job.attempt + 1, attempted_at: next_attempted_at])
+
+    assert {:ok, status} = Library.execution_status(audiobook.id)
+    assert status.activity == nil
+
+    assert {:ok, progress} = Library.import_progress(audiobook.id)
+
+    assert progress == %{
+             status: :running,
+             last_error: nil,
+             stage: nil,
+             timestamp: DateTime.to_iso8601(next_attempted_at),
+             context: :started
+           }
+  end
+
+  test "a retry wait can show the last recorded stage of the waiting attempt" do
+    audiobook = generate(audiobook())
+    attempted_at = DateTime.utc_now(:microsecond)
+    job = claim_executing(audiobook.id, attempted_at)
+
+    {:ok, observed} =
+      Library.record_import_stage(audiobook, %{},
+        private_arguments: %{
+          stage: :publishing,
+          job_id: job.id,
+          attempt: job.attempt,
+          attempted_at: attempted_at
+        }
+      )
+
+    state(audiobook.id, "retryable")
+
+    assert {:ok, progress} = Library.import_progress(audiobook.id)
+
+    assert progress == %{
+             status: :retry_wait,
+             last_error: nil,
+             stage: :publishing,
+             timestamp: observed.import_stage["reached_at"],
+             context: :before_retry
+           }
+  end
+
+  test "a suspended job keeps a valid observation only as no-work history" do
+    audiobook = generate(audiobook())
+    attempted_at = DateTime.utc_now(:microsecond)
+    job = claim_executing(audiobook.id, attempted_at)
+
+    {:ok, observed} =
+      Library.record_import_stage(audiobook, %{},
+        private_arguments: %{
+          stage: :checking_published,
+          job_id: job.id,
+          attempt: job.attempt,
+          attempted_at: attempted_at
+        }
+      )
+
+    state(audiobook.id, "suspended")
+
+    assert {:ok, progress} = Library.import_progress(audiobook.id)
+
+    assert progress == %{
+             status: :not_running,
+             last_error: nil,
+             stage: :checking_published,
+             timestamp: observed.import_stage["reached_at"],
+             context: :no_work_history
+           }
+  end
+
+  test "a pruned job keeps valid history while malformed history is absent" do
+    audiobook = generate(audiobook())
+    malformed = generate(audiobook(title: "Malformed History"))
+    attempted_at = DateTime.utc_now(:microsecond)
+    job = claim_executing(audiobook.id, attempted_at)
+
+    {:ok, observed} =
+      Library.record_import_stage(audiobook, %{},
+        private_arguments: %{
+          stage: :preparing,
+          job_id: job.id,
+          attempt: job.attempt,
+          attempted_at: attempted_at
+        }
+      )
+
+    Oban.Job
+    |> where([row], row.args["audiobook_id"] == ^audiobook.id)
+    |> Repo.delete_all()
+
+    replace_import_stage(malformed, %{"stage" => "encoding", "job_id" => "wrong"})
+
+    Oban.Job
+    |> where([row], row.args["audiobook_id"] == ^malformed.id)
+    |> Repo.delete_all()
+
+    assert {:ok, progress} = Library.import_progress(audiobook.id)
+    assert progress.status == :not_running
+    assert progress.stage == :preparing
+    assert progress.timestamp == observed.import_stage["reached_at"]
+    assert progress.context == :no_work_history
+
+    assert {:ok, malformed_progress} = Library.import_progress(malformed.id)
+
+    assert malformed_progress == %{
+             status: :not_running,
+             last_error: nil,
+             stage: nil,
+             timestamp: nil,
+             context: nil
+           }
+  end
+
+  test "a different active job never adopts another job's observation" do
+    audiobook = generate(audiobook())
+    first_attempted_at = DateTime.utc_now(:microsecond)
+    first_job = claim_executing(audiobook.id, first_attempted_at)
+
+    {:ok, _record} =
+      Library.record_import_stage(audiobook, %{},
+        private_arguments: %{
+          stage: :encoding,
+          job_id: first_job.id,
+          attempt: first_job.attempt,
+          attempted_at: first_attempted_at
+        }
+      )
+
+    next_attempted_at = DateTime.add(first_attempted_at, 5, :second)
+
+    newer_job =
+      SoundShelf.Library.ImportWorker.new(%{"audiobook_id" => audiobook.id},
+        state: "executing",
+        attempt: 1,
+        attempted_at: next_attempted_at,
+        unique: false
+      )
+
+    {:ok, newer_job} = Oban.insert(newer_job)
+    assert newer_job.id > first_job.id
+
+    assert {:ok, status} = Library.execution_status(audiobook.id)
+    assert status.status == :running
+    assert status.activity == nil
+
+    assert {:ok, progress} = Library.import_progress(audiobook.id)
+
+    assert progress == %{
+             status: :running,
+             last_error: nil,
+             stage: nil,
+             timestamp: DateTime.to_iso8601(next_attempted_at),
+             context: :started
+           }
+  end
+
+  test "wrong or missing snapshot fields are absent rather than history" do
+    audiobook = generate(audiobook())
+
+    Oban.Job
+    |> where([row], row.args["audiobook_id"] == ^audiobook.id)
+    |> Repo.delete_all()
+
+    now = DateTime.utc_now(:microsecond)
+    valid_time = DateTime.to_iso8601(now)
+
+    base = %{
+      "stage" => "encoding",
+      "job_id" => 42,
+      "attempt" => 1,
+      "attempted_at" => valid_time,
+      "reached_at" => valid_time
+    }
+
+    malformed = [
+      %{base | "stage" => "uploading"},
+      Map.delete(base, "reached_at"),
+      %{base | "reached_at" => "2026-01-01 12:00:00"},
+      %{base | "job_id" => -1},
+      %{base | "attempt" => "1"}
+    ]
+
+    for snapshot <- malformed do
+      replace_import_stage(audiobook, snapshot)
+
+      assert {:ok, progress} = Library.import_progress(audiobook.id)
+
+      assert progress == %{
+               status: :not_running,
+               last_error: nil,
+               stage: nil,
+               timestamp: nil,
+               context: nil
+             }
+    end
+  end
+
+  test "terminal progress uses the finish time and no active stage" do
+    audiobook = generate(audiobook())
+
+    {:ok, ready} =
+      Library.mark_ready(audiobook, %{}, private_arguments: %{master_path: @master_path})
+
+    assert {:ok, progress} = Library.import_progress(ready.id)
+
+    assert progress == %{
+             status: :ready,
+             last_error: nil,
+             stage: nil,
+             timestamp: DateTime.to_iso8601(ready.import_finished_at),
+             context: :finished
+           }
+  end
+
   test "an unknown audiobook is not found" do
     assert {:error, error} = Library.execution_status(Ash.UUIDv7.generate())
     assert %Ash.Error.Invalid{} = error
@@ -378,6 +677,25 @@ defmodule SoundShelf.Library.ExecutionStatusTest do
   end
 
   defp executing(audiobook_id), do: state(audiobook_id, "executing")
+
+  # The executing claim of an import job, with the exact persisted attempt
+  # data Oban owns when a worker is running it.
+  defp claim_executing(audiobook_id, attempted_at) do
+    job = import_job(audiobook_id)
+
+    Oban.Job
+    |> where([row], row.id == ^job.id)
+    |> Repo.update_all(set: [state: "executing", attempt: 1, attempted_at: attempted_at])
+
+    import_job(audiobook_id)
+  end
+
+  defp replace_import_stage(audiobook, snapshot) do
+    Repo.query!("UPDATE audiobooks SET import_stage = $1::jsonb WHERE id = $2", [
+      snapshot,
+      Ecto.UUID.dump!(audiobook.id)
+    ])
+  end
 
   # The job of an audiobook is over, so the queue does not own it any more.
   defp finished(audiobook_id), do: state(audiobook_id, "completed")

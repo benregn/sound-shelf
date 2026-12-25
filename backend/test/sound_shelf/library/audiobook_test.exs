@@ -1248,6 +1248,293 @@ defmodule SoundShelf.Library.AudiobookTest do
     end
   end
 
+  describe "record_import_stage/1" do
+    test "records a fixed observation with a write timestamp" do
+      audiobook = generate(audiobook())
+      attempted_at = DateTime.utc_now(:microsecond)
+
+      assert {:ok, observed} =
+               Library.record_import_stage(audiobook, %{},
+                 private_arguments: %{
+                   stage: :preparing,
+                   job_id: 42,
+                   attempt: 1,
+                   attempted_at: attempted_at
+                 }
+               )
+
+      assert %{
+               "stage" => "preparing",
+               "job_id" => 42,
+               "attempt" => 1,
+               "attempted_at" => attempted_at_text,
+               "reached_at" => reached_at
+             } = observed.import_stage
+
+      assert attempted_at_text == DateTime.to_iso8601(attempted_at)
+      assert is_binary(reached_at)
+      assert String.match?(reached_at, ~r/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/)
+      assert {:ok, _time, _offset} = DateTime.from_iso8601(reached_at)
+      assert reload(audiobook).import_stage == observed.import_stage
+    end
+
+    test "accepts its identity only as private typed input" do
+      audiobook = generate(audiobook())
+      attempted_at = DateTime.utc_now(:microsecond)
+
+      assert {:error, public_error} =
+               Library.record_import_stage(audiobook, %{
+                 stage: :preparing,
+                 job_id: 42,
+                 attempt: 1,
+                 attempted_at: attempted_at
+               })
+
+      assert %Ash.Error.Invalid{} = public_error
+      assert reload(audiobook).import_stage == nil
+
+      for private_arguments <- [
+            %{stage: "preparing", job_id: 42, attempt: 1, attempted_at: attempted_at},
+            %{stage: :preparing, job_id: "42", attempt: 1, attempted_at: attempted_at},
+            %{stage: :preparing, job_id: 42, attempt: 0, attempted_at: attempted_at},
+            %{stage: :preparing, job_id: 42, attempt: 1}
+          ] do
+        assert {:error, error} =
+                 Library.record_import_stage(audiobook, %{}, private_arguments: private_arguments)
+
+        assert %Ash.Error.Invalid{} = error
+        assert reload(audiobook).import_stage == nil
+      end
+    end
+
+    test "rejects an unknown stage" do
+      audiobook = generate(audiobook())
+
+      assert {:error, error} =
+               Library.record_import_stage(audiobook, %{},
+                 private_arguments: %{
+                   stage: :finished,
+                   job_id: 42,
+                   attempt: 1,
+                   attempted_at: DateTime.utc_now()
+                 }
+               )
+
+      assert %Ash.Error.Invalid{} = error
+      assert :stage in invalid_inputs(error)
+      assert reload(audiobook).import_stage == nil
+    end
+
+    test "an identical observation keeps its original write timestamp" do
+      audiobook = generate(audiobook())
+      attempted_at = DateTime.utc_now(:microsecond)
+      identity = %{stage: :encoding, job_id: 42, attempt: 1, attempted_at: attempted_at}
+
+      assert {:ok, first} =
+               Library.record_import_stage(audiobook, %{}, private_arguments: identity)
+
+      original_time = "2024-01-02T03:04:05.123456Z"
+      original = Map.put(first.import_stage, "reached_at", original_time)
+      replace_import_stage(audiobook, original)
+
+      assert {:ok, duplicate} =
+               Library.record_import_stage(audiobook, %{}, private_arguments: identity)
+
+      assert duplicate.import_stage == original
+      assert reload(audiobook).import_stage == original
+    end
+
+    test "malformed stored history never blocks or breaks a fresh observation" do
+      audiobook = generate(audiobook())
+      attempted_at = DateTime.utc_now(:microsecond)
+
+      malformed = [
+        %{"stage" => "encoding", "job_id" => "not-a-number", "attempt" => 1},
+        %{
+          "stage" => "encoding",
+          "job_id" => 42,
+          "attempt" => [1],
+          "attempted_at" => attempted_at
+        },
+        %{"stage" => "encoding", "job_id" => 42, "attempt" => 1, "attempted_at" => 42}
+      ]
+
+      for snapshot <- malformed do
+        replace_import_stage(audiobook, snapshot)
+
+        assert {:ok, observed} =
+                 Library.record_import_stage(audiobook, %{},
+                   private_arguments: %{
+                     stage: :preparing,
+                     job_id: 42,
+                     attempt: 1,
+                     attempted_at: attempted_at
+                   }
+                 )
+
+        assert observed.import_stage["stage"] == "preparing"
+        assert reload(audiobook).import_stage == observed.import_stage
+      end
+    end
+
+    test "rejects an identity older than the recorded attempt" do
+      audiobook = generate(audiobook())
+      attempted_at = DateTime.utc_now(:microsecond)
+
+      assert {:ok, current} =
+               Library.record_import_stage(audiobook, %{},
+                 private_arguments: %{
+                   stage: :encoding,
+                   job_id: 42,
+                   attempt: 2,
+                   attempted_at: attempted_at
+                 }
+               )
+
+      for stale_identity <- [
+            %{stage: :checking_candidate, job_id: 41, attempt: 3, attempted_at: attempted_at},
+            %{stage: :checking_candidate, job_id: 42, attempt: 1, attempted_at: attempted_at},
+            %{
+              stage: :checking_candidate,
+              job_id: 42,
+              attempt: 2,
+              attempted_at: DateTime.add(attempted_at, -1, :second)
+            }
+          ] do
+        assert {:error, error} =
+                 Library.record_import_stage(audiobook, %{}, private_arguments: stale_identity)
+
+        assert %Ash.Error.Invalid{} = error
+        assert reload(audiobook).import_stage == current.import_stage
+      end
+    end
+
+    test "refuses a stale writer after a terminal state" do
+      audiobook = generate(audiobook())
+      attempted_at = DateTime.utc_now(:microsecond)
+
+      assert {:ok, observed} =
+               Library.record_import_stage(audiobook, %{},
+                 private_arguments: %{
+                   stage: :checking_published,
+                   job_id: 42,
+                   attempt: 1,
+                   attempted_at: attempted_at
+                 }
+               )
+
+      assert {:ok, ready} =
+               Library.mark_ready(observed, %{}, private_arguments: %{master_path: @master_path})
+
+      assert {:error, error} =
+               Library.record_import_stage(observed, %{},
+                 private_arguments: %{
+                   stage: :publishing,
+                   job_id: 42,
+                   attempt: 1,
+                   attempted_at: attempted_at
+                 }
+               )
+
+      assert %Ash.Error.Invalid{} = error
+      assert :state in invalid_inputs(error)
+
+      persisted = reload(ready)
+      assert persisted.import_stage == observed.import_stage
+      assert persisted.import_finished_at == ready.import_finished_at
+    end
+
+    test "a retryable attempt error keeps the last witnessed milestone" do
+      audiobook = generate(audiobook())
+
+      assert {:ok, observed} =
+               Library.record_import_stage(audiobook, %{},
+                 private_arguments: %{
+                   stage: :encoding,
+                   job_id: 42,
+                   attempt: 1,
+                   attempted_at: DateTime.utc_now()
+                 }
+               )
+
+      assert {:ok, errored} =
+               Library.record_attempt_error(observed, %{}, private_arguments: %{last_error: "boom"})
+
+      assert errored.activity == nil
+      assert errored.import_stage == observed.import_stage
+      assert reload(audiobook).import_stage == observed.import_stage
+    end
+
+    test "finish time is unaffected by source cleanup" do
+      audiobook = generate(audiobook())
+
+      assert {:ok, ready} =
+               Library.mark_ready(audiobook, %{}, private_arguments: %{master_path: @master_path})
+
+      assert %DateTime{} = ready.import_finished_at
+
+      assert {:ok, cleared} = Library.clear_upload_source(ready)
+      assert cleared.import_finished_at == ready.import_finished_at
+      assert reload(ready).import_finished_at == ready.import_finished_at
+    end
+
+    test "cover writes do not finish the import" do
+      audiobook = generate(audiobook())
+
+      assert {:ok, covered} =
+               Library.record_cover_result(audiobook, %{},
+                 private_arguments: %{
+                   cover_path: audiobook.storage_directory <> "/cover.jpg",
+                   cover_error: nil
+                 }
+               )
+
+      assert covered.import_finished_at == nil
+      assert reload(audiobook).import_finished_at == nil
+    end
+
+    test "manual retry clears the observation and finish time only when it commits" do
+      audiobook = generate(audiobook())
+
+      assert {:ok, observed} =
+               Library.record_import_stage(audiobook, %{},
+                 private_arguments: %{
+                   stage: :checking_published,
+                   job_id: 42,
+                   attempt: 1,
+                   attempted_at: DateTime.utc_now()
+                 }
+               )
+
+      assert {:ok, failed} =
+               Library.mark_failed(observed, %{}, private_arguments: %{last_error: "boom"})
+
+      assert failed.import_stage == observed.import_stage
+      assert %DateTime{} = failed.import_finished_at
+
+      # The acceptance job is still active, so the retry is refused and its
+      # transition is rolled back with the observation fields untouched.
+      assert {:error, error} = Library.retry(failed)
+      assert %Ash.Error.Invalid{} = error
+
+      refused = reload(failed)
+      assert refused.state == :failed
+      assert refused.import_stage == failed.import_stage
+      assert refused.import_finished_at == failed.import_finished_at
+
+      finish_import_job(audiobook.id)
+
+      assert {:ok, processing} = Library.retry(failed)
+      assert processing.state == :processing
+      assert processing.import_stage == nil
+      assert processing.import_finished_at == nil
+
+      persisted = reload(processing)
+      assert persisted.import_stage == nil
+      assert persisted.import_finished_at == nil
+    end
+  end
+
   describe "the announcement topics" do
     test "the audiobook topic is the publication prefix, the id and the delimiter" do
       audiobook = generate(audiobook())
@@ -1869,6 +2156,7 @@ defmodule SoundShelf.Library.AudiobookTest do
                :read,
                :list,
                :record_activity,
+               :record_import_stage,
                :mark_ready,
                :mark_failed,
                :retry,
@@ -1878,6 +2166,7 @@ defmodule SoundShelf.Library.AudiobookTest do
                :record_artwork_warning,
                :record_hls_source,
                :execution_status,
+               :import_progress,
                :ready_master,
                :master_download,
                :probed_master,
@@ -1900,6 +2189,7 @@ defmodule SoundShelf.Library.AudiobookTest do
                :cleanup_rejected_upload,
                :cleanup_rejected_hls,
                :execution_status,
+               :import_progress,
                :ready_master,
                :master_download,
                :probed_master,
@@ -1922,6 +2212,7 @@ defmodule SoundShelf.Library.AudiobookTest do
                {:cleanup_rejected_upload, [{:reference, false}, {:storage_root, false}]},
                {:cleanup_rejected_hls, [{:reservation, false}, {:storage_root, false}]},
                {:execution_status, [{:audiobook_id, true}]},
+               {:import_progress, [{:audiobook_id, true}]},
                {:ready_master, [{:audiobook_id, true}, {:storage_root, false}]},
                {:master_download, [{:audiobook_id, true}, {:storage_root, false}]},
                {:probed_master, [{:audiobook_id, true}, {:storage_root, false}, {:probe, false}]},
@@ -1946,6 +2237,15 @@ defmodule SoundShelf.Library.AudiobookTest do
   end
 
   defp reload(audiobook), do: Library.get_audiobook!(audiobook.id)
+
+  # The test owns this directly stored snapshot: it is the valid observation
+  # whose timestamp must survive an identical write.
+  defp replace_import_stage(audiobook, snapshot) do
+    Repo.query!("UPDATE audiobooks SET import_stage = $1::jsonb WHERE id = $2", [
+      snapshot,
+      Ecto.UUID.dump!(audiobook.id)
+    ])
+  end
 
   # The import job of an accepted book is over. The test owns the state of
   # that job, so a deliberate retry can start a new one.

@@ -72,30 +72,64 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
       |> refute_has("#import-status", text: "%")
     end
 
-    test "shows the preparing stage of a running import", %{conn: conn} do
-      book = generate(audiobook(title: "Preparing Book"))
-      running_job(book.id)
+    test "shows the same queue state at the web path of an extension-origin acceptance", %{
+      conn: conn
+    } do
+      document = %{
+        "data" => %{
+          "type" => "audiobooks",
+          "attributes" => %{
+            "title" => "Extension Book",
+            "author" => "A. Writer",
+            "playlist_url" => "https://media.example.com/book/playlist.m3u8"
+          }
+        }
+      }
 
-      assert {:ok, _updated} =
-               Library.record_activity(book, %{}, private_arguments: %{activity: :preparing})
+      response =
+        conn
+        |> put_req_header("content-type", "application/vnd.api+json")
+        |> put_req_header("accept", "application/vnd.api+json")
+        |> put_req_header("x-sound-shelf-client", "extension")
+        |> post(~p"/api/audiobooks", Jason.encode!(document))
 
-      conn
-      |> visit("/audiobooks/#{book.id}")
-      |> assert_has("#import-status", text: "Preparing")
-      |> assert_has("#import-status", text: "The audio is being prepared.")
+      assert response.status == 201
+
+      %{"data" => %{"attributes" => %{"web_path" => web_path}}} =
+        Jason.decode!(response.resp_body)
+
+      build_conn()
+      |> PhoenixTest.put_endpoint(SoundShelfWeb.Endpoint)
+      |> visit(web_path)
+      |> assert_has("#import-status", text: "Queued")
+      |> assert_has("#import-status", text: "The import is waiting for the worker to pick it up.")
     end
 
-    test "shows the verifying stage of a running import", %{conn: conn} do
-      book = generate(audiobook(title: "Verifying Book"))
-      running_job(book.id)
-
-      assert {:ok, _updated} =
-               Library.record_activity(book, %{}, private_arguments: %{activity: :verifying})
+    test "shows the last recorded preparation stage of a running import", %{conn: conn} do
+      book = generate(audiobook(title: "Preparing Book"))
+      job = running_job(book.id)
+      record_stage(book, job, :encoding)
 
       conn
       |> visit("/audiobooks/#{book.id}")
-      |> assert_has("#import-status", text: "Verifying")
-      |> assert_has("#import-status", text: "The prepared audio is being verified.")
+      |> assert_has("#import-status", text: "Working")
+      |> assert_has("#import-status", text: "Last recorded stage: Preparing audio")
+      |> assert_has("#import-milestones", text: "Done: Upload staged")
+      |> assert_has("#import-milestones", text: "Done: Source checked and measured")
+      |> assert_has("#import-progress-time")
+    end
+
+    test "shows the last recorded verification stage of a running import", %{conn: conn} do
+      book = generate(audiobook(title: "Verifying Book"))
+      job = running_job(book.id)
+      record_stage(book, job, :checking_candidate)
+
+      conn
+      |> visit("/audiobooks/#{book.id}")
+      |> assert_has("#import-status", text: "Working")
+      |> assert_has("#import-status", text: "Last recorded stage: Checking prepared audio")
+      |> assert_has("#import-milestones", text: "Done: Audio prepared")
+      |> refute_has("#import-status", text: "Checking prepared audio now")
     end
 
     test "never reports an acquisition stage for an upload", %{conn: conn} do
@@ -122,6 +156,98 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
       |> assert_has("#import-status", text: "The import will try again on its own.")
     end
 
+    test "shows the last recorded stage before retry without active wording", %{conn: conn} do
+      book = generate(audiobook(title: "Retry History Book"))
+      job = waiting_job(book.id)
+      record_stage(book, job, :checking_candidate)
+
+      conn
+      |> visit("/audiobooks/#{book.id}")
+      |> assert_has("#import-status", text: "Waiting to retry")
+      |> assert_has("#import-status",
+        text: "Last recorded stage before retry: Checking prepared audio"
+      )
+      |> assert_has("#import-milestones", text: "Done: Audio prepared")
+      |> refute_has("#import-status", text: "Working")
+    end
+
+    test "hides the prior attempt's stage as soon as the next attempt is claimed", %{conn: conn} do
+      book = generate(audiobook(title: "Next Attempt Book"))
+      job = running_job(book.id)
+      record_stage(book, job, :encoding)
+      next_attempted_at = DateTime.add(job.attempted_at, 5, :second)
+
+      Oban.Job
+      |> where([row], row.id == ^job.id)
+      |> Repo.update_all(set: [attempt: 2, attempted_at: next_attempted_at])
+
+      conn
+      |> visit("/audiobooks/#{book.id}")
+      |> assert_has("#import-status", text: "Working")
+      |> assert_has("#import-status", text: "Import started")
+      |> refute_has("#import-status", text: "Last recorded stage")
+      |> refute_has("#import-milestones")
+    end
+
+    test "keeps a valid stage as history when no import is running", %{conn: conn} do
+      book = generate(audiobook(title: "Historical Book"))
+      job = running_job(book.id)
+      record_stage(book, job, :checking_existing)
+      job_state(book.id, "suspended")
+
+      conn
+      |> visit("/audiobooks/#{book.id}")
+      |> assert_has("#import-status", text: "Needs attention")
+      |> assert_has("#import-status", text: "No import is running.")
+      |> assert_has("#import-status", text: "Last recorded stage: Checking an existing master")
+      |> assert_has("#import-milestones", text: "Done: Existing master found")
+      |> refute_has("#import-milestones", text: "Done: Audio prepared")
+    end
+
+    test "keeps a valid stage as history when the job is pruned", %{conn: conn} do
+      book = generate(audiobook(title: "Pruned History Book"))
+      job = running_job(book.id)
+      observed = record_stage(book, job, :checking_candidate)
+
+      Oban.Job
+      |> where([row], row.id == ^job.id)
+      |> Repo.delete_all()
+
+      conn
+      |> visit("/audiobooks/#{book.id}")
+      |> assert_has("#import-status", text: "Needs attention")
+      |> assert_has("#import-status", text: "No import is running.")
+      |> assert_has("#import-status", text: "Last recorded stage: Checking prepared audio")
+      |> assert_has("#import-progress-time[datetime='#{observed.import_stage["reached_at"]}']")
+      |> assert_has("#import-milestones", text: "Done: Audio prepared")
+    end
+
+    test "keeps the same observation time across polls and remounts", %{conn: conn} do
+      book = generate(audiobook(title: "Stable Time Book"))
+      job = running_job(book.id)
+      observed = record_stage(book, job, :checking_candidate)
+      timestamp = observed.import_stage["reached_at"]
+
+      session =
+        conn
+        |> visit("/audiobooks/#{book.id}")
+        |> assert_has("#import-progress-time[datetime='#{timestamp}']")
+
+      # the page renders no attempt identity or technical diagnostics
+      refute_has(session, "#import-status", text: Integer.to_string(job.id))
+      refute_has(session, "#import-status", text: DateTime.to_iso8601(job.attempted_at))
+
+      socket = live_socket(session)
+      token = socket.assigns[:poll_timer].token
+      send(session.view.pid, {:poll, token})
+
+      session
+      |> assert_has("#import-progress-time[datetime='#{timestamp}']", timeout: 1_000)
+      |> reload_page()
+      |> assert_has("#import-progress-time[datetime='#{timestamp}']")
+      |> assert_has("#import-status", text: "Last recorded stage: Checking prepared audio")
+    end
+
     test "shows a stale activity without a job as an import that needs attention", %{conn: conn} do
       book = generate(audiobook(title: "Stale Book"))
 
@@ -136,7 +262,7 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
 
       # no worker runs, so no stage is reported
       assert_has(session, "#import-status", text: "Needs attention")
-      assert_has(session, "#import-status", text: "The import is not running.")
+      assert_has(session, "#import-status", text: "No import is running.")
       refute_has(session, "#import-status", text: "Verifying")
       refute_has(session, "#import-status", text: "Queued")
     end
@@ -537,7 +663,7 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
 
     test "a running page follows a recorded stage through the announcement", %{conn: conn} do
       book = generate(audiobook(title: "Staged Book"))
-      running_job(book.id)
+      job = running_job(book.id)
 
       session = visit(conn, "/audiobooks/#{book.id}")
       assert_has(session, "#import-status", text: "Working")
@@ -546,11 +672,13 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
       # the page
       cancel_waiting_timer(session)
 
-      # the worker records the stage it is in
-      assert {:ok, _updated} =
-               Library.record_activity(book, %{}, private_arguments: %{activity: :preparing})
+      # the worker records the milestone it observed
+      record_stage(book, job, :encoding)
 
-      assert_has(session, "#import-status", text: "Preparing", timeout: 2_000)
+      assert_has(session, "#import-status",
+        text: "Last recorded stage: Preparing audio",
+        timeout: 2_000
+      )
     end
 
     test "a running page follows a finished import through the announcement", %{conn: conn} do
@@ -588,7 +716,7 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
 
     test "an announcement keeps the one pending poll chain", %{conn: conn} do
       book = generate(audiobook(title: "Single Chain Book"))
-      running_job(book.id)
+      job = running_job(book.id)
 
       session = visit(conn, "/audiobooks/#{book.id}")
       socket = live_socket(session)
@@ -598,10 +726,12 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
       # replaced by a second one
       cancel_waiting_timer(session)
 
-      assert {:ok, _updated} =
-               Library.record_activity(book, %{}, private_arguments: %{activity: :preparing})
+      record_stage(book, job, :encoding)
 
-      assert_has(session, "#import-status", text: "Preparing", timeout: 2_000)
+      assert_has(session, "#import-status",
+        text: "Last recorded stage: Preparing audio",
+        timeout: 2_000
+      )
 
       # the pending poll is the same one: the announcement started no
       # second chain
@@ -2583,18 +2713,44 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
     Repo.update_all(query, set: [state: "discarded", attempted_at: DateTime.utc_now()])
   end
 
-  # The job of the audiobook runs, so the import really runs.
+  # The job of the audiobook runs, so the import really runs. Oban's
+  # persisted claim data is part of the execution identity.
   defp running_job(audiobook_id) do
+    attempted_at = DateTime.utc_now(:microsecond)
     query = from(job in Oban.Job, where: job.args["audiobook_id"] == ^audiobook_id)
 
-    Repo.update_all(query, set: [state: "executing"])
+    Repo.update_all(query, set: [state: "executing", attempt: 1, attempted_at: attempted_at])
+    Repo.one!(query)
   end
 
-  # The job of the audiobook waits for its next attempt.
+  defp record_stage(book, job, stage) do
+    assert {:ok, updated} =
+             Library.record_import_stage(book, %{},
+               private_arguments: %{
+                 stage: stage,
+                 job_id: job.id,
+                 attempt: job.attempt,
+                 attempted_at: job.attempted_at
+               }
+             )
+
+    updated
+  end
+
+  # The job of the audiobook waits for its next attempt. Its persisted
+  # attempt data still names the attempt that failed.
   defp waiting_job(audiobook_id) do
+    attempted_at = DateTime.utc_now(:microsecond)
     query = from(job in Oban.Job, where: job.args["audiobook_id"] == ^audiobook_id)
 
-    Repo.update_all(query, set: [state: "retryable"])
+    Repo.update_all(query, set: [state: "retryable", attempt: 1, attempted_at: attempted_at])
+    Repo.one!(query)
+  end
+
+  defp job_state(audiobook_id, state) do
+    query = from(job in Oban.Job, where: job.args["audiobook_id"] == ^audiobook_id)
+
+    Repo.update_all(query, set: [state: state])
   end
 
   # The jobs the queue still owns for one audiobook.

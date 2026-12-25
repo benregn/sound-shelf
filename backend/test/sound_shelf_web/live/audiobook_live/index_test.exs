@@ -51,7 +51,7 @@ defmodule SoundShelfWeb.AudiobookLive.IndexTest do
                Library.record_activity(book, %{}, private_arguments: %{activity: :preparing})
 
       session
-      |> assert_has(".cinder-list p", text: "Preparing", exact: true, timeout: 1_000)
+      |> assert_has(".cinder-list p", text: "Working", exact: true, timeout: 1_000)
     end
 
     test "lists audiobooks without filter, search, sort or selection controls", %{conn: conn} do
@@ -120,7 +120,7 @@ defmodule SoundShelfWeb.AudiobookLive.IndexTest do
       conn
       |> visit("/audiobooks")
       |> assert_has(".cinder-list", text: "Queued")
-      |> assert_has(".cinder-list", text: "Preparing")
+      |> assert_has(".cinder-list", text: "Working")
       |> assert_has(".cinder-list", text: "Waiting to retry")
       |> assert_has(".cinder-list", text: "Needs attention")
       |> assert_has(".cinder-list", text: "Artwork warning")
@@ -239,7 +239,7 @@ defmodule SoundShelfWeb.AudiobookLive.IndexTest do
       session =
         session
         |> assert_has(".cinder-list h2", text: "Paged Book 1", exact: true, timeout: 200)
-        |> assert_has(".cinder-list p", text: "Verifying", exact: true)
+        |> assert_has(".cinder-list p", text: "Working", exact: true)
         |> assert_has(".cinder-list h2", count: 1)
         |> assert_has("[data-key='pagination_info_class']", text: "Page 2")
 

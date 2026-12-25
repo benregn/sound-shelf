@@ -8,9 +8,11 @@ defmodule SoundShelfWeb.Api.AudiobookTest do
 
   use SoundShelfWeb.ConnCase, async: true
 
+  import Ecto.Query
   import SoundShelf.Generator
 
   alias SoundShelf.Library
+  alias SoundShelf.Repo
 
   test "returns the audiobook with exactly the status fields", %{conn: conn} do
     audiobook = generate(audiobook())
@@ -39,6 +41,44 @@ defmodule SoundShelfWeb.Api.AudiobookTest do
            }
   end
 
+  test "a matching milestone maps to the nested activity without exposing it", %{conn: conn} do
+    audiobook = generate(audiobook())
+    attempted_at = DateTime.utc_now(:microsecond)
+    job = import_job(audiobook.id)
+
+    Oban.Job
+    |> where([row], row.id == ^job.id)
+    |> Repo.update_all(set: [state: "executing", attempt: 1, attempted_at: attempted_at])
+
+    {:ok, observed} =
+      Library.record_import_stage(audiobook, %{},
+        private_arguments: %{
+          stage: :publishing,
+          job_id: job.id,
+          attempt: 1,
+          attempted_at: attempted_at
+        }
+      )
+
+    conn = get(conn, ~p"/api/audiobooks/#{audiobook.id}")
+
+    assert conn.status == 200
+
+    %{"data" => %{"attributes" => attributes}} = Jason.decode!(conn.resp_body)
+
+    assert attributes["execution_status"] == %{
+             "status" => "running",
+             "activity" => "preparing",
+             "last_error" => nil
+           }
+
+    refute conn.resp_body =~ Integer.to_string(job.id)
+    refute conn.resp_body =~ DateTime.to_iso8601(attempted_at)
+    refute conn.resp_body =~ observed.import_stage["reached_at"]
+    refute Map.has_key?(attributes, "import_stage")
+    refute Map.has_key?(attributes, "import_finished_at")
+  end
+
   test "the projection carries no private value", %{conn: conn} do
     audiobook = generate(audiobook())
 
@@ -53,7 +93,7 @@ defmodule SoundShelfWeb.Api.AudiobookTest do
     for key <-
           ~w(storage_directory master_path upload_path cover_path playlist_url
              source_url cover_image_url title author cover_error
-             library_execution_status inserted_at updated_at) do
+             library_execution_status import_stage import_finished_at inserted_at updated_at) do
       refute body =~ ~s("#{key}")
     end
   end
@@ -150,6 +190,12 @@ defmodule SoundShelfWeb.Api.AudiobookTest do
 
     assert get(conn, ~p"/audiobooks").status == 200
     assert get(conn, ~p"/audiobooks/#{audiobook.id}").status == 200
+  end
+
+  defp import_job(audiobook_id) do
+    Oban.Job
+    |> where([job], job.args["audiobook_id"] == ^audiobook_id)
+    |> Repo.one!()
   end
 
   defp exposed_operations do

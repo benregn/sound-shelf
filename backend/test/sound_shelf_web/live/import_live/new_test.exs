@@ -378,6 +378,9 @@ defmodule SoundShelfWeb.ImportLive.NewTest do
 
       # the page only leaves the form once the acceptance was committed
       assert_path(session, ~r{^/audiobooks/}, timeout: 2_000)
+      assert_has(session, "#import-status", text: "Queued")
+
+      assert_has(session, "#import-status", text: "The import is waiting for the worker to pick it up.")
 
       assert [audiobook] = Library.list_audiobooks!().results
       assert audiobook.title == "The Long Book"
@@ -439,6 +442,9 @@ defmodule SoundShelfWeb.ImportLive.NewTest do
 
       # the page only leaves the form once the acceptance was committed
       assert_path(session, ~r{^/audiobooks/}, timeout: 2_000)
+      assert_has(session, "#import-status", text: "Queued")
+
+      assert_has(session, "#import-status", text: "The import is waiting for the worker to pick it up.")
 
       assert [audiobook] = Library.list_audiobooks!().results
       assert audiobook.title == "The Long Book"
