@@ -35,6 +35,62 @@ defmodule SoundShelf.Library.ChapterSaveTest do
     end
   end
 
+  describe "chapter_write_state/1" do
+    test "projects the latest job's display phase and terminal outcome", %{tmp_dir: root} do
+      %{ready: ready, storage_root: storage_root} = ready_book(root)
+      {:ok, _mark} = mark(ready, storage_root, 5_000)
+
+      {:ok, empty} = Library.chapter_write_state(ready.id)
+      assert empty.job_id == nil
+      assert empty.active_operation == nil
+      assert empty.active_phase == nil
+      assert empty.terminal_operation == nil
+      assert empty.terminal_outcome == nil
+
+      assert {:ok, %{outcome: :started}} = save(ready, storage_root)
+      [job] = write_jobs(ready)
+
+      for {database_state, phase} <- [
+            {"available", :queued},
+            {"scheduled", :queued},
+            {"executing", :running},
+            {"retryable", :waiting_to_retry},
+            {"suspended", :paused}
+          ] do
+        set_job_state(job, database_state)
+        {:ok, state} = Library.chapter_write_state(ready.id)
+
+        assert state.job_id == job.id
+        assert state.active_operation == :write
+        assert state.active_phase == phase
+        assert state.terminal_operation == nil
+        assert state.terminal_outcome == nil
+      end
+
+      set_job_state(job, "completed")
+      {:ok, completed} = Library.chapter_write_state(ready.id)
+      assert completed.job_id == job.id
+      assert completed.active_operation == nil
+      assert completed.active_phase == nil
+      assert completed.terminal_operation == :write
+      assert completed.terminal_outcome == :completed
+      assert completed.terminal_failure == nil
+
+      set_job_state(job, "cancelled")
+      {:ok, cancelled} = Library.chapter_write_state(ready.id)
+      assert cancelled.terminal_operation == :write
+      assert cancelled.terminal_outcome == :cancelled
+      assert cancelled.terminal_write_id == job.id
+
+      set_job_state(job, "discarded")
+      {:ok, discarded} = Library.chapter_write_state(ready.id)
+      assert discarded.terminal_operation == :write
+      assert discarded.terminal_outcome == :discarded
+      assert discarded.terminal_failure == :write
+      assert discarded.terminal_write_id == job.id
+    end
+  end
+
   describe "save_chapters" do
     test "an eligible marked book starts its write job", %{tmp_dir: root} do
       %{ready: ready, storage_root: storage_root} = ready_book(root)
@@ -613,6 +669,12 @@ defmodule SoundShelf.Library.ChapterSaveTest do
       )
 
     SoundShelf.Repo.all(query)
+  end
+
+  defp set_job_state(job, state) do
+    job
+    |> Ecto.Changeset.change(state: state)
+    |> SoundShelf.Repo.update!()
   end
 
   # Manual performs do not run Oban's retry engine. Writing the terminal

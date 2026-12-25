@@ -272,6 +272,35 @@ defmodule SoundShelf.Library.ChapterRestoreTest do
     assert File.read!(master_file) == chaptered_bytes
   end
 
+  test "chapter_write_state projects the restore operation and terminal outcome", %{tmp_dir: root} do
+    %{ready: ready, storage_root: storage_root} = ready_book(root)
+    {:ok, _mark} = mark(ready, storage_root, 5_000)
+    assert {:ok, %{outcome: :started}} = save(ready, storage_root)
+    assert :ok = perform_write(ready, storage_root)
+    finish_jobs(ready)
+
+    assert {:ok, %{outcome: :started}} = restore(ready, storage_root)
+    [job] = write_jobs(ready)
+
+    {:ok, active} = Library.chapter_write_state(ready.id)
+    assert active.job_id == job.id
+    assert active.active_operation == :restore
+    assert active.active_phase == :queued
+    assert active.terminal_operation == nil
+    assert active.terminal_outcome == nil
+
+    job
+    |> Ecto.Changeset.change(state: "completed")
+    |> Repo.update!()
+
+    {:ok, completed} = Library.chapter_write_state(ready.id)
+    assert completed.job_id == job.id
+    assert completed.active_operation == nil
+    assert completed.terminal_operation == :restore
+    assert completed.terminal_outcome == :completed
+    assert completed.terminal_failure == nil
+  end
+
   test "save and restore exclude each other through the same per-book job", %{tmp_dir: root} do
     %{ready: ready, storage_root: storage_root} = ready_book(root)
     {:ok, _mark} = mark(ready, storage_root, 5_000)

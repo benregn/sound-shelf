@@ -24,6 +24,7 @@ import {Socket} from "phoenix"
 import {LiveSocket} from "phoenix_live_view"
 import {hooks as colocatedHooks} from "phoenix-colocated/sound_shelf"
 import {hooks as cinderHooks} from "phoenix-colocated/cinder"
+import {browserStorage} from "./browser_storage"
 import {ChapterPlayer} from "./chapter_player"
 import {CoverImage} from "./cover_image"
 import topbar from "../vendor/topbar"
@@ -32,6 +33,8 @@ const csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute
 
 const liveSocket = new LiveSocket("/live", Socket, {
   longPollFallbackMs: 2500,
+  localStorage: browserStorage("localStorage"),
+  sessionStorage: browserStorage("sessionStorage"),
   params: {_csrf_token: csrfToken},
   hooks: {...cinderHooks, ...colocatedHooks, ChapterPlayer, CoverImage},
 })
