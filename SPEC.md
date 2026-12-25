@@ -1,6 +1,6 @@
 # Spec: Personal audiobook acquisition, preparation, and delivery
 
-Status: Approved by the user.
+Status: Approved by the user. This capability map is approved scope; full current-state restructuring and architecture/contract alignment are tracked in [benregn/sound-shelf#246](https://github.com/benregn/sound-shelf/issues/246).
 
 ## Objective
 
@@ -23,11 +23,11 @@ These are specification boundaries inside one application, not services or a gen
 - `yoto-connection`: Connect one personal Yoto account, retain encrypted credentials, refresh them safely, and expose safe connection status through a small settings page. Depends on no other capability. Spec: [SPEC-yoto-connection.md](SPEC-yoto-connection.md).
 - `yoto-delivery`: Explicitly deliver a ready audiobook to one new MYO playlist, remember its association, and prevent duplicate sends without progress UI. Depends on `audiobook-backend` and `yoto-connection`. Spec: [SPEC-yoto-delivery.md](SPEC-yoto-delivery.md).
 
-Import build order: `audiobook-backend` → `web-library` → `extension-import`. The two clients may be developed independently after the backend contract exists. The local `chapter-helper` follows the web library and is independent of the Yoto connection and delivery.
+The approved import build order was `audiobook-backend` → `web-library` → `extension-import`. The two clients could be developed independently after the backend contract existed. The local `chapter-helper` followed the web library and is independent of the Yoto connection and delivery.
 
-Yoto build order: `yoto-connection` → `yoto-delivery`, with the existing `audiobook-backend` as delivery's other prerequisite. These are specification boundaries in the same application, not services or separate runtime frameworks. The connection spec owns its consumer contract; it does not depend on the delivery resource. Follow the [Yoto implementation plan](tasks/plan.md) for its reviewed vertical slices and GitHub issue order.
+The Yoto v0.1 sequence was `yoto-connection` → `yoto-delivery`, with the existing `audiobook-backend` as delivery's other prerequisite. These are specification boundaries in the same application, not services or separate runtime frameworks. The connection spec owns its consumer contract; it does not depend on the delivery resource. The [Yoto v0.1 verification record](docs/yoto-v0.1-verification.md) is the evidence authority for that completed sequence and its residual gaps; [backend/docs/yoto.md](backend/docs/yoto.md) is the current operations document.
 
-The next API milestone is backend-only and has two steps. First expose HLS submission, individual audiobook status, and failed-import retry through AshJsonApi using the existing Ash actions. After all three routes work, add only the minimal request check in the backend spec. Do not expose library listing, uploads, metadata updates, deletion, or internal lifecycle actions. Extension implementation remains separate.
+The shipped backend API exposes HLS submission, individual audiobook status, and failed-import retry through AshJsonApi using the existing Ash actions, with the minimal request check in the backend spec. It does not expose library listing, uploads, metadata updates, deletion, or internal lifecycle actions. The tests in `backend/test/sound_shelf_web/api/` cover those three routes. The [extension submission contract](SPEC-extension-import.md) is the separate client boundary.
 
 ## Scope and deferred work
 
@@ -35,10 +35,10 @@ The initial workflows are capture an audiobook URL, approve acquisition/preparat
 
 Later work, not deliverables of this initiative:
 
-- Deployment and access remain for a later effort, backup operation stays outside the application.
+- Deployment and access are outside this initiative's approved scope, even where operational deployment artifacts exist; backup operation stays outside the application.
 - Additional audiobook sources, with source-specific acquisition only when demonstrated necessary.
 - Music, with a separate preservation/preparation policy rather than audiobook defaults.
-- Chapter-aware Yoto delivery of longer books, consuming confirmed chapter boundaries from the master rather than silence-based automatic splitting; delivery to existing playlists and broader playlist management. These are roadmap milestones, not v0.1 deliverables.
+- Chapter-aware Yoto delivery of longer books, consuming confirmed chapter boundaries from the master rather than silence-based automatic splitting, and broader playlist management. Single-book addition to an existing playlist is the separate implemented [Yoto append capability](SPEC-yoto-append.md), whose real-provider verification gaps remain recorded there. The longer-book and broader playlist-management items are roadmap milestones, not v0.1 deliverables.
 - Post-import metadata editing using the existing master, without acquiring/uploading again. No reimport-and-delete workaround or deletion behavior has been agreed.
 - Advanced collection management. Audiobookshelf is a possible integration, not planned.
 
@@ -53,7 +53,7 @@ Later work, not deliverables of this initiative:
 
 - Every numbered module acceptance case needs automated coverage; one case may require several tests.
 - Use ExUnit/Postgres integration tests, Oban test helpers, isolated temporary storage, real short media fixtures, PhoenixTest, and extension Vitest/jsdom tests as appropriate.
-- Also perform real completed-HLS import, local-file upload, web-browser, and installed-Chrome-extension verification. Record observed results without private URLs, session data, or credentials. These remain full-initiative checks; installed-extension submission verification belongs to the later extension milestone and must not be claimed complete by backend API tests.
+- Also perform real completed-HLS import, local-file upload, web-browser, and installed-Chrome-extension verification. Record observed results without private URLs, session data, or credentials. These remain full-initiative checks; installed-extension submission verification is owned by the extension-import capability and must not be claimed complete by backend API tests.
 - No numerical coverage threshold is required. Passing builds or mocks alone do not establish end-to-end success.
 
 ## Boundaries
@@ -82,7 +82,7 @@ Minimal local/build-time backend configuration is included. Persistent settings/
 
 Only explicit approved backend submission and its minimal configuration/permissions are permitted additions to the extraction workflow. Extension-side media fetching and all other extraction safeguards remain unchanged.
 
-## Success criteria and next steps
+## Success criteria
 
 All module acceptance cases pass automated tests and the stated real-media/browser checks. An approved import can complete independently of the browser; its verified master is downloadable and readable directly on disk. Ordinary failures remain visible and safely retryable, while rare hard-crash intervention has a documented operator procedure rather than guaranteed automatic repair. Cover and cleanup failures do not invalidate successful audio.
 

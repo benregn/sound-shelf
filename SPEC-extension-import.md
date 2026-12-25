@@ -9,7 +9,7 @@
 
 Extend the existing helsbib.dk extraction popup so the user can review/edit metadata, explicitly approve an HLS import, and learn whether the backend accepted it. The backend continues independently; progress, failures, retries, and downloads belong to the web library.
 
-This remains a later client milestone. The current backend-only API milestone delivers submission, individual status, and retry with AshJsonApi, automated tests, and documented contracts; it does not implement or change the extension. Availability of status/retry APIs does not add extension polling, retry controls, or a progress dashboard to this scope.
+The explicit approval and configured backend submission flow described here is implemented. [extension/docs/verification.md](extension/docs/verification.md) records controlled coverage, partial installed-extension acceptance evidence, and remaining live gaps; it does not establish that every installed-toolbar or processing check is complete. Availability of status/retry APIs does not add extension polling, retry controls, or a progress dashboard to this scope.
 
 ## Tech stack and existing contract
 

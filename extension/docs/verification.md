@@ -1,6 +1,6 @@
 # Extraction verification record
 
-Historical evidence for the [extraction spec](../SPEC.md), last updated on 2026-10-14 (`d57c565`).
+Historical evidence for the [extraction spec](../SPEC.md), initially recorded on 2026-10-14 (`d57c565`); the dated sections below extend it through 2026-11-06.
 
 Live verification used Chrome DevTools MCP against the production build installed in Chrome, on a real signed-in helsbib.dk session. Exact execution times and Chrome/OS versions were not recorded.
 

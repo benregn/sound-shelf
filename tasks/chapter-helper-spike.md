@@ -1,6 +1,8 @@
 # Chapter helper — Phase 1 spike notes
 
-[Issue #215](https://github.com/benregn/sound-shelf/issues/215) · [spec](../SPEC-chapter-helper.md) · [plan](chapter-helper-plan.md). No library files or production routes were changed. Runs used FFmpeg and ffprobe **8.1.3** from `devenv shell` on arm64 macOS.
+**Status:** Historical Phase 1 fixture evidence; see the [integrated verification record](../docs/chapter-helper-verification.md).
+
+[Issue #215](https://github.com/benregn/sound-shelf/issues/215) · [spec](../SPEC-chapter-helper.md). No library files or production routes were changed. Runs used FFmpeg and ffprobe **8.1.3** from `devenv shell` on arm64 macOS.
 
 ## T1 — Quiet-gap suggestions
 
