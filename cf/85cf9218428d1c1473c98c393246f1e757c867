@@ -1,0 +1,48 @@
+backend/test/sound_shelf_web/live/audiobook_live/chapters_test.exs
+  s_7f5f875f40b64a::t_3c2c163fb2b160 1457,1460-1461,1463
+  s_7f5f875f40b64a::t_a8bb6d246f49d3 428
+  s_7f5f875f40b64a::t_3bae78e41e682d 402,416
+  s_7f5f875f40b64a::t_70cd1a35404321 1456,1458-1459,1462
+  s_7f5f875f40b64a::t_3d6e397f600c83 355,365,551,570-573
+  s_7f5f875f40b64a::t_bc9df45b7cfbd9 433-451,876-904
+  s_7f5f875f40b64a::t_9c1772c81ac2a6 396-401,403-415,417-427,429-432
+  s_4a8b694ddc9583::t_31ca6d3994967c 905,1455
+backend/test/js/chapter_player_test.mjs
+  s_7f5f875f40b64a::t_e2a4c91907d6d2 202-222,354-368
+  s_7f5f875f40b64a::t_9cc2383fcc20bf 371,490-518
+  s_4a8b694ddc9583::t_227175230b96dd 369-370,372
+backend/lib/sound_shelf_web/live/audiobook_live/chapters.ex
+  s_7f5f875f40b64a::t_e3e8609e56aa2d 662,664-666,669-670,672-673
+  s_7f5f875f40b64a::t_36844f7f0efdbf 334
+  s_7f5f875f40b64a::t_36da26aea7c1c6 674-675
+  s_7f5f875f40b64a::t_f07efc233b5758 629-631,646-659,661,663,667,676-677,833
+  s_7f5f875f40b64a::t_cd20b775537684 734
+  s_7f5f875f40b64a::t_1d94e72a5a3eff 123,142,308,321,327,331-333,335-337,733,735-736,738,829-832
+  s_4a8b694ddc9583::t_045272f90a469a 834
+backend/assets/js/chapter_player.js
+  s_7f5f875f40b64a::t_1a8da5006e2d1e 15,26,49,66-75,206,210-213
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "cf85cf9218428d1c1473c98c393246f1e757c867",
+  "prompts": {},
+  "sessions": {
+    "s_4a8b694ddc9583": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a2adf4-9ead-7799-836e-99459591d3fe",
+        "model": "deepseek-v4-1-flash-1017"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_7f5f875f40b64a": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a2adf2-def2-7075-8102-476ad53d81b8",
+        "model": "gpt-6.1-terra"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
