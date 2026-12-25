@@ -119,6 +119,21 @@ defmodule SoundShelf.Media do
   verification, cleans the failed candidate and keeps the input. The callback
   is application code supplied per call; it is never a client value, a job
   argument or a registered stage.
+
+  Both operations also accept one trusted per-call `on_progress` callback of
+  arity 3, `(pass, runner_pid, event)`. While it is present, the long-running
+  FFmpeg passes — the source measurement, each loudness calibration pass, the
+  encode, the candidate verification, the verification-source remeasurement
+  and the published-master verification — report their decoded position
+  through it: `{:position, microseconds}` while a pass advances and `:clear`
+  when the pass stops reporting. The pass is one of `:measure_source`,
+  `{:calibrate, n}`, `:encode`, `:verify_candidate`,
+  `:measure_verification_source` or `:verify_published`. The observation is
+  ephemeral and advisory: it never decides media acceptance, it is never a
+  job argument, and an invocation that reports no position — an encode that
+  copies attached artwork reports none — simply stays silent. Without the
+  callback every invocation keeps exactly its untapped arguments and capture
+  behavior.
   """
 
   alias SoundShelf.Storage

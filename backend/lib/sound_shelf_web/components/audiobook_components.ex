@@ -8,11 +8,13 @@ defmodule SoundShelfWeb.AudiobookComponents do
   library list, which shows the saved records of the library and nothing
   else.
 
-  `live_status/1` reports the execution state of an import compactly. The
-  detail page adds the bounded milestone projection of `import_progress/1`:
-  only a stage the backend can attribute truthfully, the earlier milestones
-  that stage proves, and the absolute time of that record. Neither component
-  claims progress within a milestone, a percentage, or a remaining time.
+  `live_status/1` reports the execution state of an import compactly. While
+  an FFmpeg pass of the executing import decodes, its real live audio
+  position joins that compact status. The detail page adds the bounded
+  milestone projection of `import_progress/1`: only a stage the backend can
+  attribute truthfully, the earlier milestones that stage proves, and the
+  absolute time of that record. Neither component claims a percentage or a
+  remaining time.
   """
 
   use Phoenix.Component
@@ -39,16 +41,25 @@ defmodule SoundShelfWeb.AudiobookComponents do
   Renders the compact live status of an audiobook's import.
 
   The status is the one the domain read from the record and the job the queue
-  owns. Nothing is inferred here, and no progress and no remaining time is
-  claimed.
+  owns. Nothing is inferred here, and no percentage and no remaining time is
+  claimed. The position is the live audio position of the executing FFmpeg
+  pass when there is one: the pass and a number of microseconds, never a raw
+  FFmpeg line, a path or a diagnostic.
   """
   attr :status, :atom, required: true, doc: "the execution status of the import"
+
+  attr :progress, :map,
+    default: nil,
+    doc: "the live FFmpeg position of the executing pass, from the import progress projection"
 
   def live_status(assigns) do
     ~H"""
     <div class="text-sm text-base-content/70">
       <p class="font-medium">{live_label(@status)}</p>
       <p>{live_note(@status)}</p>
+      <p :if={@status == :running and not is_nil(@progress)} id="import-ffmpeg-progress">
+        {progress_text(@progress)}
+      </p>
     </div>
     """
   end
@@ -95,6 +106,32 @@ defmodule SoundShelfWeb.AudiobookComponents do
       </p>
     </div>
     """
+  end
+
+  # The live position line: the operation of the executing pass and the
+  # audio position it reached, nothing else. The pass is one of the
+  # allowlisted atoms and the position is a number of microseconds, so the
+  # line can never carry a raw FFmpeg line, a path or a diagnostic.
+  defp progress_text(%{pass: pass, position_us: position_us}) do
+    "#{pass_text(pass)} · Audio position #{format_position(position_us)}"
+  end
+
+  defp pass_text(:measure_source), do: "Measuring source audio"
+  defp pass_text(:measure_verification_source), do: "Measuring source for verification"
+  defp pass_text({:calibrate, pass}), do: "Calibrating loudness (pass #{pass})"
+  defp pass_text(:encode), do: "Encoding audio"
+  defp pass_text(:verify_candidate), do: "Checking prepared audio"
+  defp pass_text(:verify_published), do: "Checking published audio"
+
+  # hours:minutes:seconds, zero-padded; the hours are not bounded, because
+  # a book can be longer than a day.
+  defp format_position(position_us) when is_integer(position_us) do
+    seconds = div(position_us, 1_000_000)
+    hours = seconds |> div(3600) |> Integer.to_string() |> String.pad_leading(2, "0")
+    minutes = seconds |> rem(3600) |> div(60) |> Integer.to_string() |> String.pad_leading(2, "0")
+    rest = seconds |> rem(60) |> Integer.to_string() |> String.pad_leading(2, "0")
+
+    "#{hours}:#{minutes}:#{rest}"
   end
 
   defp label(:processing), do: "Processing"

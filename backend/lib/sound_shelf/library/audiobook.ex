@@ -747,8 +747,10 @@ defmodule SoundShelf.Library.Audiobook do
 
         description """
         The ID of the audiobook whose import progress is read. The projection
-        is transient and bounded; it never exposes the stored observation or
-        the job identity it was matched against.
+        is transient and bounded; it never exposes the stored observation, the
+        job identity it was matched against, or a raw FFmpeg line. When the one
+        executing pass reports a live position, the projection carries that
+        pass and position for the book's own detail view only.
         """
       end
 

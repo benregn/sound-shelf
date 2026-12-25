@@ -27,6 +27,8 @@ defmodule SoundShelf.Media.Preparation do
 
   def prepare_source(reference, metadata, opts \\ []) do
     with {:ok, attempt, contract} <- prepare(reference, metadata, opts) do
+      opts = Keyword.put(opts, :verification_pass, :verify_candidate)
+
       case Verification.verify_media(attempt.attempt.candidate_path, contract, opts) do
         {:ok, observation} ->
           {:ok, prepared(attempt, contract, observation)}
@@ -139,11 +141,13 @@ defmodule SoundShelf.Media.Preparation do
         measurement,
         attempt.candidate_path,
         contract.expected_tags,
-        contract.expected_artwork
+        contract.expected_artwork,
+        opts
       )
 
     with {:ok, executable} <- FFmpeg.executable(opts),
-         {:ok, output} <- Audio.run(executable, arguments, FFmpeg.runner_options(opts)),
+         {:ok, output} <-
+           Audio.run(executable, arguments, FFmpeg.tracked_runner_options(opts, :encode)),
          true <- candidate_written?(attempt.candidate_path) do
       harden(attempt.candidate_path)
       {:ok, FFmpeg.encode_stats(output.stdout)}

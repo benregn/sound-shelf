@@ -16,6 +16,8 @@ defmodule SoundShelf.Library.ExecutionStatusTest do
 
   alias SoundShelf.Library
   alias SoundShelf.Library.Audiobook.Actions.ExecutionStatus
+  alias SoundShelf.Library.ImportProgress
+  alias SoundShelf.Library.ImportWorker
   alias SoundShelf.Repo
 
   @master_path "A. Writer/The Long Book/The Long Book.m4a"
@@ -288,7 +290,8 @@ defmodule SoundShelf.Library.ExecutionStatusTest do
              last_error: nil,
              stage: nil,
              timestamp: DateTime.to_iso8601(job.inserted_at),
-             context: :queued
+             context: :queued,
+             ffmpeg: nil
            }
   end
 
@@ -314,7 +317,8 @@ defmodule SoundShelf.Library.ExecutionStatusTest do
              last_error: nil,
              stage: :checking_candidate,
              timestamp: observed.import_stage["reached_at"],
-             context: :last_recorded
+             context: :last_recorded,
+             ffmpeg: nil
            }
 
     refute inspect(progress) =~ "job_id"
@@ -352,7 +356,8 @@ defmodule SoundShelf.Library.ExecutionStatusTest do
              last_error: nil,
              stage: nil,
              timestamp: DateTime.to_iso8601(next_attempted_at),
-             context: :started
+             context: :started,
+             ffmpeg: nil
            }
   end
 
@@ -380,7 +385,8 @@ defmodule SoundShelf.Library.ExecutionStatusTest do
              last_error: nil,
              stage: :publishing,
              timestamp: observed.import_stage["reached_at"],
-             context: :before_retry
+             context: :before_retry,
+             ffmpeg: nil
            }
   end
 
@@ -408,7 +414,8 @@ defmodule SoundShelf.Library.ExecutionStatusTest do
              last_error: nil,
              stage: :checking_published,
              timestamp: observed.import_stage["reached_at"],
-             context: :no_work_history
+             context: :no_work_history,
+             ffmpeg: nil
            }
   end
 
@@ -451,7 +458,8 @@ defmodule SoundShelf.Library.ExecutionStatusTest do
              last_error: nil,
              stage: nil,
              timestamp: nil,
-             context: nil
+             context: nil,
+             ffmpeg: nil
            }
   end
 
@@ -473,7 +481,7 @@ defmodule SoundShelf.Library.ExecutionStatusTest do
     next_attempted_at = DateTime.add(first_attempted_at, 5, :second)
 
     newer_job =
-      SoundShelf.Library.ImportWorker.new(%{"audiobook_id" => audiobook.id},
+      ImportWorker.new(%{"audiobook_id" => audiobook.id},
         state: "executing",
         attempt: 1,
         attempted_at: next_attempted_at,
@@ -494,7 +502,8 @@ defmodule SoundShelf.Library.ExecutionStatusTest do
              last_error: nil,
              stage: nil,
              timestamp: DateTime.to_iso8601(next_attempted_at),
-             context: :started
+             context: :started,
+             ffmpeg: nil
            }
   end
 
@@ -534,7 +543,8 @@ defmodule SoundShelf.Library.ExecutionStatusTest do
                last_error: nil,
                stage: nil,
                timestamp: nil,
-               context: nil
+               context: nil,
+               ffmpeg: nil
              }
     end
   end
@@ -552,7 +562,8 @@ defmodule SoundShelf.Library.ExecutionStatusTest do
              last_error: nil,
              stage: nil,
              timestamp: DateTime.to_iso8601(ready.import_finished_at),
-             context: :finished
+             context: :finished,
+             ffmpeg: nil
            }
   end
 
@@ -586,6 +597,224 @@ defmodule SoundShelf.Library.ExecutionStatusTest do
 
     refute inspect(status) =~ "source.mp3"
     refute inspect(status) =~ "invalid data"
+  end
+
+  test "the import progress carries only safe detail fields without a position" do
+    audiobook = generate(audiobook())
+
+    assert {:ok, detail} = Library.import_progress(audiobook.id)
+    assert detail.status == :queued
+    assert detail.last_error == nil
+    assert detail.ffmpeg == nil
+
+    assert detail |> Map.keys() |> Enum.sort() ==
+             [:context, :ffmpeg, :last_error, :stage, :status, :timestamp]
+  end
+
+  test "the import progress projects the live position of the exact executing attempt" do
+    audiobook = generate(audiobook())
+    job = executing_job(audiobook.id)
+    runner = owner()
+    worker = owner()
+
+    key = {audiobook.id, job.id, job.attempt, job.attempted_at}
+    ImportProgress.advance(key, :encode, 1_234_000, runner, worker)
+
+    assert {:ok, detail} = Library.import_progress(audiobook.id)
+    assert detail.status == :running
+    assert detail.ffmpeg == %{pass: :encode, position_us: 1_234_000}
+
+    stop_owner(runner)
+    stop_owner(worker)
+  end
+
+  test "the import progress matches nothing but the exact attempt identity" do
+    audiobook = generate(audiobook())
+    job = executing_job(audiobook.id)
+    runner = owner()
+    worker = owner()
+
+    base = {audiobook.id, job.id, job.attempt, job.attempted_at}
+
+    for mismatched <- [
+          {Ash.UUIDv7.generate(), job.id, job.attempt, job.attempted_at},
+          {audiobook.id, job.id + 1, job.attempt, job.attempted_at},
+          {audiobook.id, job.id, job.attempt + 1, job.attempted_at},
+          {audiobook.id, job.id, job.attempt, DateTime.utc_now()}
+        ] do
+      ImportProgress.advance(mismatched, :encode, 1_000_000, runner, worker)
+      assert {:ok, detail} = Library.import_progress(audiobook.id)
+      assert detail.ffmpeg == nil
+    end
+
+    ImportProgress.advance(base, :encode, 1_000_000, runner, worker)
+    assert {:ok, detail} = Library.import_progress(audiobook.id)
+    assert detail.ffmpeg == %{pass: :encode, position_us: 1_000_000}
+
+    stop_owner(runner)
+    stop_owner(worker)
+  end
+
+  test "a new attempt of the same job starts without the position of the old one" do
+    audiobook = generate(audiobook())
+    runner = owner()
+    worker = owner()
+
+    # the first attempt executed and reported its position
+    first = executing_job(audiobook.id, 1)
+    first_key = {audiobook.id, first.id, first.attempt, first.attempted_at}
+    ImportProgress.advance(first_key, :encode, 1_000_000, runner, worker)
+
+    # the job waits for its retry and then executes again as a new attempt
+    state(audiobook.id, "retryable")
+
+    assert {:ok, detail} = Library.import_progress(audiobook.id)
+    assert detail.status == :retry_wait
+    assert detail.ffmpeg == nil
+
+    second = executing_job(audiobook.id, 2)
+
+    assert {:ok, detail} = Library.import_progress(audiobook.id)
+    assert detail.status == :running
+    assert detail.ffmpeg == nil
+
+    # the new attempt reports its own position
+    second_key = {audiobook.id, second.id, second.attempt, second.attempted_at}
+    ImportProgress.advance(second_key, :measure_source, 40_000, runner, worker)
+
+    assert {:ok, detail} = Library.import_progress(audiobook.id)
+    assert detail.ffmpeg == %{pass: :measure_source, position_us: 40_000}
+
+    stop_owner(runner)
+    stop_owner(worker)
+  end
+
+  test "a manual retry with a new job never shows the position of the old job" do
+    audiobook = generate(audiobook())
+    runner = owner()
+    worker = owner()
+
+    old = executing_job(audiobook.id, 1)
+    old_key = {audiobook.id, old.id, old.attempt, old.attempted_at}
+    ImportProgress.advance(old_key, :encode, 1_000_000, runner, worker)
+
+    # the manual retry supersedes the old job with a fresh one
+    state(audiobook.id, "completed")
+
+    replacement =
+      ImportWorker.new(%{"audiobook_id" => audiobook.id}, unique: false)
+
+    {:ok, replacement} = Oban.insert(replacement)
+    execute(replacement.id, 1)
+
+    assert {:ok, detail} = Library.import_progress(audiobook.id)
+    assert detail.status == :running
+    assert detail.ffmpeg == nil
+
+    stop_owner(runner)
+    stop_owner(worker)
+  end
+
+  test "a job the queue no longer owns never shows its lingering position" do
+    audiobook = generate(audiobook())
+    job = executing_job(audiobook.id)
+    runner = owner()
+    worker = owner()
+
+    key = {audiobook.id, job.id, job.attempt, job.attempted_at}
+    ImportProgress.advance(key, :encode, 1_000_000, runner, worker)
+
+    # The queue's ownership ended while the record still says processing:
+    # there is no active job to key the snapshot against.
+    state(audiobook.id, "completed")
+
+    assert {:ok, detail} = Library.import_progress(audiobook.id)
+    assert detail.status == :not_running
+    assert detail.ffmpeg == nil
+
+    stop_owner(runner)
+    stop_owner(worker)
+  end
+
+  test "a terminal record never shows a position of its lingering executing job" do
+    audiobook = generate(audiobook())
+    job = executing_job(audiobook.id)
+    runner = owner()
+    worker = owner()
+
+    key = {audiobook.id, job.id, job.attempt, job.attempted_at}
+    ImportProgress.advance(key, :encode, 1_000_000, runner, worker)
+
+    {:ok, _ready} =
+      Library.mark_ready(audiobook, %{}, private_arguments: %{master_path: @master_path})
+
+    assert {:ok, detail} = Library.import_progress(audiobook.id)
+    assert detail.status == :ready
+    assert detail.ffmpeg == nil
+
+    stop_owner(runner)
+    stop_owner(worker)
+  end
+
+  test "a dead runner or worker never shows a position" do
+    audiobook = generate(audiobook())
+    job = executing_job(audiobook.id)
+    runner = owner()
+    worker = owner()
+
+    key = {audiobook.id, job.id, job.attempt, job.attempted_at}
+    ImportProgress.advance(key, :encode, 1_000_000, runner, worker)
+
+    stop_owner(runner)
+
+    assert {:ok, detail} = Library.import_progress(audiobook.id)
+    assert detail.ffmpeg == nil
+
+    runner = owner()
+    ImportProgress.advance(key, :encode, 1_000_000, runner, worker)
+    stop_owner(worker)
+
+    assert {:ok, detail} = Library.import_progress(audiobook.id)
+    assert detail.ffmpeg == nil
+
+    stop_owner(runner)
+  end
+
+  test "an unknown audiobook has no import progress" do
+    assert {:error, error} = Library.import_progress(Ash.UUIDv7.generate())
+    assert %Ash.Error.Invalid{} = error
+  end
+
+  # A live owner process with a controlled lifetime.
+  defp owner do
+    spawn(fn -> Process.sleep(30_000) end)
+  end
+
+  defp stop_owner(pid) do
+    if Process.alive?(pid), do: Process.exit(pid, :kill)
+  end
+
+  # The active import job of an audiobook as the queue executes it: the
+  # executing state with its attempt and attempt time, reloaded as the
+  # queue would hold it.
+  defp executing_job(audiobook_id, attempt \\ 1) do
+    job = import_job(audiobook_id)
+    execute(job.id, attempt)
+
+    Oban.Job
+    |> where([row], row.id == ^job.id)
+    |> Repo.one!()
+  end
+
+  defp execute(job_id, attempt) do
+    attempted_at = DateTime.utc_now()
+
+    {1, _result} =
+      Oban.Job
+      |> where([row], row.id == ^job_id)
+      |> Repo.update_all(set: [state: "executing", attempt: attempt, attempted_at: attempted_at])
+
+    :ok
   end
 
   # Runs fun and returns its result together with every oban_jobs query it
@@ -705,7 +934,7 @@ defmodule SoundShelf.Library.ExecutionStatusTest do
   # so it skips the worker's own uniqueness.
   defp insert_finished_job(audiobook_id) do
     job =
-      SoundShelf.Library.ImportWorker.new(%{"audiobook_id" => audiobook_id},
+      ImportWorker.new(%{"audiobook_id" => audiobook_id},
         state: "completed",
         completed_at: DateTime.utc_now(),
         unique: false
