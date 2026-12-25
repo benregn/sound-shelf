@@ -129,17 +129,36 @@ defmodule SoundShelf.Library.ImportWorker do
   application code for this call, never job arguments: the `:root` is the
   storage root, `:media_opts` are the media module's own technical options,
   `:hls_opts` are the producer's own technical options, `:deletion` is a
-  narrow seam for the checked deletions, and `:before_cleanup` is a narrow
-  callback that runs after the ready commit and before anything is removed.
-  The callback returns `:ok` or `{:error, reason}`, and an error keeps the
-  source.
+  narrow seam for the checked deletions, `:checkpoint_writer` is the narrow
+  milestone-observation seam, and `:before_cleanup` is a narrow callback
+  that runs after the ready commit and before anything is removed. The
+  callback returns `:ok` or `{:error, reason}`, and an error keeps the
+  source. The checkpoint seam is trusted application code for this call;
+  production writes the private Ash observation.
   """
-  def perform(%Oban.Job{args: %{"audiobook_id" => audiobook_id} = args}, opts)
+  def perform(%Oban.Job{args: %{"audiobook_id" => audiobook_id} = args} = job, opts)
       when is_binary(audiobook_id) and map_size(args) == 1 do
-    import_audiobook(audiobook_id, opts)
+    import_audiobook(audiobook_id, execution_identity_options(job, opts))
   end
 
   def perform(%Oban.Job{}, _opts), do: {:error, :invalid_arguments}
+
+  # The trusted execution identity comes only from the persisted Oban job
+  # this process is performing. A direct call can supply a complete identity
+  # in trusted per-call options; an incomplete identity merely disables the
+  # observational write.
+  defp execution_identity_options(
+         %Oban.Job{id: job_id, attempt: attempt, attempted_at: attempted_at},
+         opts
+       ) do
+    identity = %{job_id: job_id, attempt: attempt, attempted_at: attempted_at}
+
+    if valid_identity?(identity) do
+      Keyword.put(opts, :import_identity, identity)
+    else
+      Keyword.delete(opts, :import_identity)
+    end
+  end
 
   @impl Oban.Worker
   def timeout(%Oban.Job{}) do
@@ -209,7 +228,7 @@ defmodule SoundShelf.Library.ImportWorker do
 
     case existing_master(record, reference, opts) do
       {:ok, _master_reference} ->
-        verify_master(record, reference, metadata, opts)
+        verify_master(record, reference, metadata, :checking_existing, opts)
 
       {:error, :master_missing} ->
         prepare_and_publish(record, reference, metadata, opts)
@@ -237,7 +256,7 @@ defmodule SoundShelf.Library.ImportWorker do
 
     case hls_master(record, opts) do
       {:ok, _master} ->
-        verify_master(record, source_reference(record), metadata, opts)
+        verify_master(record, source_reference(record), metadata, :checking_existing, opts)
 
       {:error, :master_missing} ->
         # No master is published, so the recording is acquired when it is
@@ -301,6 +320,7 @@ defmodule SoundShelf.Library.ImportWorker do
   # processing audiobook is always the source the preparation reads.
   defp acquire_hls_source(record, opts) do
     with :ok <- record_activity(record, :acquiring, opts),
+         :ok <- record_import_stage(record, :acquiring, opts),
          {:ok, reference} <- acquire_recording(record, opts),
          :ok <- record_hls_source(record, reference) do
       {:ok, reference}
@@ -365,7 +385,8 @@ defmodule SoundShelf.Library.ImportWorker do
 
   # An existing master is verified in full against the retained source and
   # the book's immutable metadata, and is then reused without a new encode.
-  defp verify_master(record, reference, metadata, opts) do
+  defp verify_master(record, reference, metadata, stage, opts) do
+    :ok = record_import_stage(record, stage, opts)
     callback = fn -> record_activity(record, :verifying, opts) end
 
     case Keyword.fetch(opts, :cover_outcome) do
@@ -498,6 +519,7 @@ defmodule SoundShelf.Library.ImportWorker do
 
   defp prepare_and_publish(record, reference, metadata, opts) do
     with :ok <- record_activity(record, :preparing, opts),
+         :ok <- record_import_stage(record, :preparing, opts),
          cover <- Cover.obtain(record, reference, opts),
          :ok <- record_cover_result(record, cover, nil, opts),
          {:ok, prepared} <- prepare_source(record, reference, metadata, opts),
@@ -512,9 +534,20 @@ defmodule SoundShelf.Library.ImportWorker do
   end
 
   defp prepare_source(record, reference, metadata, opts) do
-    callback = fn -> record_activity(record, :verifying, opts) end
+    callback = fn ->
+      with :ok <- record_activity(record, :verifying, opts) do
+        record_import_stage(record, :checking_candidate, opts)
+      end
+    end
 
-    case Media.prepare_source(reference, metadata, media_options(opts, callback, nil)) do
+    before_encode = fn -> record_import_stage(record, :encoding, opts) end
+
+    media_opts =
+      opts
+      |> media_options(callback, nil)
+      |> Keyword.put(:before_encode, before_encode)
+
+    case Media.prepare_source(reference, metadata, media_opts) do
       {:error, reason} when reason in @candidate_gate_atoms -> {:error, {:candidate, reason}}
       outcome -> outcome
     end
@@ -623,13 +656,20 @@ defmodule SoundShelf.Library.ImportWorker do
   end
 
   defp publish_and_ready(record, reference, metadata, prepared, opts) do
+    :ok = record_import_stage(record, :publishing, opts)
     publication = publication(reference, prepared)
 
     case Storage.publish_master(publication, record.title, storage_options(opts)) do
       {:ok, %{master_path: _master_reference}} ->
         case Library.get_audiobook(record.id) do
           {:ok, persisted} ->
-            verify_master(persisted, reference, metadata, Keyword.put(opts, :prepared, prepared))
+            verify_master(
+              persisted,
+              reference,
+              metadata,
+              :checking_published,
+              Keyword.put(opts, :prepared, prepared)
+            )
 
           {:error, _error} ->
             {:error, :audiobook_unavailable}
@@ -638,7 +678,7 @@ defmodule SoundShelf.Library.ImportWorker do
       {:error, :master_exists} ->
         # Another attempt published the same master first, so the master is
         # verified in full before it is reused.
-        with :ok <- verify_master(record, reference, metadata, opts) do
+        with :ok <- verify_master(record, reference, metadata, :checking_existing, opts) do
           discard_candidate(prepared, reference, opts)
         end
 
@@ -776,6 +816,60 @@ defmodule SoundShelf.Library.ImportWorker do
       _invalid ->
         {:error, :invalid_seam}
     end
+  end
+
+  # A stage observation is evidence for presentation only. A refused write
+  # is bounded and never changes the media outcome; an unexpected raised
+  # failure remains a bug in trusted code and follows the ordinary attempt
+  # handling. Without a complete persisted Oban identity there is simply no
+  # observation.
+  defp record_import_stage(record, stage, opts) do
+    case Keyword.get(opts, :import_identity) do
+      %{job_id: _job_id, attempt: _attempt, attempted_at: _attempted_at} = identity ->
+        if valid_identity?(identity) do
+          record_observation(record, stage, identity, opts)
+        else
+          :ok
+        end
+
+      _incomplete ->
+        :ok
+    end
+  end
+
+  defp record_observation(record, stage, identity, opts) do
+    case Keyword.get(opts, :checkpoint_writer, &write_checkpoint/3) do
+      writer when is_function(writer, 3) ->
+        case writer.(record, stage, identity) do
+          :ok ->
+            :ok
+
+          _refused ->
+            warning("stage_observation_refused", record.id, :refused)
+            :ok
+        end
+
+      _invalid ->
+        warning("stage_observation_refused", record.id, :invalid_seam)
+        :ok
+    end
+  end
+
+  defp write_checkpoint(record, stage, identity) do
+    private_arguments = Map.put(identity, :stage, stage)
+
+    with {:ok, _record} <-
+           Library.record_import_stage(record, %{}, private_arguments: private_arguments) do
+      :ok
+    end
+  end
+
+  defp valid_identity?(%{job_id: job_id, attempt: attempt, attempted_at: attempted_at}) do
+    is_integer(job_id) and job_id > 0 and is_integer(attempt) and attempt > 0 and
+      match?(
+        %DateTime{microsecond: {_microsecond, 6}, utc_offset: 0, std_offset: 0},
+        attempted_at
+      )
   end
 
   defp record_activity(record, activity, _opts) do

@@ -33,6 +33,7 @@ defmodule SoundShelf.Library do
       define :get_audiobook, action: :read, get_by: [:id]
       define :list_audiobooks, action: :list
       define :execution_status, action: :execution_status, args: [:audiobook_id]
+      define :import_progress, action: :import_progress, args: [:audiobook_id]
       define :master_download, action: :master_download, args: [:audiobook_id]
       define :ready_master, action: :ready_master, args: [:audiobook_id]
       define :probed_master, action: :probed_master, args: [:audiobook_id]
@@ -46,6 +47,7 @@ defmodule SoundShelf.Library do
       define :retry, action: :retry
       define :clear_upload_source, action: :clear_upload_source
       define :record_attempt_error, action: :record_attempt_error
+      define :record_import_stage, action: :record_import_stage
       define :record_artwork_warning, action: :record_artwork_warning
       define :record_cover_result, action: :record_cover_result
       define :record_hls_source, action: :record_hls_source

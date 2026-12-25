@@ -109,10 +109,7 @@ defmodule SoundShelfWeb.AudiobookLive.Index do
                 <.link href={~p"/audiobooks/#{audiobook.id}"} class="link">{audiobook.title}</.link>
               </h2>
               <p class="text-sm break-words text-base-content/70">{audiobook.author}</p>
-              <AudiobookComponents.live_status
-                status={audiobook.library_execution_status.status}
-                activity={audiobook.library_execution_status.activity}
-              />
+              <AudiobookComponents.live_status status={audiobook.library_execution_status.status} />
               <p :if={audiobook.cover_path} class="text-sm text-base-content/70">
                 Cover available
               </p>
