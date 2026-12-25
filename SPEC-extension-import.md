@@ -3,7 +3,7 @@
 - Module id: `extension-import`
 - Status: Approved product contract; implemented behavior and verification status are stated separately below
 - Depends on: `audiobook-backend`
-- Consumed by: web audiobook library
+- Consumed by: no other product capability
 - Initiative: [SPEC.md](SPEC.md)
 
 ## Objective
