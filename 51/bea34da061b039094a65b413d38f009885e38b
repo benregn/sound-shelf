@@ -1,0 +1,80 @@
+extension/docs/verification.md
+  s_30a2a07a21da4f::t_4c820bf5fc783c 3
+tasks/hls-feasibility.md
+  s_30a2a07a21da4f::t_64ce9b922aa70b 4-5
+  s_30a2a07a21da4f::t_baae9759c0d896 16-18,234
+  s_30a2a07a21da4f::t_8b3053b51b45c4 232-233
+SPEC-chapter-helper.md
+  s_30a2a07a21da4f::t_566cfb27857bfc 3,26
+backend/docs/yoto.md
+  s_30a2a07a21da4f::t_abb14d3711ad11 42-43,854-857,877
+  s_30a2a07a21da4f::t_ce2d2b4c78f667 895-900
+  s_30a2a07a21da4f::t_d52e38c6c4b4f1 6-8,14,20-27,159-161,249-256,775-779,787-790,881-886,907,909-911
+docs/decisions/0001-yoto-authorization-code-flow.md
+  s_30a2a07a21da4f::t_56d0b459fd1d1f 41
+extension/README.md
+  s_30a2a07a21da4f::t_fb2a4db5c34abf 3
+SPEC-extension-import.md
+  s_30a2a07a21da4f::t_0f1ae12149c234 12
+SPEC-yoto-connection.md
+  s_30a2a07a21da4f::t_49462153c3d057 5
+  s_30a2a07a21da4f::t_4231d1e5406a24 19,84-85,88,110,112
+SPEC-yoto-delivery.md
+  s_30a2a07a21da4f::t_2ee7b4d9405ac3 44
+  s_30a2a07a21da4f::t_4646e5b7e6f929 40
+  s_30a2a07a21da4f::t_3ec747cfbaf949 63,110
+  s_30a2a07a21da4f::t_a742e7971842a1 5,18,50,69,121,170,172,174
+docs/system-design.md
+  s_30a2a07a21da4f::t_9ac52e39019a0b 15,41
+  s_30a2a07a21da4f::t_479f668d3f5e6f 45
+tasks/chapter-helper-spike.md
+  s_30a2a07a21da4f::t_6ceb81470a68be 3-5
+backend/docs/supplied-cover-design.md
+  s_30a2a07a21da4f::t_c39cedfb75ee8e 3
+  s_30a2a07a21da4f::t_f1bb8a5bd48c81 12,24,26
+SPEC-yoto-append.md
+  s_30a2a07a21da4f::t_fa5235807ed45c 18-19
+  s_30a2a07a21da4f::t_6e9a3bf5dbc72e 21-22,27
+  s_30a2a07a21da4f::t_ae70b4673bd906 17
+  s_30a2a07a21da4f::t_44f995c1ffbf19 3
+  s_50ba3ba6f6acaa::t_5bb7bfdece4e30 28
+docs/chapter-helper-verification.md
+  s_30a2a07a21da4f::t_f55901019c6f76 101
+  s_30a2a07a21da4f::t_e9827ab6be80ae 5
+backend/docs/local-media.md
+  s_30a2a07a21da4f::t_e7f98b4617d5f2 203,258
+  s_30a2a07a21da4f::t_6834b15f58adfd 444,472,531
+  s_30a2a07a21da4f::t_2742a25b02c138 639
+SPEC-audiobook-backend.md
+  s_30a2a07a21da4f::t_1cd23d09a63577 22,39,87,119,130,182
+SPEC.md
+  s_30a2a07a21da4f::t_8def8b16e66d9d 3,28,30,41
+  s_30a2a07a21da4f::t_0ba01a0a16b5ad 26
+  s_30a2a07a21da4f::t_ee13663b395c77 38
+  s_30a2a07a21da4f::t_6a6eb753b0b668 56
+  s_30a2a07a21da4f::t_a2a1730792f797 85
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "51bea34da061b039094a65b413d38f009885e38b",
+  "prompts": {},
+  "sessions": {
+    "s_30a2a07a21da4f": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a2aa68-ab82-7768-a796-13182b661242",
+        "model": "swe-2-1"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_50ba3ba6f6acaa": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a2aa68-abbb-71f5-94f6-81358a03459e",
+        "model": "swe-2-1"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
