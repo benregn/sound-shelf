@@ -1,0 +1,89 @@
+<Layouts.app flash={@flash} wide={true}>
+  <p><.link href={~p"/audiobooks/#{@audiobook.id}"} class="link">Back to the audiobook</.link></p>
+
+  <h1 class="text-xl font-semibold break-words">Chapter helper</h1>
+  <p class="text-sm text-base-content/70 break-words">
+    {@audiobook.title} — mark chapter starts by ear. Marks are stored as you make them; nothing is written to the audio file until you choose Save.
+  </p>
+
+  <div
+    id="chapter-operation-root"
+    phx-hook="ChapterPlayer"
+    data-book-id={@audiobook.id}
+    data-scan-token={@master_identity && @master_identity.token}
+    data-scan-cache-eligible={
+      if @write_state == :draft and @scan_activity == :idle and is_nil(@scan_result) and
+           not is_nil(@master_identity) and is_binary(@master_identity.token) do
+        "true"
+      else
+        "false"
+      end
+    }
+    data-scan-running={if @scan_activity == :running, do: "true", else: "false"}
+  >
+    <div
+      id="chapter-operation-status"
+      role="status"
+      tabindex="-1"
+      class="mt-4 rounded-box border border-base-300 bg-base-200/60 px-3 py-2 text-sm"
+    >
+      {@operation_status.message}
+    </div>
+
+    <div
+      :if={@operation_alert}
+      id="chapter-operation-failed"
+      role="alert"
+      class="mt-4 text-sm text-error"
+    >
+      {@operation_alert}
+    </div>
+
+    <div :if={@write_state == :not_ready} id="chapters-ineligible" class="mt-4 text-sm">
+      <p class="font-medium">The chapter helper needs a finished audiobook.</p>
+      <p class="text-base-content/70">Wait for the import to finish before marking chapters.</p>
+    </div>
+
+    <div :if={@write_state == :unavailable} id="chapters-unavailable" class="mt-4 text-sm">
+      <p class="font-medium">This audiobook's audio file is not available right now.</p>
+      <p class="text-base-content/70">
+        The file could not be checked. Any known chapter operation phase remains visible above.
+      </p>
+    </div>
+
+    <.saved_chapters
+      :if={@write_state == :saved}
+      file_chapters={@file_chapters}
+      restore_state={@restore_state}
+      write_error={@write_error}
+    />
+
+    <.restoring_chapters
+      :if={@write_state == :restoring}
+      file_chapters={@file_chapters}
+      file_has_chapters={@file_has_chapters}
+      write_error={@write_error}
+    />
+
+    <.saving_chapters
+      :if={@write_state == :saving}
+      marks={@marks}
+      codec={@codec}
+      duration_seconds={@master_duration_seconds}
+      write_error={@write_error}
+    />
+
+    <.draft_helper
+      :if={@write_state == :draft}
+      audiobook={@audiobook}
+      marks={@marks}
+      codec={@codec}
+      master_identity={@master_identity}
+      scan_activity={@scan_activity}
+      scan_result={@scan_result}
+      scan_error={@scan_error}
+      write_error={@write_error}
+      write_notice={@write_notice}
+    />
+  </div>
+</Layouts.app>

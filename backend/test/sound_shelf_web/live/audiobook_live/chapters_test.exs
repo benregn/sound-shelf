@@ -1572,7 +1572,7 @@ defmodule SoundShelfWeb.AudiobookLive.ChaptersTest do
     marks = Enum.map(positions_ms, &%{position_ms: &1})
 
     render_component(
-      &SoundShelfWeb.AudiobookLive.Chapters.draft_review/1,
+      &SoundShelfWeb.AudiobookLive.ChapterComponents.draft_review/1,
       marks: marks,
       duration_seconds: duration_seconds,
       codec: codec
