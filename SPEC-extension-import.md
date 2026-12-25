@@ -1,68 +1,101 @@
-# Spec: Extension-approved audiobook import
+# Spec: Browser extension import
 
 - Module id: `extension-import`
-- Status: Approved by the user
+- Status: Approved product contract; implemented behavior and verification status are stated separately below
 - Depends on: `audiobook-backend`
+- Consumed by: web audiobook library
 - Initiative: [SPEC.md](SPEC.md)
 
 ## Objective
 
-Extend the existing helsbib.dk extraction popup so the user can review/edit metadata, explicitly approve an HLS import, and learn whether the backend accepted it. The backend continues independently; progress, failures, retries, and downloads belong to the web library.
+From an authorized Helsingør audiobook (`helsbib.dk`/`www.helsbib.dk`) book-details page, let the SoundShelf user send a completed recording plus editable metadata into the SoundShelf import pipeline as one explicit action. The popup is the one approval and review surface. The backend owns playlist acquisition, transcoding, normalization, storage, and processing from that point. Progress, retry, and completed-file download happen in the existing SoundShelf web library, not in the extension.
 
-The explicit approval and configured backend submission flow described here is implemented. [extension/docs/verification.md](extension/docs/verification.md) records controlled coverage, partial installed-extension acceptance evidence, and remaining live gaps; it does not establish that every installed-toolbar or processing check is complete. Availability of status/retry APIs does not add extension polling, retry controls, or a progress dashboard to this scope.
+The implementation lives in `extension/`. Its narrower format-extraction requirements remain in [extension/SPEC.md](extension/SPEC.md); this file covers the product-facing import boundary.
 
-## Tech stack and existing contract
+## Tech stack and configuration
 
-Retain WXT, Svelte 5, TypeScript, pnpm, and existing Vitest/jsdom tooling. Reuse the current extraction/content-message boundary and keep the established extraction safeguards and Copy URL workflow.
+Use the existing extension structure: WXT, Svelte 5, TypeScript, pnpm, WXT built-in modules only, Vitest, and production builds. Do not add React, a broad permissions framework, or a separate browser automation service.
 
-The existing [extraction spec](extension/SPEC.md) owns supported source domains, player activation, UUID validation, timeouts, missing-metadata extraction behavior, cancellation/staleness, and clipboard behavior. This capability adds source-page and optional cover-URL extraction, removes the suggested filename, and keeps the playlist URL hidden in the popup. Network access is permitted only for explicit approved backend submission and the minimal backend-origin configuration/permissions needed for it. Extension-side playlist/media fetching, stream checks, and downloading remain prohibited.
+`WXT_SOUND_SHELF_BACKEND_ORIGIN` is optional and build-time only. It must be a bare HTTP/HTTPS origin with no userinfo, path, query, fragment, or wildcard; `http` is only accepted for loopback development hosts. Malformed values fail the build. When configured, [`wxt.config.ts`](extension/wxt.config.ts) grants one host permission for that scheme/hostname (Chrome host permissions cannot express a port, although requests use the exact origin). When unconfigured, the build has no backend host permission and remains extraction-only.
 
-Consume the [backend HTTP contract](SPEC-audiobook-backend.md#extension-http-boundary) using AshJsonApi's native JSON:API conventions: resource type `audiobooks`, snake_case fields inside `data.attributes`, identity in `data.id`, and top-level `errors` with field pointers. Retain the required request header, private LAN/Tailscale access boundary, relative `data.attributes.web_path`, and non-idempotent creation semantics. Do not invent a second import API or retain the superseded plain-JSON/202-only contract.
+In all builds:
 
-## Features and user flow
+- permissions: `activeTab` only;
+- no `storage`, `downloads`, cookies, or broad `*://` host permissions;
+- the content script matches HTTPS `helsbib.dk` and `www.helsbib.dk`, top frame only (`all_frames: false`);
+- no extension logic communicates with arbitrary pages or services.
 
-1. Opening the popup extracts the current book using the existing workflow. Do not submit automatically on extraction, popup opening, field editing, or reopening.
-2. Review and approval happen inside the popup. Show editable title, author, series, source-page URL, and optional cover URL together; do not hide fields in an expandable section. Prefill reliable extracted metadata; combine the existing series name/number into editable text without inventing author/series records. Preserve the actual book-details URL rather than confusing it with the playlist URL. Extract the current book's cover URL when unambiguously identifiable in the page; leave it blank when missing or ambiguous, and allow the user to edit or clear it. Do not fetch the image to validate it.
-3. Title and author are required for import approval. Missing metadata still permits extraction/copying, but submission stays unavailable until corrected. Series and artwork remain optional.
-4. Make **Import** the clearly dominant primary action. Keep **Copy URL** as a small secondary button; it need not sit beside Import. Do not display the playlist URL or a suggested filename. Copy URL still copies the exact extracted playlist URL, including when required metadata is missing. On clipboard failure, preserve the result and allow another explicit copy attempt without revealing the playlist URL.
-5. An explicit Import action submits the extracted playlist URL and edited metadata once. Disable repeated activation while pending. Do not send a suggested filename, destination path, or other storage instruction.
-6. Only a valid HTTP 201 JSON:API creation response displays acceptance, identifies the accepted item by `data.id`, and offers the link from `data.attributes.web_path`. Check resource type `audiobooks`, valid identity/state, and the same-origin item path. Keep the popup open, show **Import accepted**, and offer **Open in Sound Shelf** without opening it automatically. Disable further submission for that popup session after acceptance. HTTP 201 means durable import acceptance, not completed downloading or processing.
-7. Backend validation/rejection, backend unavailability, malformed responses, and unknown acceptance are distinct from extraction errors. Preserve editable fields for correction while the popup remains open.
-8. Closing the popup must not cancel an already accepted import. Reopening is a fresh extraction and must not replay a previous submission. No persistent submission history or background progress dashboard is required.
+## Extension behavior
 
-## Configuration, permissions, and request safety
+### Activation, extraction, and review
 
-Use one explicitly configured backend base origin, supplied through local/build-time extension configuration; do not add a general settings/history feature. Document the configuration key and build/reload procedure during implementation. Follow the backend's approved minimal request-protection contract, whose backend enforcement gap is recorded there: do not add an origin allowlist or CORS framework unless installed-extension verification proves CORS necessary; then permit only that exact extension origin and document the configuration. Permit the configured trusted local development endpoint for development verification without treating it as an allowed remote media destination.
+The normal production path is the toolbar action. It opens the popup for the active tab in the current window and validates the actual tab URL before connecting to the content script. HTTPS `helsbib.dk` and `www.helsbib.dk` pages are supported; other pages report a plain unsupported-page error. The popup uses `browser.tabs.connect(tab.id, {frameId: 0})` and its typed extraction message parser before rendering extracted data. Test-driving selector parameters exist for controlled extension-page verification, but they are not the normal user flow.
 
-The extension connects to a configured trusted private backend origin. The backend's own [ordinary HTTPS URL validation](SPEC-audiobook-backend.md#security-and-resource-limits) applies to the media URLs the backend fetches.
+The content script can automate the page's ordinary player within the authorized page and extract the completed HLS playlist URL plus suggested metadata. It never signs in, captures cookies, or downloads the recording. The extraction timeout is 10 seconds. If the page/player cannot be read, or the player or playlist identity is ambiguous or invalid, extraction reports an error rather than inventing a URL.
 
-Add only the host permissions needed for that backend origin and retain the existing source-page permission model. Perform the backend fetch from a trusted extension context, never by handing privileged request capability to arbitrary content scripts or visited websites. Include `Content-Type: application/vnd.api+json`, `Accept: application/vnd.api+json`, and `X-Sound-Shelf-Client: extension`; submit the reviewed fields in `data.attributes` with `data.type: "audiobooks"` and validate the response shape before displaying success. Keep the current private-network and browser-request protection boundary; do not add API credentials or accounts.
+The popup shows one editable draft:
 
-A successful response's `data.attributes.web_path` must resolve within the configured backend origin and identify the accepted `data.id`. Do not navigate to an arbitrary absolute URL supplied by untrusted data. Do not forward cookies, credentials, or authorization from the audiobook site.
+- required `title` and `author`;
+- optional `series` (the extractor may hold name/number but submits one text field);
+- optional details-page URL;
+- optional cover URL.
 
-The submission has no advertised idempotency protection. Never automatically retry a request after timeout, popup interruption, or connection loss. Where acceptance is uncertain, say so and offer the configured web-library link for checking before another approval. A failed connection is not proof that no import was created.
+The finished playlist URL itself is not editable. Import is disabled until nonblank title and author are present. The user can correct missing or poor suggestions; editing metadata is part of the approval, not a second backend approval.
 
-Use a finite request timeout and safe error messages. Do not log signed playlist/cover URLs, session data, or raw sensitive backend errors. Render metadata as text and keep buttons/feedback keyboard- and assistive-technology-accessible.
+Keyboard access to the review fields and controls is part of the acceptance contract. There is no manifest-defined dedicated keyboard command for opening the extension; do not describe the operator-assisted button-activation evidence as a custom shortcut implementation.
+
+### Explicit submission
+
+Choosing **Import** is the only submission. [`submit-import.ts`](extension/src/lib/submit-import.ts) sends exactly one `POST {configured-origin}/api/audiobooks` request:
+
+- JSON:API document type `audiobooks` with `title`, `author`, `series`, `source_url`, `cover_image_url`, and `playlist_url`;
+- `Content-Type: application/vnd.api+json` and `Accept: application/vnd.api+json`;
+- `X-Sound-Shelf-Client: extension`;
+- `credentials: "omit"`, `redirect: "error"`, and `referrerPolicy: "no-referrer"`;
+- a 15-second timeout covering the response read/validation;
+- no automatic retry.
+
+This is the extension's only backend request. It creates a non-idempotent import through the backend's server-side acceptance adapter. It does not implement progress polling, import status browsing, repeated sync, or extension-side transcription.
+
+### Outcome states
+
+The popup has distinct pending, accepted, rejected, and uncertain states:
+
+- **Pending:** editing and Import are locked while the one request is in flight.
+- **Accepted:** only after a validated HTTP 201 JSON:API response whose resource type is `audiobooks`, ID is canonical lowercase UUIDv7, state is `processing`, and `web_path` is the same-origin `/audiobooks/<id>`. The popup locks the fields/actions and links to that item. Anything unexpected about a 201 is uncertain, not success.
+- **Rejected:** HTTP 400/422 with native JSON:API errors maps `/data/attributes/...` pointers back to editable fields and focuses the first rejected field; HTTP 403 is forbidden; other definite 4xx responses are refused without implying that validation failed. The user can correct editable metadata and explicitly submit again.
+- **Uncertain:** 5xx, timeout, unreachable backend, or an unverifiable response. The popup tells the user to check the SoundShelf library before importing again. It never retries automatically.
+- **Unconfigured:** a build without a valid backend origin explains that Import is unavailable while extraction remains usable.
+
+Closing the popup does not cancel committed backend work. Reopening performs a fresh extraction and shows no stale accepted state or replayed submission; submission lockout is per popup session only. Copy URL is a secondary action with its own transient accessible feedback and never submits an import.
+
+## Backend and library boundary
+
+Use exactly the [extension HTTP boundary](SPEC-audiobook-backend.md#extension-http-boundary): no extra endpoints, listing, upload, retry, or internal lifecycle actions. The backend owns validation, reservation, job insertion, media work, states, retry, and downloads. The web library is the later progress/result interface and must not ask the user to approve an extension import again.
+
+The approved backend boundary includes the extension request marker. The extension sends it; as documented in the backend spec, the merged backend does not yet enforce its absence as a 403. Keep this as a documented residual backend gap rather than weakening either contract.
 
 ## Testing strategy and acceptance criteria
 
-Use the existing Vitest/jsdom setup, deterministic mocked backend responses, and existing extraction regression tests. Match backend contract fixtures exactly; isolated mocks do not replace the real installed-extension integration check.
+Automated Vitest coverage and production build checks are required for the popup/content-script behavior. Any real Helsingør operation requires explicit operator authorization for that run. Never commit account details, cookies, signed media URLs, raw responses containing them, or recordings.
 
-Automated coverage is required for each case:
+1. **E1 — Approval gate:** Extraction, popup opening, and editing never submit. All five metadata fields are visible and editable; the playlist URL and filename are absent from the popup. Missing title/author blocks Import but not valid extraction/copy. User edits determine submitted metadata; source-page and playlist URLs stay distinct, and no suggested filename/path is sent. The normal toolbar popup acts on the active tab in the current window and validates HTTPS Helsingør origin before extraction.
+2. **E2 — Submission:** One explicit approval issues exactly one protected JSON:API request with the specified media type, resource type, attribute envelope, marker, no credentials, no redirects, no-referrer policy, and finite timeout to the configured backend. Repeated activation is disabled while pending. No content-script message can authorize arbitrary fetches or destinations, and unconfigured builds do not attempt a backend request.
+3. **E3 — Acceptance:** Only a valid 201 JSON:API response with resource type `audiobooks`, canonical UUIDv7 identity, `processing` state, and relative/same-origin web path shows Import accepted and the item link. The popup stays open; no navigation happens automatically; further submission is disabled for that popup session. Success does not imply ready/completed audio. Malformed/unexpected success responses cannot show false success.
+4. **E4 — Errors and uncertainty:** Native JSON:API `errors`, including field `source.pointer` values, map to actionable validation feedback and focus movement. Forbidden/configuration failure, unavailable backend, timeout, definite refusal, and unknown acceptance remain distinct. Editable data survives local rejection. Uncertain requests are never automatically replayed and direct the user to check the web library, not an API list endpoint.
+5. **E5 — Lifetime:** An accepted import remains backend-owned when the popup/browser closes. Reopening performs a fresh extraction, does not replay an old approval, and introduces no persistent submission history or background progress feature.
+6. **E6 — Safety and accessibility:** Untrusted text/links/responses cannot inject HTML or navigate outside the configured backend. Permissions remain constrained as described above. Import is the prominent primary action; Copy URL is secondary. Controls and feedback remain keyboard-accessible and robust with long metadata/URLs, with live-region feedback where implemented.
+7. **E7 — Regression:** Existing supported-page extraction, ambiguity/staleness protection, timeout/cancellation, missing optional metadata, and production build behavior remain intact. Copy URL copies the exact hidden playlist URL and reports success only after the write succeeds; failure preserves the result and permits another explicit copy attempt. No extension-side media requests occur. Malformed identifiers/messages, missing/ambiguous players, unreadable pages, and invalid playlist URLs fail closed.
+8. **E8 — Source and cover extraction:** The source-page URL identifies the current book-details page. An unambiguous cover URL from that page is prefilled; missing, malformed, or ambiguous cover data leaves the optional field blank without failing extraction or blocking Import. Edited/cleared cover values determine submission. Cover extraction stays bound to the current material, makes no image request, and does not broaden supported source domains.
 
-1. **E1 — Approval gate:** Extraction/opening/editing alone never submits. All five metadata fields are visible and editable without expanding a section; the playlist URL and filename are absent from the popup. Missing title/author blocks import but not valid extraction/copy. User edits determine the submitted metadata, with source/playlist URLs kept distinct and no suggested filename/path sent.
-2. **E2 — Submission:** One approval issues the protected JSON:API request with the specified media type, resource type, and attribute envelope to the configured backend, repeated activation is disabled while pending, and no content-script message can authorize arbitrary fetches or destinations.
-3. **E3 — Acceptance:** Only a valid 201 JSON:API response with the expected resource type, identity, state, and relative web path shows **Import accepted** and the same-origin **Open in Sound Shelf** link. The popup stays open, no navigation happens automatically, and further submission is disabled for that popup session. Success does not imply ready/completed audio. Malformed/unexpected responses cannot show false success.
-4. **E4 — Errors and uncertainty:** Native JSON:API `errors`, including field `source.pointer` values, map to actionable validation feedback. Forbidden/configuration failure, unavailable backend, timeout, and unknown acceptance remain distinct. Editable data survives local rejection; uncertain requests are never automatically replayed and direct the user to check the web library, not an API list endpoint.
-5. **E5 — Lifetime:** An accepted import remains backend-owned when the popup/browser closes. Reopening does not replay an old approval; no persistent history/background progress feature is introduced.
-6. **E6 — Safety and accessibility:** Untrusted text/links/responses cannot inject HTML or navigate outside the configured backend. Permissions are constrained and the required request-header integration works. Import is the prominent primary action; Copy URL is a small secondary button. Controls and feedback remain accessible with long metadata/URLs.
-7. **E7 — Regression:** Existing supported-page extraction, ambiguity/staleness protection, timeout/cancellation, missing optional metadata, and production build checks continue to pass. Copy URL copies the exact hidden playlist URL and reports success only after the write succeeds; failure preserves the result and permits another explicit copy attempt. No extension-side media requests occur.
-8. **E8 — Source and cover extraction:** The source-page URL identifies the current book-details page. An unambiguous cover URL from that book's page is prefilled; missing, malformed, or ambiguous cover data leaves the optional field blank without failing extraction or blocking import. Edited or cleared cover values determine the submission. Cover extraction stays bound to the current material, makes no image request, and does not broaden supported source domains.
+Tracked verification evidence:
 
-Also verify the installed Chrome extension on a representative helsbib.dk page with permission to use the signed-in session: check source/cover extraction, review/edit the visible fields, explicitly submit to the real backend, inspect the protected request/response, and confirm the popup stays open with acceptance feedback and a working item link. Confirm no automatic navigation or further submission after acceptance, close the popup, find the same item in the web library, and confirm processing continues. Check the primary/secondary button hierarchy, console/network failures, keyboard operation, and Copy URL regression. Do not save private session data or signed URLs as fixtures.
+- [extension/docs/verification.md](extension/docs/verification.md) records repeated automated results and the authorized installed-extension same-day run. In the [installed-extension end-to-end run](extension/docs/verification.md#installed-extension-end-to-end-same-day-authorized-run), the configured popup was driven as an extension page with its `?tabUrl=` selector against a real authorized page: extraction ran through production content-script code, the operator supplied the missing author, exactly one POST was sent, a validated 201 was received, and the returned item URL opened successfully. That run proves acceptance/lifetime behavior, not a second real import or completed audio.
+- The separate [toolbar action popup + keyboard + Copy URL record](extension/docs/verification.md#toolbar-action-popup--keyboard--copy-url-operator-assisted) covers real active-tab extraction, focus order, disabled-Import behavior, and trusted keyboard activation of Copy URL. It did not submit through the toolbar popup, did not keyboard-activate an enabled Import control, and did not verify exact clipboard equality. Keep those distinctions.
+- [backend/docs/local-media.md#the-hls-import-path](backend/docs/local-media.md#the-hls-import-path) records controlled backend HLS import evidence, not extension-driven live acquisition. [backend/docs/local-media.md#observed-result-on-the-authorized-recording](backend/docs/local-media.md#observed-result-on-the-authorized-recording) is historical standalone acquisition evidence only, and [backend/docs/local-media.md#u14-real-browser-evidence-and-limits](backend/docs/local-media.md#u14-real-browser-evidence-and-limits) records upload/browser evidence rather than HLS. Do not combine those records into a completed extension-driven real HLS import.
 
 ## Boundaries
 
-- **Always:** Follow [initiative boundaries](SPEC.md#boundaries), preserve extraction safeguards, require explicit approval, validate responses, and distinguish accepted/ready/unknown outcomes.
-- **Ask first:** Add source domains, scraping requirements beyond the approved source-page/cover extraction, persistent settings/history, unplanned dependencies/permissions, auto-retry/idempotency infrastructure, or destination integrations.
-- **Never:** Fetch audiobook media/playlists, forward source sessions, submit before approval, auto-replay uncertain requests, loosen backend CORS globally, or claim acceptance means a finished master.
+- **Always:** Follow [initiative boundaries](SPEC.md#boundaries), keep extraction limited to authorized pages, keep submission explicit, and preserve useful user-visible failure distinction without logging sensitive URLs/payloads.
+- **Ask first:** Add a browser source, endpoint, permission, background service worker behavior, stored client state, progress polling, keyboard command, or page automation beyond the current player interaction.
+- **Never:** Reproduce extraction/API types in backend code, extract media bytes or cookies, auto-import, retry without user intent, or treat the popup as the progress/download interface.

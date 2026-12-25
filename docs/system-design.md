@@ -7,12 +7,12 @@ Status: Agreed design decisions.
 Build usable personal software in one application. Apply KISS and YAGNI: ordinary modules are sufficient; no separate services, source/provider registry, plugin framework, or generic workflow engine is needed. A module does not need a dedicated process merely because it has a separate responsibility.
 
 - Phoenix owns the web interface.
-- Ash owns persistent resources and business actions in `SoundShelf.Library`, initially `Library.Audiobook` backed by `audiobooks`.
+- Ash owns persistent resources and business actions in `SoundShelf.Library` and `SoundShelf.Yoto`.
 - APIs should be exposed via Ash packages, e.g. AshJsonApi.
 - Postgres owns records and file references; local disk owns audio files.
 - Oban owns durable scheduling, execution attempts, and retries. Workers translate processing outcomes into job success/failure.
 - Technical acquisition, FFmpeg/FFprobe execution, probing, preparation, cover handling, and storage operations return results. Ash actions own persistent changes. Elixir coordinates external media executables.
-- Downloads and approved external delivery workers read the master without changing it.
+- Downloads and Yoto delivery/append read the owned master through Library/Storage contracts rather than client-supplied paths.
 
 Keep long-running media work outside database transactions; use short actions for activity and lifecycle updates. Acceptance and manual retry connect to transactional job insertion through Ash hooks, as required by the [backend contract](../SPEC-audiobook-backend.md).
 
@@ -24,7 +24,7 @@ One library record represents the audiobook independently of execution history. 
 
 Serial processing is a simplicity policy, not a measured capacity limit; longer waits for batches are an accepted tradeoff. Do not add resource allocation or parallel-processing controls initially.
 
-Repeating acquisition/preparation avoids the orchestration complexity of segment recovery and stage checkpoints. Standard Oban facilities and exceptional manual intervention keep recovery bounded without promising automatic repair after every crash. Queue/attempt policy and recovery obligations are defined in the [backend retry contract](../SPEC-audiobook-backend.md#acceptance-and-retries).
+Bounded re-execution avoids the orchestration complexity of segment recovery and stage checkpoints. Where the worker has already retained a source, retry reuses that source rather than silently acquiring a different one; there are still no resumable stage checkpoints. Standard Oban facilities and exceptional manual intervention keep recovery bounded without promising automatic repair after every crash. Queue/attempt policy and recovery obligations are defined in the [backend retry contract](../SPEC-audiobook-backend.md#acceptance-and-retries).
 
 ### Lifecycle rationale
 
@@ -34,17 +34,21 @@ AshStateMachine enforces action transitions, not FFmpeg execution, filesystem tr
 
 Prefer [generated lifecycle diagrams](https://hexdocs.pm/ash_state_machine/Mix.Tasks.AshStateMachine.GenerateFlowCharts.html) from resource transitions.
 
-## External creation is not exactly-once
+## External writes are not exactly-once
 
 Yoto playlist creation has no documented idempotency key. The delivery worker therefore claims `pending -> creating` atomically, performs one create POST, and treats transport loss, timeout, malformed replies and unproven HTTP errors as ambiguous rather than rejected. `creating` and `unknown` preserve that ambiguity; ordinary retry is reserved for failures known to have happened before create.
 
-There are exactly two manual resolutions for create delivery: attach a positively confirmed existing playlist ID/title, or explicitly authorize one replacement job after a positively confirmed absence. Both are shell-only operator actions with the no-active-job and no-existing-association checks inside the atomic write. There is no repair UI, automated reconciliation or exactly-once promise because the provider does not supply the evidence those mechanisms would need. The separate append capability has its own narrow stranded-row sweep and target holds; it does not rewrite an uncertain update. The tested create procedure is in the [Yoto operations runbook](../backend/docs/yoto.md#operations-runbook-174).
+There are exactly two manual delivery resolutions: attach a positively confirmed existing playlist ID/title, or explicitly authorize one replacement job after a positively confirmed absence. Both are shell-only operator actions with the no-active-job and no-existing-association checks inside the atomic write. Delivery has no repair UI, sweeper, automated reconciliation or exactly-once promise because the provider does not supply the evidence those mechanisms would need. The tested procedure is in the [Yoto operations runbook](../backend/docs/yoto.md#operations-runbook-174).
+
+Existing-playlist append applies the same uncertainty discipline to an update: one claimed `POST /content` with `cardId`, never a create fallback or rewrite, then read-only canonical verification of addition and normalized preservation evidence. Append does have a narrow sweep for rows whose jobs are observably stranded — re-enqueue only pre-write pending work and mark stranded writes unconfirmed — but it never reconciles by writing again. Its durable target hold, digest exclusions, and residual evidence limits are in [SPEC-yoto-append.md](../SPEC-yoto-append.md).
 
 ## A master is the finished file
 
-Keep one permanent master per audiobook, not a raw archive plus a listening copy. Downloads and approved external uploads use it directly. Destination-specific conversion is justified only by an actual integration and must leave the master unchanged.
+Keep one permanent master per audiobook, not a raw archive plus a listening copy. Downloads and Yoto uploads use it directly. Destination-specific conversion is justified only by an actual integration and must leave the master unchanged.
 
 Readable author/title folders and filenames make the collection independently usable without a filesystem catalogue or the running application. Internal IDs remain independent of paths. The [backend storage contract](../SPEC-audiobook-backend.md#execution-preparation-and-storage) owns layout, collision handling, retry identity, safe publication, and cleanup requirements.
+
+Private mutation boundaries are deliberate architecture, not incidental module layout: Library owns state and trusted context, Media owns production/verification, and Storage owns private-tree allocation, publication, replacement, stable views, and cleanup. Initial publication is an exclusive hard link; verified post-publication replacement is atomic. Chapter writes are the legitimate post-publication replacement path and keep chapter backups/restore claims under strict ownership and sweep rules. Yoto owns its own Ash state and may consume Library's owned-media contract plus Storage's stable-view/Audio contracts; Library does not depend on Yoto, and Media may use Storage/Audio rather than the reverse. Yoto upload readers use a stable-view hard link so size, probe, checksum, and upload observe one master version. Media's source and preservation contracts are distinct typed verification contracts; neither proves original-book completeness. The vocabulary is in [GLOSSARY.md](../GLOSSARY.md), enforcement in [backend/.reach.exs](../backend/.reach.exs), and implementation detail in [backend/docs/local-media.md](../backend/docs/local-media.md).
 
 Audiobook normalization generally decodes and re-encodes compressed audio. Preserving the source codec avoids a blanket conversion policy; it does not make normalization lossless. Acquisition should prefer FFmpeg HLS stream copying into a suitable intermediate container, avoiding lossy intermediate encoding. That copy has to happen locally: FFmpeg does not download the playlist, the key or the segments. An illustrative FFmpeg command that fetches remote input is not a safe production recipe.
 
