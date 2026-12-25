@@ -12,7 +12,7 @@ const PREVIEW_LEAD_MS = 2000
 
 export const ChapterPlayer = {
   mounted() {
-    this.audio = this.el.querySelector("audio")
+    this.audio = null
     this.previewSequence = 0
     this.previewSettled = true
     this.scanStartedAt = null
@@ -23,9 +23,7 @@ export const ChapterPlayer = {
     this.onClick = (event) => this.clicked(event)
     this.onMediaError = () => this.mediaError()
     this.el.addEventListener("click", this.onClick)
-    if (this.audio && typeof this.audio.addEventListener === "function") {
-      this.audio.addEventListener("error", this.onMediaError)
-    }
+    this.bindAudio()
 
     if (typeof this.handleEvent === "function") {
       this.storeScanEvent = this.handleEvent("store_chapter_scan", (payload) => {
@@ -48,6 +46,7 @@ export const ChapterPlayer = {
   },
 
   updated() {
+    this.bindAudio()
     this.maybeLoadChapterScan()
     this.updateScanTimer()
     this.restoreFocusFallback()
@@ -62,6 +61,16 @@ export const ChapterPlayer = {
       this.removeHandleEvent(this.storeScanEvent)
     }
     this.clearScanTimer()
+  },
+
+  bindAudio() {
+    const audio = this.el.querySelector("audio")
+    if (audio === this.audio) return
+    if (this.audio) this.audio.removeEventListener("error", this.onMediaError)
+    this.audio = audio
+    this.previewSequence += 1
+    this.previewSettled = true
+    if (this.audio) this.audio.addEventListener("error", this.onMediaError)
   },
 
   clicked(event) {
@@ -194,11 +203,14 @@ export const ChapterPlayer = {
   unmarkFallback(index) {
     const buttons = this.all("#chapter-marks [data-unmark]")
     if (buttons.length > 0) return buttons[Math.min(index, buttons.length - 1)]
-    return this.find("[data-mark-start]")
+    return this.find("[data-mark-start]") || this.find("#chapter-operation-status")
   },
 
   maybeLoadChapterScan() {
-    if (this.el.getAttribute("data-scan-cache-eligible") !== "true") return
+    if (this.el.getAttribute("data-scan-cache-eligible") !== "true") {
+      this.requestedScanTokens.clear()
+      return
+    }
 
     const bookId = this.el.getAttribute("data-book-id")
     const token = this.el.getAttribute("data-scan-token")

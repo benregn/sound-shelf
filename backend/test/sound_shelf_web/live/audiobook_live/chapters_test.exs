@@ -352,9 +352,7 @@ defmodule SoundShelfWeb.AudiobookLive.ChaptersTest do
 
       session
       |> click_button("Scan for quiet gaps")
-      |> assert_has("#chapter-scan-failed", text: "audio changed while scanning", timeout: 10_000)
-      |> assert_has("#chapter-marks li", count: 1)
-      |> assert_has("#chapter-marks li", text: "0:01", count: 1)
+      |> assert_has("#chapters-unavailable", timeout: 10_000)
 
       assert [%{position_ms: 1_000}] = Library.list_chapter_marks!(ready.id)
 
@@ -364,6 +362,7 @@ defmodule SoundShelfWeb.AudiobookLive.ChaptersTest do
       File.chmod!(master_path, 0o600)
 
       session
+      |> invalidate_chapters(ready)
       |> mark_at(2_000)
       |> assert_has("#chapter-marks li", count: 2)
       |> refute_has("#chapter-write-error")
@@ -394,6 +393,62 @@ defmodule SoundShelfWeb.AudiobookLive.ChaptersTest do
   end
 
   describe "reopening a completed scan" do
+    test "a same-second in-place edit invalidates the old scan and allows a rescan", %{
+      conn: conn,
+      storage_root: storage_root,
+      input_root: input_root
+    } do
+      %{ready: ready, absolute_master_path: path} = gapped_book(storage_root, input_root)
+      {_output, 0} = System.cmd("touch", ["-d", "@1700000000.1", path])
+      {:ok, before} = File.lstat(path, time: :posix)
+      old_scan = cached_scan(path, ready.id, positions_ms: [1_000], total: 1)
+
+      session =
+        conn
+        |> visit("/audiobooks/#{ready.id}/chapters")
+        |> load_cached_scan(old_scan)
+        |> assert_has("#suggestion-1000")
+
+      {:ok, file} = :file.open(path, [:read, :write, :binary, :raw])
+      {:ok, <<byte>>} = :file.pread(file, before.size - 1, 1)
+      :ok = :file.pwrite(file, before.size - 1, <<Bitwise.bxor(byte, 1)>>)
+      :ok = :file.close(file)
+      {_output, 0} = System.cmd("touch", ["-d", "@1700000000.2", path])
+      {:ok, after_edit} = File.lstat(path, time: :posix)
+
+      assert {before.inode, before.size, before.mtime} ==
+               {after_edit.inode, after_edit.size, after_edit.mtime}
+
+      refute old_scan["master_token"] == master_identity_token(path)
+
+      session
+      |> click_button("Scan again")
+      |> assert_has("#chapter-scan-failed", text: "audio changed while scanning", timeout: 10_000)
+      |> refute_has("#suggestion-1000")
+      |> click_button("Scan again")
+      |> assert_has("#chapter-suggestions", timeout: 10_000)
+      |> assert_has("#chapter-scan-status", text: "Scan complete")
+    end
+
+    test "a transient unavailable master retains its scan when it returns", %{
+      conn: conn,
+      storage_root: storage_root,
+      input_root: input_root
+    } do
+      %{ready: ready, absolute_master_path: path} = gapped_book(storage_root, input_root)
+
+      session =
+        conn
+        |> visit("/audiobooks/#{ready.id}/chapters")
+        |> load_cached_scan(cached_scan(path, ready.id, positions_ms: [1_000], total: 1))
+        |> assert_has("#suggestion-1000")
+
+      File.rename!(path, path <> ".temporarily-unavailable")
+      session |> invalidate_chapters(ready) |> assert_has("#chapters-unavailable")
+      File.rename!(path <> ".temporarily-unavailable", path)
+      session |> invalidate_chapters(ready) |> assert_has("#suggestion-1000")
+    end
+
     test "a valid cached scan is restored without scanning again", %{
       conn: conn,
       storage_root: storage_root,
@@ -493,7 +548,7 @@ defmodule SoundShelfWeb.AudiobookLive.ChaptersTest do
       |> assert_has("#chapter-suggestions li", count: 3)
     end
 
-    test "a failed rescan keeps the previous suggestions and the marks", %{
+    test "a changed unprobeable master removes old suggestions without losing marks", %{
       conn: conn,
       storage_root: storage_root,
       input_root: input_root
@@ -512,10 +567,10 @@ defmodule SoundShelfWeb.AudiobookLive.ChaptersTest do
 
       session
       |> click_button("Scan again")
-      |> assert_has("#chapter-scan-failed", text: "audio changed while scanning", timeout: 10_000)
-      |> assert_has("#chapter-scan-previous", text: "Showing the previous scan")
-      |> assert_has("#chapter-suggestions li", count: 3)
-      |> assert_has("#chapter-marks li", count: 1)
+      |> assert_has("#chapters-unavailable", timeout: 10_000)
+      |> refute_has("#chapter-suggestions")
+
+      assert [%{position_ms: 1_000}] = Library.list_chapter_marks!(ready.id)
     end
   end
 
@@ -816,6 +871,36 @@ defmodule SoundShelfWeb.AudiobookLive.ChaptersTest do
       |> assert_has("#mark-start-button")
       |> mark_at(4_000)
       |> assert_has("#chapter-marks li", count: 3)
+    end
+
+    test "a cancelled save after replacement reports the actual chaptered file", %{
+      conn: conn,
+      storage_root: storage_root,
+      input_root: input_root
+    } do
+      %{ready: ready} = chapterless_book(storage_root, input_root)
+
+      session =
+        conn
+        |> visit("/audiobooks/#{ready.id}/chapters")
+        |> mark_at(1_000)
+        |> click_button("#save-chapters-button", "Save chapters to file")
+        |> assert_has("#chapters-saving")
+
+      job = chapter_job(ready)
+
+      assert :ok =
+               ChapterWriteWorker.perform(%Oban.Job{args: %{"audiobook_id" => ready.id}},
+                 root: storage_root
+               )
+
+      set_chapter_job_state(job, "cancelled")
+
+      session
+      |> invalidate_chapters(ready)
+      |> assert_has("#chapters-saved")
+      |> assert_has("#chapter-operation-failed", text: "file currently has embedded chapters")
+      |> refute_has("#chapter-operation-failed", text: "could not be saved")
     end
 
     test "an already replaced restore keeps the draft frozen while the job retries", %{
@@ -1367,7 +1452,15 @@ defmodule SoundShelfWeb.AudiobookLive.ChaptersTest do
 
   defp master_identity_token(path) do
     {:ok, %File.Stat{type: :regular} = stat} = File.lstat(path, time: :posix)
-    identity = {stat.major_device, stat.minor_device, stat.inode, stat.size, stat.mtime}
+
+    {executable, args} =
+      case :os.type() do
+        {:unix, :darwin} -> {"/usr/bin/stat", ["-f", "%.9Fm", "--", path]}
+        {:unix, :linux} -> {"stat", ["-c", "%y", "--", path]}
+      end
+
+    {mtime, 0} = System.cmd(executable, args)
+    identity = {stat.major_device, stat.minor_device, stat.inode, stat.size, String.trim(mtime)}
 
     identity
     |> :erlang.term_to_binary()

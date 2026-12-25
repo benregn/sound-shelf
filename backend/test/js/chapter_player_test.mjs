@@ -199,6 +199,27 @@ test("a click on the mark button pushes the current playback time in millisecond
   assert.deepEqual(pushed, [["mark_start", {position_ms: 61832}]])
 })
 
+test("rebinds the player when it appears or is replaced", () => {
+  const {el, audio} = frame()
+  el.children = []
+  const {hook, pushed} = mount(el)
+  el.children = [audio]
+  audio.parent = el
+  audio.currentTime = 3
+  hook.updated()
+  clickChild(el, {"data-mark-start": ""})
+  assert.deepEqual(pushed, [["mark_start", {position_ms: 3000}]])
+  const replacement = frame().audio
+  replacement.currentTime = 5
+  el.children = [replacement]
+  replacement.parent = el
+  hook.updated()
+  clickChild(el, {"data-mark-start": ""})
+  assert.deepEqual(pushed.at(-1), ["mark_start", {position_ms: 5000}])
+  assert.equal(audio.listeners.error.length, 0)
+  assert.equal(replacement.listeners.error.length, 1)
+})
+
 test("a click unrelated to the player controls pushes nothing", () => {
   const {el} = frame()
   const {pushed} = mount(el)
@@ -330,6 +351,25 @@ test("a stored scan is loaded once for an eligible draft token", () => {
   })
 })
 
+test("a scan can reopen after draft eligibility returns", () => {
+  const {el} = frame()
+  el.setAttribute("data-book-id", "book-a")
+  el.setAttribute("data-scan-token", "token-a")
+  el.setAttribute("data-scan-cache-eligible", "true")
+  const stored = scanPayload()
+  const storage = memoryStorage()
+  withStorage(storage, () => {
+    const {pushed, hook} = mount(el)
+    storage.setItem("sound-shelf:chapter-scan:v1:book-a", JSON.stringify(stored))
+    el.setAttribute("data-scan-cache-eligible", "false")
+    hook.updated()
+    el.setAttribute("data-scan-cache-eligible", "true")
+    hook.updated()
+    hook.updated()
+    assert.deepEqual(pushed, [["load_chapter_scan", stored]])
+  })
+})
+
 test("a reconnect offers the stored scan to the new connection once", () => {
   const {el} = frame()
   el.setAttribute("data-book-id", "book-a")
@@ -443,6 +483,35 @@ test("a successful unmark focuses the next row's unmark button", () => {
   hook.updated()
 
   assert.equal(globalThis.document.activeElement, second)
+  if (previousDocument === undefined) delete globalThis.document
+  else globalThis.document = previousDocument
+})
+
+test("a removed draft moves unmark focus to the operation status", () => {
+  const {el} = frame()
+  const marks = new FakeElement()
+  marks.attributes.id = "chapter-marks"
+  const row = new FakeElement()
+  row.kind = "li"
+  const unmark = new FakeElement()
+  unmark.attributes["data-unmark"] = ""
+  const status = new FakeElement()
+  status.attributes.id = "chapter-operation-status"
+  row.children = [unmark]
+  unmark.parent = row
+  marks.children = [row]
+  row.parent = marks
+  el.children.push(marks, status)
+  marks.parent = el
+  status.parent = el
+  const previousDocument = globalThis.document
+  globalThis.document = {activeElement: unmark, body: new FakeElement(), contains: () => false}
+  const {hook} = mount(el)
+  hook.beforeUpdate()
+  el.children = [status]
+  globalThis.document.activeElement = globalThis.document.body
+  hook.updated()
+  assert.equal(globalThis.document.activeElement, status)
   if (previousDocument === undefined) delete globalThis.document
   else globalThis.document = previousDocument
 })
