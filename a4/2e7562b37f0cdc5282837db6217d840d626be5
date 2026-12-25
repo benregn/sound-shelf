@@ -1,0 +1,39 @@
+docs/decisions/0001-yoto-authorization-code-flow.md
+  s_30a2a07a21da4f::t_60b7cf25d82284 41
+backend/docs/local-media.md
+  s_30a2a07a21da4f::t_21478559318f64 635
+backend/docs/yoto.md
+  s_30a2a07a21da4f::t_3b0f828609cd53 119-127,230-233,319-322
+  s_30a2a07a21da4f::t_85f1c6bf1a20ba 26-27,476-483,539,541-545,571-574
+SPEC-yoto-append.md
+  s_30a2a07a21da4f::t_8b664f7a65d261 22
+SPEC-audiobook-backend.md
+  s_30a2a07a21da4f::t_99ccdf67ba08a9 39,87
+  s_30a2a07a21da4f::t_98833a0b65acec 88
+SPEC-yoto-connection.md
+  s_30a2a07a21da4f::t_f414a9e2131919 5
+  s_30a2a07a21da4f::t_20c417390638e9 49-50
+SPEC-yoto-delivery.md
+  s_30a2a07a21da4f::t_f922ee00648015 42
+  s_30a2a07a21da4f::t_664659e601d783 5,172
+SPEC-extension-import.md
+  s_30a2a07a21da4f::t_4c82e2e011724d 35
+SPEC.md
+  s_30a2a07a21da4f::t_f2c74e58879fdb 30
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a42e7562b37f0cdc5282837db6217d840d626be5",
+  "prompts": {},
+  "sessions": {
+    "s_30a2a07a21da4f": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a2aa68-ab82-7768-a796-13182b661242",
+        "model": "swe-2-1"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
