@@ -21,6 +21,7 @@ defmodule SoundShelfWeb.AudiobookLive.ChaptersTest do
 
   alias SoundShelf.Library
   alias SoundShelf.Library.ChapterWriteWorker
+  alias SoundShelf.Media
   alias SoundShelf.MediaFixtures
 
   setup %{conn: conn} do
@@ -182,8 +183,15 @@ defmodule SoundShelfWeb.AudiobookLive.ChaptersTest do
 
       conn
       |> visit("/audiobooks/#{ready.id}/chapters")
+      |> mark_at(1_000)
       |> assert_has("audio#chapter-audio[controls]")
       |> assert_has("button#mark-start-button", text: "Mark start here")
+      |> assert_has("a[href='#chapter-scan-section']")
+      |> assert_has("#chapter-scan-section[tabindex='-1']")
+      |> assert_has("a[href='#chapter-marks-section']")
+      |> assert_has("#chapter-marks-section[tabindex='-1']")
+      |> assert_has("a[href='#chapter-save-section']")
+      |> assert_has("#chapter-save-section[tabindex='-1']")
     end
 
     test "the preview route of the player is the owned inline master", %{
@@ -344,7 +352,7 @@ defmodule SoundShelfWeb.AudiobookLive.ChaptersTest do
 
       session
       |> click_button("Scan for quiet gaps")
-      |> assert_has("#chapter-scan-failed", text: "could not be completed", timeout: 10_000)
+      |> assert_has("#chapter-scan-failed", text: "audio changed while scanning", timeout: 10_000)
       |> assert_has("#chapter-marks li", count: 1)
       |> assert_has("#chapter-marks li", text: "0:01", count: 1)
 
@@ -382,6 +390,220 @@ defmodule SoundShelfWeb.AudiobookLive.ChaptersTest do
       |> assert_has("#chapter-marks li", count: 1)
 
       assert [%{position_ms: 1_000}] = Library.list_chapter_marks!(ready.id)
+    end
+  end
+
+  describe "reopening a completed scan" do
+    test "a valid cached scan is restored without scanning again", %{
+      conn: conn,
+      storage_root: storage_root,
+      input_root: input_root
+    } do
+      %{ready: ready, absolute_master_path: master_path} = gapped_book(storage_root, input_root)
+
+      conn
+      |> visit("/audiobooks/#{ready.id}/chapters")
+      |> load_cached_scan(cached_scan(master_path, ready.id, positions_ms: [1_000, 6_000], total: 2))
+      |> assert_has("#chapter-scan-status", text: "Reopened the last completed scan")
+      |> assert_has("#chapter-suggestions li", count: 3)
+      |> assert_has("#suggestion-1000", text: "0:01")
+      |> assert_has("#suggestion-6000", text: "0:06")
+      |> refute_has("#chapter-scan-failed")
+    end
+
+    test "a cached empty scan restores as empty success plus the book start", %{
+      conn: conn,
+      storage_root: storage_root,
+      input_root: input_root
+    } do
+      %{ready: ready, absolute_master_path: master_path} = gapped_book(storage_root, input_root)
+
+      conn
+      |> visit("/audiobooks/#{ready.id}/chapters")
+      |> load_cached_scan(cached_scan(master_path, ready.id, positions_ms: [], total: 0))
+      |> assert_has("#chapter-scan-empty", text: "No quiet gaps found")
+      |> assert_has("#chapter-suggestions li", count: 1)
+      |> assert_has("#suggestion-0", text: "0:00")
+    end
+
+    test "a cached truncated scan keeps its count separate from the book start", %{
+      conn: conn,
+      storage_root: storage_root,
+      input_root: input_root
+    } do
+      %{ready: ready, absolute_master_path: master_path} = gapped_book(storage_root, input_root)
+
+      conn
+      |> visit("/audiobooks/#{ready.id}/chapters")
+      |> load_cached_scan(cached_scan(master_path, ready.id, positions_ms: [1_000], total: 2, truncated: true))
+      |> assert_has("#chapter-scan-truncated", text: "Showing 1 of 2 quiet-gap suggestions")
+      |> assert_has("#chapter-suggestions li", count: 2)
+    end
+
+    test "stale, malformed, oversized and out-of-range cache payloads are ignored", %{
+      conn: conn,
+      storage_root: storage_root,
+      input_root: input_root
+    } do
+      %{ready: ready, absolute_master_path: master_path} = gapped_book(storage_root, input_root)
+      session = visit(conn, "/audiobooks/#{ready.id}/chapters")
+
+      invalid_payloads = [
+        cached_scan(master_path, "another-book", []),
+        cached_scan(master_path, ready.id, master_token: "stale-token"),
+        cached_scan(master_path, ready.id, version: 2),
+        cached_scan(master_path, ready.id, positions_ms: [0]),
+        cached_scan(master_path, ready.id, positions_ms: [2_000, 1_000]),
+        cached_scan(master_path, ready.id, positions_ms: [1_000, 1_000]),
+        cached_scan(master_path, ready.id, positions_ms: [999_999], total: 1),
+        cached_scan(master_path, ready.id, positions_ms: Enum.to_list(1..151), total: 151),
+        cached_scan(master_path, ready.id, positions_ms: [1_000, 6_000], total: 1),
+        cached_scan(master_path, ready.id, positions_ms: [1_000], total: 1, truncated: true),
+        cached_scan_without_positions(master_path, ready.id)
+      ]
+
+      session =
+        Enum.reduce(invalid_payloads, session, fn payload, page ->
+          load_cached_scan(page, payload)
+        end)
+
+      session
+      |> refute_has("#chapter-suggestions")
+      |> refute_has("#chapter-scan-failed")
+      |> assert_has("#chapter-scan-status", text: "No quiet-gap scan has run yet")
+    end
+
+    test "a fresh scan wins over a cache load for the same page", %{
+      conn: conn,
+      storage_root: storage_root,
+      input_root: input_root
+    } do
+      %{ready: ready, absolute_master_path: master_path} = gapped_book(storage_root, input_root)
+
+      session =
+        conn
+        |> visit("/audiobooks/#{ready.id}/chapters")
+        |> click_button("Scan for quiet gaps")
+        |> load_cached_scan(cached_scan(master_path, ready.id, positions_ms: [1_000], total: 1))
+        |> assert_has("#chapter-suggestions", timeout: 10_000)
+
+      session
+      |> assert_has("#chapter-scan-status", text: "Scan complete")
+      |> refute_has("#suggestion-1000")
+      |> assert_has("#chapter-suggestions li", count: 3)
+    end
+
+    test "a failed rescan keeps the previous suggestions and the marks", %{
+      conn: conn,
+      storage_root: storage_root,
+      input_root: input_root
+    } do
+      %{ready: ready, absolute_master_path: master_path} = gapped_book(storage_root, input_root)
+
+      session =
+        conn
+        |> visit("/audiobooks/#{ready.id}/chapters")
+        |> mark_at(1_000)
+        |> click_button("Scan for quiet gaps")
+        |> assert_has("#chapter-suggestions", timeout: 10_000)
+        |> assert_has("#chapter-suggestions li", count: 3)
+
+      File.write!(master_path, "these bytes are not a media file at all, not even close")
+
+      session
+      |> click_button("Scan again")
+      |> assert_has("#chapter-scan-failed", text: "audio changed while scanning", timeout: 10_000)
+      |> assert_has("#chapter-scan-previous", text: "Showing the previous scan")
+      |> assert_has("#chapter-suggestions li", count: 3)
+      |> assert_has("#chapter-marks li", count: 1)
+    end
+  end
+
+  describe "comparing and correcting marks" do
+    test "marked starts carry preview positions and draft spacing", %{
+      conn: conn,
+      storage_root: storage_root,
+      input_root: input_root
+    } do
+      %{ready: ready} = chapterless_book(storage_root, input_root)
+
+      conn
+      |> visit("/audiobooks/#{ready.id}/chapters")
+      |> mark_at(1_001)
+      |> mark_at(2_000)
+      |> assert_has("#chapter-marks button[data-preview-ms='1001']")
+      |> assert_has("#chapter-marks button[data-preview-ms='2000']")
+      |> assert_has("#chapter-marks", text: "0:01.001")
+      |> assert_has("#chapter-marks", text: "Draft spacing: 999 ms to the next start")
+      |> assert_has("#chapter-marks", text: "Draft spacing: 10 s to the end of the book")
+    end
+
+    test "exact candidate matches are marked while close candidates stay markable", %{
+      conn: conn,
+      storage_root: storage_root,
+      input_root: input_root
+    } do
+      %{ready: ready, absolute_master_path: master_path} = gapped_book(storage_root, input_root)
+
+      conn
+      |> visit("/audiobooks/#{ready.id}/chapters")
+      |> mark_at(6_000)
+      |> load_cached_scan(cached_scan(master_path, ready.id, positions_ms: [6_000, 6_001], total: 2))
+      |> assert_has("#suggestion-6000", text: "Marked · Chapter 1")
+      |> assert_has("#suggestion-6000 button[aria-disabled='true']", text: "Mark")
+      |> refute_has("#suggestion-6001", text: "Marked · Chapter")
+      |> assert_has("#suggestion-6001 button[phx-click='mark_start']", text: "Mark")
+    end
+
+    test "mark and unmark announcements arrive only after the stored list is read back", %{
+      conn: conn,
+      storage_root: storage_root,
+      input_root: input_root
+    } do
+      %{ready: ready} = chapterless_book(storage_root, input_root)
+
+      session =
+        conn
+        |> visit("/audiobooks/#{ready.id}/chapters")
+        |> mark_at(1_000)
+        |> assert_has("#chapter-write-status", text: "Marked the chapter start at 0:01")
+
+      [mark] = Library.list_chapter_marks!(ready.id)
+
+      session
+      |> within("#mark-#{mark.id}", &click_button(&1, "Unmark"))
+      |> assert_has("#chapter-write-status", text: "Unmarked the chapter start at 0:01")
+      |> assert_has("#chapter-marks-empty")
+    end
+  end
+
+  describe "draft review rendering" do
+    test "a fractional duration makes the rounded-limit mark unsaveable", %{conn: conn} do
+      for codec <- ["mp3", "aac"] do
+        html = render_draft_review(conn, [12_345], 12.3451, codec)
+
+        assert element_text(html, "#save-review-invalid") =~
+                 "Remove the start at 0:12.345 or mark a slightly earlier position before saving."
+
+        refute element_exists?(html, "#save-chapters-button")
+        refute element_exists?(html, "#save-preview")
+      end
+    end
+
+    test "one millisecond below the rounded limit reviews the positive range and offers save", %{
+      conn: conn
+    } do
+      html = render_draft_review(conn, [12_344], 12.3451, "mp3")
+
+      assert element_text(html, "#save-preview") =~ "0:12.344 → 0:12.345"
+      assert element_exists?(html, "#save-chapters-button")
+    end
+
+    test "long times keep hours and milliseconds distinct", %{conn: conn} do
+      html = render_draft_review(conn, [3_723_456], 4_000.0, "mp3")
+
+      assert element_text(html, "#save-preview") =~ "1:02:03.456"
+      assert element_text(html, "#save-preview") =~ "4:36.544"
     end
   end
 
@@ -896,6 +1118,204 @@ defmodule SoundShelfWeb.AudiobookLive.ChaptersTest do
     end
   end
 
+  describe "chapter operation state refresh" do
+    test "active phases refresh through the current token and stop after confirmed settlement", %{
+      conn: conn,
+      storage_root: storage_root,
+      input_root: input_root
+    } do
+      %{ready: ready} = chapterless_book(storage_root, input_root)
+
+      session =
+        conn
+        |> visit("/audiobooks/#{ready.id}/chapters")
+        |> mark_at(1_000)
+        |> click_button("#save-chapters-button", "Save chapters to file")
+        |> assert_has("#chapters-saving")
+        |> assert_has("#chapter-operation-status", text: "queued")
+
+      job = latest_chapter_job(ready)
+      socket = live_socket(session)
+      assert timer = socket.assigns[:write_refresh_timer]
+
+      # A stale token is ignored: the one pending chain is still the same.
+      send(session.view.pid, {:refresh_chapter_write, make_ref()})
+      session = unwrap(session, &Phoenix.LiveViewTest.render/1)
+      assert live_socket(session).assigns[:write_refresh_timer].token == timer.token
+
+      set_chapter_job_state(job, "executing")
+      session = invalidate_chapters(session, ready)
+      assert_has(session, "#chapter-operation-status", text: "running")
+
+      set_chapter_job_state(job, "retryable")
+      session = invalidate_chapters(session, ready)
+      assert_has(session, "#chapter-operation-status", text: "waiting to retry")
+
+      assert :ok =
+               ChapterWriteWorker.perform(
+                 %Oban.Job{args: %{"audiobook_id" => ready.id}},
+                 root: storage_root
+               )
+
+      set_chapter_job_state(job, "completed")
+      send(session.view.pid, {:refresh_chapter_write, timer.token})
+
+      session
+      |> unwrap(&Phoenix.LiveViewTest.render/1)
+      |> assert_has("#chapter-operation-status", text: "chapters were saved")
+      |> assert_has("#chapters-saved")
+
+      assert live_socket(session).assigns[:write_refresh_timer] == nil
+    end
+
+    test "a retrying restore whose replacement notification was lost reads the chapterless file",
+         %{
+           conn: conn,
+           storage_root: storage_root,
+           input_root: input_root
+         } do
+      %{ready: ready} = chapterless_book(storage_root, input_root)
+
+      session =
+        conn
+        |> visit("/audiobooks/#{ready.id}/chapters")
+        |> mark_at(1_000)
+        |> click_button("#save-chapters-button", "Save chapters to file")
+        |> assert_has("#chapters-saving")
+
+      assert :ok =
+               ChapterWriteWorker.perform(
+                 %Oban.Job{args: %{"audiobook_id" => ready.id}},
+                 root: storage_root
+               )
+
+      ready
+      |> latest_chapter_job()
+      |> set_chapter_job_state("completed")
+
+      session =
+        session
+        |> invalidate_chapters(ready)
+        |> assert_has("#chapters-saved")
+        |> click_button("#restore-original-button", "Restore original file")
+        |> assert_has("#chapters-restoring")
+        |> assert_has("#chapter-operation-status", text: "queued")
+
+      restore_job = latest_chapter_job(ready)
+      {:ok, %{outcome: :available, reference: reference}} = Library.ready_master(ready.id)
+
+      Process.put(:restore_sync_count, 0)
+
+      sync_fun = fn _path ->
+        count = Process.get(:restore_sync_count, 0) + 1
+        Process.put(:restore_sync_count, count)
+        if count == 3, do: {:error, :sync_failed}, else: :ok
+      end
+
+      # The direct media operation is the lost-notification case: the third
+      # directory sync fails after the atomic rename, but no worker attempt
+      # broadcast reaches the open page.
+      assert {:error, :post_replace_sync_failed} =
+               Media.restore_original_master(reference,
+                 root: storage_root,
+                 sync_directory_fun: sync_fun
+               )
+
+      set_chapter_job_state(restore_job, "retryable")
+      socket = live_socket(session)
+      assert timer = socket.assigns[:write_refresh_timer]
+      send(session.view.pid, {:refresh_chapter_write, timer.token})
+
+      session =
+        session
+        |> unwrap(&Phoenix.LiveViewTest.render/1)
+        |> assert_has("#chapter-operation-status", text: "waiting to retry")
+        |> assert_has("#chapters-restoring")
+        |> assert_has("#restoring-file-chapterless", text: "no embedded chapters")
+        |> refute_has("#chapter-helper")
+        |> refute_has("#chapter-operation-status", text: "restored")
+
+      set_chapter_job_state(restore_job, "cancelled")
+      socket = live_socket(session)
+      assert retried_timer = socket.assigns[:write_refresh_timer]
+      send(session.view.pid, {:refresh_chapter_write, retried_timer.token})
+
+      session
+      |> unwrap(&Phoenix.LiveViewTest.render/1)
+      |> assert_has("#chapter-operation-failed", text: "restore job was cancelled")
+      |> assert_has("#chapter-operation-failed", text: "currently has no embedded chapters")
+      |> assert_has("#chapter-helper")
+      |> assert_has("#chapter-marks li", count: 1)
+      |> refute_has("#chapter-operation-status", text: "restored")
+
+      assert live_socket(session).assigns[:write_refresh_timer] == nil
+    end
+
+    test "a completed restore announces success only with the terminal job and chapterless file",
+         %{
+           conn: conn,
+           storage_root: storage_root,
+           input_root: input_root
+         } do
+      %{ready: ready, absolute_master_path: master_path} =
+        chapterless_book(storage_root, input_root)
+
+      original_token = master_identity_token(master_path)
+
+      session =
+        conn
+        |> visit("/audiobooks/#{ready.id}/chapters")
+        |> mark_at(1_000)
+        |> click_button("#save-chapters-button", "Save chapters to file")
+        |> assert_has("#chapters-saving")
+
+      assert :ok =
+               ChapterWriteWorker.perform(
+                 %Oban.Job{args: %{"audiobook_id" => ready.id}},
+                 root: storage_root
+               )
+
+      ready
+      |> latest_chapter_job()
+      |> set_chapter_job_state("completed")
+
+      session =
+        session
+        |> invalidate_chapters(ready)
+        |> assert_has("#chapters-saved")
+        |> click_button("#restore-original-button", "Restore original file")
+        |> assert_has("#chapters-restoring")
+
+      restore_job = latest_chapter_job(ready)
+
+      assert :ok =
+               ChapterWriteWorker.perform(
+                 %Oban.Job{args: %{"audiobook_id" => ready.id, "operation" => "restore"}},
+                 root: storage_root
+               )
+
+      set_chapter_job_state(restore_job, "completed")
+      :telemetry.execute([:oban, :job, :stop], %{}, %{state: :success, job: restore_job})
+
+      session
+      |> assert_has("#chapter-operation-status",
+        text: "original file was restored",
+        timeout: 2_000
+      )
+      |> assert_has("#chapter-helper")
+      |> assert_has("#chapter-marks li", count: 1)
+
+      # Restoration deliberately reuses the original inode, so the completed
+      # scan cached before the write is the scan of this file again.
+      assert master_identity_token(master_path) == original_token
+
+      session
+      |> load_cached_scan(cached_scan(master_path, ready.id, positions_ms: [1_000], total: 1))
+      |> assert_has("#chapter-scan-status", text: "Reopened the last completed scan")
+      |> assert_has("#chapter-suggestions li", count: 2)
+    end
+  end
+
   describe "the audiobook page" do
     test "offers the chapter helper of a ready audiobook", %{
       conn: conn,
@@ -915,6 +1335,72 @@ defmodule SoundShelfWeb.AudiobookLive.ChaptersTest do
   # pushes the same event the hook pushes.
   defp mark_at(session, position_ms) do
     unwrap(session, &render_hook(&1, "mark_start", %{"position_ms" => position_ms}))
+  end
+
+  # Browser storage is not available to PhoenixTest either. These events are
+  # exactly the validated payload shape the hook reads from its versioned
+  # localStorage entry, with the token derived by the same trusted file
+  # identity rule as the page.
+  defp load_cached_scan(session, payload) do
+    unwrap(session, &render_hook(&1, "load_chapter_scan", payload))
+  end
+
+  defp cached_scan(master_path, audiobook_id, overrides) do
+    base = %{
+      "version" => 1,
+      "book_id" => audiobook_id,
+      "master_token" => master_identity_token(master_path),
+      "positions_ms" => [1_000, 6_000],
+      "total" => 2,
+      "truncated" => false
+    }
+
+    Enum.reduce(overrides, base, fn {key, value}, payload ->
+      Map.put(payload, Atom.to_string(key), value)
+    end)
+  end
+
+  defp cached_scan_without_positions(master_path, audiobook_id) do
+    payload = cached_scan(master_path, audiobook_id, [])
+    Map.delete(payload, "positions_ms")
+  end
+
+  defp master_identity_token(path) do
+    {:ok, %File.Stat{type: :regular} = stat} = File.lstat(path, time: :posix)
+    identity = {stat.major_device, stat.minor_device, stat.inode, stat.size, stat.mtime}
+
+    identity
+    |> :erlang.term_to_binary()
+    |> then(&:crypto.hash(:sha256, &1))
+    |> Base.encode16(case: :lower)
+  end
+
+  defp element_text(html, selector) do
+    html
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.query(selector)
+    |> LazyHTML.text()
+  end
+
+  defp element_exists?(html, selector) do
+    empty =
+      html
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query(selector)
+      |> Enum.empty?()
+
+    not empty
+  end
+
+  defp render_draft_review(_conn, positions_ms, duration_seconds, codec) do
+    marks = Enum.map(positions_ms, &%{position_ms: &1})
+
+    render_component(
+      &SoundShelfWeb.AudiobookLive.Chapters.draft_review/1,
+      marks: marks,
+      duration_seconds: duration_seconds,
+      codec: codec
+    )
   end
 
   # A ready audiobook whose owned master is a real twelve-second MP3 without
@@ -954,6 +1440,45 @@ defmodule SoundShelfWeb.AudiobookLive.ChaptersTest do
       )
 
     SoundShelf.Repo.one!(query)
+  end
+
+  defp latest_chapter_job(audiobook) do
+    query =
+      from(job in Oban.Job,
+        where: job.worker == "SoundShelf.Library.ChapterWriteWorker",
+        where: job.args["audiobook_id"] == ^audiobook.id,
+        order_by: [desc: job.id],
+        limit: 1
+      )
+
+    SoundShelf.Repo.one!(query)
+  end
+
+  defp set_chapter_job_state(job, state) do
+    job
+    |> Ecto.Changeset.change(state: state)
+    |> SoundShelf.Repo.update!()
+  end
+
+  # The socket of the connected page, as the LiveView process holds it. The
+  # refresh token is deliberately read here instead of waiting out the ten
+  # second timer.
+  defp live_socket(session) do
+    test = self()
+
+    session
+    |> unwrap(fn view ->
+      send(test, {:live_socket, :sys.get_state(view.pid).socket})
+      "socket"
+    end)
+
+    assert_receive {:live_socket, socket}
+    socket
+  end
+
+  defp invalidate_chapters(session, audiobook) do
+    send(session.view.pid, {:chapters_changed, audiobook.id})
+    unwrap(session, &Phoenix.LiveViewTest.render/1)
   end
 
   # Oban records the terminal row before it emits the job event. Manual
