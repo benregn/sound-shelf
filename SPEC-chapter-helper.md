@@ -1,6 +1,6 @@
 # Spec: Chapter helper
 
-Status: Reviewed v0.3 scope; phase-4 verification passed. This is a local library capability; it depends on the ready master, not the Yoto connection. See the [phased plan](tasks/chapter-helper-plan.md) and the [verification record](docs/chapter-helper-verification.md).
+Status: Reviewed v0.3 scope; phase-4 verification passed and the phase is complete. This is a local library capability; it depends on the ready master, not the Yoto connection. See the [verification record](docs/chapter-helper-verification.md).
 
 ## Objective
 
@@ -23,4 +23,4 @@ Help the SoundShelf user find and mark real chapter starts in a ready book that 
 
 - Keep one permanent master. Reuse Phoenix/LiveView, Ash/Postgres, Oban, and the pinned FFmpeg/FFprobe. Persist draft marks in SoundShelf; the finished chapter metadata belongs in the audio file. Use the existing owned-master access policy and never accept a browser-supplied path.
 - No waveform editor, chapter title editor, automatic marking or publishing, direct editing of embedded chapters, new public API, or extension change. Changing written chapters means restoring the original first. Format support is for verified current master formats, not a promise about every player or input format.
-- No wider Yoto eligibility, automatic length-based chunks, modifying existing playlists, or other Yoto account writes. Chapter-aware long-book delivery and adding to an existing playlist remain separate follow-ups. The confirmed chapter-first order takes precedence over the earlier future-milestone order in [the Yoto delivery spec](SPEC-yoto-delivery.md); v0.1 policy stays unchanged.
+- No wider Yoto eligibility, automatic length-based chunks, modifying existing playlists, or other Yoto account writes. Chapter-aware long-book delivery remains separate future work. Whole-book addition to an existing playlist is owned by the separate [Yoto append capability](SPEC-yoto-append.md); the chapter helper itself performs no Yoto writes. The confirmed chapter-first order takes precedence over the earlier future-milestone order in [the Yoto delivery spec](SPEC-yoto-delivery.md); v0.1 policy stays unchanged.

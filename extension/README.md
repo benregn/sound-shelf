@@ -1,6 +1,6 @@
 # Bib Grabber
 
-Bib Grabber is a personal Chrome extension for helsbib.dk audiobook pages. Its toolbar popup opens the site's internal player, displays the title, author, optional series, and a suggested filename, and lets you copy the HLS stream URL. On a build configured with a Sound Shelf backend, the popup can also submit one explicitly approved import to that backend. It does not download audio.
+Bib Grabber is a personal Chrome extension for helsbib.dk audiobook pages. Its toolbar popup opens the site's internal player, shows editable title, author, optional series, source-page and cover URL fields, and lets you copy the hidden HLS stream URL. On a build configured with a Sound Shelf backend, the popup can also submit one explicitly approved import to that backend. It does not download audio.
 
 ## Tooling and commands
 

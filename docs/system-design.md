@@ -12,7 +12,7 @@ Build usable personal software in one application. Apply KISS and YAGNI: ordinar
 - Postgres owns records and file references; local disk owns audio files.
 - Oban owns durable scheduling, execution attempts, and retries. Workers translate processing outcomes into job success/failure.
 - Technical acquisition, FFmpeg/FFprobe execution, probing, preparation, cover handling, and storage operations return results. Ash actions own persistent changes. Elixir coordinates external media executables.
-- Delivery reads the master for downloads and, later, uploads to external services.
+- Downloads and approved external delivery workers read the master without changing it.
 
 Keep long-running media work outside database transactions; use short actions for activity and lifecycle updates. Acceptance and manual retry connect to transactional job insertion through Ash hooks, as required by the [backend contract](../SPEC-audiobook-backend.md).
 
@@ -38,11 +38,11 @@ Prefer [generated lifecycle diagrams](https://hexdocs.pm/ash_state_machine/Mix.T
 
 Yoto playlist creation has no documented idempotency key. The delivery worker therefore claims `pending -> creating` atomically, performs one create POST, and treats transport loss, timeout, malformed replies and unproven HTTP errors as ambiguous rather than rejected. `creating` and `unknown` preserve that ambiguity; ordinary retry is reserved for failures known to have happened before create.
 
-There are exactly two manual resolutions: attach a positively confirmed existing playlist ID/title, or explicitly authorize one replacement job after a positively confirmed absence. Both are shell-only operator actions with the no-active-job and no-existing-association checks inside the atomic write. There is no repair UI, sweeper, automated reconciliation or exactly-once promise because the provider does not supply the evidence those mechanisms would need. The tested procedure is in the [Yoto operations runbook](../backend/docs/yoto.md#operations-runbook-174).
+There are exactly two manual resolutions for create delivery: attach a positively confirmed existing playlist ID/title, or explicitly authorize one replacement job after a positively confirmed absence. Both are shell-only operator actions with the no-active-job and no-existing-association checks inside the atomic write. There is no repair UI, automated reconciliation or exactly-once promise because the provider does not supply the evidence those mechanisms would need. The separate append capability has its own narrow stranded-row sweep and target holds; it does not rewrite an uncertain update. The tested create procedure is in the [Yoto operations runbook](../backend/docs/yoto.md#operations-runbook-174).
 
 ## A master is the finished file
 
-Keep one permanent master per audiobook, not a raw archive plus a listening copy. Downloads and future uploads use it directly. Destination-specific conversion is justified only by an actual integration and must leave the master unchanged.
+Keep one permanent master per audiobook, not a raw archive plus a listening copy. Downloads and approved external uploads use it directly. Destination-specific conversion is justified only by an actual integration and must leave the master unchanged.
 
 Readable author/title folders and filenames make the collection independently usable without a filesystem catalogue or the running application. Internal IDs remain independent of paths. The [backend storage contract](../SPEC-audiobook-backend.md#execution-preparation-and-storage) owns layout, collision handling, retry identity, safe publication, and cleanup requirements.
 

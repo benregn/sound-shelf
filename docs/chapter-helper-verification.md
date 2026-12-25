@@ -2,7 +2,7 @@
 
 Issue: [#218](https://github.com/benregn/sound-shelf/issues/218) · Branch: `feat/218-chapter-verify` · Verification date: 2026-12-20
 
-This is the phase-4 verification record for [SPEC-chapter-helper.md](../SPEC-chapter-helper.md) and the [chapter-helper plan](../tasks/chapter-helper-plan.md). The full browser journey first ran when the implementation base was `5fa08f4`. After review moved the base forward, the branch was rebased onto the current `feat/217-chapter-write` head `e950012b` (`fix(chapters): consume restore claims only after success`, itself following the terminal-write/restore-claim fixes in `ae4b64a`) and the failure/race tests plus a fresh restore, write and playback cycle were repeated on that integrated stack. The #218 changes above the base are documentation and test-only; they do not change the runtime implementation. The media fixtures are generated synthetic signals, not real recordings. No Yoto account or network service was involved.
+This is the historical phase-4 verification record for [SPEC-chapter-helper.md](../SPEC-chapter-helper.md). The full browser journey first ran when the implementation base was `5fa08f4`. After review moved the base forward, the branch was rebased onto the then-current `feat/217-chapter-write` head `e950012b` (`fix(chapters): consume restore claims only after success`, itself following the terminal-write/restore-claim fixes in `ae4b64a`) and the failure/race tests plus a fresh restore, write and playback cycle were repeated on that integrated stack. The #218 changes above the base are documentation and test-only; they do not change the runtime implementation. The media fixtures are generated synthetic signals, not real recordings. No Yoto account or network service was involved.
 
 ## Result
 
@@ -98,7 +98,7 @@ The user-facing consequence is important: if the first draft mark is late in AAC
 
 ## Backend checks
 
-The plan's original backend-check commands passed on the pre-rebase pass: the two focused test commands each had 99 passed, and `mix compile --warnings-as-errors`, `mix assets.build` and `mix ci` all exited 0 (`mix ci`: 1,144 passed). After the rebase, verification was repeated on the integrated tree:
+The original backend-check commands passed on the pre-rebase pass: the two focused test commands each had 99 passed, and `mix compile --warnings-as-errors`, `mix assets.build` and `mix ci` all exited 0 (`mix ci`: 1,144 passed). After the rebase, verification was repeated on the integrated tree:
 
 | Integrated check | Result |
 | --- | --- |

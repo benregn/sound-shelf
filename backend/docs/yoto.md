@@ -3,17 +3,27 @@
 Contract facts for the v0.1 MYO delivery integration, recorded from the vendored
 yoto.dev snapshot in `docs/vendor/yoto/` (fetched 2026-11-06, read-only) per
 issue #165 and the approved spec snapshot. No live provider, account, or portal
-verification has been performed.
+verification was performed when this vendor-snapshot contract was first recorded;
+it is not the live evidence record. The later v0.1 live result and residual gaps
+are in [docs/yoto-v0.1-verification.md](../../docs/yoto-v0.1-verification.md).
 
 Tags:
 
 - **[doc]** — documented in the cached sources cited
 - **[conflict]** — cached sources disagree; see Conflicts
-- **[policy]** — SoundShelf proposed policy from the approved spec, not provider fact
+- **[policy]** — SoundShelf policy from the approved spec, not provider fact
 - **[unverified]** — only the operator's live account/service can confirm
 
 Citations use `vendor:` for `docs/vendor/yoto/` and jq paths into
 `vendor:openapi.json`.
+
+**Status note:** passages below about pre-live implementation gates,
+first-real-delivery assumptions, permission gates and unverified account facts are
+historical context from before the 2026-12-18/19 v0.1 run. Defer to the
+verification record for what that run proved and what remains open. The runtime
+configuration, delivery behavior and append-recovery procedure below remain
+current operations; append recovery has controlled evidence only, not
+live-provider proof.
 
 ## Runtime Configuration And Token Key
 
@@ -29,7 +39,8 @@ registered callback URI. SoundShelf accepts HTTPS, or HTTP only on
 `127.0.0.1`, `[::1]`, or `localhost`; it rejects userinfo, queries, fragments,
 wildcards, whitespace/control characters and backslashes. The original URI
 is retained unchanged. Validation does not establish callback registration,
-routing or reachability; those remain OAuth implementation gates.
+routing or reachability; those are operational registration/deployment facts,
+not something configuration validation can prove.
 
 Provision one CSPRNG-generated 32-byte token key, encoded as canonical standard
 padded Base64 (44 characters), through the private environment/secret mechanism.
@@ -145,8 +156,9 @@ reconnect simply replaces the pair (see `SPEC-yoto-connection.md`).
   successful GCM authentication. Whole-pair replay remains outside this cipher's
   guarantees. A multi-field design requires a separate binding/security review.
 
-These are #167 acceptance/review requirements, not implemented persistence or
-connection actions in #166.
+These were #167 acceptance/review requirements during the pre-live implementation
+sequence. The persistence and connection actions now exist; controlled and live
+outcomes are traced in the verification record.
 
 Library references: [AshCloak setup](https://hexdocs.pm/ash_cloak/0.5.0/getting-started-with-ash-cloak.html)
 and [Cloak vault](https://hexdocs.pm/cloak/1.1.4/Cloak.Vault.html).
@@ -240,13 +252,14 @@ deliberate not-yet-populated shape. A transcode object with neither expected
 key, an unrelated object, a non-empty media-info object with no recognized
 media key, or a present value that is malformed or over-limit is rejected
 immediately so the serial queue is not occupied by a malformed response.
-First real-provider verification must confirm those shapes, byte-unit
-interpretation, actual
-accepted media/payload minimums, signed-upload behavior, and playback before
-the integration is treated as provider-verified. Cover upload is the separate
-#175 slice. The exceptional recovery path added in #174 is shell-only and is
-documented in the runbook below; it is not a repair UX, sweeper or automated
-reconciliation mechanism.
+The first approved real-provider run did not establish the detailed transcode
+shapes, byte-unit interpretation, accepted media/payload minimums, or
+signed-upload contract behavior; those remain open in the verification record.
+End-to-end delivery and operator-confirmed playback succeeded under the amended
+v0.1 criteria, but they do not make these controlled assumptions
+provider-verified. Cover upload is implemented as the #175 slice. The exceptional
+recovery path added in #174 is shell-only and is documented in the runbook below;
+it is not a repair UX, sweeper or automated reconciliation mechanism.
 
 ## Operations runbook (#174)
 
@@ -766,11 +779,11 @@ documented required scope `user:content:manage`
   [policy] validate the returned `card.cardId` before reporting success
   rather than assuming field presence. The response schema's `content.chapters`
   items are untyped. [doc]
-- For later milestones only: `GET /content/mine` returns `{cards: [...]}`;
-  its description says card objects omit `chapters`. `GET /content/{cardId}`
-  returns `{card: ...}` with a `chapters` property (200/400/404 documented).
-  Both document `user:content:view` scope. [doc] These reads are outside
-  v0.1 delivery.
+- For playlist reads used by the separate append capability: `GET /content/mine`
+  returns `{cards: [...]}`; its description says card objects omit `chapters`.
+  `GET /content/{cardId}` returns `{card: ...}` with a `chapters` property
+  (200/400/404 documented). Both document `user:content:view` scope. [doc] These
+  reads are outside create-only v0.1 delivery.
 
 ## Schema/example conflicts
 
@@ -778,13 +791,10 @@ documented required scope `user:content:manage`
    zod schema and `card-content-schema.md` declare the enum
    `stereo|mono` (optional); the OpenAPI create property is a plain string
    with example `"mono"`. The transcode response's actual `channels`
-   representation is unverified. **Unresolved proposed choice** [policy]:
-   passthrough of the transcode value is one option, not a resolution —
-   before implementation, decide handling for string, numeric, absent, and
-   unsupported values (validate known `stereo|mono` strings, an explicitly
-   approved mapping, or omitting this optional field). No numeric→string
-   mapping is provider-documented; gate the first real create on the
-   selected representation.
+   representation remains unverified. The pre-live unresolved choice is historical:
+   the implementation uses the controlled numeric `1`/`2` to `"mono"`/`"stereo"`
+   mapping documented above and emits strings on create; the real wire
+   representation remains an open live-contract gap in the verification record.
 2. Upload URL request: the guide calls it with no query parameters and its
    example throws on falsy `uploadUrl`; the OpenAPI and SDK document
    `sha256`/optional `filename` and a `null`-URL checksum-reuse branch.
@@ -854,6 +864,10 @@ documented required scope `user:content:manage`
 
 ## Callback registration prerequisites
 
+These were the pre-live registration prerequisites. The v0.1 verification record
+reports the registration and callback facts actually observed; use it for the
+current evidence.
+
 - A client must exist in the developer portal
   (`https://dashboard.yoto.dev/`), yielding the `client_id` used by
   authorize/token calls. The portal offers **public or confidential**
@@ -873,14 +887,16 @@ documented required scope `user:content:manage`
   [unverified] the permitted/locked scope set for this app is an account
   fact to confirm. [doc] `vendor:get-started/verification-status.md`
 - [unverified] The actual client ID, registered callback, and granted scope
-  set for the private SoundShelf deployment — implementation gates.
+  set for the private SoundShelf deployment were pre-live implementation gates.
 
 ## Permission gates for real operations
 
-This document required none of these. Per the spec's "Ask first"/"Never"
-boundaries and issue #165, each of the following needs **separate explicit
-operator approval** before it happens, and none occurred here. Operator
-permission, provider app verification, OAuth consent/grants, and user
+When this vendor contract was compiled, none of these had occurred. The first
+approved v0.1 run later performed some of them; its outcomes and gaps are in the
+verification record. That run was not blanket approval: per the spec's
+"Ask first"/"Never" boundaries and issue #165, each new real operation of the
+following kinds needs **separate explicit operator approval** before it happens.
+Operator permission, provider app verification, OAuth consent/grants, and user
 delivery approval are distinct gates — none substitutes for another:
 
 - Real browser consent/login against the operator's Yoto account.
@@ -889,21 +905,23 @@ delivery approval are distinct gates — none substitutes for another:
   cover uploads, or `POST /content` creates.
 - Any developer-portal change: client registration/type change, callback
   registration, or verification submission.
-- First-real-delivery verification gates (spec): registered client/callback
-  config on the private deployment, signed-upload destination behavior, MYO
-  byte-limit interpretation, actual transcode response/channel
-  representation/accepted source formats/minimal playlist payload (incl.
-  cover `imageL` retention).
+- The pre-live first-real-delivery verification gates were registered
+  client/callback config on the private deployment, signed-upload destination
+  behavior, MYO byte-limit interpretation, actual transcode response/channel
+  representation/accepted source formats/minimal playlist payload (incl. cover
+  `imageL` retention). Their outcomes and residual gaps are in the verification
+  record.
 - Never regardless of approval: committing credentials or signed URLs,
   logging secrets/codes/verifiers/signed query strings, client-supplied
   paths, automatic delivery, playlist overwrite in v0.1, blind retry of
   uncertain creates (no provider idempotency guarantee is documented),
   master modification.
 
-## Unverified account facts
+## Pre-live account facts not established by the cache
 
-Not established by the cache; confirm during the first approved real
-operations:
+These facts were not established by the cache when this contract was first
+recorded. Consult the verification record for what the first approved real run
+established and what remains open; do not read this list as current status:
 
 - Registered public-client ID, client type, and exact registered redirect
   URI; app verification status and permitted/locked scope set.

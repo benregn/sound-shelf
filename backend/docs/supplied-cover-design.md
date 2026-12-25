@@ -1,6 +1,6 @@
 # Approved personal-use supplied-cover design
 
-The operator approved this simpler Req-based design for personal hobby software. It replaces the earlier Mint/pinned-connection and hardened-decoder proposal **for supplied covers only**. HLS keeps its separate policy and approval gate.
+The operator approved this simpler Req-based design for personal hobby software. It replaces the earlier Mint/pinned-connection and hardened-decoder proposal **for supplied covers only**. HLS keeps its separately approved ordinary-HTTPS policy.
 
 ## Small implementation
 
@@ -9,7 +9,7 @@ The operator approved this simpler Req-based design for personal hobby software.
 - Cap accumulated response bodies at 10 MiB. Keep finite connection/pool/request/receive timeouts, sampling a nominal 30-second remaining budget between hops. An in-flight hop can overrun that budget.
 - Require image Content-Type and basic JPEG/PNG signature/terminator/dimension checks.
 - Store an exclusive private adjacent cover through existing checked Storage helpers. Never overwrite another file.
-- Attempt embedding in C3 without another lossy audio encode; image failures become separate warnings and leave usable audio intact. C4 adds the input only after integration works.
+- Embed the cover in the import worker without another lossy audio encode; image failures become separate warnings and leave usable audio intact. The upload form accepts the optional cover URL.
 
 ## Accepted limits
 
@@ -21,6 +21,6 @@ These are explicit accepted scope changes, not claims that the older stronger sa
 
 ## Verification and integration
 
-The standalone helper has generated-image/Req.Test coverage for response limits, redirect rejection, safe errors and storage ownership/no-clobber behavior. The streaming-cap regression fails when the cap is doubled. Supported Req adapter options were checked without a network request. Approved-partition full CI passed 477 tests.
+The standalone helper has generated-image/Req.Test coverage for response limits, redirect rejection, safe errors and storage ownership/no-clobber behavior. The streaming-cap regression fails when the cap is doubled. Supported Req adapter options were checked without a network request. Those generated-fixture, Req.Test and 477-test results are the historical C2 helper run; no live remote cover was fetched during it.
 
-C2 helper work is complete under this revised contract. C3 worker/embedding integration and C4 UI remain separate tasks; no live remote cover was fetched during C2 verification. See [actual helper behavior](local-media.md#supplied-cover-fetch-helper-not-integrated) and the [backend policy](../../SPEC-audiobook-backend.md#personal-use-supplied-cover-policy).
+C2 helper work is complete under this revised contract. C3 worker embedding and C4 upload UI have landed; the controlled/generated-evidence qualification and accepted C2 personal-use policy still apply. See [actual helper and integration behavior](local-media.md#supplied-cover-fetch-and-import-embedding) and the [backend policy](../../SPEC-audiobook-backend.md#personal-use-supplied-cover-policy).

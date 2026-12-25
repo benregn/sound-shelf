@@ -1,8 +1,8 @@
 # HLS acquisition feasibility — Task 1 spike findings
 
 **Historical evidence / subsequent decision:** the operator approved a standalone application
-fetcher after this reviewed no-go. `SPEC-audiobook-backend.md` records the decision and narrow
-initial source shape. Spike scratch files, generated media/certificates, raw evidence and the
+fetcher after this reviewed no-go. [SPEC-audiobook-backend.md](../SPEC-audiobook-backend.md) is
+the current backend contract for the approved client and narrow initial source shape. Spike scratch files, generated media/certificates, raw evidence and the
 throwaway reproduction script were removed before production implementation. Paths below
 describe the historical experiment, not currently available files. The committed reproduction
 is recoverable from `a2339e9:tasks/hls-feasibility-repro.py`; no private source data was committed.
@@ -13,8 +13,9 @@ No production code, no dependency kept, no system networking change, no represen
 
 **Outcome: native FFmpeg acquires HLS functionally (MP3/AAC stream copy) but fails the mandatory
 safeguards. In the tested invocation it enforced no peer/public-destination policy, and it did not
-propagate TLS trust settings to nested HLS requests. Task 1 ends as a bounded no-go with a decisive
-counterexample; the operator decision is outstanding and Tasks 2–3 stay blocked.**
+propagate TLS trust settings to nested HLS requests. At the time of the spike, Task 1 ended as a
+bounded no-go with a decisive counterexample; the operator decision was outstanding and Tasks 2–3
+stayed blocked.**
 
 Corrections from the Codex reviews are applied (harness containment failure and count withdrawal
 §2, L2/L3 inconclusive §4.4, candidates re-framed §5, claims narrowed §4, selection reduced to
@@ -228,8 +229,9 @@ candidates, and each needs its own approved design and verification before any c
 
 The existing Runner could enforce an overall deadline (available, not exercised here); a protocol
 allowlist could exclude plaintext (not tested here) — neither addresses the peer policy, which
-was not demonstrated in the tested invocation. **The operator chooses; nothing is implemented
-until then. Tasks 2–3 stay blocked.**
+was not demonstrated in the tested invocation. **At that point the operator choice was still open,
+nothing was implemented, and Tasks 2–3 stayed blocked. The subsequent operator approval recorded at
+the top of this note superseded that blocked state.**
 
 ---
 

@@ -2,7 +2,7 @@
 
 Module id: `yoto-connection`.
 
-Status: Approved product scope, separated from delivery at the user's request after spec review. Encrypted persistence, the OAuth flow, the settings page, and refresh (#169) are implemented with green automated coverage; sanitized real-provider login/refresh/restart evidence remains pending in [docs/yoto-v0.1-verification.md](docs/yoto-v0.1-verification.md).
+Status: Approved product scope, separated from delivery at the user's request after spec review. Encrypted persistence, the OAuth flow, the settings page, and refresh (#169) are implemented with green automated coverage. [docs/yoto-v0.1-verification.md](docs/yoto-v0.1-verification.md) records sanitized real-provider login, controlled forced-expiry refresh, restart persistence, and the remaining verification gaps rather than a blanket pending or complete live-verification claim. Its `LIVE-01` row separately documents the real registration/grant mismatch; this cleanup does not rewrite the approved scope contract.
 
 ## Objective and assumptions
 
@@ -16,9 +16,7 @@ The capability map and build order live in [SPEC.md](SPEC.md). This file owns th
 
 ## Connect and retain access
 
-**Today:** There is no Yoto connection or settings page.
-
-**Proposed:** `/settings/yoto` shows unavailable, disconnected, connected, or reconnect-required — derived from stored connection metadata and configuration availability, not live credential verification — and offers the appropriate Connect Yoto action. Ship this page with the connection flow, not after the delivery backend. It contains no token, device, family, or playlist details.
+**Current behavior:** `/settings/yoto` implements the settings/OAuth flow for one connection. It shows unavailable, disconnected, connected, or reconnect-required — derived from stored connection metadata and configuration availability, not live credential verification — and offers the appropriate Connect Yoto action. The page contains no token, device, family, or playlist details. The configuration and credential constraints below are existing requirements.
 
 1. Explicit Connect starts authorization code with PKCE S256 at `https://login.yotoplay.com/authorize`, audience `https://api.yotoplay.com`, and scopes `user:content:manage offline_access`.
 2. Bind a short-lived OAuth attempt to the initiating browser session with unpredictable state and a protected verifier. Reject missing, mismatched, expired, or replayed callbacks and denied consent. Do not copy the sample guides' omission of state.
@@ -36,10 +34,6 @@ Runtime configuration:
 
 Absent configuration disables only Yoto; imports/downloads remain usable. Invalid partial configuration fails closed for Yoto. Document key backup/loss: loss requires reconnection, not resetting the audiobook library.
 
-```changes
-
-```
-
 ## Consumer contract and refresh
 
 This provider contract is internal trusted-server behavior, not a new HTTP API. It has three functions:
@@ -55,10 +49,6 @@ Refresh tokens rotate and are single-use. Only the serial consumer refreshes; at
 All provider requests use ordinary verified HTTPS to the fixed login/API hosts. Disable redirects and automatic code-exchange/refresh retries. Keep remote HTTP outside database transactions.
 
 No token service, refresh scheduler, lease, lock, or orchestration subsystem.
-
-```changes
-
-```
 
 ## Acceptance cases
 
@@ -91,11 +81,11 @@ mix ci
 ## Project structure and code style
 
 - `backend/lib/sound_shelf/yoto.ex` and `backend/lib/sound_shelf/yoto/`: connection resource/actions and narrow technical credential/HTTP code.
-- `backend/lib/sound_shelf_web/controllers/yoto_auth_controller.ex`: planned browser initiation/callback boundary.
-- `backend/lib/sound_shelf_web/live/yoto_live/settings.ex` and `backend/lib/sound_shelf_web/router.ex`: planned settings UI and protected routes.
+- `backend/lib/sound_shelf_web/controllers/yoto_auth_controller.ex`: browser initiation/callback boundary.
+- `backend/lib/sound_shelf_web/live/yoto_live/settings.ex` and `backend/lib/sound_shelf_web/router.ex`: settings UI and protected routes.
 - `backend/test/sound_shelf/yoto/`, `backend/test/sound_shelf_web/controllers/`, and `backend/test/sound_shelf_web/live/yoto_live/`: action, HTTP-boundary, and PhoenixTest coverage.
 - `backend/config/runtime.exs`, `backend/priv/repo/migrations/`, and `backend/priv/resource_snapshots/`: configuration and generated persistence artifacts.
-- `backend/docs/yoto.md` and `backend/README.md`: planned operations/configuration documentation; `tasks/plan.md` links the GitHub tasks.
+- `backend/docs/yoto.md` and `backend/README.md`: existing operations/configuration documentation.
 
 Follow existing domain action interfaces. A real declaration from [[backend/lib/sound_shelf/library.ex]] illustrates the style:
 
@@ -117,8 +107,8 @@ Use ExUnit/Postgres action tests, a controlled HTTP boundary for token responses
 
 **Never:** Commit/log credentials or callback codes, expose provider tokens to clients, collect Yoto passwords, weaken checks/TLS, or make this capability depend on delivery.
 
-## Open implementation gates and references
+## Remaining verification gaps and references
 
-Confirm the registered public client and reachable callback on the private deployment. Verify actual token/grant response behavior with permission; do not treat an unverified example as observed behavior.
+The remaining gaps are those recorded in [docs/yoto-v0.1-verification.md](docs/yoto-v0.1-verification.md) — especially its §5 evidence checklist and §6 gap log — rather than a pending OAuth build. They include natural-expiry refresh and wire-level provider response details; do not read the controlled or live v0.1 evidence as proving every provider behavior.
 
 Source policies and guides: [[backend/AGENTS.md]], [[backend/README.md]], [[docs/vendor/yoto/authentication/browser-auth.md]], [[docs/vendor/yoto/authentication/headless-cli-auth.md]], [[docs/vendor/yoto/authentication/scopes.md]], and [[docs/vendor/yoto/get-started/data-privacy.md]]. The vendor cache is read-only.
