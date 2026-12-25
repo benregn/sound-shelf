@@ -36,7 +36,7 @@ Keep one backend-owned allowlist for validation and web upload guidance. Do not 
 
 ### Extension HTTP boundary
 
-The implemented API exposes exactly these routes, protected by the single request check below:
+The implemented API exposes exactly these routes. The single request check below remains approved contract text, but it is not implemented in the current backend: the extension sends the marker, while the server performs no marker enforcement before the actions. Do not read these routes as protected.
 
 - `POST /api/audiobooks` → the existing HLS acceptance action.
 - `GET /api/audiobooks/:id` → the existing read action and execution projection.
@@ -83,6 +83,8 @@ Return HTTP 200 with the updated resource after the existing failed → processi
 Use AshJsonApi's native errors and status mappings. Test the normal validation and not-found cases, but do not build a separate error-handling layer or an exhaustive error-code matrix. Responses must not include exceptions, command output, credentials, signed URLs, or storage paths.
 
 ### Minimal request protection
+
+**Implementation gap:** the endpoint/router contains no enforcement plug or pipeline for this check, and `backend/test/sound_shelf_web/api/` has no request-protection coverage. The following requirement remains the approved contract, not current behavior.
 
 Require `X-Sound-Shelf-Client: extension` on all three API routes and the native JSON:API content type on mutations. Requests without the marker receive 403 before running an action.
 

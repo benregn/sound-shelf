@@ -2,7 +2,7 @@
 
 Module id: `yoto-connection`.
 
-Status: Approved product scope, separated from delivery at the user's request after spec review. Encrypted persistence, the OAuth flow, the settings page, and refresh (#169) are implemented with green automated coverage. [docs/yoto-v0.1-verification.md](docs/yoto-v0.1-verification.md) records sanitized real-provider login, controlled forced-expiry refresh, restart persistence, and the remaining verification gaps rather than a blanket pending or complete live-verification claim. Its `LIVE-01` row separately documents the real registration/grant mismatch; this cleanup does not rewrite the approved scope contract.
+Status: Approved product scope, separated from delivery at the user's request after spec review. Encrypted persistence, the OAuth flow, the settings page, and refresh (#169) are implemented with green automated coverage. [docs/yoto-v0.1-verification.md](docs/yoto-v0.1-verification.md) records sanitized real-provider login, controlled forced-expiry refresh, restart persistence, and the remaining verification gaps rather than a blanket pending or complete live-verification claim. Its `LIVE-01` row separately documents the real registration/grant mismatch; the scope list below remains the approved contract and is not rewritten here for that observed difference.
 
 ## Objective and assumptions
 
@@ -45,6 +45,8 @@ This provider contract is internal trusted-server behavior, not a new HTTP API. 
 Connect/reconnect simply replaces the singleton's token pair. Consumers hold no connection reference and there is no admission or replacement guard: with one user, one account, and a serial consumer, a reconnect during a delivery at worst makes the next refresh fail and ask for reconnection again. Switching to a different account mid-delivery is unsupported; the in-flight book may land in either account.
 
 Refresh tokens rotate and are single-use. Only the serial consumer refreshes; atomically persist each rotated pair before using the new access token. Invalid grants, an ambiguous token response, or failure to save the rotated pair require reconnection rather than retrying the old token.
+
+**Implementation gap:** the current implementation does not confine `AccessToken.fetch/0` to the serial queue. The audiobook-page append picker calls it while loading targets, and append acceptance or shell append recovery can also call it outside the queue. Those paths can refresh concurrently with queue work or each other. This is a mismatch with the single-consumer requirement above, not evidence that the requirement has been relaxed.
 
 All provider requests use ordinary verified HTTPS to the fixed login/API hosts. Disable redirects and automatic code-exchange/refresh retries. Keep remote HTTP outside database transactions.
 

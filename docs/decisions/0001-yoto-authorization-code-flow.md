@@ -38,7 +38,7 @@ Accept only a successful JSON object containing usable access/refresh tokens, Be
 
 Revalidate configuration at callback time because it may have changed since initiation. After the exchange, check vault readiness before saving to reject predictable encryption failures with bounded feedback. This gate does not eliminate races. The domain's transactional replacement protects the previous credential tuple; infrastructure exceptions still crash the request under the project's [error-handling policy](../elixir-error-handling.md). The controller's vault-refusal test covers the pre-save gate, not a failing save transaction; resource-level tests cover rollback.
 
-Token refresh remains outside this authorization-code client. Delivery's single `yoto` queue consumer owns refresh.
+Token refresh remains outside this authorization-code client. The approved consumer contract assigns refresh to the single `yoto` queue consumer, but the current implementation does not enforce that boundary: the audiobook-page append picker, append acceptance, and shell append recovery can call `AccessToken.fetch/0` outside the queue, while delivery/append workers call it inside the queue. Those outside callers can refresh the single-use token concurrently with queue work or each other. This is an implementation/contract mismatch, not an approved relaxation; serial queue execution is not a refresh-serialization guarantee.
 
 ### Minimize browser and log exposure
 
