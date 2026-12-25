@@ -87,6 +87,7 @@ backend/docs/yoto.md
   s_13a7090d1b938b::t_816a83fac82742 182,185-190,220,965-967,973-978
   s_50ba3ba6f6acaa::t_06370530f5a28c 248-282,285-317,401,584-589,610-611
   s_a264a721a673c0::t_a58ef50ab6d405 283-284,402-407
+  s_c6211693d955b8::t_19930fb1f2b4d3 612-625,649-653,659-664
 docs/yoto-v0.1-verification.md
   s_13a7090d1b938b::t_c0887891fbb224 12-13,130,168
 backend/lib/sound_shelf/yoto/media_limits.ex
@@ -306,6 +307,14 @@ backend/lib/sound_shelf/yoto/marked_chapters.ex
       "agent_id": {
         "tool": "pi",
         "id": "01a2aa68-1125-7474-ba09-cddc46fefb3e",
+        "model": "swe-2-1"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_c6211693d955b8": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a2adad-3c7e-7435-8e55-5e8ac32dae23",
         "model": "swe-2-1"
       },
       "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
