@@ -1,0 +1,23 @@
+backend/docs/yoto.md
+  s_30a2a07a21da4f::t_330006183336c8 27-30
+SPEC-yoto-append.md
+  s_30a2a07a21da4f::t_90dfe4561c26b3 3-10,12,15-17
+  s_30a2a07a21da4f::t_8f6bd62615bb0b 11,13-14
+  s_30a2a07a21da4f::t_db9ca3c8471287 42
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "59a72afde9968bd76e4be2e69ad23bd880f78730",
+  "prompts": {},
+  "sessions": {
+    "s_30a2a07a21da4f": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a2aa68-ab82-7768-a796-13182b661242",
+        "model": "swe-2-1"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
