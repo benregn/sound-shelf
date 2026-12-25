@@ -39,6 +39,7 @@ backend/test/sound_shelf_web/live/audiobook_live/show_test.exs
 backend/test/sound_shelf/library/execution_status_test.exs
   s_d38ffb4d01ec51::t_d5dffff95feb12 602,611,614-617,619,626-628,631-634,653-655,658-660,687-689,692-694,701,713-715,717-729,731,733-737,739-742,744-745,754-756,759-762,764-765,767,772-774,779-780,785,790,794,806,817
   s_a264a721a673c0::t_c037def2776d22 19,603,605,606,612,618,620-621,623,625,629,635-644,647-649,652,656-657,661-669,671,673-675,677,679-683,686,690-691,695-700,702-708,710,712,716,738,743,746-749,751,753,757-758,763,766,768,771,775,778,781,784,786-789,791-793,795-805,807-816,818
+  s_c6211693d955b8::t_54ddf251b8568a 601,604,607-610,651,685
 backend/lib/sound_shelf/library/import_progress.ex
   s_b21eed4d082da0::t_708ec99493aa65 1-76,79-83,86-92,95-105,108-204,207-211,216-222
   s_d38ffb4d01ec51::t_cda441d1df63e3 212-213
@@ -60,10 +61,13 @@ SPEC-web-library.md
   s_b21eed4d082da0::t_a589261f10951a 39-40
 backend/lib/sound_shelf/library/audiobook.ex
   s_b21eed4d082da0::t_8725bd31aae580 744-748,754-757,759-761
+  s_c6211693d955b8::t_b99b2e74395adc 750-753
 backend/lib/sound_shelf/library/audiobook/actions/execution_status.ex
   s_b21eed4d082da0::t_a26a1cba5c55e9 79-81,86-92,103
+  s_c6211693d955b8::t_751fed3ab6774a 82-85,93-94,166-167
 backend/lib/sound_shelf/library/import_worker.ex
   s_b21eed4d082da0::t_df01eafcb29467 95,140,143,165-193,1020-1025
+  s_c6211693d955b8::t_e8d3c4a36806c8 142
 backend/lib/sound_shelf/media/ffmpeg.ex
   s_b21eed4d082da0::t_d30ded808c4c1b 44-47,164-165,174-180,226-228,235,251-253,261,302-303,308-309,346,353,370,378,547-592
 backend/lib/sound_shelf/media/preparation.ex
@@ -72,10 +76,13 @@ backend/lib/sound_shelf/media/verification.ex
   s_b21eed4d082da0::t_2d9d955628c2ac 31-35,129-130,145-148
 backend/lib/sound_shelf_web/components/audiobook_components.ex
   s_b21eed4d082da0::t_6b0e39f57b9e13 45,51-52,54,60-62,107-132
+  s_c6211693d955b8::t_a95ee07e1698a2 11-17,44,46-47,53
 backend/test/sound_shelf/library/import_worker_test.exs
   s_b21eed4d082da0::t_bf3edab2334fa0 12,16,230,1338-1381,1383,1385-1391,1393,1395-1439,1442-1500
 backend/test/sound_shelf/yoto/credentials_test.exs
   s_b21eed4d082da0::t_31339f242555a9 526-527
+backend/lib/sound_shelf_web/live/audiobook_live/show.ex
+  s_c6211693d955b8::t_941c8498bbfa09 933
 ---
 {
   "schema_version": "authorship/3.0.0",
@@ -95,6 +102,14 @@ backend/test/sound_shelf/yoto/credentials_test.exs
       "agent_id": {
         "tool": "pi",
         "id": "01a2aa68-1125-7474-ba09-cddc46fefb3e",
+        "model": "swe-2-1"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_c6211693d955b8": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a2adad-3c7e-7435-8e55-5e8ac32dae23",
         "model": "swe-2-1"
       },
       "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
