@@ -2,7 +2,7 @@
 
 Module id: `yoto-delivery`.
 
-Status: Approved product scope, separated from connection at the user's request after spec review. The explicit KISS constraint on durable duplicate prevention remains. v0.1 delivery including the #175 cover slice is implemented with green automated coverage traced in [docs/yoto-v0.1-verification.md](docs/yoto-v0.1-verification.md). The v0.1 live gate is closed there under operator-approved amended criteria after successful end-to-end delivery and operator-confirmed playback; §5–§7 record the residual contract and coverage gaps. Do not read this spec as establishing live evidence beyond that record.
+Status: Approved product scope, separated from connection at the user's request after spec review. The explicit KISS constraint on durable duplicate prevention remains. v0.1 delivery including the #175 cover slice is implemented with green automated coverage traced in [docs/yoto-v0.1-verification.md](docs/yoto-v0.1-verification.md). The v0.1 live gate is closed there under operator-approved amended criteria after successful end-to-end delivery and operator-confirmed playback; §5–§6 record the residual contract and coverage gaps. Do not read this spec as establishing live evidence beyond that record.
 
 ## Objective and scope
 
@@ -39,7 +39,7 @@ The read-only Yoto cache documents authorization code with PKCE, rotating single
 
 Yoto's [MYO support limits](https://support.yotoplay.com/en_gb/how-much-audio-fits-on-a-make-your-own-card-r1ssdFimfl.md), consulted on 2026-11-06, list 100 MB and 60 minutes per track, plus 100 tracks and 500 MB / five hours per card. The developer API separately describes a 1 GB upload ceiling; that does not establish MYO playback eligibility. The per-track 60-minute line is contradicted as a hard API limit by the owner's first-party website test (#240: a 61-minute book and roughly two-hour books, each under 100 MB, work on Yoto's own website), so SoundShelf no longer treats it as a delivery gate. The per-card totals remain documented MYO guidance that SoundShelf applies on append; they are not proven API rejections either. The exact byte-unit interpretation and provider application of the byte ceiling remain open live-contract gaps.
 
-## v0.1: Deliver a short audiobook
+## v0.1: Deliver an audiobook
 
 **Current behavior:** An eligible ready book's detail page offers explicit Send to Yoto; delivery is never automatic after import. Acceptance disables another send, and the final result survives navigation and restarts. Success shows the associated playlist's title and Yoto `cardId`; the current page shows no external destination link.
 
@@ -169,7 +169,7 @@ Mocks and a successful POST alone do not establish listening-ready delivery. Do 
 
 ### Implementation status and remaining gates
 
-End-to-end v0.1 delivery succeeded on the real test account and the operator confirmed playback; the live gate closed under the amended criteria. Sections 5–7 of [the verification record](docs/yoto-v0.1-verification.md) are the authority for what remains unresolved, including the MYO byte-limit interpretation, exact transcode response shape, channel representation, file-size units, actual create payload and field/cover identity, natural-expiry refresh, independently authenticated pre-delivery remote baseline, import-job invariance, and keyboard/viewport observation. Do not guess permissive answers from the cache's schema, examples, and upload guide where they disagree.
+End-to-end v0.1 delivery succeeded on the real test account and the operator confirmed playback; the live gate closed under the amended criteria. Sections 5–6 of [the verification record](docs/yoto-v0.1-verification.md) are the authority for what remains unresolved, including the MYO byte-limit interpretation, exact transcode response shape, channel representation, file-size units, actual create payload and field/cover identity, natural-expiry refresh, independently authenticated pre-delivery remote baseline, import-job invariance, and keyboard/viewport observation. Section 7 links the operator-run procedure. Do not guess permissive answers from the cache's schema, examples, and upload guide where they disagree.
 
 Real remote writes still require separate permission; v0.1 remains create-only. The [v0.1 verification record](docs/yoto-v0.1-verification.md) links the completed evidence and residual gaps, and [backend/docs/yoto.md](backend/docs/yoto.md) is the current operations document.
 

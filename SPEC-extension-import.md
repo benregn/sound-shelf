@@ -32,7 +32,7 @@ Consume the [backend HTTP contract](SPEC-audiobook-backend.md#extension-http-bou
 
 ## Configuration, permissions, and request safety
 
-Use one explicitly configured backend base origin, supplied through local/build-time extension configuration; do not add a general settings/history feature. Document the configuration key and build/reload procedure during implementation. Follow the backend's minimal request protection: do not add an origin allowlist or CORS framework unless installed-extension verification proves CORS necessary; then permit only that exact extension origin and document the configuration. Permit the configured trusted local development endpoint for development verification without treating it as an allowed remote media destination.
+Use one explicitly configured backend base origin, supplied through local/build-time extension configuration; do not add a general settings/history feature. Document the configuration key and build/reload procedure during implementation. Follow the backend's approved minimal request-protection contract, whose backend enforcement gap is recorded there: do not add an origin allowlist or CORS framework unless installed-extension verification proves CORS necessary; then permit only that exact extension origin and document the configuration. Permit the configured trusted local development endpoint for development verification without treating it as an allowed remote media destination.
 
 The extension connects to a configured trusted private backend origin. The backend's own [ordinary HTTPS URL validation](SPEC-audiobook-backend.md#security-and-resource-limits) applies to the media URLs the backend fetches.
 

@@ -27,7 +27,7 @@ The approved import build order was `audiobook-backend` → `web-library` → `e
 
 The Yoto v0.1 sequence was `yoto-connection` → `yoto-delivery`, with the existing `audiobook-backend` as delivery's other prerequisite. These are specification boundaries in the same application, not services or separate runtime frameworks. The connection spec owns its consumer contract; it does not depend on the delivery resource. The [Yoto v0.1 verification record](docs/yoto-v0.1-verification.md) is the evidence authority for that completed sequence and its residual gaps; [backend/docs/yoto.md](backend/docs/yoto.md) is the current operations document.
 
-The shipped backend API exposes HLS submission, individual audiobook status, and failed-import retry through AshJsonApi using the existing Ash actions, with the minimal request check in the backend spec. It does not expose library listing, uploads, metadata updates, deletion, or internal lifecycle actions. The tests in `backend/test/sound_shelf_web/api/` cover those three routes. The [extension submission contract](SPEC-extension-import.md) is the separate client boundary.
+The shipped backend API exposes HLS submission, individual audiobook status, and failed-import retry through AshJsonApi using the existing Ash actions. The extension sends the minimal request marker, but backend enforcement of the approved check is not implemented; the backend spec records that implementation gap. The API does not expose library listing, uploads, metadata updates, deletion, or internal lifecycle actions. The tests in `backend/test/sound_shelf_web/api/` cover those three routes. The [extension submission contract](SPEC-extension-import.md) is the separate client boundary.
 
 ## Scope and deferred work
 

@@ -23,7 +23,8 @@ historical context from before the 2026-12-18/19 v0.1 run. Defer to the
 verification record for what that run proved and what remains open. The runtime
 configuration, delivery behavior and append-recovery procedure below remain
 current operations; append recovery has controlled evidence only, not
-live-provider proof.
+live-provider proof, and its not-applied resolution is outside the approved
+safety contract as noted at the action point.
 
 ## Runtime Configuration And Token Key
 
@@ -115,11 +116,15 @@ params and results to any attached handler; only timing metrics are emitted
 today and no payload exporter is enabled — any future exporter must be
 audited for this channel separately.
 
-Token refresh lives in `SoundShelf.Yoto.AccessToken.fetch/0`, called only by the
-`yoto` queue consumer: it marks the row reconnect-required, sends the refresh token
-once, and saves the rotated pair (clearing the mark) before returning the new access
-token. Any failure leaves the mark. There is no row lock or replacement guard;
-reconnect simply replaces the pair (see `SPEC-yoto-connection.md`).
+Token refresh lives in `SoundShelf.Yoto.AccessToken.fetch/0`. Delivery and append
+workers call it from the `yoto` queue, but the audiobook-page append picker,
+append acceptance and shell append recovery can also call it outside that queue.
+It marks the row reconnect-required, sends the refresh token once, and saves the
+rotated pair (clearing the mark) before returning the new access token. Any
+failure leaves the mark. There is no row lock, replacement guard or cross-caller
+serialization guarantee; the outside-queue callers are an implementation mismatch
+with the single-consumer refresh contract in `SPEC-yoto-connection.md`, not an
+approved relaxation. Reconnect simply replaces the pair.
 
 ### Required Security Gates For #167
 
@@ -222,8 +227,10 @@ through `AccessToken.fetch/0`, uploads or reuses the checksum upload ID,
 validates the transcoded media, and only then uses `claim_delivery_creation`
 immediately before the single playlist-create POST. It uses
 `delivery_for_audiobook` and
-the read-only `delivery_eligibility` check for page state; the web layer reads
-stored connection metadata only and never refreshes or decrypts a credential.
+the read-only `delivery_eligibility` check for page state. That create-delivery
+page state reads stored connection metadata only and never refreshes or decrypts
+a credential; the separate append picker/acceptance paths are outside-queue
+`AccessToken.fetch/0` callers, as noted above.
 
 Persisted outcomes are deliberate and narrow. Pre-create failures move
 `pending` to `failed` with one safe fixed code. A valid create response moves
@@ -309,9 +316,10 @@ from a browser.
    library, deliveries or database. Client-registration changes likewise
    require reconnection.
 5. Use `/settings/yoto` to Connect or Reconnect. Reconnect uses the same
-   settings flow; no library or delivery reset is part of it. The web layer
-   reads connection metadata only and never decrypts or refreshes token
-   material.
+   settings flow; no library or delivery reset is part of it. The settings page
+   reads connection metadata only and never decrypts or refreshes token material.
+   The separate append picker/acceptance paths can refresh through
+   `AccessToken.fetch/0` outside the queue, as noted above.
 
 ### Ordinary operation and limits
 
@@ -465,6 +473,14 @@ claimed. While an append to a playlist is in either state, further SoundShelf
 appends to that same playlist hold indefinitely; unrelated targets are not
 affected. There is no automatic or manual re-POST of an uncertain update.
 
+**Approved-contract warning:** the append spec permits releasing that hold only
+when provider-backed evidence proves the write never happened and cannot still
+apply. The implemented not-applied resolution below does not meet that standard:
+two unchanged reads cannot prove a timed-out write cannot apply later. Keep the
+hold unless the approved evidence standard is met. Resolution B documents
+existing implementation behavior and its residual risk; it is not an endorsed
+remedy under the approved safety contract.
+
 A maintenance sweep reconciles stranded rows every fifteen minutes, so most
 interruptions need no operator action at all: a `pending` row whose job is
 gone is re-enqueued — it never reached any write — and an `appending` row
@@ -520,10 +536,13 @@ match the claimed pre-write projection digest. Expected success is
 `{:ok, append}` with status `appended`. The target hold for this playlist is
 released. Any other canonical state is refused.
 
-#### Resolution B: no addition positively exists
+#### Resolution B: implementation-only not-applied recovery
 
-Use this only when absence is explicit and conclusive. Reload the row and
-run exactly:
+The approved contract does not authorize this action as a safe resolution. Keep
+the target hold unless provider-backed evidence proves the write never happened
+and cannot still apply. This section describes what the current implementation
+permits, not an endorsed remedy; running it accepts the delayed-write race
+described below. Reload the row and run exactly:
 
 ```elixir
 append = SoundShelf.Yoto.get_append!(append_id)
@@ -549,8 +568,10 @@ race. Yoto provides no provider-backed way to prove that a timed-out POST
 can never apply. The residual window is a write whose effect becomes visible
 only after the second unchanged read — more than 60 seconds after the first
 unchanged read, whether the write applied late or read-after-write lag hid it.
-A missing or false confirmation is refused, as is every inconclusive or
-contradictory canonical state.
+A successful Resolution B is therefore implementation-specific risk acceptance,
+not satisfaction of the approved hold-release standard. A missing or false
+confirmation is refused, as is every inconclusive or contradictory canonical
+state.
 
 ### Tested evidence for this runbook
 
