@@ -48,7 +48,8 @@ defmodule SoundShelf.Yoto.Append do
                          'upload_failed', 'transcode_failed', 'transcode_timeout',
                          'target_missing', 'target_foreign', 'target_deleted',
                          'target_owner_changed', 'target_shape', 'target_unmeasurable',
-                         'target_unsupported', 'target_full'
+                         'target_unsupported', 'target_full', 'no_chapter_marks',
+                         'chapter_conflict', 'marked_chapters_do_not_fit', 'chapter_audio_failed'
                        )
                        """,
                        message: "must be a safe failure code"
@@ -62,6 +63,26 @@ defmodule SoundShelf.Yoto.Append do
                        "yoto_appends_playlist_title_bounded",
                        check: "length(playlist_title) BETWEEN 1 AND 140",
                        message: "must be between 1 and 140 characters"
+
+      check_constraint :marked_positions_ms,
+                       "yoto_appends_marked_positions_valid",
+                       check: """
+                       marked_positions_ms IS NULL OR (
+                         cardinality(marked_positions_ms) BETWEEN 1 AND 100 AND
+                         0 <= ALL(marked_positions_ms)
+                       )
+                       """,
+                       message: "must be one to one hundred nonnegative positions"
+
+      check_constraint :claim_suffix_count,
+                       "yoto_appends_claim_suffix_count_bounded",
+                       check: "claim_suffix_count IS NULL OR claim_suffix_count BETWEEN 1 AND 100",
+                       message: "must be between 1 and 100"
+
+      check_constraint :claim_suffix_digest,
+                       "yoto_appends_claim_suffix_digest_shape",
+                       check: "claim_suffix_digest IS NULL OR claim_suffix_digest ~ '^[a-f0-9]{64}$'",
+                       message: "must be a lowercase SHA256 hex digest"
     end
   end
 
@@ -125,6 +146,17 @@ defmodule SoundShelf.Yoto.Append do
         """
       end
 
+      argument :segmentation, :atom do
+        allow_nil? true
+        constraints one_of: [:whole_book, :marked_chapters]
+
+        description """
+        The explicit upload segmentation. Missing and `:whole_book` are the
+        unchanged one-track append; `:marked_chapters` snapshots the
+        server-read chapter marks at acceptance.
+        """
+      end
+
       argument :storage_root, :string do
         allow_nil? true
         public? false
@@ -170,22 +202,35 @@ defmodule SoundShelf.Yoto.Append do
       transaction? true
 
       argument :claim_chapter_key, :string do
-        allow_nil? false
+        allow_nil? true
       end
 
       argument :claim_track_reference, :string do
-        allow_nil? false
+        allow_nil? true
       end
 
       argument :claim_digest, :string do
         allow_nil? false
       end
 
+      argument :claim_suffix_count, :integer do
+        allow_nil? true
+        constraints min: 1, max: 100
+      end
+
+      argument :claim_suffix_digest, :string do
+        allow_nil? true
+        constraints trim?: false, min_length: 64, max_length: 64, match: ~r/\A[a-f0-9]{64}\z/
+      end
+
       validate attribute_equals(:status, :appending)
+      validate {SoundShelf.Yoto.Append.Validations.EvidenceShape, []}
 
       change set_attribute(:claim_chapter_key, arg(:claim_chapter_key))
       change set_attribute(:claim_track_reference, arg(:claim_track_reference))
       change set_attribute(:claim_digest, arg(:claim_digest))
+      change set_attribute(:claim_suffix_count, arg(:claim_suffix_count))
+      change set_attribute(:claim_suffix_digest, arg(:claim_suffix_digest))
     end
 
     update :fail_append do
@@ -213,7 +258,11 @@ defmodule SoundShelf.Yoto.Append do
                       :connection_unavailable,
                       :upload_failed,
                       :transcode_failed,
-                      :transcode_timeout
+                      :transcode_timeout,
+                      :no_chapter_marks,
+                      :chapter_conflict,
+                      :marked_chapters_do_not_fit,
+                      :chapter_audio_failed
                     ]
       end
 
@@ -361,6 +410,10 @@ defmodule SoundShelf.Yoto.Append do
                     :upload_failed,
                     :transcode_failed,
                     :transcode_timeout,
+                    :no_chapter_marks,
+                    :chapter_conflict,
+                    :marked_chapters_do_not_fit,
+                    :chapter_audio_failed,
                     :target_missing,
                     :target_foreign,
                     :target_deleted,
@@ -389,6 +442,18 @@ defmodule SoundShelf.Yoto.Append do
     attribute :claim_chapter_key, :string
     attribute :claim_track_reference, :string
     attribute :claim_digest, :string
+
+    attribute :claim_suffix_count, :integer do
+      constraints min: 1, max: 100
+    end
+
+    attribute :claim_suffix_digest, :string do
+      constraints min_length: 64, max_length: 64, match: ~r/\A[a-f0-9]{64}\z/
+    end
+
+    attribute :marked_positions_ms, {:array, :integer} do
+      constraints items: [min: 0], min_length: 1, max_length: 100
+    end
 
     create_timestamp :inserted_at
     update_timestamp :updated_at

@@ -109,6 +109,8 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
       |> assign(:send_message, nil)
       |> assign(:send_availability, :unavailable)
       |> assign(:send_availability_key, nil)
+      |> assign(:marked_chapters_available, false)
+      |> assign(:marked_append_available, false)
       |> assign(:append_availability, :unavailable)
       |> assign(:append_availability_key, nil)
       |> assign(:retrying_delivery, false)
@@ -117,6 +119,7 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
       |> assign(:recovery_reads, 0)
       |> assign_append_state()
       |> read_status(audiobook.id)
+      |> read_marked_chapters(audiobook.id)
       |> read_delivery(audiobook.id)
       |> read_appends(audiobook.id)
 
@@ -124,12 +127,25 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
   end
 
   @impl Phoenix.LiveView
-  def handle_event("send_to_yoto", _params, socket) do
+  def handle_event("send_to_yoto", params, socket) do
+    socket = read_marked_chapters(socket, socket.assigns.audiobook.id)
+    segmentation = segmentation_param(params)
+
+    clickable? =
+      case segmentation do
+        :marked_chapters -> marked_send_clickable?(socket.assigns)
+        :whole_book -> send_clickable?(socket.assigns)
+        :invalid_segmentation -> false
+      end
+
     cond do
+      segmentation == :invalid_segmentation ->
+        {:noreply, assign(socket, :send_message, "The audiobook could not be sent. Please try again.")}
+
       socket.assigns.sending ->
         {:noreply, socket}
 
-      not send_clickable?(socket.assigns) ->
+      not clickable? ->
         {:noreply, refresh_send_availability(socket)}
 
       true ->
@@ -138,7 +154,7 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
           |> assign(:sending, true)
           |> assign(:send_message, nil)
 
-        send(self(), :send_to_yoto)
+        send(self(), {:send_to_yoto, segmentation})
         {:noreply, socket}
     end
   end
@@ -172,7 +188,10 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
 
   @impl Phoenix.LiveView
   def handle_event("open_append_picker", _params, socket) do
-    socket = refresh_append_availability(socket, true)
+    socket =
+      socket
+      |> read_marked_chapters(socket.assigns.audiobook.id)
+      |> refresh_append_availability(true)
 
     cond do
       socket.assigns.append_picker != :closed ->
@@ -212,8 +231,14 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
   end
 
   @impl Phoenix.LiveView
-  def handle_event("confirm_append", _params, socket) do
+  def handle_event("confirm_append", params, socket) do
+    socket = read_marked_chapters(socket, socket.assigns.audiobook.id)
+    segmentation = segmentation_param(params)
+
     cond do
+      segmentation == :invalid_segmentation ->
+        {:noreply, assign(socket, :append_message, "The addition was not accepted.")}
+
       socket.assigns.append_in_flight ->
         {:noreply, socket}
 
@@ -222,7 +247,7 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
 
       true ->
         socket = assign(socket, :append_in_flight, true)
-        send(self(), :perform_append)
+        send(self(), {:perform_append, segmentation})
         {:noreply, socket}
     end
   end
@@ -256,7 +281,11 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
 
   @impl Phoenix.LiveView
   def handle_info(:send_to_yoto, socket) do
-    {:noreply, perform_send(socket)}
+    {:noreply, perform_send(socket, :whole_book)}
+  end
+
+  def handle_info({:send_to_yoto, segmentation}, socket) do
+    {:noreply, perform_send(socket, segmentation)}
   end
 
   @impl Phoenix.LiveView
@@ -289,7 +318,11 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
 
   @impl Phoenix.LiveView
   def handle_info(:perform_append, socket) do
-    {:noreply, perform_append(socket)}
+    {:noreply, perform_append(socket, :whole_book)}
+  end
+
+  def handle_info({:perform_append, segmentation}, socket) do
+    {:noreply, perform_append(socket, segmentation)}
   end
 
   @impl Phoenix.LiveView
@@ -382,7 +415,7 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
   # The click starts only the domain acceptance. The acceptance action
   # performs the authoritative master and duplicate checks; the page does
   # not probe the file a second time before calling it.
-  defp perform_send(socket) do
+  defp perform_send(socket, segmentation) do
     audiobook_id = socket.assigns.audiobook.id
     socket = load_delivery(socket, audiobook_id)
 
@@ -397,7 +430,7 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
         true ->
           case connection_state() do
             :ok ->
-              accept_send(socket, audiobook_id)
+              accept_send(socket, audiobook_id, segmentation)
 
             {:error, reason} ->
               socket
@@ -409,8 +442,8 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
     assign(socket, :sending, false)
   end
 
-  defp accept_send(socket, audiobook_id) do
-    case Yoto.accept_delivery(audiobook_id) do
+  defp accept_send(socket, audiobook_id, segmentation) do
+    case Yoto.accept_delivery(audiobook_id, %{segmentation: segmentation}) do
       {:ok, _delivery} ->
         socket
         |> read_delivery(audiobook_id)
@@ -495,12 +528,12 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
   # performs the authoritative master, target and duplicate checks; the
   # picker choice is advisory input, and the submitted target ID is
   # revalidated server-side.
-  defp perform_append(socket) do
+  defp perform_append(socket, segmentation) do
     audiobook_id = socket.assigns.audiobook.id
     confirm = socket.assigns.append_confirm
 
     socket =
-      case Yoto.accept_append(audiobook_id, confirm.card_id) do
+      case Yoto.accept_append(audiobook_id, confirm.card_id, %{segmentation: segmentation}) do
         {:ok, _append} ->
           socket
           |> close_append_picker()
@@ -615,8 +648,15 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
     key = {
       socket.assigns.audiobook.id,
       socket.assigns.audiobook.state,
+      socket.assigns.marked_chapters_available,
       connection
     }
+
+    marked_available =
+      connection == :ok and socket.assigns.audiobook.state == :ready and
+        socket.assigns.marked_chapters_available
+
+    socket = assign(socket, :marked_append_available, marked_available)
 
     if not force and key == socket.assigns[:append_availability_key] do
       socket
@@ -641,8 +681,26 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
   end
 
   defp append_clickable?(assigns) do
-    assigns.audiobook.state == :ready and assigns.append_availability == :eligible
+    assigns.audiobook.state == :ready and
+      (assigns.append_availability == :eligible or marked_append_clickable?(assigns))
   end
+
+  defp marked_append_clickable?(assigns) do
+    assigns.marked_chapters_available and RuntimeReadiness.append_readiness() == :ok
+  end
+
+  defp marked_send_clickable?(assigns) do
+    assigns.marked_chapters_available and is_nil(assigns.delivery) and
+      not assigns.delivery_unavailable and assigns.audiobook.state == :ready and
+      RuntimeReadiness.connection() == :ok
+  end
+
+  # Only the exact browser value is accepted as marked input. A missing
+  # value remains the unchanged whole-book/default path, while a forged
+  # value is rejected rather than becoming an alias for either mode.
+  defp segmentation_param(%{"segmentation" => "marked_chapters"}), do: :marked_chapters
+  defp segmentation_param(%{"segmentation" => _forged}), do: :invalid_segmentation
+  defp segmentation_param(_params), do: :whole_book
 
   defp compute_send_availability(socket, connection) do
     cond do
@@ -683,6 +741,15 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
       {:error, _error} -> :eligibility_unavailable
     end
   end
+
+  # Media-size reasons belong to the whole-book control only. When marked
+  # chapters are available their copy is generated per part, so the text
+  # must not imply that the marked control shares the whole-master byte gate.
+  defp send_availability_text(:too_large, true),
+    do: "Whole-book upload accepts audio no larger than 100,000,000 bytes."
+
+  defp send_availability_text(reason, _marked_available),
+    do: YotoPanel.availability_reason(reason)
 
   defp connection_state, do: RuntimeReadiness.connection()
 
@@ -765,10 +832,22 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
         socket
         |> assign(:audiobook, audiobook)
         |> read_status(audiobook.id)
+        |> read_marked_chapters(audiobook.id)
         |> refresh_send_availability()
 
       {:error, _error} ->
         unavailable(socket)
+    end
+  end
+
+  # Draft marks are the only client-independent signal that the marked
+  # choice can be attempted. Acceptance still performs the full authoritative
+  # chapter/file validation; this read only decides whether the explicit
+  # choice is rendered.
+  defp read_marked_chapters(socket, audiobook_id) do
+    case Library.list_chapter_marks(audiobook_id) do
+      {:ok, marks} -> assign(socket, :marked_chapters_available, marks != [])
+      {:error, _error} -> assign(socket, :marked_chapters_available, false)
     end
   end
 
@@ -1012,7 +1091,7 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
             :if={is_nil(@delivery) and not is_nil(YotoPanel.availability_reason(@send_availability))}
             class="break-words text-base-content/70"
           >
-            {YotoPanel.availability_reason(@send_availability)}
+            {send_availability_text(@send_availability, @marked_chapters_available)}
           </p>
         </div>
 
@@ -1035,6 +1114,32 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
             Send to Yoto
           </button>
 
+          <div :if={
+            YotoPanel.show_send_button?(@delivery_presentation) and @marked_chapters_available
+          }>
+            <button
+              id="send-marked-to-yoto"
+              type="button"
+              phx-click="send_to_yoto"
+              phx-value-segmentation="marked_chapters"
+              disabled={
+                @sending or
+                  not marked_send_clickable?(%{
+                    marked_chapters_available: @marked_chapters_available,
+                    delivery: @delivery,
+                    delivery_unavailable: @delivery_unavailable,
+                    audiobook: @audiobook
+                  })
+              }
+              class="btn"
+            >
+              Send using marked chapters
+            </button>
+            <p class="max-w-prose text-xs text-base-content/70">
+              Uses your chapter marks. Audio before the first mark becomes an Introduction chapter.
+            </p>
+          </div>
+
           <button
             :if={YotoPanel.show_retry_button?(@delivery_presentation, @delivery_retry)}
             id="retry-yoto-delivery"
@@ -1043,7 +1148,9 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
             disabled={@retrying_delivery}
             class="btn"
           >
-            Retry the Yoto delivery
+            {if is_list(@delivery.marked_positions_ms),
+              do: "Retry the marked-chapter delivery",
+              else: "Retry the Yoto delivery"}
           </button>
 
           <.link
@@ -1092,7 +1199,7 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
             id="open-append-picker"
             type="button"
             phx-click="open_append_picker"
-            disabled={@append_availability != :eligible}
+            disabled={@append_availability != :eligible and not @marked_append_available}
             class="btn"
           >
             Add to an existing playlist
@@ -1163,15 +1270,29 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
                 to <span class="font-medium">{@append_confirm.title}</span>
                 (playlist ID <span class="break-all font-mono">{@append_confirm.card_id}</span>)?
               </p>
+              <p :if={@marked_chapters_available} class="max-w-prose text-xs text-base-content/70">
+                Marked chapters use your saved marks; audio before the first mark becomes an Introduction chapter.
+              </p>
               <div class="flex flex-wrap items-center gap-2">
                 <.button
                   id="confirm-append"
                   type="button"
                   phx-click="confirm_append"
-                  disabled={@append_in_flight}
+                  disabled={@append_in_flight or @append_availability != :eligible}
                   class="btn btn-primary"
                 >
-                  Confirm the addition
+                  Add the whole book
+                </.button>
+                <.button
+                  :if={@marked_chapters_available}
+                  id="confirm-append-marked"
+                  type="button"
+                  phx-click="confirm_append"
+                  phx-value-segmentation="marked_chapters"
+                  disabled={@append_in_flight or not @marked_append_available}
+                  class="btn"
+                >
+                  Add using marked chapters
                 </.button>
                 <.button
                   id="cancel-append-target"

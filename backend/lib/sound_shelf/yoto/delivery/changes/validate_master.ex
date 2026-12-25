@@ -20,7 +20,9 @@ defmodule SoundShelf.Yoto.Delivery.Changes.ValidateMaster do
   alias SoundShelf.Library
   alias SoundShelf.Library.MasterProbeGate
   alias SoundShelf.Yoto
+  alias SoundShelf.Yoto.MarkedChapters
   alias SoundShelf.Yoto.MediaLimits
+  alias SoundShelf.Yoto.ValidationOptions
 
   @max_size_bytes 100_000_000
 
@@ -30,7 +32,7 @@ defmodule SoundShelf.Yoto.Delivery.Changes.ValidateMaster do
     |> cast_accepted_audiobook_id()
     |> Ash.Changeset.before_transaction(fn changeset ->
       case validate_master(changeset) do
-        :ok -> changeset
+        {:ok, positions} -> freeze_positions(changeset, positions)
         {:error, error} -> Ash.Changeset.add_error(changeset, error)
       end
     end)
@@ -44,7 +46,7 @@ defmodule SoundShelf.Yoto.Delivery.Changes.ValidateMaster do
 
   @impl Ash.Resource.Change
   def atomic(changeset, _opts, _context) do
-    with :ok <- validate_master(changeset) do
+    with {:ok, _positions} <- validate_master(changeset) do
       {:atomic, changeset, %{}, connection_validations()}
     end
   end
@@ -66,6 +68,45 @@ defmodule SoundShelf.Yoto.Delivery.Changes.ValidateMaster do
   end
 
   def check_master(_audiobook_id, _opts), do: {:error, :not_found}
+
+  @doc """
+  Checks the explicitly accepted selection without consulting chapter drafts
+  again. `nil` is the unchanged whole-master check; a stored list is the exact
+  marked snapshot the retry must continue to use.
+  """
+  @spec check_stored_selection(String.t(), [integer()] | nil, keyword()) ::
+          :ok | {:error, atom()}
+  def check_stored_selection(audiobook_id, nil, opts), do: check_master(audiobook_id, opts)
+
+  def check_stored_selection(audiobook_id, positions, opts)
+      when is_binary(audiobook_id) and is_list(positions) do
+    MarkedChapters.check_positions(audiobook_id, positions, opts)
+  end
+
+  def check_stored_selection(_audiobook_id, _positions, _opts),
+    do: {:error, :marked_chapters_do_not_fit}
+
+  @doc """
+  Validates one explicit acceptance segmentation. A marked acceptance reads
+  and returns the ordered draft positions once; whole-book acceptance returns
+  `nil` and keeps every existing guard unchanged.
+  """
+  @spec check_accepted_selection(String.t(), atom() | nil, keyword()) ::
+          {:ok, [integer()] | nil} | {:error, atom()}
+  def check_accepted_selection(audiobook_id, segmentation, opts)
+      when segmentation in [nil, :whole_book] do
+    with :ok <- check_master(audiobook_id, opts) do
+      {:ok, nil}
+    end
+  end
+
+  def check_accepted_selection(audiobook_id, :marked_chapters, opts)
+      when is_binary(audiobook_id) do
+    MarkedChapters.acceptance_positions(audiobook_id, opts)
+  end
+
+  def check_accepted_selection(_audiobook_id, _segmentation, _opts),
+    do: {:error, :marked_chapters_do_not_fit}
 
   # A fully atomic retry cannot replay a before_action hook. These atomic
   # validations make the same singleton-row status test part of the UPDATE
@@ -115,17 +156,42 @@ defmodule SoundShelf.Yoto.Delivery.Changes.ValidateMaster do
   end
 
   defp validate_eligible_master(changeset, audiobook_id) do
-    opts = [
-      storage_root: storage_root(changeset),
-      probe: probe(changeset),
-      stat: stat(changeset)
-    ]
+    opts =
+      [
+        storage_root: storage_root(changeset),
+        stat: ValidationOptions.stat(changeset)
+      ] ++ ValidationOptions.probe_option(changeset)
 
-    case check_master(audiobook_id, opts) do
-      :ok -> :ok
-      {:error, code} -> {:error, refusal(code)}
-    end
+    result =
+      case changeset.action.name do
+        :accept_delivery ->
+          check_accepted_selection(
+            audiobook_id,
+            Ash.Changeset.get_argument(changeset, :segmentation),
+            opts
+          )
+
+        _retry_or_recovery ->
+          with :ok <-
+                 check_stored_selection(audiobook_id, changeset.data.marked_positions_ms, opts) do
+            {:ok, changeset.data.marked_positions_ms}
+          end
+      end
+
+    selection_result(result)
   end
+
+  defp selection_result({:ok, positions}), do: {:ok, positions}
+  defp selection_result({:error, code}), do: {:error, refusal(code)}
+
+  # Positions are never caller input. Acceptance freezes the server-read
+  # snapshot through the same controlled force-change pattern as frozen
+  # provider metadata; retries merely revalidate the stored value.
+  defp freeze_positions(%{action: %{name: :accept_delivery}} = changeset, positions) do
+    Ash.Changeset.force_change_attribute(changeset, :marked_positions_ms, positions)
+  end
+
+  defp freeze_positions(changeset, _positions), do: changeset
 
   # A delivery already owned by this audiobook always wins over the current
   # master/connection state: the useful answer is to use retry, not to make
@@ -144,20 +210,6 @@ defmodule SoundShelf.Yoto.Delivery.Changes.ValidateMaster do
   end
 
   defp storage_root(changeset), do: Ash.Changeset.get_argument(changeset, :storage_root)
-
-  defp probe(changeset) do
-    case Ash.Changeset.get_argument(changeset, :probe) do
-      nil -> &Audio.probe/1
-      probe when is_function(probe, 1) -> probe
-    end
-  end
-
-  defp stat(changeset) do
-    case Ash.Changeset.get_argument(changeset, :stat) do
-      nil -> &File.stat/1
-      stat when is_function(stat, 1) -> stat
-    end
-  end
 
   # The owned ready master, resolved and probed by the library's own
   # composition. The probe it speaks with composes the shared pieces of the
@@ -224,12 +276,30 @@ defmodule SoundShelf.Yoto.Delivery.Changes.ValidateMaster do
   end
 
   defp message(:not_found), do: "Audiobook not found"
+
   defp message(:not_ready), do: "Audiobook is not ready"
+
   defp message(:master_unavailable), do: "The master file is missing or unreadable"
+
   defp message(:invalid_media), do: "The master audio could not be validated"
+
   defp message(:unknown_duration), do: "A valid audio duration could not be determined"
+
   defp message(:too_large), do: "Audio must be no larger than 100,000,000 bytes"
+
   defp message(:not_connected), do: "Yoto is not connected"
+
   defp message(:reconnect_required), do: "Yoto must be reconnected"
+
   defp message(:duplicate), do: "this audiobook already has a delivery; use retry"
+
+  defp message(:no_chapter_marks), do: "mark a chapter first"
+
+  defp message(:chapter_conflict),
+    do: "chapter marks and the master file disagree, or a chapter save is in progress"
+
+  defp message(:marked_chapters_do_not_fit),
+    do: "the marked chapters cannot fit the Yoto playlist constraints"
+
+  defp message(:chapter_audio_failed), do: "a playable chapter part could not be prepared"
 end

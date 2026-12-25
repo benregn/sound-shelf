@@ -72,9 +72,9 @@ defmodule SoundShelf.Yoto.Client do
 
   A `nil` upload URL is the provider's documented checksum-reuse response.
   """
-  @spec request_upload(String.t(), String.t(), String.t()) ::
+  @spec request_upload(String.t(), String.t(), String.t(), keyword()) ::
           {:ok, upload()} | {:error, failure()}
-  def request_upload(token, sha_256, filename)
+  def request_upload(token, sha_256, filename, opts \\ [])
       when is_binary(token) and is_binary(sha_256) and is_binary(filename) do
     options = [
       method: :get,
@@ -82,7 +82,7 @@ defmodule SoundShelf.Yoto.Client do
       params: [sha256: sha_256, filename: filename]
     ]
 
-    case api_request(token, @api_timeout_ms, options) do
+    case api_request(token, Keyword.get(opts, :timeout, @api_timeout_ms), options) do
       {:ok, %{status: 200, body: body}} when is_binary(body) ->
         upload_response(body)
 
@@ -103,12 +103,16 @@ defmodule SoundShelf.Yoto.Client do
   No authorization header is constructed for this request, even when the
   signed destination happens to share the API host.
   """
-  @spec put_master(String.t(), String.t(), String.t(), pos_integer()) ::
+  @spec put_master(String.t(), String.t(), String.t(), pos_integer(), keyword()) ::
           :ok | {:error, failure()}
-  def put_master(url, path, media_type, size)
+  def put_master(url, path, media_type, size, opts \\ [])
+
+  def put_master(url, path, media_type, size, opts)
       when is_binary(url) and is_binary(path) and is_binary(media_type) and is_integer(size) do
     with :ok <- validate_signed_url(url),
          :ok <- validate_master_size(size) do
+      timeout = Keyword.get(opts, :timeout, @put_timeout_ms)
+
       options = [
         method: :put,
         url: url,
@@ -121,9 +125,9 @@ defmodule SoundShelf.Yoto.Client do
         retry: false,
         raw: true,
         decode_body: false,
-        receive_timeout: @put_timeout_ms,
-        request_timeout: @put_timeout_ms,
-        finch: [pool_timeout: @put_timeout_ms]
+        receive_timeout: timeout,
+        request_timeout: timeout,
+        finch: [pool_timeout: timeout]
       ]
 
       request = options |> merge_test_transport() |> Req.new()
@@ -137,17 +141,26 @@ defmodule SoundShelf.Yoto.Client do
     end
   end
 
-  def put_master(_url, _path, _media_type, _size), do: {:error, :invalid_response}
+  def put_master(_url, _path, _media_type, _size, _opts), do: {:error, :invalid_response}
 
   @doc """
   Polls one upload until its validated transcode media is ready or the finite
   deadline is exhausted.
   """
-  @spec await_transcode(String.t(), String.t()) :: {:ok, media()} | {:error, failure()}
-  def await_transcode(token, upload_id) when is_binary(token) and is_binary(upload_id) do
+  @spec await_transcode(String.t(), String.t(), keyword()) :: {:ok, media()} | {:error, failure()}
+  def await_transcode(token, upload_id, opts \\ [])
+      when is_binary(token) and is_binary(upload_id) do
     if valid_upload_id?(upload_id) do
-      deadline = monotonic_ms() + @poll_deadline_ms
-      poll_transcode(token, upload_id, deadline, @initial_backoff_ms)
+      local_deadline = monotonic_ms() + @poll_deadline_ms
+
+      deadline =
+        case Keyword.get(opts, :deadline_ms) do
+          overall when is_integer(overall) -> min(local_deadline, overall)
+          _none -> local_deadline
+        end
+
+      token_fetch = Keyword.get(opts, :token_fetch, fn -> {:ok, token} end)
+      poll_transcode(token_fetch, upload_id, deadline, @initial_backoff_ms)
     else
       {:error, :invalid_response}
     end
@@ -491,26 +504,35 @@ defmodule SoundShelf.Yoto.Client do
   defp validate_master_size(size) when size > 0 and size <= @max_file_size, do: :ok
   defp validate_master_size(_size), do: {:error, :invalid_response}
 
-  defp poll_transcode(token, upload_id, deadline, backoff) do
+  defp poll_transcode(token_fetch, upload_id, deadline, backoff) do
+    with {:ok, _initial_remaining} <- positive_remaining(deadline),
+         {:ok, token} <- token_fetch.(),
+         {:ok, remaining} <- positive_remaining(deadline),
+         {:ok, outcome} <- transcode_once(token, upload_id, min(remaining, @api_timeout_ms)) do
+      poll_outcome(outcome, token_fetch, upload_id, deadline, backoff)
+    end
+  end
+
+  defp positive_remaining(deadline) do
     remaining = deadline - monotonic_ms()
 
-    if remaining <= 0 do
-      {:error, :transcode_timeout}
+    if remaining > 0 do
+      {:ok, remaining}
     else
-      case transcode_once(token, upload_id, min(remaining, @api_timeout_ms)) do
-        {:ready, media} ->
-          accept_ready(media, deadline)
-
-        :pending ->
-          wait_and_poll(token, upload_id, deadline, backoff, 0)
-
-        {:retry, retry_after} ->
-          wait_and_poll(token, upload_id, deadline, backoff, retry_after)
-
-        {:error, reason} ->
-          {:error, reason}
-      end
+      {:error, :transcode_timeout}
     end
+  end
+
+  defp poll_outcome({:ready, media}, _token_fetch, _upload_id, deadline, _backoff) do
+    accept_ready(media, deadline)
+  end
+
+  defp poll_outcome(:pending, token_fetch, upload_id, deadline, backoff) do
+    wait_and_poll(token_fetch, upload_id, deadline, backoff, 0)
+  end
+
+  defp poll_outcome({:retry, retry_after}, token_fetch, upload_id, deadline, backoff) do
+    wait_and_poll(token_fetch, upload_id, deadline, backoff, retry_after)
   end
 
   defp accept_ready(media, deadline) do
@@ -521,7 +543,7 @@ defmodule SoundShelf.Yoto.Client do
     end
   end
 
-  defp wait_and_poll(token, upload_id, deadline, backoff, retry_after) do
+  defp wait_and_poll(token_fetch, upload_id, deadline, backoff, retry_after) do
     remaining = deadline - monotonic_ms()
     delay = max(backoff, retry_after)
 
@@ -529,7 +551,7 @@ defmodule SoundShelf.Yoto.Client do
       {:error, :transcode_timeout}
     else
       sleep(delay)
-      poll_transcode(token, upload_id, deadline, min(backoff * 2, @max_backoff_ms))
+      poll_transcode(token_fetch, upload_id, deadline, min(backoff * 2, @max_backoff_ms))
     end
   end
 
@@ -540,9 +562,15 @@ defmodule SoundShelf.Yoto.Client do
       params: [loudnorm: "false"]
     ]
 
-    token
-    |> api_request(timeout_ms, options)
-    |> transcode_status()
+    result =
+      token
+      |> api_request(timeout_ms, options)
+      |> transcode_status()
+
+    case result do
+      {:error, reason} -> {:error, reason}
+      outcome -> {:ok, outcome}
+    end
   end
 
   defp transcode_status({:ok, %{status: 200, body: body}}) when is_binary(body) do
@@ -683,8 +711,8 @@ defmodule SoundShelf.Yoto.Client do
     end
   end
 
-  # Any positive numeric duration is preserved as returned: the byte,
-  # channel and format checks bound the result, length alone does not.
+  # Any positive numeric duration is preserved as returned: byte, channel
+  # and format checks bound the result, length alone does not.
   defp transcode_duration(duration) when is_number(duration) and duration > 0 do
     {:ok, duration}
   end

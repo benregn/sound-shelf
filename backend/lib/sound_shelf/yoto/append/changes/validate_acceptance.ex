@@ -22,6 +22,7 @@ defmodule SoundShelf.Yoto.Append.Changes.ValidateAcceptance do
   alias SoundShelf.Yoto.Client
   alias SoundShelf.Yoto.Delivery.Changes.ValidateMaster
   alias SoundShelf.Yoto.RuntimeReadiness
+  alias SoundShelf.Yoto.ValidationOptions
 
   @impl Ash.Resource.Change
   def change(changeset, _opts, _context) do
@@ -43,9 +44,10 @@ defmodule SoundShelf.Yoto.Append.Changes.ValidateAcceptance do
     with {:ok, audiobook_id} <- fetch_audiobook_id(changeset),
          :ok <- check_duplicate(changeset, audiobook_id),
          :ok <- check_append_scope(),
-         :ok <- validate_master(changeset, audiobook_id),
-         {:ok, token} <- fetch_token() do
-      read_and_authorize_target(changeset, token)
+         {:ok, positions} <- validate_master(changeset, audiobook_id),
+         {:ok, token} <- fetch_token(),
+         {:ok, target} <- read_and_authorize_target(changeset, token) do
+      {:ok, Map.put(target, :marked_positions_ms, positions)}
     end
   end
 
@@ -93,14 +95,18 @@ defmodule SoundShelf.Yoto.Append.Changes.ValidateAcceptance do
   end
 
   defp validate_master(changeset, audiobook_id) do
-    opts = [
-      storage_root: Ash.Changeset.get_argument(changeset, :storage_root),
-      probe: probe(changeset),
-      stat: stat(changeset)
-    ]
+    opts =
+      [
+        storage_root: Ash.Changeset.get_argument(changeset, :storage_root),
+        stat: ValidationOptions.stat(changeset)
+      ] ++ ValidationOptions.probe_option(changeset)
 
-    case ValidateMaster.check_master(audiobook_id, opts) do
-      :ok -> :ok
+    case ValidateMaster.check_accepted_selection(
+           audiobook_id,
+           Ash.Changeset.get_argument(changeset, :segmentation),
+           opts
+         ) do
+      {:ok, positions} -> {:ok, positions}
       {:error, code} -> {:error, refusal(code)}
     end
   end
@@ -190,20 +196,7 @@ defmodule SoundShelf.Yoto.Append.Changes.ValidateAcceptance do
     |> Ash.Changeset.force_change_attribute(:playlist_id, frozen.playlist_id)
     |> Ash.Changeset.force_change_attribute(:playlist_title, frozen.playlist_title)
     |> Ash.Changeset.force_change_attribute(:owner_user_id, frozen.owner_user_id)
-  end
-
-  defp probe(changeset) do
-    case Ash.Changeset.get_argument(changeset, :probe) do
-      nil -> &SoundShelf.Audio.probe/1
-      probe when is_function(probe, 1) -> probe
-    end
-  end
-
-  defp stat(changeset) do
-    case Ash.Changeset.get_argument(changeset, :stat) do
-      nil -> &File.stat/1
-      stat when is_function(stat, 1) -> stat
-    end
+    |> Ash.Changeset.force_change_attribute(:marked_positions_ms, frozen.marked_positions_ms)
   end
 
   defp refusal(code) do
@@ -215,19 +208,44 @@ defmodule SoundShelf.Yoto.Append.Changes.ValidateAcceptance do
   end
 
   defp message(:not_found), do: "Audiobook not found"
+
   defp message(:not_ready), do: "Audiobook is not ready"
+
   defp message(:master_unavailable), do: "The master file is missing or unreadable"
+
   defp message(:invalid_media), do: "The master audio could not be validated"
+
   defp message(:unknown_duration), do: "A valid audio duration could not be determined"
+
   defp message(:too_large), do: "Audio must be no larger than 100,000,000 bytes"
+
   defp message(:not_connected), do: "Yoto is not connected"
+
   defp message(:reconnect_required), do: "Yoto must be reconnected"
+
   defp message(:connection_unavailable), do: "The Yoto connection is unavailable"
+
   defp message(:target_missing), do: "This playlist could not be found"
+
   defp message(:target_foreign), do: "This playlist does not belong to the connected account"
+
   defp message(:target_deleted), do: "This playlist has been deleted"
+
   defp message(:target_shape), do: "This playlist contains items that cannot be preserved"
+
   defp message(:target_unmeasurable), do: "This playlist's size cannot be determined"
+
   defp message(:target_unsupported), do: "This playlist contains unsupported content"
+
   defp message(:duplicate), do: "this audiobook already has an unsettled append to this playlist"
+
+  defp message(:no_chapter_marks), do: "mark a chapter first"
+
+  defp message(:chapter_conflict),
+    do: "chapter marks and the master file disagree, or a chapter save is in progress"
+
+  defp message(:marked_chapters_do_not_fit),
+    do: "the marked chapters cannot fit the Yoto playlist constraints"
+
+  defp message(:chapter_audio_failed), do: "a playable chapter part could not be prepared"
 end

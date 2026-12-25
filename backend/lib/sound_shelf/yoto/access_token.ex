@@ -26,8 +26,8 @@ defmodule SoundShelf.Yoto.AccessToken do
   configuration or encryption cannot be used; `:reconnect_required` means the user must
   connect again from `/settings/yoto`.
   """
-  @spec fetch() :: {:ok, String.t()} | {:error, :unavailable | :reconnect_required}
-  def fetch do
+  @spec fetch(keyword()) :: {:ok, String.t()} | {:error, :unavailable | :reconnect_required}
+  def fetch(opts \\ []) do
     with {:ok, config} <- configuration(),
          {:ok, connection} <- usable_connection() do
       tokens = stored_tokens(connection)
@@ -35,8 +35,26 @@ defmodule SoundShelf.Yoto.AccessToken do
       if fresh?(connection.expires_at) do
         {:ok, tokens.access_token}
       else
-        refresh(connection, tokens.refresh_token, config)
+        refresh(connection, tokens.refresh_token, config, opts)
       end
+    end
+  end
+
+  @doc """
+  Returns an access token in the failure vocabulary shared by Yoto API stages.
+
+  Configuration or encryption unavailability is not distinguishable to the
+  caller from an absent usable connection, so both API orchestrators use the
+  bounded `:connection_unavailable` code while reconnect failure remains
+  actionable as `:reconnect_required`.
+  """
+  @spec fetch_for_api(keyword()) ::
+          {:ok, String.t()} | {:error, :connection_unavailable | :reconnect_required}
+  def fetch_for_api(opts \\ []) do
+    case fetch(opts) do
+      {:ok, token} -> {:ok, token}
+      {:error, :reconnect_required} -> {:error, :reconnect_required}
+      {:error, :unavailable} -> {:error, :connection_unavailable}
     end
   end
 
@@ -71,11 +89,11 @@ defmodule SoundShelf.Yoto.AccessToken do
     DateTime.compare(expires_at, DateTime.add(DateTime.utc_now(), @expiry_margin_seconds)) == :gt
   end
 
-  defp refresh(connection, refresh_token, config) do
+  defp refresh(connection, refresh_token, config, opts) do
     # Mark first: if anything below fails or crashes, the old token is never resent.
     {:ok, _marked} = Yoto.require_reconnection(connection)
 
-    with {:ok, grant} <- TokenClient.refresh(refresh_token, config),
+    with {:ok, grant} <- TokenClient.refresh(refresh_token, config, opts),
          {:ok, _saved} <- Yoto.save_connection(grant) do
       {:ok, grant.tokens.access_token}
     else

@@ -669,6 +669,35 @@ defmodule SoundShelf.MediaFixtures do
     path
   end
 
+  @doc """
+  A six-second mono tone whose pitch changes from 440 Hz to 880 Hz at three
+  seconds, for verifying that an extracted interval starts at the requested
+  boundary rather than merely having the right duration.
+  """
+  def boundary_tone(root, extension, codec) do
+    path = Path.join(root, "boundary-tone.#{extension}")
+
+    {_output, 0} =
+      System.cmd(
+        "ffmpeg",
+        [
+          "-nostdin",
+          "-v",
+          "error",
+          "-f",
+          "lavfi",
+          "-i",
+          "aevalsrc=exprs=0.2*sin(if(lt(t\\,3)\\,440\\,880)*2*PI*t):d=6:s=44100",
+          "-c:a",
+          codec,
+          path
+        ],
+        stderr_to_stdout: true
+      )
+
+    path
+  end
+
   def wav_wrapped_mp3(root) do
     path = Path.join(root, "wrapped.mp3")
 

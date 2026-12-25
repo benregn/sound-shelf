@@ -32,7 +32,9 @@ defmodule SoundShelf.Yoto.AppendOrchestrator do
 
   alias SoundShelf.AshError
   alias SoundShelf.Yoto
+  alias SoundShelf.Yoto.AccessToken
   alias SoundShelf.Yoto.Append.Candidate
+  alias SoundShelf.Yoto.Append.Evidence
   alias SoundShelf.Yoto.Append.Projection
   alias SoundShelf.Yoto.Append.Target
   alias SoundShelf.Yoto.Client
@@ -83,11 +85,26 @@ defmodule SoundShelf.Yoto.AppendOrchestrator do
   end
 
   defp append_media(append) do
-    case MediaUpload.upload(append.audiobook_id) do
-      {:ok, uploaded} -> claim_for_write(append, uploaded)
-      {:error, code} -> fail_before_write(append, code)
+    case MediaUpload.upload(append.audiobook_id, append.marked_positions_ms) do
+      {:ok, uploaded} ->
+        case playlist_stage_token(uploaded) do
+          {:ok, token} -> claim_for_write(append, %{uploaded | token: token})
+          {:error, code} -> fail_before_write(append, code)
+        end
+
+      {:error, code} ->
+        fail_before_write(append, code)
     end
   end
+
+  # Whole-book media carries the token it always used. Marked media carries
+  # none, so the playlist stage obtains fresh-enough credentials after media
+  # preparation and before the target hold.
+  defp playlist_stage_token(%{media: media, token: token})
+       when is_map(media) and is_binary(token),
+       do: {:ok, token}
+
+  defp playlist_stage_token(_marked_upload), do: AccessToken.fetch_for_api()
 
   # The atomic pending-to-appending transition is the serialization point
   # of the whole read-modify-write: the durable single-target-write index
@@ -116,11 +133,13 @@ defmodule SoundShelf.Yoto.AppendOrchestrator do
   # never from the acceptance-time read, which may be stale after the
   # lengthy media work.
   defp authorize_target(claimed, uploaded) do
-    with {:ok, mine} <- read_mine(uploaded.token),
-         {:ok, detail} <- read_detail(uploaded.token, claimed.playlist_id),
+    with {:ok, mine_token} <- playlist_stage_token(uploaded),
+         {:ok, mine} <- read_mine(mine_token),
+         {:ok, detail_token} <- playlist_stage_token(uploaded),
+         {:ok, detail} <- read_detail(detail_token, claimed.playlist_id),
          :ok <- check_target(claimed, mine, detail),
          {:ok, candidate} <- build_candidate(detail, uploaded) do
-      record_evidence_and_write(claimed, uploaded, candidate)
+      record_evidence_and_write(claimed, %{uploaded | token: detail_token}, candidate)
     else
       {:error, code}
       when code in [
@@ -163,7 +182,12 @@ defmodule SoundShelf.Yoto.AppendOrchestrator do
 
   defp build_candidate(detail, uploaded) do
     title = bounded_title(uploaded.title)
-    Candidate.build(detail, uploaded.media, title)
+
+    if uploaded.media == nil do
+      Candidate.build_many(detail, uploaded.parts)
+    else
+      Candidate.build(detail, uploaded.media, title)
+    end
   end
 
   # The verification evidence — chapter key, track reference and projection
@@ -184,15 +208,34 @@ defmodule SoundShelf.Yoto.AppendOrchestrator do
   end
 
   defp record_evidence(claimed, candidate) do
+    evidence = evidence_attributes(claimed, candidate)
+
     settle_update(
-      Yoto.record_append_evidence(claimed, %{
-        claim_chapter_key: candidate.chapter_key,
-        claim_track_reference: candidate.track_reference,
-        claim_digest: candidate.digest
-      }),
+      Yoto.record_append_evidence(claimed, evidence),
       claimed,
       :appending
     )
+  end
+
+  defp evidence_attributes(%{marked_positions_ms: positions}, candidate)
+       when is_list(positions) do
+    %{
+      claim_chapter_key: nil,
+      claim_track_reference: nil,
+      claim_digest: candidate.digest,
+      claim_suffix_count: length(candidate.chapters),
+      claim_suffix_digest: Evidence.suffix_digest(candidate.suffix)
+    }
+  end
+
+  defp evidence_attributes(_whole_append, candidate) do
+    %{
+      claim_chapter_key: candidate.chapter_key,
+      claim_track_reference: candidate.track_reference,
+      claim_digest: candidate.digest,
+      claim_suffix_count: nil,
+      claim_suffix_digest: nil
+    }
   end
 
   # Exactly one write. Only a 200 is proof the write completed: every other
@@ -200,6 +243,22 @@ defmodule SoundShelf.Yoto.AppendOrchestrator do
   # response status — not even a validated 4xx, which an intermediary can
   # equally produce — proves the write was not and will not be applied.
   defp write_once(evidenced, uploaded, candidate) do
+    case write_token(uploaded) do
+      {:ok, token} -> write_once_with_token(evidenced, %{uploaded | token: token}, candidate)
+      {:error, code} -> fail_before_write(evidenced, code)
+    end
+  end
+
+  # Whole-book media keeps the token it always used. A marked upload carries
+  # no trusted media-stage token: even though the final target read needed
+  # one, the write boundary asks AccessToken again after the evidence commit
+  # and uses that fresh-enough token for the single POST.
+  defp write_token(%{media: media, token: token}) when is_map(media) and is_binary(token),
+    do: {:ok, token}
+
+  defp write_token(_marked), do: playlist_stage_token(%{token: nil})
+
+  defp write_once_with_token(evidenced, uploaded, candidate) do
     case Client.update_playlist(uploaded.token, candidate.payload) do
       :ok ->
         verify_write(evidenced, uploaded, candidate)
@@ -237,8 +296,22 @@ defmodule SoundShelf.Yoto.AppendOrchestrator do
   end
 
   defp verify_once(evidenced, uploaded, candidate) do
-    case Client.get_card(uploaded.token, evidenced.playlist_id) do
-      {:ok, card} -> check_verification(card, evidenced, candidate)
+    token_result =
+      if uploaded.media == nil do
+        playlist_stage_token(uploaded)
+      else
+        {:ok, uploaded.token}
+      end
+
+    with {:ok, token} <- token_result,
+         {:ok, card} <- get_verification_card(token, evidenced.playlist_id) do
+      check_verification(card, evidenced, candidate)
+    end
+  end
+
+  defp get_verification_card(token, playlist_id) do
+    case Client.get_card(token, playlist_id) do
+      {:ok, card} -> {:ok, card}
       {:error, _reason} -> {:error, :verification_read_failed}
     end
   end
@@ -247,6 +320,15 @@ defmodule SoundShelf.Yoto.AppendOrchestrator do
   # is the last chapter with the claimed key and track reference. The
   # preservation is the digest of the original chapters re-derived from
   # the canonical re-read.
+  defp check_verification(card, %{marked_positions_ms: positions} = evidenced, _candidate)
+       when is_list(positions) do
+    case Evidence.classify_marked(card, evidenced) do
+      :applied -> :ok
+      :not_applied -> {:error, :lag}
+      :inconclusive -> {:error, :verification_failed}
+    end
+  end
+
   defp check_verification(card, evidenced, candidate) do
     with :ok <- check_addition(card, evidenced) do
       check_preservation(card, evidenced, candidate)

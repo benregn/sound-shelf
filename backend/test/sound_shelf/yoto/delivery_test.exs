@@ -11,6 +11,8 @@ defmodule SoundShelf.Yoto.DeliveryTest do
 
   alias SoundShelf.Audio
   alias SoundShelf.Library
+  alias SoundShelf.Library.ChapterWriteWorker
+  alias SoundShelf.Media
   alias SoundShelf.MediaFixtures
   alias SoundShelf.Storage
   alias SoundShelf.Yoto
@@ -73,6 +75,7 @@ defmodule SoundShelf.Yoto.DeliveryTest do
     assert delivery.failure_code == nil
     assert delivery.playlist_id == nil
     assert delivery.playlist_title == nil
+    assert delivery.marked_positions_ms == nil
     assert delivery.inserted_at
     assert delivery.updated_at
 
@@ -87,7 +90,190 @@ defmodule SoundShelf.Yoto.DeliveryTest do
     assert audiobook_id == ready.id
   end
 
-  test "acceptance exposes the audiobook ID as its only ordinary input", %{tmp_dir: root} do
+  test "marked acceptance snapshots the ordered server-read positions", %{tmp_dir: root} do
+    %{ready: ready, storage_root: storage_root} = ready_audiobook(root)
+    connect()
+
+    assert {:ok, _first} =
+             Library.mark_chapter(ready.id, %{position_ms: 100}, private_arguments: %{storage_root: storage_root})
+
+    assert {:ok, _second} =
+             Library.mark_chapter(ready.id, %{position_ms: 200}, private_arguments: %{storage_root: storage_root})
+
+    assert {:ok, delivery} =
+             Yoto.accept_delivery(ready.id, %{segmentation: :marked_chapters},
+               private_arguments: %{storage_root: storage_root}
+             )
+
+    assert delivery.marked_positions_ms == [100, 200]
+
+    assert {:ok, _third} =
+             Library.mark_chapter(ready.id, %{position_ms: 250}, private_arguments: %{storage_root: storage_root})
+
+    assert Yoto.get_delivery!(delivery.id).marked_positions_ms == [100, 200]
+    assert [job] = delivery_jobs(delivery.id)
+    assert job.args == %{"delivery_id" => delivery.id}
+  end
+
+  test "marked acceptance without marks refuses before any row or job", %{tmp_dir: root} do
+    %{ready: ready, storage_root: storage_root} = ready_audiobook(root)
+    connect()
+
+    assert {:error, error} =
+             Yoto.accept_delivery(ready.id, %{segmentation: :marked_chapters},
+               private_arguments: %{storage_root: storage_root}
+             )
+
+    assert error_code(error) == :no_chapter_marks
+    assert_no_delivery_write()
+  end
+
+  test "marked acceptance refuses while a chapter write is active", %{tmp_dir: root} do
+    %{ready: ready, storage_root: storage_root} = ready_audiobook(root)
+    connect()
+
+    assert {:ok, _mark} =
+             Library.mark_chapter(ready.id, %{position_ms: 100}, private_arguments: %{storage_root: storage_root})
+
+    assert {:ok, %{outcome: :started}} =
+             Library.save_chapters(ready.id, private_arguments: %{storage_root: storage_root})
+
+    assert {:error, error} =
+             Yoto.accept_delivery(ready.id, %{segmentation: :marked_chapters},
+               private_arguments: %{storage_root: storage_root}
+             )
+
+    assert error_code(error) == :chapter_conflict
+    assert_no_delivery_write()
+  end
+
+  test "marked acceptance refuses a chapter operation crossing stable validation", %{
+    tmp_dir: root
+  } do
+    %{ready: ready, storage_root: storage_root, master_path: master_path} = ready_audiobook(root)
+    connect()
+
+    assert {:ok, _mark} =
+             Library.mark_chapter(ready.id, %{position_ms: 100}, private_arguments: %{storage_root: storage_root})
+
+    probe = fn path ->
+      assert {:ok, %{outcome: :started}} =
+               Library.save_chapters(ready.id, private_arguments: %{storage_root: storage_root})
+
+      Audio.probe(path, format_path: Path.basename(master_path))
+    end
+
+    assert {:error, error} =
+             Yoto.accept_delivery(ready.id, %{segmentation: :marked_chapters},
+               private_arguments: %{storage_root: storage_root, probe: probe}
+             )
+
+    assert error_code(error) == :chapter_conflict
+    assert_no_delivery_write()
+  end
+
+  test "marked acceptance succeeds after the matching chapter save", %{tmp_dir: root} do
+    %{ready: ready, storage_root: storage_root} = ready_audiobook(root)
+    connect()
+
+    assert {:ok, _mark} =
+             Library.mark_chapter(ready.id, %{position_ms: 100}, private_arguments: %{storage_root: storage_root})
+
+    assert {:ok, %{outcome: :started}} =
+             Library.save_chapters(ready.id, private_arguments: %{storage_root: storage_root})
+
+    assert :ok =
+             ChapterWriteWorker.perform(%Oban.Job{args: %{"audiobook_id" => ready.id}},
+               root: storage_root
+             )
+
+    # Manual worker performs do not mutate the queue row; remove the terminal
+    # test artifact so the chapter state reflects the completed write.
+    chapter_jobs =
+      from(job in Oban.Job,
+        where: job.worker == "SoundShelf.Library.ChapterWriteWorker",
+        where: job.args["audiobook_id"] == ^ready.id
+      )
+
+    Repo.delete_all(chapter_jobs)
+
+    assert {:ok, delivery} =
+             Yoto.accept_delivery(ready.id, %{segmentation: :marked_chapters},
+               private_arguments: %{storage_root: storage_root}
+             )
+
+    assert delivery.marked_positions_ms == [100]
+  end
+
+  test "marked acceptance refuses chapters written for another position plan", %{tmp_dir: root} do
+    %{ready: ready, storage_root: storage_root} = ready_audiobook(root)
+    connect()
+
+    assert {:ok, _mark} =
+             Library.mark_chapter(ready.id, %{position_ms: 100}, private_arguments: %{storage_root: storage_root})
+
+    reference = master_reference(ready)
+
+    assert {:ok, %{outcome: :written}} =
+             Media.write_chapters(reference, [200], root: storage_root)
+
+    assert {:error, error} =
+             Yoto.accept_delivery(ready.id, %{segmentation: :marked_chapters},
+               private_arguments: %{storage_root: storage_root}
+             )
+
+    assert error_code(error) == :chapter_conflict
+    assert_no_delivery_write()
+  end
+
+  test "marked acceptance succeeds after matching chapters are restored away", %{tmp_dir: root} do
+    %{ready: ready, storage_root: storage_root} = ready_audiobook(root)
+    connect()
+
+    assert {:ok, _mark} =
+             Library.mark_chapter(ready.id, %{position_ms: 100}, private_arguments: %{storage_root: storage_root})
+
+    reference = master_reference(ready)
+
+    assert {:ok, %{outcome: :written}} =
+             Media.write_chapters(reference, [100], root: storage_root)
+
+    assert {:ok, %{outcome: :restored}} =
+             Media.restore_original_master(reference, root: storage_root)
+
+    assert {:ok, delivery} =
+             Yoto.accept_delivery(ready.id, %{segmentation: :marked_chapters},
+               private_arguments: %{storage_root: storage_root}
+             )
+
+    assert delivery.marked_positions_ms == [100]
+  end
+
+  test "marked acceptance succeeds for a matching saved AAC master", %{tmp_dir: root} do
+    %{ready: ready, storage_root: storage_root} =
+      ready_audiobook(root, extension: "m4a", codec: "aac")
+
+    connect()
+
+    assert {:ok, _mark} =
+             Library.mark_chapter(ready.id, %{position_ms: 100}, private_arguments: %{storage_root: storage_root})
+
+    reference = master_reference(ready)
+
+    assert {:ok, %{outcome: :written}} =
+             Media.write_chapters(reference, [100], root: storage_root)
+
+    assert {:ok, delivery} =
+             Yoto.accept_delivery(ready.id, %{segmentation: :marked_chapters},
+               private_arguments: %{storage_root: storage_root}
+             )
+
+    assert delivery.marked_positions_ms == [100]
+  end
+
+  test "acceptance exposes only the audiobook ID and explicit segmentation as ordinary inputs", %{
+    tmp_dir: root
+  } do
     %{ready: ready, storage_root: storage_root} = ready_audiobook(root)
     connect()
 
@@ -95,7 +281,7 @@ defmodule SoundShelf.Yoto.DeliveryTest do
     public_arguments = Enum.filter(action.arguments, & &1.public?)
 
     assert action.accept == []
-    assert Enum.map(public_arguments, & &1.name) == [:audiobook_id]
+    assert Enum.map(public_arguments, & &1.name) == [:audiobook_id, :segmentation]
 
     assert {:error, error} =
              Yoto.accept_delivery(
@@ -549,6 +735,60 @@ defmodule SoundShelf.Yoto.DeliveryTest do
 
     assert {:ok, retried} = retry(failed, storage_root)
     assert retried.status == :pending
+    assert delivery_job_total(delivery.id) == 1
+  end
+
+  test "marked retry revalidates only the accepted snapshot", %{tmp_dir: root} do
+    %{ready: ready, storage_root: storage_root} = ready_audiobook(root)
+    connect()
+
+    assert {:ok, _mark} =
+             Library.mark_chapter(ready.id, %{position_ms: 100}, private_arguments: %{storage_root: storage_root})
+
+    assert {:ok, delivery} =
+             Yoto.accept_delivery(ready.id, %{segmentation: :marked_chapters},
+               private_arguments: %{storage_root: storage_root}
+             )
+
+    finish_delivery_job(delivery.id)
+    failed = mark_failed(delivery)
+
+    # A later draft edit is not part of the accepted delivery. The retry
+    # keeps the exact persisted snapshot rather than rereading current marks.
+    assert {:ok, _later} =
+             Library.mark_chapter(ready.id, %{position_ms: 200}, private_arguments: %{storage_root: storage_root})
+
+    assert {:ok, retried} = retry(failed, storage_root)
+    assert retried.status == :pending
+    assert retried.marked_positions_ms == [100]
+  end
+
+  test "marked retry refuses a malformed persisted snapshot without writing", %{tmp_dir: root} do
+    %{ready: ready, storage_root: storage_root} = ready_audiobook(root)
+    connect()
+
+    assert {:ok, _mark} =
+             Library.mark_chapter(ready.id, %{position_ms: 100}, private_arguments: %{storage_root: storage_root})
+
+    assert {:ok, delivery} =
+             Yoto.accept_delivery(ready.id, %{segmentation: :marked_chapters},
+               private_arguments: %{storage_root: storage_root}
+             )
+
+    finish_delivery_job(delivery.id)
+    _failed = mark_failed(delivery)
+
+    Repo.query!(
+      "UPDATE yoto_deliveries SET marked_positions_ms = ARRAY[100,100]::bigint[] WHERE id::text = $1",
+      [delivery.id]
+    )
+
+    tampered = Yoto.get_delivery!(delivery.id)
+    assert {:error, error} = retry(tampered, storage_root)
+    assert error_code(error) == :marked_chapters_do_not_fit
+
+    persisted = Yoto.get_delivery!(delivery.id)
+    assert persisted.status == :failed
     assert delivery_job_total(delivery.id) == 1
   end
 
@@ -1043,17 +1283,19 @@ defmodule SoundShelf.Yoto.DeliveryTest do
     Yoto.retry_delivery(delivery, private_arguments: private_arguments)
   end
 
-  defp ready_audiobook(root) do
+  defp ready_audiobook(root, opts \\ []) do
     storage_root = Path.join(root, "storage")
     input_root = Path.join(root, "input")
     title = "#{@title} #{System.unique_integer([:positive])}"
+    extension = Keyword.get(opts, :extension, "mp3")
+    codec = Keyword.get(opts, :codec, "libmp3lame")
     File.mkdir_p!(input_root)
 
-    input = MediaFixtures.audio(input_root, "mp3", "libmp3lame")
+    input = MediaFixtures.audio(input_root, extension, codec)
 
     assert {:ok, reference} =
              Storage.stage_upload(
-               %{path: input, filename: "book.mp3"},
+               %{path: input, filename: "book.#{extension}"},
                %{author: @author, title: title},
                root: storage_root,
                max_upload_bytes: 1_000_000
@@ -1071,6 +1313,14 @@ defmodule SoundShelf.Yoto.DeliveryTest do
              Library.mark_ready(audiobook, %{}, private_arguments: %{master_path: master_path})
 
     %{ready: ready, storage_root: storage_root, master_path: master_path, reference: reference}
+  end
+
+  defp master_reference(ready) do
+    %SoundShelf.Storage.Master{
+      audiobook_id: ready.id,
+      storage_directory: ready.storage_directory,
+      master_path: ready.master_path
+    }
   end
 
   defp master_file(%{storage_root: storage_root, master_path: master_path}) do

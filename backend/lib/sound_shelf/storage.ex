@@ -331,6 +331,25 @@ defmodule SoundShelf.Storage do
   defdelegate with_stable_view(reference, view_use, opts \\ []),
     to: SoundShelf.Storage.Replacement
 
+  @doc """
+  Hands out one exclusively reserved replacement-grammar temporary beside an
+  owned master.
+
+  The temporary starts as an empty private regular file. `produce` may overwrite
+  exactly that file; storage validates it again before `consume` may read or
+  upload it. The operation never renames, publishes or backs it up, and removes
+  exactly that file on every ordinary or exceptional return.
+  """
+  @spec with_part_temporary(
+          Master.t(),
+          (String.t() -> {:ok, produced} | {:error, atom()}),
+          (String.t(), produced -> result),
+          keyword()
+        ) :: result | {:error, atom()}
+        when produced: var, result: var
+  defdelegate with_part_temporary(reference, produce, consume, opts \\ []),
+    to: SoundShelf.Storage.Replacement
+
   @doc "Resolves a book's known private supplied cover without following symlinks."
   @spec resolve_cover(Cover.t(), keyword()) :: {:ok, String.t()} | {:error, atom()}
   defdelegate resolve_cover(reference, opts \\ []), to: SoundShelf.Storage.Sources

@@ -29,6 +29,8 @@ defmodule SoundShelf.Yoto.DeliveryOrchestrator do
   alias SoundShelf.AshError
   alias SoundShelf.Library
   alias SoundShelf.Yoto
+  alias SoundShelf.Yoto.AccessToken
+  alias SoundShelf.Yoto.Append.Projection
   alias SoundShelf.Yoto.Client
   alias SoundShelf.Yoto.MediaUpload
 
@@ -52,7 +54,7 @@ defmodule SoundShelf.Yoto.DeliveryOrchestrator do
   end
 
   defp deliver(delivery) do
-    case MediaUpload.upload(delivery.audiobook_id) do
+    case MediaUpload.upload(delivery.audiobook_id, delivery.marked_positions_ms) do
       {:ok, uploaded} -> build_create_payload(delivery, uploaded)
       {:error, code} -> fail_before_create(delivery, code)
     end
@@ -63,13 +65,23 @@ defmodule SoundShelf.Yoto.DeliveryOrchestrator do
   # title, building the create payload and enriching it with the cover.
   defp build_create_payload(delivery, uploaded) do
     with {:ok, title} <- destination_title(uploaded.title),
-         {:ok, payload} <- playlist_payload(title, uploaded.media) do
-      enriched = cover_enriched_payload(delivery, uploaded.token, payload)
-      claim_and_create(delivery, %{token: uploaded.token, title: title, payload: enriched})
+         :ok <- create_capacity(uploaded),
+         {:ok, payload} <- playlist_payload(title, payload_parts(uploaded, title)),
+         {:ok, cover_token} <- playlist_stage_token(uploaded),
+         enriched = cover_enriched_payload(delivery, cover_token, payload),
+         {:ok, write_token} <- playlist_stage_token(uploaded) do
+      claim_and_create(delivery, %{token: write_token, title: title, payload: enriched})
     else
       {:error, code} -> fail_before_create(delivery, code)
     end
   end
+
+  # Whole-book media already carries the token it always used. Marked media
+  # deliberately carries none: after possibly lengthy encoding and polling,
+  # the playlist stage obtains fresh-enough credentials again before cover
+  # work and again immediately before the create claim.
+  defp playlist_stage_token(%{token: token}) when is_binary(token), do: {:ok, token}
+  defp playlist_stage_token(_marked_upload), do: AccessToken.fetch_for_api()
 
   # The saved cover is best-effort enrichment of the one playlist create.
   # Only an available owned cover is uploaded; every other outcome or upload
@@ -170,24 +182,68 @@ defmodule SoundShelf.Yoto.DeliveryOrchestrator do
 
   defp codepoint_length(text), do: text |> String.codepoints() |> length()
 
-  defp playlist_payload(title, media) do
+  # Whole-book delivery preserves the original contract: the bounded book
+  # title is both chapter and track title. Marked parts already carry their
+  # delivery titles (`Introduction`, `Chapter N`) and must not be renamed.
+  defp payload_parts(%{media: media, parts: [part]}, title) when is_map(media) do
+    [%{part | title: title}]
+  end
+
+  defp payload_parts(%{parts: parts}, _title), do: parts
+
+  # Whole-book keeps its pre-existing create contract: one already
+  # validated track and no new playlist-capacity gate. Marked creates start
+  # from empty capacity and count every generated occurrence before the one
+  # playlist write; over-capacity is its own actionable refusal.
+  defp create_capacity(%{media: media}) when is_map(media), do: :ok
+
+  defp create_capacity(%{parts: parts}) do
+    media = Enum.map(parts, & &1.media)
+    empty = %Projection.Measurement{}
+
+    case Projection.fits_many?(empty, media) do
+      :ok -> :ok
+      {:error, :target_full} -> {:error, :marked_chapters_do_not_fit}
+      {:error, :invalid_media} -> {:error, :invalid_media}
+    end
+  end
+
+  defp playlist_payload(title, parts) when is_list(parts) and parts != [] do
+    chapters =
+      parts
+      |> Enum.with_index(1)
+      |> Enum.map(fn {part, index} -> create_chapter(part, index) end)
+
+    {:ok,
+     %{
+       "title" => title,
+       "content" => %{"chapters" => chapters},
+       "metadata" => %{"media" => Projection.unique_media(chapters)}
+     }}
+  end
+
+  defp create_chapter(part, index) do
+    media = part.media
+    index_string = Integer.to_string(index)
+    key = String.pad_leading(index_string, 2, "0")
+
     track = %{
       "key" => "01",
-      "title" => title,
+      "title" => part.title,
       "trackUrl" => "yoto:#" <> media.transcoded_sha256,
       "duration" => media.duration,
       "fileSize" => media.fileSize,
       "channels" => media.channels,
       "format" => media.format,
       "type" => "audio",
-      "overlayLabel" => "1",
+      "overlayLabel" => index_string,
       "uid" => "",
       "display" => nil
     }
 
-    chapter = %{
-      "key" => "01",
-      "title" => title,
+    %{
+      "key" => key,
+      "title" => part.title,
       "tracks" => [track],
       "display" => %{"icon16x16" => nil},
       "defaultTrackDisplay" => nil,
@@ -195,15 +251,6 @@ defmodule SoundShelf.Yoto.DeliveryOrchestrator do
       "duration" => media.duration,
       "fileSize" => media.fileSize
     }
-
-    {:ok,
-     %{
-       "title" => title,
-       "content" => %{"chapters" => [chapter]},
-       "metadata" => %{
-         "media" => %{"duration" => media.duration, "fileSize" => media.fileSize}
-       }
-     }}
   end
 
   defp claim_and_create(delivery, prepared) do

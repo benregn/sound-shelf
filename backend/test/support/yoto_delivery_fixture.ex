@@ -38,11 +38,13 @@ defmodule SoundShelf.Yoto.DeliveryFixture do
     cover = Keyword.get(opts, :cover)
     File.mkdir_p!(input_root)
 
-    input = MediaFixtures.audio(input_root, "mp3", "libmp3lame")
+    extension = Keyword.get(opts, :extension, "mp3")
+    codec = Keyword.get(opts, :codec, "libmp3lame")
+    input = MediaFixtures.audio(input_root, extension, codec)
 
     assert {:ok, reference} =
              Storage.stage_upload(
-               %{path: input, filename: "book.mp3"},
+               %{path: input, filename: "book.#{extension}"},
                %{author: @author, title: title},
                root: storage_root,
                max_upload_bytes: 1_000_000

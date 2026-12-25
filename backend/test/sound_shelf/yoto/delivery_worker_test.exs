@@ -19,6 +19,7 @@ defmodule SoundShelf.Yoto.DeliveryWorkerTest do
   alias SoundShelf.Yoto.DeliveryOrchestrator
   alias SoundShelf.Yoto.DeliveryWorker
   alias SoundShelf.Yoto.FinchRewriteAdapter
+  alias SoundShelf.Yoto.MediaUpload
   alias SoundShelf.Yoto.TokenClient
   alias SoundShelf.Yoto.TransportServer
 
@@ -68,6 +69,249 @@ defmodule SoundShelf.Yoto.DeliveryWorkerTest do
       assert poll.query == %{"loudnorm" => "false"}
       assert_create_payload(create, ready.title)
       assert import_job_count(ready.id) == import_jobs_before
+    end
+
+    test "a marked delivery uploads each ordered part and creates one chaptered playlist", %{
+      root: root
+    } do
+      fixture = ready_fixture(root)
+
+      assert {:ok, _mark} =
+               Library.mark_chapter(fixture.ready.id, %{position_ms: 100},
+                 private_arguments: %{storage_root: fixture.storage_root}
+               )
+
+      DeliveryFixture.connect()
+
+      assert {:ok, delivery} =
+               Yoto.accept_delivery(fixture.ready.id, %{segmentation: :marked_chapters})
+
+      assert delivery.marked_positions_ms == [100]
+
+      # Replace the master path with longer but valid audio after the first
+      # extraction began. The stable view pins the accepted inode, so the
+      # second part must still come from the original short master.
+      replacement_root = Path.join(root, "replacement-source")
+      File.mkdir_p!(replacement_root)
+      replacement_bytes = replacement_root |> MediaFixtures.looped_mp3(2) |> File.read!()
+      master_file = Path.join(fixture.storage_root, fixture.master_path)
+
+      replace_during_first_upload = fn conn ->
+        replacement = master_file <> ".replacement-temp"
+        File.write!(replacement, replacement_bytes)
+        File.chmod!(replacement, 0o600)
+        File.rename!(replacement, master_file)
+
+        send_json(conn, 200, %{
+          "upload" => %{"uploadId" => @upload_id, "uploadUrl" => @signed_url}
+        })
+      end
+
+      stub_provider([
+        {:upload_url, replace_during_first_upload},
+        {:put, {:empty, 200}},
+        {:poll, {:json, 200, ready_transcode()}},
+        upload_url_response(),
+        {:put, {:empty, 200}},
+        {:poll, {:json, 200, ready_transcode()}},
+        create_response()
+      ])
+
+      assert %{success: 1, failure: 0, discard: 0} = drain_yoto()
+      assert Yoto.get_delivery!(delivery.id).status == :delivered
+
+      requests = receive_provider_requests(7)
+
+      assert Enum.map(requests, & &1.kind) == [
+               :upload_url,
+               :put,
+               :poll,
+               :upload_url,
+               :put,
+               :poll,
+               :create
+             ]
+
+      put_bodies = requests |> Enum.filter(&(&1.kind == :put)) |> Enum.map(& &1.body)
+      assert [_first_part, _second_part] = put_bodies
+      assert Enum.all?(put_bodies, &(byte_size(&1) < div(byte_size(replacement_bytes), 2)))
+
+      uploads = Enum.filter(requests, &(&1.kind == :upload_url))
+      puts = Enum.filter(requests, &(&1.kind == :put))
+      upload_put_pairs = Enum.zip(uploads, puts)
+      assert [_first_pair, _second_pair] = upload_put_pairs
+      refute Enum.empty?(upload_put_pairs)
+
+      Enum.each(upload_put_pairs, fn {upload, put} ->
+        put_sha_256 = put.body |> then(&:crypto.hash(:sha256, &1)) |> Base.encode16(case: :lower)
+        assert upload.query["sha256"] == put_sha_256
+      end)
+
+      create = List.last(requests)
+      chapters = create.json["content"]["chapters"]
+      assert Enum.map(chapters, & &1["title"]) == ["Introduction", "Chapter 1"]
+      assert Enum.map(chapters, & &1["key"]) == ["01", "02"]
+
+      assert Enum.all?(chapters, fn chapter ->
+               [track] = chapter["tracks"]
+
+               track["title"] == chapter["title"] and
+                 String.starts_with?(track["trackUrl"], "yoto:#")
+             end)
+
+      refute_part_temporaries(fixture.storage_root, fixture.ready.storage_directory)
+    end
+
+    test "a marked checksum reuse skips that part's PUT and still creates once", %{root: root} do
+      fixture = ready_fixture(root)
+      DeliveryFixture.connect()
+
+      assert {:ok, _mark} =
+               Library.mark_chapter(fixture.ready.id, %{position_ms: 100},
+                 private_arguments: %{storage_root: fixture.storage_root}
+               )
+
+      assert {:ok, delivery} =
+               Yoto.accept_delivery(fixture.ready.id, %{segmentation: :marked_chapters})
+
+      stub_provider([
+        upload_url_response(),
+        {:put, {:empty, 200}},
+        {:poll, {:json, 200, ready_transcode()}},
+        reuse_upload_url_response(),
+        {:poll, {:json, 200, ready_transcode()}},
+        create_response()
+      ])
+
+      assert %{success: 1, failure: 0, discard: 0} = drain_yoto()
+      assert Yoto.get_delivery!(delivery.id).status == :delivered
+
+      assert provider_request_kinds(6) == [
+               :upload_url,
+               :put,
+               :poll,
+               :upload_url,
+               :poll,
+               :create
+             ]
+    end
+
+    test "a marked delivery refreshes expired credentials during polling and before the playlist create",
+         %{root: root} do
+      fixture = ready_fixture(root)
+      DeliveryFixture.connect_expired()
+
+      assert {:ok, _mark} =
+               Library.mark_chapter(fixture.ready.id, %{position_ms: 100},
+                 private_arguments: %{storage_root: fixture.storage_root}
+               )
+
+      assert {:ok, delivery} =
+               Yoto.accept_delivery(fixture.ready.id, %{segmentation: :marked_chapters})
+
+      expire_during_pending_poll = fn conn ->
+        Repo.query!("UPDATE yoto_connection SET expires_at = '2020-01-01 00:00:00+00'")
+        send_json(conn, 200, %{})
+      end
+
+      expire_during_final_poll = fn conn ->
+        Repo.query!("UPDATE yoto_connection SET expires_at = '2020-01-01 00:00:00+00'")
+        send_json(conn, 200, ready_transcode())
+      end
+
+      stub_provider([
+        {:token, {:json, 200, refreshed_token_response("rotated-access-one")}},
+        upload_url_response(),
+        {:put, {:empty, 200}},
+        {:poll, expire_during_pending_poll},
+        {:token, {:json, 200, refreshed_token_response("rotated-access-two")}},
+        {:poll, {:json, 200, ready_transcode()}},
+        upload_url_response(),
+        {:put, {:empty, 200}},
+        {:poll, expire_during_final_poll},
+        {:token, {:json, 200, refreshed_token_response("rotated-access-three")}},
+        create_response()
+      ])
+
+      assert %{success: 1, failure: 0, discard: 0} = drain_yoto()
+      assert Yoto.get_delivery!(delivery.id).status == :delivered
+
+      requests = receive_provider_requests(11)
+
+      assert Enum.map(requests, & &1.kind) == [
+               :token,
+               :upload_url,
+               :put,
+               :poll,
+               :token,
+               :poll,
+               :upload_url,
+               :put,
+               :poll,
+               :token,
+               :create
+             ]
+
+      assert Enum.at(requests, 1).authorization == "Bearer rotated-access-one"
+      assert Enum.at(requests, 3).authorization == "Bearer rotated-access-one"
+      assert Enum.at(requests, 5).authorization == "Bearer rotated-access-two"
+      assert Enum.at(requests, 6).authorization == "Bearer rotated-access-two"
+      assert Enum.at(requests, 8).authorization == "Bearer rotated-access-two"
+      assert List.last(requests).authorization == "Bearer rotated-access-three"
+
+      put_requests = Enum.filter(requests, &(&1.kind == :put))
+      assert Enum.all?(put_requests, &is_nil(&1.authorization))
+    end
+
+    test "a failed final marked refresh writes no playlist and fails safely", %{root: root} do
+      fixture = ready_fixture(root)
+      DeliveryFixture.connect_expired()
+
+      assert {:ok, _mark} =
+               Library.mark_chapter(fixture.ready.id, %{position_ms: 100},
+                 private_arguments: %{storage_root: fixture.storage_root}
+               )
+
+      assert {:ok, delivery} =
+               Yoto.accept_delivery(fixture.ready.id, %{segmentation: :marked_chapters})
+
+      expire_during_final_poll = fn conn ->
+        Repo.query!("UPDATE yoto_connection SET expires_at = '2020-01-01 00:00:00+00'")
+        send_json(conn, 200, ready_transcode())
+      end
+
+      stub_provider([
+        {:token, {:json, 200, refreshed_token_response("rotated-access-token")}},
+        upload_url_response(),
+        {:put, {:empty, 200}},
+        {:poll, {:json, 200, ready_transcode()}},
+        upload_url_response(),
+        {:put, {:empty, 200}},
+        {:poll, expire_during_final_poll},
+        {:token, {:json, 400, %{"error" => "invalid_grant"}}}
+      ])
+
+      assert %{success: 1, failure: 0, discard: 0} = drain_yoto()
+
+      persisted = Yoto.get_delivery!(delivery.id)
+      assert persisted.status == :failed
+      assert persisted.failure_code == :reconnect_required
+      assert Yoto.current_connection!().reconnect_required
+
+      requests = receive_provider_requests(8)
+
+      assert Enum.map(requests, & &1.kind) == [
+               :token,
+               :upload_url,
+               :put,
+               :poll,
+               :upload_url,
+               :put,
+               :poll,
+               :token
+             ]
+
+      refute Enum.any?(requests, &(&1.kind in [:create, :update]))
     end
 
     test "the orchestrator runs without Oban perform mechanics", %{root: root} do
@@ -448,6 +692,33 @@ defmodule SoundShelf.Yoto.DeliveryWorkerTest do
   end
 
   describe "pre-create failures" do
+    test "an exhausted shared marked budget uploads nothing and creates no playlist", %{
+      root: root
+    } do
+      fixture = ready_fixture(root)
+      DeliveryFixture.connect()
+
+      assert {:ok, _mark} =
+               Library.mark_chapter(fixture.ready.id, %{position_ms: 100},
+                 private_arguments: %{storage_root: fixture.storage_root}
+               )
+
+      assert {:ok, delivery} =
+               Yoto.accept_delivery(fixture.ready.id, %{segmentation: :marked_chapters})
+
+      Process.put({MediaUpload, :marked_budget_ms}, 0)
+      stub_provider([])
+
+      assert %{success: 1, failure: 0, discard: 0} = drain_yoto()
+
+      persisted = Yoto.get_delivery!(delivery.id)
+      assert persisted.status == :failed
+      assert persisted.failure_code == :chapter_audio_failed
+      refute_received {:provider_request, _request}
+
+      refute_part_temporaries(fixture.storage_root, fixture.ready.storage_directory)
+    end
+
     test "a master removed after acceptance fails before any remote call", %{root: root} do
       {fixture, delivery} = accepted_delivery(root)
       subscribe_delivery(fixture.ready)
@@ -749,6 +1020,45 @@ defmodule SoundShelf.Yoto.DeliveryWorkerTest do
       assert persisted.failure_code == :upload_failed
       assert provider_request_kinds(2) == [:upload_url, :put]
       refute_received {:provider_request, _request}
+    end
+
+    test "a provider failure on a later marked part creates no playlist and removes its temporary",
+         %{root: root} do
+      fixture = ready_fixture(root)
+      DeliveryFixture.connect()
+
+      assert {:ok, _mark} =
+               Library.mark_chapter(fixture.ready.id, %{position_ms: 100},
+                 private_arguments: %{storage_root: fixture.storage_root}
+               )
+
+      assert {:ok, delivery} =
+               Yoto.accept_delivery(fixture.ready.id, %{segmentation: :marked_chapters})
+
+      stub_provider([
+        upload_url_response(),
+        {:put, {:empty, 200}},
+        {:poll, {:json, 200, ready_transcode()}},
+        upload_url_response(),
+        {:put, {:empty, 500}},
+        create_response()
+      ])
+
+      assert %{success: 1, failure: 0, discard: 0} = drain_yoto()
+
+      persisted = Yoto.get_delivery!(delivery.id)
+      assert persisted.status == :failed
+      assert persisted.failure_code == :upload_failed
+
+      assert provider_request_kinds(5) == [
+               :upload_url,
+               :put,
+               :poll,
+               :upload_url,
+               :put
+             ]
+
+      refute_part_temporaries(fixture.storage_root, fixture.ready.storage_directory)
     end
 
     test "a well-formed partial transcode keeps polling before one create", %{root: root} do
@@ -1168,6 +1478,16 @@ defmodule SoundShelf.Yoto.DeliveryWorkerTest do
     ]
   end
 
+  defp refreshed_token_response(access_token) do
+    %{
+      "access_token" => access_token,
+      "refresh_token" => access_token <> "-refresh",
+      "token_type" => "Bearer",
+      "expires_in" => 3_600,
+      "scope" => "user:content:manage user:content:view offline_access"
+    }
+  end
+
   defp ready_transcode do
     %{
       "transcode" => %{
@@ -1413,6 +1733,12 @@ defmodule SoundShelf.Yoto.DeliveryWorkerTest do
     conn
     |> Plug.Conn.put_resp_content_type("application/json")
     |> Plug.Conn.send_resp(status, Jason.encode!(body))
+  end
+
+  defp refute_part_temporaries(storage_root, storage_directory) do
+    book_path = Path.join(storage_root, storage_directory)
+    files = File.ls!(book_path)
+    assert Enum.filter(files, &String.starts_with?(&1, ".replace-")) == []
   end
 
   defp install_fake_clock do

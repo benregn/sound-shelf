@@ -265,6 +265,18 @@ defmodule SoundShelf.Media do
   defdelegate chapter_plan(positions_ms, codec), to: SoundShelf.Media.Chapters
 
   @doc """
+  Checks whether probed embedded chapters are usable with marked positions.
+
+  This read-only check validates the positions and supported media layout,
+  accepts a chapterless file, and requires any embedded chapters to match the
+  helper's exact codec-adjusted write plan. It never treats the AAC zero
+  adjustment as a delivery position: that adjustment is comparison evidence
+  only.
+  """
+  @spec check_marked_chapters(map(), [integer()]) :: :ok | {:error, atom()}
+  defdelegate check_marked_chapters(media, positions_ms), to: SoundShelf.Media.Chapters
+
+  @doc """
   Writes the chapters of a book's draft positions into its published master
   without re-encoding.
 
