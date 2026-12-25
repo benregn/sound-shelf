@@ -24,7 +24,10 @@ verification record for what that run proved and what remains open. The runtime
 configuration, delivery behavior and append-recovery procedure below remain
 current operations; append recovery has controlled evidence only, not
 live-provider proof, and its not-applied resolution is outside the approved
-safety contract as noted at the action point.
+safety contract as noted at the action point. The implemented append action
+also remains unreleased for ordinary playlists under the spec's real-provider
+release gate: until the required round-trip, preservation, capacity and
+stale-target proofs exist, use it only on disposable test-account playlists.
 
 ## Runtime Configuration And Token Key
 
