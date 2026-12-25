@@ -1,89 +1,114 @@
-# Spec: Personal audiobook acquisition, preparation, and delivery
+# SoundShelf specification
 
-Status: Approved by the user. This capability map is approved scope; full current-state restructuring and architecture/contract alignment are tracked in [benregn/sound-shelf#246](https://github.com/benregn/sound-shelf/issues/246).
+SoundShelf is a personal audiobook library for the operator's own authorized audiobooks. It accepts approved recordings, prepares one verified master, keeps the library usable in a browser, supports local chapter drafting/writing on ready masters, and can deliver eligible audiobooks to one connected Yoto account.
 
-## Objective
+This document is the approved product contract and capability map. It separates approved requirements from implementation and verification status. A feature being implemented does not mean every acceptance gate or live-provider behavior is verified; the linked specs and verification records remain authoritative. Do not treat implementation notes, controlled tests, or partial live evidence as permission to expand scope.
 
-The broader product goal is to acquire and prepare personal audio and preserve its masters; this initiative covers audiobooks.
+## Product contract
 
-For one personal user, remove the manual downloading and processing between finding an audiobook and obtaining a finished, listening-ready master. The current friction includes downloading, loudness normalization, metadata/artwork cleanup, transferring files, and preparing playback. Retain one readable, independently usable master per audiobook.
+### Library and import
 
-Collection preservation is a requirement; advanced collection management is not the initial goal.
+- The browser is the library interface for approving HLS/upload imports and returning later for progress, failure, retry, and download.
+- The browser extension is a second input path for authorized Helsingør audiobook detail pages. It extracts the completed recording's HLS playlist URL and editable metadata, submits one explicit import, and then gets out of the way. It is not a progress, retry, download, playback, or Yoto interface.
+- Import creation is not idempotent. Clients must not silently resubmit uncertain work; the web library is where the user checks before acting again.
+- Backend workers own acquisition, preparation, verification, storage, retry, and cleanup. Long-running browser sessions are not required after acceptance.
+- Approved metadata is fixed at acceptance. Post-acceptance editing is deferred and must not require reacquisition when it is eventually designed.
+- The master remains private and owned. Clients never choose server paths. Verified replacement rules and trusted module ownership are part of the backend contract, not implementation trivia.
+- No deletion behavior is approved. No accounts, multi-user model, cloud sync, or public deployment model is approved.
 
-The approved Yoto extension adds explicit delivery of short, ready audiobooks to one connected personal Yoto account. It does not change the acquisition/preparation contract or make delivery automatic.
+### Chapter helper
 
-## Approved capability map
+- The chapter helper is a local library feature on ready masters. It helps the user audition suggested quiet gaps, maintain resumable draft marks, write verified chapters into the same master, and restore the retained original while its backup remains.
+- It does not depend on a Yoto connection and does not authorize any Yoto write. Its relationship to Yoto is limited to file consistency: Yoto upload readers use a stable view so a chapter replacement cannot make one operation hash one version and upload another.
 
-These are specification boundaries inside one application, not services or a generic module framework.
+### Yoto
 
-- `audiobook-backend`: Import acceptance, HLS/upload acquisition, durable execution, preparation, verification, storage, and master access. Depends on no other capability. Spec: [SPEC-audiobook-backend.md](SPEC-audiobook-backend.md).
-- `web-library`: Import forms, library, activity, errors, retries, and downloads. Depends on `audiobook-backend`. Spec: [SPEC-web-library.md](SPEC-web-library.md).
-- `chapter-helper`: Find quiet gaps, manually mark resumable chapter starts in a ready chapterless master, write verified chapters into that master, and restore the retained original while its backup remains. Depends on `audiobook-backend`. Spec: [SPEC-chapter-helper.md](SPEC-chapter-helper.md).
-- `extension-import`: Review/edit extracted metadata, including an optional extracted cover URL, inside the popup. Explicitly approve submission through the primary Import action and confirm acceptance without automatic navigation. Keep Copy URL as a small secondary action; show no filename or playlist URL. Depends on `audiobook-backend`. Spec: [SPEC-extension-import.md](SPEC-extension-import.md).
-- `yoto-connection`: Connect one personal Yoto account, retain encrypted credentials, refresh them safely, and expose safe connection status through a small settings page. Depends on no other capability. Spec: [SPEC-yoto-connection.md](SPEC-yoto-connection.md).
-- `yoto-delivery`: Explicitly deliver a ready audiobook to one new MYO playlist, remember its association, and prevent duplicate sends without progress UI. Depends on `audiobook-backend` and `yoto-connection`. Spec: [SPEC-yoto-delivery.md](SPEC-yoto-delivery.md).
+- At most one installation-wide Yoto connection exists. Connection, token storage, and refresh are server-side and privacy-preserving. SoundShelf import/download/library behavior remains independent of Yoto availability.
+- v0.1 delivery is explicit, durable, serial, duplicate-safe, and limited to one new playlist containing one chapter with one audio track for an eligible book.
+- Existing-playlist append is explicit, durable, target-owner-checked, single-write, and verification-based. It adds one chapter with one track at the end of an owned playlist while preserving existing content.
+- Neither Yoto feature is automatically triggered by import or chapter work. Neither authorizes deletion, reordering, replacement, synchronization, broader account management, or provider operations beyond its spec.
+- Real Yoto operations require explicit operator authorization for the run. Spec approval or implementation approval is not provider-operation approval.
 
-The approved import build order was `audiobook-backend` → `web-library` → `extension-import`. The two clients could be developed independently after the backend contract existed. The local `chapter-helper` followed the web library and is independent of the Yoto connection and delivery.
+## Tech stack and provider boundaries
 
-The Yoto v0.1 sequence was `yoto-connection` → `yoto-delivery`, with the existing `audiobook-backend` as delivery's other prerequisite. These are specification boundaries in the same application, not services or separate runtime frameworks. The connection spec owns its consumer contract; it does not depend on the delivery resource. The [Yoto v0.1 verification record](docs/yoto-v0.1-verification.md) is the evidence authority for that completed sequence and its residual gaps; [backend/docs/yoto.md](backend/docs/yoto.md) is the current operations document.
+Use the existing repository architecture rather than introducing parallel systems:
 
-The shipped backend API exposes HLS submission, individual audiobook status, and failed-import retry through AshJsonApi using the existing Ash actions. The extension sends the minimal request marker, but backend enforcement of the approved check is not implemented; the backend spec records that implementation gap. The API does not expose library listing, uploads, metadata updates, deletion, or internal lifecycle actions. The tests in `backend/test/sound_shelf_web/api/` cover those three routes. The [extension submission contract](SPEC-extension-import.md) is the separate client boundary.
+- Phoenix/LiveView/HEEx and PhoenixTest for the web interface.
+- Ash/AshPostgres/AshStateMachine and Postgres for resources and lifecycle transitions.
+- AshJsonApi for the narrow extension HTTP boundary; no parallel custom JSON API.
+- Oban for durable work, with serial `imports` and `yoto` queues plus separate chapter/maintenance work as documented in the backend.
+- External FFmpeg/FFprobe for media probing, normalization, stream-copy remuxing, and metadata/chapter operations.
+- WXT, Svelte 5, TypeScript, pnpm, and Vitest for the extension.
+- Postgres records, local disk for private media, and vendored Yoto documentation as snapshot evidence — not live truth.
+
+The backend owns validation, files, media execution, provider calls, and security policy. The web and extension layers do not duplicate provider/media rules. Implementation submodules remain internal unless the architecture boundary names them public.
+
+[backend/docs/deployment.md](backend/docs/deployment.md) is the current operations reference for the supported private single-instance release: loopback or an operator-controlled TLS/access boundary, exactly one queue-consuming application instance, and backups that include both the database and media volume. That documentation does not approve public access, hosted multi-user operation, in-app backup management, or a verified deployment milestone.
 
 ## Scope and deferred work
 
-The initial workflows are capture an audiobook URL, approve acquisition/preparation, and return to a stored master that can be exported locally; local-file uploads use the same preparation pipeline. The basic library, activity, errors, retries, and downloads remain in scope. All audiobook sources use the same preparation policy rather than source-specific processing pipelines. The approved Yoto v0.1 extension connects one account and explicitly sends an eligible ready book as one track in one new playlist, subject to the delivery spec's runtime/byte limits. It preserves the master, shows the final association, and uses minimal durable duplicate prevention without a progress display.
+The current scope is the approved personal library described above. The following remain deferred or unapproved unless a future issue explicitly changes them:
 
-Later work, not deliverables of this initiative:
+- post-import metadata editing;
+- deletion of library items or masters;
+- upload/download of whole collections, catalogue search/filtering beyond the current paginated library, shelves, or richer library management;
+- automatic chapter detection/publishing beyond the existing suggestion/draft helper, chapter-title editing, direct editing of embedded chapters, waveform editing, or batch chapter operations;
+- chapter-aware or marked-chapter splitting/delivery of longer books;
+- extension progress browsing, background sync, additional sources, broader permissions, or Yoto controls;
+- additional Yoto operations such as delete/update beyond the explicitly specified append update, reorder, replace, sync, cleanup, multiple accounts, or webhook-driven behavior;
+- accounts, sharing, public access, multi-user behavior, or a hosted service.
 
-- Deployment and access are outside this initiative's approved scope, even where operational deployment artifacts exist; backup operation stays outside the application.
-- Additional audiobook sources, with source-specific acquisition only when demonstrated necessary.
-- Music, with a separate preservation/preparation policy rather than audiobook defaults.
-- Chapter-aware Yoto delivery of longer books, consuming confirmed chapter boundaries from the master rather than silence-based automatic splitting, and broader playlist management. Single-book addition to an existing playlist is the separate implemented [Yoto append capability](SPEC-yoto-append.md), whose real-provider verification gaps remain recorded there. The longer-book and broader playlist-management items are roadmap milestones, not v0.1 deliverables.
-- Post-import metadata editing using the existing master, without acquiring/uploading again. No reimport-and-delete workaround or deletion behavior has been agreed.
-- Advanced collection management. Audiobookshelf is a possible integration, not planned.
+Open design questions and work items belong in `tasks/`; they do not become approval by being listed there.
 
-## Implementation constraints
+## Capability map
 
-- Extend the existing Elixir/Phoenix/Ash application with Postgres and local disk. FFmpeg and FFprobe are external executables. Do not regenerate either project.
-- Retain AshStateMachine and add Oban for durable jobs and PhoenixTest for LiveView tests. Use AshJsonApi to expose the approved Ash actions through native JSON:API requests, resource responses, and errors rather than a custom plain-JSON adapter. Approval authorizes these required dependencies, including AshJsonApi, not arbitrary dependencies or upgrades.
-- Retain WXT, Svelte 5, TypeScript, pnpm, Vitest, and jsdom in `extension/`. Tool selections belong to `devenv.nix`, with exact packages pinned in `devenv.lock`; dependency versions belong to each project's lockfile.
-- Follow applicable `AGENTS.md` instructions and existing formatter/linter configuration. Persistent business rules belong in Ash actions, not controllers, workers, or service-layer wrappers; technical media/storage operations remain separate.
-
-## Testing strategy
-
-- Every numbered module acceptance case needs automated coverage; one case may require several tests.
-- Use ExUnit/Postgres integration tests, Oban test helpers, isolated temporary storage, real short media fixtures, PhoenixTest, and extension Vitest/jsdom tests as appropriate.
-- Also perform real completed-HLS import, local-file upload, web-browser, and installed-Chrome-extension verification. Record observed results without private URLs, session data, or credentials. These remain full-initiative checks; installed-extension submission verification is owned by the extension-import capability and must not be claimed complete by backend API tests.
-- No numerical coverage threshold is required. Passing builds or mocks alone do not establish end-to-end success.
+| Capability | Spec | Depends on | Implementation / verification status |
+|---|---|---|---|
+| Audiobook backend | [SPEC-audiobook-backend.md](SPEC-audiobook-backend.md) | none | Implemented in main. Controlled HLS fixtures and generated/representative upload evidence exist; a real complete HLS import remains unverified. API/extension marker enforcement is documented as a residual backend gap, not silently satisfied. |
+| Web audiobook library | [SPEC-web-library.md](SPEC-web-library.md) | `audiobook-backend` | Implemented in main. Browser evidence covers specific upload, close/reopen, retry, download, playback, form, keyboard, and layout observations; live end-to-end HLS and several accessibility/browser claims remain open in the linked records. |
+| Browser extension import | [SPEC-extension-import.md](SPEC-extension-import.md), [extension/SPEC.md](extension/SPEC.md) | `audiobook-backend` | Implemented in main. Automated extraction/submission coverage is extensive; one authorized installed-extension submission reached validated 201 and the item URL. Real complete HLS import and a second toolbar-driven import were not verified. |
+| Chapter helper | [SPEC-chapter-helper.md](SPEC-chapter-helper.md) | `audiobook-backend`, `web-library` | Implemented in main. Controlled verification passed on the cited earlier integrated stack; it was not a live Yoto verification or a fresh verification of later refactors. |
+| Yoto connection | [SPEC-yoto-connection.md](SPEC-yoto-connection.md) | none | Implemented in main. Controlled OAuth/privacy/refresh/restart coverage is traced; live test-account connection succeeded. Natural-expiry refresh and some consent/wire details remain recorded gaps. |
+| Yoto delivery v0.1 | [SPEC-yoto-delivery.md](SPEC-yoto-delivery.md) | `audiobook-backend`, `web-library`, `yoto-connection` | Implemented in main. One authorized real test-account delivery completed end-to-end with operator-confirmed audible playback; live gate closed only under amended v0.1 criteria, with the open gaps preserved in [docs/yoto-v0.1-verification.md](docs/yoto-v0.1-verification.md). |
+| Yoto append | [SPEC-yoto-append.md](SPEC-yoto-append.md) | `audiobook-backend`, `web-library`, `yoto-connection` | Implemented in main with controlled-provider/unit/integration coverage; it reuses delivery media/eligibility without requiring a prior Send or create association. A real-provider Phase-1 spike informed the contract, but **no end-to-end real-provider verification of the implemented append feature exists.** |
 
 ## Boundaries
 
-### Always do
+### Always
 
-- Validate external input through the existing Ash actions and preserve the web interface's existing Phoenix protections. The private LAN/Tailscale boundary is the API's access control; do not build a new authentication or authorization system.
-- Apply the [backend HTTPS/TLS policies](SPEC-audiobook-backend.md#security-and-resource-limits) to server-side remote requests: HLS uses its approved ordinary-HTTPS Req policy; supplied covers use the explicitly operator-approved [personal-use Req profile](SPEC-audiobook-backend.md#personal-use-supplied-cover-policy), with its documented limits.
-- Publish only verified, usable masters, never unfinished candidates; preserve approved metadata, retry identity, and storage ownership. Verification concerns the supplied recording, not proof that the source contains the entire original book.
-- Run relevant tests/checks before commits and report verification gaps honestly. Do not weaken the existing quality gates.
-- Follow the [backend execution and publication contract](SPEC-audiobook-backend.md#execution-preparation-and-storage) for queueing, retries, readiness, and cleanup.
+- Handle only content the operator is authorized to possess and use.
+- Keep secrets, account data, signed media URLs, credentials, tokens, local paths, and provider payloads out of source control, browser responses, job arguments, telemetry, and logs.
+- Preserve explicit user approval for imports, chapter writes, connection, delivery, append, and recovery actions.
+- Prefer durable state plus rereads over client memory, broadcasts, or inferred progress.
+- Fail closed for unsafe files, uncertain writes, unproven ownership, malformed provider data, or untrusted input.
+- Preserve existing audiobook content and masters; use the documented verification/replacement rules rather than overwriting casually.
+- Keep tests, fixtures, and documentation free of real copyrighted content, account identifiers, signed URLs, tokens, and private paths.
 
 ### Ask first
 
-- Change product scope, processing policy, access policy, or the public-HTTPS destination restriction.
-- Add dependencies, migrations, permissions, or integrations not explicitly required by the approved module specs; change CI configuration or weaken quality gates.
-- Add SoundShelf accounts, music, Yoto behavior beyond the approved module specs, deletion, post-import metadata editing, or advanced recovery workflows.
+- Add a source, provider operation, permission, dependency, schema beyond a spec's contract, account model, public deployment mode, background synchronization, or automatic provider write.
+- Change media limits, security policy, OAuth scopes, Yoto target rules, deletion behavior, or recovery semantics.
+- Expand browser automation beyond the authorized Helsingør player interaction.
+- Use real provider operations or real library content in verification.
 
-### Never do
+### Never
 
-- Bypass source authentication/DRM, overwrite another audiobook, expose temporary masters, commit secrets/private session data, or silence failing checks to claim completion.
-- Fetch or enqueue an import before user approval, accept client-supplied storage paths, or weaken the existing web interface's CSRF/session protections.
-- Add a custom reconciliation subsystem, cleanup scheduler, format registry, or idempotency infrastructure for this initial workflow. Do not add services, plugin systems, generic workflow engines, or source-specific acquisition without demonstrated need and approval.
+- Bypass DRM, authentication, consent, or provider restrictions.
+- Commit or log secrets, session cookies, tokens, signed URLs, private account data, or copyrighted media.
+- Expose client-selected server paths or arbitrary static media directories.
+- Retry ambiguous non-idempotent creates/updates automatically.
+- Treat tests or controlled fixtures as proof of live provider behavior.
+- Expand scope because an implementation detail makes expansion easy.
 
-Minimal local/build-time backend configuration is included. Persistent settings/history remain out of scope except for the explicitly approved Yoto connection credentials and per-book delivery association/outcome.
+## Acceptance and verification policy
 
-Only explicit approved backend submission and its minimal configuration/permissions are permitted additions to the extraction workflow. Extension-side media fetching and all other extraction safeguards remain unchanged.
+Capability specs keep stable acceptance-case IDs. Do not delete or rewrite those IDs when implementation evolves. When implementation diverges from an approved requirement, document both the requirement and the implemented gap; do not edit the requirement merely to match code. Do not mark a checkbox or close a gate from code presence alone. Cite automated results only when they were actually run and recorded, and separate controlled evidence from real browser/provider observations.
 
-## Success criteria
+Historical verification records remain dated evidence, not current truth beyond what they observed. Current tracked records include:
 
-All module acceptance cases pass automated tests and the stated real-media/browser checks. An approved import can complete independently of the browser; its verified master is downloadable and readable directly on disk. Ordinary failures remain visible and safely retryable, while rare hard-crash intervention has a documented operator procedure rather than guaranteed automatic repair. Cover and cleanup failures do not invalidate successful audio.
-
-If required storage, TLS, or fetch safeguards need an architecture or policy change, stop for approval.
+- [backend/docs/web-import-verification.md](backend/docs/web-import-verification.md)
+- [backend/docs/local-media.md](backend/docs/local-media.md)
+- [extension/docs/verification.md](extension/docs/verification.md)
+- [docs/chapter-helper-verification.md](docs/chapter-helper-verification.md)
+- [docs/yoto-v0.1-verification.md](docs/yoto-v0.1-verification.md)
+- [backend/docs/yoto.md](backend/docs/yoto.md)

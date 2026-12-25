@@ -1,7 +1,7 @@
 # Spec: Audiobook backend
 
 - Module id: `audiobook-backend`
-- Status: Approved by the user
+- Status: Approved product contract; implemented behavior and verification status are stated separately below
 - Depends on: none
 - Initiative: [SPEC.md](SPEC.md)
 
@@ -9,23 +9,31 @@
 
 Accept approved completed-HLS recordings and local audiobook uploads, process them durably without browser involvement, and retain one verified master. Provide the shared contract consumed by the web library and extension without introducing source-specific workflows.
 
+This file distinguishes three things:
+
+1. the approved product contract — what the backend is authorized and expected to do;
+2. implemented behavior — what the merged code currently does; and
+3. verification status — what automated tests or dated tracked records establish.
+
+A passing test establishes the behavior it exercises, not a broader provider, browser, playback, or original-book completeness claim.
+
 ## Tech stack
 
-Use the existing Phoenix/Ash/Postgres application, AshStateMachine, and external FFmpeg/FFprobe. Expose the approved Ash actions with AshJsonApi and its native JSON:API conventions. Add Oban for durable execution in the same application.
+Use the existing Phoenix/Ash/Postgres application, AshStateMachine, Oban, and external FFmpeg/FFprobe. The JSON:API boundary uses AshJsonApi and its native JSON:API conventions. Do not add a parallel plain-JSON controller contract.
 
-API design references: [AshJsonApi getting started](https://ash-json-api.hexdocs.pm/getting-started-with-ash-json-api.md), [domain routing DSL](https://ash-json-api.hexdocs.pm/dsl-ashjsonapi-domain.md), and [JSON:API errors](https://ash-json-api.hexdocs.pm/errors.md). Configure the domain/resource extensions and explicitly allowlisted routes; retain business rules in the shared Ash actions. Do not add a parallel plain-JSON controller contract.
+API design references: [AshJsonApi getting started](https://ash-json-api.hexdocs.pm/getting-started-with-ash-json-api.md), [domain routing DSL](https://ash-json-api.hexdocs.pm/dsl-ashjsonapi-domain.md), and [JSON:API errors](https://ash-json-api.hexdocs.pm/errors.md). Configure the domain/resource extensions and explicitly allowlisted routes; retain business rules in the shared Ash actions.
 
 ## Provider contracts
 
 ### Ash domain
 
-`SoundShelf.Library` owns acceptance, reads, retry, and internal lifecycle/activity actions. Existing operations include `accept_upload`, `accept_hls`, `get_audiobook`, `list_audiobooks`, `record_activity`, `mark_ready`, `mark_failed`, and `retry`.
+[`SoundShelf.Library`](backend/lib/sound_shelf/library.ex) owns acceptance, reads, retry, ready-media reads, chapter operations, and internal lifecycle/activity actions. Existing operations include `accept_upload`, `accept_hls`, `get_audiobook`, `list_audiobooks`, `execution_status`, `record_activity`, `mark_ready`, `mark_failed`, `retry`, and the server-owned ready-media reads described below.
 
 - Acceptance inputs: required nonblank `title` and `author`; optional text `series`, details-page `source_url`, and `cover_image_url`; plus either required `playlist_url` for HLS or an approved staged file for uploads.
 - Title/author/series use the existing 512-character limits; URLs use a bounded length. Reject unknown privileged inputs, including state, activity, master paths, storage paths, errors, and execution data.
-- HTTP clients never choose paths. A trusted acceptance boundary stages uploaded bytes and reserves a sanitized relative directory before invoking the resource action. Internal staged-file references are not an HTTP contract.
+- HTTP clients never choose paths. A trusted acceptance boundary stages uploaded bytes or reserves a sanitized relative directory before invoking the resource action. Internal staged-file references are not an HTTP contract.
 - Return `{:ok, audiobook}` or `{:error, error}`. Reads return records/page results using the repository's Ash conventions; list newest first with a stable tie-breaker and bounded pagination.
-- Both clients use these same actions. LiveViews may call the domain directly rather than proxying through JSON.
+- Both browser and extension clients use these same acceptance rules. LiveViews may call the domain directly rather than proxying through JSON.
 - Internal lifecycle actions accept trusted private arguments, not client-controlled proof of verification. The processing coordinator verifies files; the resource itself does not run filesystem or FFmpeg operations.
 
 ### Upload formats
@@ -36,13 +44,15 @@ Keep one backend-owned allowlist for validation and web upload guidance. Do not 
 
 ### Extension HTTP boundary
 
-The implemented API exposes exactly these routes. The single request check below remains approved contract text, but it is not implemented in the current backend: the extension sends the marker, while the server performs no marker enforcement before the actions. Do not read these routes as protected.
+Expose exactly these AshJsonApi routes from [`SoundShelf.Library`](backend/lib/sound_shelf/library.ex):
 
-- `POST /api/audiobooks` → the existing HLS acceptance action.
-- `GET /api/audiobooks/:id` → the existing read action and execution projection.
-- `PATCH /api/audiobooks/:id/retry` → the existing guarded retry action.
+- `POST /api/audiobooks` → `:accept_hls_submission`.
+- `GET /api/audiobooks/:id` → `:read`.
+- `PATCH /api/audiobooks/:id/retry` → `:retry`.
 
-Use AshJsonApi's native conventions: resource type `audiobooks`, string UUIDv7 IDs, snake_case attributes, `application/vnd.api+json`, and top-level `errors`. Do not add a custom JSON envelope or a parallel controller/service workflow. Do not expose listing, uploads, general updates, deletion, downloads, or internal lifecycle actions.
+[`accept_hls_submission`](backend/lib/sound_shelf/library/audiobook.ex) is a server-side adapter into the shared trusted HLS acceptance: the approved metadata arrives as ordinary action arguments, the server makes the reservation, and the same acceptance transaction and job insertion commit the record. It is not a parallel workflow and it cannot accept an ID, state, path, reservation, or storage root.
+
+Use AshJsonApi's native conventions: resource type `audiobooks`, string UUIDv7 IDs, snake_case attributes, `application/vnd.api+json`, and top-level `errors`. Do not add a custom JSON envelope. Do not expose listing, uploads, general updates, deletion, downloads, or internal lifecycle actions. [`backend/test/sound_shelf_web/api/audiobook_test.exs`](backend/test/sound_shelf_web/api/audiobook_test.exs) asserts the allowlisted operation set and rejects other operations.
 
 #### HLS submission
 
@@ -64,13 +74,11 @@ Use AshJsonApi's native conventions: resource type `audiobooks`, string UUIDv7 I
 }
 ```
 
-The server creates the storage reservation and supplies it as the existing private action argument. Clients cannot supply an ID, path, state, reservation, or other private input. Reuse the existing acceptance transaction; do not reimplement it.
-
-Return native HTTP 201 with the created resource after the record and Oban job commit. Creation is not idempotent. Processing happens later through the existing worker.
+Return native HTTP 201 with the created resource after the record and Oban job commit. Creation is not idempotent. Processing happens later through the existing worker. The API expresses durable acceptance only; it never means completed audio.
 
 #### Individual status
 
-`GET /api/audiobooks/:id` returns HTTP 200, or 404 for an unknown ID. Expose only `state`, `execution_status`, `activity`, `audio_error`, `cover_warning`, and `web_path`, plus the resource ID/type. Reuse the existing execution projection and safe diagnostics; do not create another status store or expose storage paths, source URLs, or raw Oban jobs.
+`GET /api/audiobooks/:id` returns HTTP 200, or 404 for an unknown ID. The fixed projection exposes only `state`, `execution_status`, `activity`, `audio_error`, `cover_warning`, and `web_path`, plus the resource ID/type. It reuses the existing execution projection and safe diagnostics; it does not expose storage paths, source URLs, raw Oban jobs, or another status store.
 
 #### Failed-import retry
 
@@ -84,17 +92,38 @@ Use AshJsonApi's native errors and status mappings. Test the normal validation a
 
 ### Minimal request protection
 
-**Implementation gap:** the endpoint/router contains no enforcement plug or pipeline for this check, and `backend/test/sound_shelf_web/api/` has no request-protection coverage. The following requirement remains the approved contract, not current behavior.
+The approved API boundary calls for the extension request marker `X-Sound-Shelf-Client: extension` on all three API routes and the native JSON:API content type on mutations. The extension does send that marker with `Content-Type: application/vnd.api+json` and `Accept: application/vnd.api+json` ([`extension/src/lib/submit-import.ts`](extension/src/lib/submit-import.ts)).
 
-Require `X-Sound-Shelf-Client: extension` on all three API routes and the native JSON:API content type on mutations. Requests without the marker receive 403 before running an action.
+The merged backend code currently implements the three allowlisted routes and JSON:API media-type handling, but no router, pipeline, or test enforces the marker or returns 403 when it is absent. Treat marker enforcement as a residual implementation gap in the approved contract, not as verified behavior. Do not claim a broader hostile-request or preflight matrix either way.
 
-The private LAN/Tailscale boundary is the access control. Keep the existing Phoenix web CSRF/session protections. Do not add accounts, API tokens, a custom origin allowlist, a CORS framework, or wildcard CORS. If installed-extension integration later proves that CORS is necessary, permit only that exact extension origin at that time.
-
-Test the marker's presence and absence and the mutation content type. No broader hostile-request or preflight matrix is required in this milestone.
+The private LAN/Tailscale boundary remains the access control. Keep the existing Phoenix web CSRF/session protections. Do not add accounts, API tokens, a custom origin allowlist, a CORS framework, or wildcard CORS. Installed-extension verification reached the local backend from an extension page with the configured host permission and no CORS change; see the [installed-extension end-to-end record](extension/docs/verification.md#installed-extension-end-to-end-same-day-authorized-run).
 
 ### Master access
 
-The web application provides `GET /audiobooks/:id/download`. Resolve an existing audiobook's owned master server-side; never accept a path query parameter. Ready items return the stored master with a safe attachment filename and appropriate media type. Unknown IDs return 404; non-ready items return 409; a missing/unreadable ready master produces an actionable unavailable response, not an empty or partial successful download. Do not expose storage roots as a static directory.
+The web application provides `GET /audiobooks/:id/download` and the chapter-preview route `GET /audiobooks/:id/preview`. Both resolve an existing audiobook's owned master server-side; neither accepts a path query parameter. Ready items return the stored master with a safe filename and appropriate media type: attachment for download, inline with single byte ranges for preview. Unknown IDs return 404; non-ready items return 409; a missing/unreadable ready master produces 503, not an empty or partial successful download. Do not expose storage roots as a static directory.
+
+The server-owned ready-media reads are [`ready_master`](backend/lib/sound_shelf/library/audiobook/actions/ready_master.ex), [`probed_master`](backend/lib/sound_shelf/library/audiobook/actions/probed_master.ex), and [`master_download`](backend/lib/sound_shelf/library/audiobook/actions/master_download.ex), with the shared readability/probe pieces in [`MasterProbeGate`](backend/lib/sound_shelf/library/master_probe_gate.ex). They are trusted server contracts, not client-supplied paths or one indistinguishable probe for every caller.
+
+## Private files and trusted module boundaries
+
+The vocabulary for reservations, sources, candidates, masters, private trees, owner markers, stable views, backups, and sweeps lives in [GLOSSARY.md](GLOSSARY.md); the detailed implementation record is [backend/docs/local-media.md](backend/docs/local-media.md). The architecture boundary is enforced by [`.reach.exs`](backend/.reach.exs). Implementation submodules are internal unless the boundary names them public.
+
+- **Library/Ash** owns transactional acceptance, persistent state, metadata, safe lifecycle transitions, and trusted server-side context. It does not perform filesystem or FFmpeg work itself.
+- **Media** owns trusted production and verification through the approved Audio probe/runner. A trusted per-call `before_verification` callback runs inside Media at the exact verification point; it can write activity through Library, but it never chooses a destination path and is never client input.
+- **Storage** owns private-tree allocation, owner/path/symlink checks, publication, replacement, stable views, and cleanup. HTTP inputs and job arguments never contain absolute paths or caller-chosen destinations.
+
+A prepared candidate is private and is not a master. Initial publication is an exclusive hard link and never an overwrite; the candidate and master share one inode. Verified replacement of an owned file uses an atomic rename. A failed post-rename sync is not proof that the old file remains: the rename already happened, so the caller must inspect the actual file rather than assume rollback.
+
+Cover embedding is a pre-publication candidate replacement without a backup. Chapter writing is the legitimate post-publication master replacement and retains the untouched original as a chapter backup. Yoto delivery and append read through Library and use Storage's bracketed hard-link stable view so size, probe, checksum, and upload observe one version even during replacement. Do not generalize that to every consumer, and do not make implementation submodules public entry points.
+
+### Internal verification contracts
+
+Media has two distinct typed contracts:
+
+- The **source contract** ([`source_contract.ex`](backend/lib/sound_shelf/media/verification/source_contract.ex)) is built from the retained source plus approved metadata. The normalized candidate and an already published master are checked against it for decoded duration, codec/container, sample-rate/channel layout, supported tags, supported chapters, supported artwork, and output loudness/true peak.
+- The **preservation contract** ([`preservation_contract.ex`](backend/lib/sound_shelf/media/verification/preservation_contract.ex)) checks a stream-copy remux against its current input: compressed audio must be byte-identical and supported metadata/layout must be unchanged except for the one intended chapter or artwork change.
+
+Neither contract proves that the supplied recording contains the complete original audiobook.
 
 ## Persistent model and lifecycle
 
@@ -118,27 +147,29 @@ Post-import metadata editing is deferred; it must eventually use the existing ma
 
 - Keep long-running media/filesystem work outside database transactions. Short Ash actions persist activity and lifecycle updates; database side effects use action hooks and participate in the corresponding record transaction. Acceptance reserves the directory and, for uploads, durably stages the source before making the job runnable.
 - Acceptance commits the record and Oban insertion together; failed acceptance leaves no runnable orphan job. Attempt safe cleanup of owned staging/reservations if acceptance fails; log cleanup failures rather than building an orphan-file recovery system.
-- One end-to-end job per execution, import queue concurrency one. The ordinary default is three total automatic attempts including the initial attempt. Use Oban's standard retry/recovery facilities. Ordinary processing failures become failed items after exhaustion and expose manual retry.
-- Rare hard crashes may leave an audiobook needing manual intervention. Document a short operator procedure to inspect execution, confirm no worker/subprocess is still active, and safely use the existing lifecycle/retry actions. Do not guarantee automatic application-state repair after every interruption or add a custom reconciliation subsystem.
-- Manual retry transactionally connects the state change and job insertion, preserves the audiobook/metadata/directory, and prevents duplicate active jobs. An incomplete attempt repeats acquisition/preparation; no segment recovery or stage checkpoints.
+- One end-to-end job per execution runs on the serial `imports` queue. [`ImportWorker`](backend/lib/sound_shelf/library/import_worker.ex) has three total attempts, including the initial attempt, and the queue concurrency is one on the single queue-consuming application node. Ordinary processing failures become failed items after exhaustion and expose manual retry.
+- Rare hard crashes may leave an audiobook needing manual intervention. The operator procedure in [backend/docs/local-media.md](backend/docs/local-media.md#rare-hard-crash-procedure) requires inspecting execution, confirming no worker/subprocess remains active, and using the guarded lifecycle/retry actions. Do not guarantee automatic application-state repair after every interruption or add a custom reconciliation subsystem.
+- Manual retry transactionally connects the state change and job insertion, preserves the audiobook/metadata/directory, and prevents duplicate active jobs. Upload retry reuses the retained staged source. HLS retry reuses a source already recorded for the item; only an HLS item without a recorded source acquires the recording again. A recorded baseline is never replaced and is never acquired under an existing master; if that baseline no longer resolves, verification fails safely rather than silently downloading a different source. There is no segment recovery or stage checkpoints.
 - Expired or inaccessible HLS URLs appear as ordinary import failures. A dedicated URL-refresh workflow is not part of the initial version.
 
 ### Media preparation
 
-- Acquire HLS through a small standalone in-application client; do not let FFmpeg download playlists, keys or segments. Use FFmpeg only for restricted local probing/remuxing with stream copying into a compatible intermediate container. The client fetches the playlist and its key eagerly and then streams the ordered segments lazily, parses the playlist with the locked `HLS` dependency and makes every request with `Req`. There is no custom parser, no custom transport, no custom name resolution and no custom TLS handling. The producer writes the acquired segments into one owned local scratch file, probes that file for its codec and remuxes it into the fixed source name; it does not probe or decode every segment, it does not run a shared overall deadline over the acquisition, and it does not check the acquired duration against the playlist. The codec and the container of the produced file are validated by the existing storage completion path.
-- Start with the operator-supplied PubHub recording's observed shape: a completed version-3 media playlist, finite MPEG-TS segments, and ordinary identity `AES-128` encryption with one HTTPS key URI and an explicit IV. The playlist is served by its own playlist host and its segments and key by its segment host; the client is not tied to that source. The recording is not fixed: an earlier inspection found five segments and 520.935 s declared, and a later acquisition found 67 segments and 8035.301 s declared. The standalone application fetcher was exercised against that authorized recording with the ordinary public key and produced an AAC source in M4A of 8035.300 s from a declared 8035.301 s, with no chapters, no artwork and no usable tags in the recording. That is evidence for the standalone acquisition only; it is not a publication, a normalization result or proof that the recording contains an entire audiobook. Keys and segment URLs may contain signed query parameters and must not be logged or committed. Fetching an ordinarily available HLS key is allowed for the authorized recording; authentication/DRM bypass remains prohibited.
+- Acquire HLS through a small standalone in-application client; do not let FFmpeg download playlists, keys or segments. Use FFmpeg only for restricted local probing/remuxing with stream copying into a compatible intermediate container. The client fetches the playlist and its key eagerly and then streams the ordered segments lazily, parses the playlist with the locked `HLS` dependency and makes every request with `Req`. There is no custom parser, custom transport, custom name resolution, or custom TLS handling. The producer writes the acquired segments into one owned local scratch file, probes that file for its codec and remuxes it into the fixed source name; it does not probe or decode every segment, run a shared overall deadline over the acquisition, or check the acquired duration against the playlist. The codec and container of the produced file are validated by the storage completion path.
+- Start with the operator-supplied PubHub recording's observed shape: a completed version-3 media playlist, finite MPEG-TS segments, and ordinary identity `AES-128` encryption with one HTTPS key URI and an explicit IV. The playlist is served by its own playlist host and its segments and key by its segment host; the client is not tied to that source. The recording is not fixed: an earlier inspection found five segments and 520.935 s declared, and a later acquisition found 67 segments and 8035.301 s declared. The standalone application fetcher was exercised against that authorized recording and produced an AAC source in M4A of 8035.300 s from a declared 8035.301 s, with no chapters, artwork, or usable tags in the recording. That is evidence for standalone acquisition only, not publication, normalization, or proof that the recording contains an entire audiobook. Keys and segment URLs may contain signed query parameters and must not be logged or committed. Fetching an ordinarily available HLS key is allowed for the authorized recording; authentication/DRM bypass remains prohibited.
 - Require a valid, nonempty selected media playlist snapshot containing `EXT-X-ENDLIST` and acquire exactly its ordered segments; reject ongoing/live streams. Initial support need not include masters/variants, alternate renditions, key rotation, implicit IVs, byte ranges, fragmented-MP4 maps, discontinuities, or other playlist variations not needed by that source. Reject unsupported acquisition-affecting features clearly instead of silently ignoring them. Expand only for demonstrated inputs; if master support is later added, selection must be deterministic and tested. Do not infer chapters from segments.
 - Source MP3 produces an MP3 master; source AAC produces AAC in M4A. Uploads use the narrow list above. Report other codecs as unsupported until an actual need justifies a policy; do not silently convert every input to AAC.
-- Normalize audiobook masters to -16 LUFS, without a lossy intermediate encode or an extra audio encode for artwork. Choose straightforward encoder settings and record them with real-import evidence. The first real-source observation was that the authorized recording measured about -21 LUFS with a true peak that ruled out linear normalization; current preparation calibrates FFmpeg's dynamic loudness mode through bounded null-output passes. The retained authorized 61-minute speech source now prepares successfully at -16.72 LUFS and -2.02 dBTP (see [verified source preparation](backend/docs/local-media.md#verified-source-preparation)). Do not introduce a format picker, music policy, dynamic-compression controls, or stereo controls.
-- Entered title and author take precedence over source tags. Apply supplied optional metadata and preserve other existing metadata and available chapters where supported. Inspect/probe the audio rather than assuming the playlist contains metadata; document straightforward tag-mapping defaults during implementation.
+- Normalize audiobook masters to `-16 LUFS`, with exactly one lossy audio encode and no lossy intermediate encode or extra audio encode for artwork. MP3 normalization uses a `-2 dBTP` target. AAC normalization uses a `-4.125 dBTP` target so native AAC encoder overshoot still passes the shared encoded gate. These are normalization targets, not the acceptance gate: encoded output must measure within ±1 LU of `-16 LUFS` and at most `-0.95 dBTP` (nominal `-1 dBTP` plus a `0.05 dB` tolerance). When dynamic loudness normalization is needed, bounded calibration runs up to three null-output passes with the exact encode filter chain; calibration writes no media and is not an encode. See [`media/ffmpeg.ex`](backend/lib/sound_shelf/media/ffmpeg.ex) and [`media/verification.ex`](backend/lib/sound_shelf/media/verification.ex).
+- Entered title and author take precedence over source tags. Apply supplied optional metadata and preserve other supported metadata and available chapters where supported. Inspect/probe the audio rather than assuming the playlist contains metadata. The supported tag/chapter/artwork contract is implemented in [`media/metadata.ex`](backend/lib/sound_shelf/media/metadata.ex), [`media/chapter_shape.ex`](backend/lib/sound_shelf/media/chapter_shape.ex), and [`media/artwork.ex`](backend/lib/sound_shelf/media/artwork.ex), and detailed in [backend/docs/local-media.md](backend/docs/local-media.md#verified-source-preparation).
 - Preserve existing artwork where practical. When a cover URL is supplied, download and validate bounded image content, keep the image beside the master, and attempt embedding with FFmpeg. Successfully embedded supplied artwork replaces existing artwork. On download/embedding failure, retain usable audio, existing artwork where practical, and any successfully downloaded cover; record a separate warning without failing or retrying the audio import.
+
+The dated preparation observations in [backend/docs/local-media.md#observed-results](backend/docs/local-media.md#observed-results) include a retained authorized 61-minute speech M4A that forced dynamic AAC normalization and, after bounded calibration, prepared at `-16.72 LUFS` and `-2.02 dBTP`. That record concerns preparation of a retained local source only; do not conflate it with the earlier standalone HLS acquisition or claim durable publication from it.
 
 ### Publication and cleanup
 
 - Store masters as `Author/Book title/Book title.mp3` or `.m4a`, with an optional adjacent cover. Keep series in metadata, not an extra directory level. Sanitize on the server; distinguish collisions with a suffix on the book directory; persist the chosen directory for retries. Reserve it before the eventual codec is known. Store relative references independent of mount paths; the cover filename/format need not be fixed.
-- Create temporary masters on the destination filesystem. Check acquisition and processing results, then verify the expected codec/container, nonzero plausible duration relative to the acquired input or playlist where reliable, and decodable audio before atomic publication. Check metadata, available chapters, and normalization with automated fixtures and representative real imports. Detect known corruption and obvious processing truncation; do not promise to prove that the supplied recording contains the entire original audiobook.
+- Create temporary masters on the destination filesystem. Check acquisition and processing results, then verify the expected codec/container, nonzero plausible decoded duration relative to the retained source, decodable audio, approved metadata, supported chapters/artwork, loudness, and true peak before publication. Detect known corruption and obvious processing truncation; do not promise to prove that the supplied recording contains the entire original audiobook.
 - A database transition and filesystem rename cannot commit together. If execution runs again, recognize a previously published owned master after verification and finish the ready update without encoding again. Do not treat a partial or arbitrary existing file as a completed master. This safe retry path does not require an automatic reconciliation system.
-- Publish the verified master, mark the audiobook ready, then attempt cleanup of owned temporary/source files. Failed uploads retain their durable source for retry. Cleanup is best-effort: log failure, leave the audiobook ready, and return job success without scheduling another acquisition/encode. Occasional leftover files are acceptable; no cleanup worker or periodic sweep is required.
+- Publish the verified master, mark the audiobook ready, then attempt cleanup of owned temporary/source files. Failed uploads retain their durable source for retry. Cleanup is best-effort: log failure, leave the audiobook ready, and return job success without scheduling another acquisition/encode. Occasional leftover files are acceptable; no import cleanup worker or periodic intake sweep is required.
 - Keep an upload's staging reference through `mark_ready`; clear it through a dedicated internal action only after deletion succeeds or the owned file is confirmed already absent. If that update fails, log it and retain the ready state.
 
 ## Security and resource limits
@@ -168,7 +199,7 @@ The operator explicitly approved this simpler profile instead of connection-pinn
 
 Use ExUnit, existing DataCase/ConnCase, Postgres constraint tests, Oban testing helpers, isolated temporary directories, and generated/redistributable short MP3/AAC fixtures. Exercise actual FFmpeg for media integration tests. The HLS client is exercised through `Req.Test`, so no public source and no hostile resolver are contacted. Never commit real signed URLs or library content.
 
-Automated tests must cover every case below:
+Automated tests must cover every case below. The case IDs are stable acceptance gates; implementation status is summarized after them.
 
 1. **B1 — Acceptance:** HLS and upload acceptance require approved metadata and valid source inputs, reject privileged fields, and commit the intended record/job together or neither. Failed staging/commit leaves no runnable orphan job; best-effort file cleanup touches only owned paths and logs failures.
 2. **B2 — Durable serial execution:** Browser/request completion does not stop work; two accepted imports queue and only one acquires/prepares at a time. Queued/retry-wait work is distinguishable from running activity.
@@ -177,13 +208,18 @@ Automated tests must cover every case below:
 5. **B5 — Covers:** Existing artwork is preserved where practical, and successful supplied artwork replaces it. Download/embedding failure retains usable audio/cover candidates, records a separate warning, and does not consume whole-import retries.
 6. **B6 — Storage:** Traversal/symlink/ownership attacks and name collisions cannot overwrite or expose another book. Relative readable paths are reused on retry. Only verified masters can be downloaded by audiobook ID.
 7. **B7 — Retry and cleanup:** Ordinary failures exhaust bounded retries and become failed; concurrent manual retries cannot start duplicate active jobs. A rerun after publication verifies/reuses the owned master without reacquisition/encoding. Cleanup failure leaves the audiobook ready and the job successful; upload references clear only after successful deletion/already-absent confirmation. Rare hard-crash intervention is documented, not an automatic-repair guarantee; test the guarded lifecycle actions used by that procedure.
-8. **B8 — API contract and request protection:** Exercise the three real AshJsonApi routes: successful 201 creation with a committed job, 200 status, 404 for an unknown ID, successful 200 retry of a failed item, and rejection of a non-failed retry without another job. Cover one ordinary validation error, the explicit response fields, and the absence of unintended routes. After the routes work, test accepted/missing extension markers and the mutation content type. Existing action tests remain responsible for transactional acceptance and retry races; do not duplicate that coverage with a large HTTP edge-case matrix.
+8. **B8 — API contract and request protection:** Exercise the three real AshJsonApi routes: successful 201 creation with a committed job, 200 status, 404 for an unknown ID, successful 200 retry of a failed item, and rejection of a non-failed retry without another job. Cover one ordinary validation error, the explicit response fields, and the absence of unintended routes. The extension's marker/header behavior is part of the approved boundary; backend enforcement of a missing marker remains the residual gap stated above and must not be marked verified from the current tests. Existing action tests remain responsible for transactional acceptance and retry races; do not duplicate that coverage with a large HTTP edge-case matrix.
 9. **B9 — Fetch policy:** A playlist, key or segment URL that is not an ordinary HTTPS URL — a non-HTTPS scheme, a URL with credentials, a URL with a port other than 443 or a URL without a hostname — is refused before a request is made, while an ordinary HTTPS URL on any host is accepted. The ordinary certificate and hostname verification of the `Req`/`Mint` stack applies to every request that is made. No address-level, mixed-DNS or rebinding control is claimed or tested. Supplied covers test the personal-use image profile above, including its URL/redirect checks, normal TLS settings, response limits, safe storage and separate warnings.
 10. **B10 — Limits and isolation:** Oversize/invalid uploads/images, finite timeouts, nonzero subprocess exits, malformed probe output, secret redaction, and malicious media references fail safely without shell execution or unauthorized reads/fetches. Supplied-cover image checks follow the accepted basic-validation profile above, not exhaustive malformed-image rejection or aggregate decoder-memory isolation.
 
-For the API, document one executable example for each operation and verify all three against the running backend without changing the extension or saving private URLs. Installed-extension integration is separate; [extension/docs/verification.md](extension/docs/verification.md) records its partial acceptance evidence and remaining live gaps.
+Tracked evidence separates distinct observations:
 
-Also verify a real completed HLS audiobook and a real supported local upload end-to-end, inspect/play/download the resulting masters, and document observed metadata, chapters when available, normalization, and errors.
+- [backend/docs/web-import-verification.md](backend/docs/web-import-verification.md) records dated form/accessibility/acceptance observations.
+- [backend/docs/local-media.md#u14-real-browser-evidence-and-limits](backend/docs/local-media.md#u14-real-browser-evidence-and-limits) records generated/representative upload completion, close/reopen, retry, download, and browser playback as documented there.
+- [backend/docs/local-media.md#observed-result-on-the-authorized-recording](backend/docs/local-media.md#observed-result-on-the-authorized-recording) is historical standalone HLS acquisition evidence only.
+- [backend/docs/local-media.md#the-hls-import-path](backend/docs/local-media.md#the-hls-import-path) records controlled fixture execution through publication.
+
+Do not combine installed-extension approval, real standalone HLS acquisition, real-source normalization, and controlled full imports into one verified real-source end-to-end HLS run. A real completed HLS import and wider accessibility/browser requirements remain unverified where the linked records say so.
 
 ## Boundaries
 

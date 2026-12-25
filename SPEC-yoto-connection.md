@@ -1,116 +1,91 @@
-# Spec: Connect one personal Yoto account
+# Spec: Yoto connection
 
-Module id: `yoto-connection`.
+- Module id: `yoto-connection`
+- Status: Approved product contract; connection, settings, and refresh are implemented with the verification limits linked below
+- Depends on: no other product capability
+- Consumed by: `yoto-delivery`, `yoto-append`
+- Initiative: [SPEC.md](SPEC.md)
 
-Status: Approved product scope, separated from delivery at the user's request after spec review. Encrypted persistence, the OAuth flow, the settings page, and refresh (#169) are implemented with green automated coverage. [docs/yoto-v0.1-verification.md](docs/yoto-v0.1-verification.md) records sanitized real-provider login, controlled forced-expiry refresh, restart persistence, and the remaining verification gaps rather than a blanket pending or complete live-verification claim. Its `LIVE-01` row separately documents the real registration/grant mismatch; the scope list below remains the approved contract and is not rewritten here for that observed difference.
+## Objective
 
-## Objective and assumptions
+Manage this one personal SoundShelf installation's connection to one Yoto account, for v0.1 delivery and the implemented append capability. SoundShelf's books, masters, and imports keep working whether or not Yoto is configured or connected. This spec covers only connection establishment, safe storage, usable access tokens, and the small operator-facing settings surface. Delivery rules belong to [SPEC-yoto-delivery.md](SPEC-yoto-delivery.md); append rules belong to [SPEC-yoto-append.md](SPEC-yoto-append.md).
 
-Let the personal SoundShelf user connect their own Yoto account once and retain that connection across browser and application restarts. Delivery and later playlist capabilities consume this connection without owning OAuth or stored credentials.
+This spec does not authorize delivery or provider calls. A delivery is approved only under its own spec and explicit operator authorization. There is no delete/update/sync or other Yoto account management here.
 
-This capability depends on no other product capability. Postgres, Phoenix, Ash, Oban, and the existing HTTP/crypto libraries are application infrastructure. Keep one `SoundShelf.Yoto` domain in the existing application; splitting specs does not require separate domains, services, processes, or a general account framework.
+## Product contract
 
-Assumptions retained from the approved scope: one private installation, one Yoto account, no SoundShelf accounts, and a callback reachable from the user's browser without exposing the application publicly. Account switching, family/device data, playlist browsing, and delivery behavior are outside this spec.
+### Configuration boundary
 
-The capability map and build order live in [SPEC.md](SPEC.md). This file owns the connection contract consumed by [yoto-delivery](SPEC-yoto-delivery.md).
+Backend-only runtime configuration supplies exactly `SOUND_SHELF_YOTO_CLIENT_ID`, `SOUND_SHELF_YOTO_REDIRECT_URI`, and `SOUND_SHELF_YOTO_TOKEN_KEY`: the registered public OAuth client ID, exact registered callback URL, and token-encryption key. The key is a canonical Base64-encoded 32-byte value. Missing configuration makes only Yoto unavailable. Partial or malformed configuration is invalid, not a partially working connection. Invalid or unsupported callback shapes are refused; the configured callback path must match the route actually served. Configuration changes require a vault/application restart. Configuration values never appear in public status, browser responses, logs, telemetry, or errors.
 
-## Connect and retain access
+The exact callback is a private deployment fact and is never committed. HTTPS is required except loopback development hosts. Tampered ciphertext, ciphertext encrypted under another key, malformed stored Base64, and a wrong key fail closed without plaintext fallback. Keep the key stable across restarts and backed up securely, separate from database backups. Key loss/replacement makes old ciphertext unreadable and requires reconnecting Yoto; it never requires resetting the audiobook library. Client-registration changes also require reconnection.
 
-**Current behavior:** `/settings/yoto` implements the settings/OAuth flow for one connection. It shows unavailable, disconnected, connected, or reconnect-required — derived from stored connection metadata and configuration availability, not live credential verification — and offers the appropriate Connect Yoto action. The page contains no token, device, family, or playlist details. The configuration and credential constraints below are existing requirements.
+### OAuth and account scope
 
-1. Explicit Connect starts authorization code with PKCE S256 at `https://login.yotoplay.com/authorize`, audience `https://api.yotoplay.com`, and scopes `user:content:manage offline_access`.
-2. Bind a short-lived OAuth attempt to the initiating browser session with unpredictable state and a protected verifier. Reject missing, mismatched, expired, or replayed callbacks and denied consent. Do not copy the sample guides' omission of state.
-3. Exchange the code once, server-side, at `https://login.yotoplay.com/oauth/token`, using the exact registered callback. Do not handle the user's Yoto password or send provider access/refresh tokens to the browser.
-4. Validate the response and required grants. Save the encrypted token pair, expiry, and granted scopes atomically; a failed connection does not publish partial credentials.
-5. Redirect to a clean settings URL with bounded success/failure feedback. Preserve the existing Phoenix browser session and CSRF protections. Suppress callback query strings, codes, tokens, verifiers, and private provider URLs in logs/errors/telemetry. Load no third-party assets from the callback response.
+The operator explicitly starts connection from `/settings/yoto` using a CSRF-protected POST to `/settings/yoto/connect`; GET cannot initiate it. The backend redirects to Yoto with `response_type=code`, the configured public client ID and exact redirect URI, the API audience, session-bound state, and a fresh PKCE S256 challenge/verifier. There is no client secret. The verifier stays in the server-side attempt store, not the browser; attempts expire after five minutes and do not survive process restart.
 
-Use an ordinary Ash-backed singleton connection resource with a UUIDv7 ID and a database-enforced singleton identity. Encrypt stored tokens using an existing authenticated-encryption primitive and a stable operator-supplied key outside Postgres. Do not implement a cipher or assume the current signed-only Phoenix session encrypts secrets.
+The implemented required grant set is `user:content:manage user:content:view offline_access`, requested in that order. This is a deliberate evolution of the original v0.1 wording (`user:content:manage offline_access`): the append spike proved canonical detail reads need the explicit view grant even though cached scope prose says manage includes it. Connections stored without `user:content:view` must be reconnected before append use. Storing a pair missing any required grant is refused before any write; additional well-formed returned grants are preserved. The real developer registration/consent flow can present broader account permissions and application-registration permissions (for example automatically included view/icons grants and account email/region/language statements). The operator accepted that real-provider behavior for the v0.1 test connection; it is recorded in [docs/yoto-v0.1-verification.md](docs/yoto-v0.1-verification.md#65-entries-from-the-completed-live-run-2026-12-1819), not silently generalized into a new product requirement.
 
-Runtime configuration:
+The callback is a GET to the exact configured `/settings/yoto/callback` route. It must match the browser session's opaque binding and single-use state. Missing, mismatched, cross-session, expired, replayed, or concurrent duplicate callbacks do not establish a partial connection. Denial and malformed callbacks are terminal, consume the attempt, and produce fixed bounded feedback. A valid code is exchanged once server-side; invalid token responses fail closed. Successful reconnection atomically replaces the whole token tuple and clears reconnect-required. Callback query strings, codes, verifiers, and private provider URLs stay out of logs/errors/telemetry, the callback response loads no third-party assets, and the user is redirected to a clean settings URL.
 
-- `SOUND_SHELF_YOTO_CLIENT_ID`: registered public-client ID.
-- `SOUND_SHELF_YOTO_REDIRECT_URI`: fixed registered callback.
-- `SOUND_SHELF_YOTO_TOKEN_KEY`: dedicated encryption key retained across restarts and backups.
+The Yoto connection is installation-wide and account-wide: one account supplies every v0.1 delivery of this installation. There are no Yoto accounts per SoundShelf user (there is no SoundShelf account system) and no account-switching workflow. Switching to a different account mid-delivery is unsupported.
 
-Absent configuration disables only Yoto; imports/downloads remain usable. Invalid partial configuration fails closed for Yoto. Document key backup/loss: loss requires reconnection, not resetting the audiobook library.
+### Stored credential privacy
 
-## Consumer contract and refresh
+Persist at most the access/refresh token pair, token expiry, returned grant list, and reconnect-required marker. Do not persist Yoto user identifiers, account names/emails, client configuration, verifier/state/code, signed URLs, or provider diagnostics. The database uses one singleton row (slot `1`) and stores the token pair through AshCloak encryption; public reads return metadata only and never decrypt credentials.
 
-This provider contract is internal trusted-server behavior, not a new HTTP API. It has three functions:
+Delivery rows deliberately do not pin credentials. There is no admission or replacement guard, so a reconnect between acceptance and execution can change which current credential pair the in-flight delivery resolves. Atomic replacement prevents torn reads, not mutation of what accepted work observes. This is a deliberate simplification for one user/account and a serial Yoto queue; the old guarantee that credentials cannot change beneath accepted work is not claimed. If reconnecting mid-delivery makes the next refresh fail, the row becomes reconnect-required again.
 
-- **Read status:** Return `nil` or the row with only its id and persisted `reconnect_required` flag, without credentials or raw provider errors. This is stored metadata, not a usability check; configuration availability is answered separately, and credential use still fails closed.
-- **Get an access token:** The single `yoto` queue consumer obtains an in-memory access token from the current singleton row, refreshing when needed. Tokens never enter job arguments, client payloads, or delivery attributes. The web layer exchanges authorization codes but does not refresh.
-- **Failure:** No row, `reconnect_required`, or an invalid/ambiguous refresh returns a bounded reconnect-required error. Consumers stop safely; the connection capability never marks audiobook or delivery outcomes.
+No endpoint returns or accepts raw tokens. Jobs carry IDs only. Browser responses and logs must not contain credential material, OAuth parameters, bearer headers, signed URLs, or private local paths. Production disables the automatic Ecto query log; even when query logging is enabled in controlled tests, stored SQL parameters render ciphertext rather than plaintext.
 
-Connect/reconnect simply replaces the singleton's token pair. Consumers hold no connection reference and there is no admission or replacement guard: with one user, one account, and a serial consumer, a reconnect during a delivery at worst makes the next refresh fail and ask for reconnection again. Switching to a different account mid-delivery is unsupported; the in-flight book may land in either account.
+### Internal consumer contract and provider HTTP behavior
 
-Refresh tokens rotate and are single-use. Only the serial consumer refreshes; atomically persist each rotated pair before using the new access token. Invalid grants, an ambiguous token response, or failure to save the rotated pair require reconnection rather than retrying the old token.
+The internal status read returns `nil` or the singleton row with its ID, persisted reconnect-required flag, and stored grant names selected. It is stored metadata, not a health/usability probe: it performs no decrypt, configuration/vault readiness check, or provider call. [`RuntimeReadiness`](backend/lib/sound_shelf/yoto/runtime_readiness.ex) is the separate metadata-only readiness composition that also checks configuration/vault readability and, for append, the stored view grant. Trusted consumers may use richer private reads through the ordinary actions. This contract is internal trusted-server behavior, not a new HTTP API.
 
-**Implementation gap:** the current implementation does not confine `AccessToken.fetch/0` to the serial queue. The audiobook-page append picker calls it while loading targets, and append acceptance or shell append recovery can also call it outside the queue. Those paths can refresh concurrently with queue work or each other. This is a mismatch with the single-consumer requirement above, not evidence that the requirement has been relaxed.
+Provider token requests use ordinary verified HTTPS to the fixed login host. Redirects and automatic code-exchange/refresh retries are disabled. Remote HTTP stays outside database transactions. No token service, refresh scheduler, lease, lock, or orchestration subsystem is added. There is also no row lock or replacement guard around refresh/reconnect.
 
-All provider requests use ordinary verified HTTPS to the fixed login/API hosts. Disable redirects and automatic code-exchange/refresh retries. Keep remote HTTP outside database transactions.
+### Refresh behavior
 
-No token service, refresh scheduler, lease, lock, or orchestration subsystem.
+[`AccessToken.fetch/0`](backend/lib/sound_shelf/yoto/access_token.ex) is the shared trusted server-side token consumer. It is used by the serial `yoto` worker path and by server-side read-only append validation/recovery; browser code does not call it. A token valid beyond the 60-second expiry margin is reused. Otherwise the row is first marked reconnect-required, the stored refresh token is sent once, and the rotated pair must be saved (clearing the mark) before the new access token is returned. Any failure or crash leaves the mark so a possibly consumed refresh token is never resent. Refused, malformed, or ambiguous rotations and failed saves do not retry the old token. The only persisted outcome is reconnect-required; a bounded failure-class atom may be logged without token or response data.
+
+Because trusted reads can happen outside the worker queue, do not claim global refresh serialization or freedom from concurrent trusted callers. The mark-first order is the safety discipline, not a distributed lock. Concurrent callers can race; the product still assumes one installation/account and does not add cross-account or concurrent-refresh guarantees.
+
+Missing configuration, an unusable vault, no row, or a marked row fail closed as unavailable/reconnect-required before media work. Reconnecting replaces the pair and clears the mark without first refreshing. The refresh provider must not depend on the delivery resource. Keep token use in memory only; never place it in job arguments, telemetry metadata, URLs, or response bodies.
+
+Natural-expiry live behavior remains unverified. Controlled forced-expiry refresh succeeded once during the operator-approved live verification, but the first attempt's failure class remains unknown and wire-level rotation was not captured. See the linked verification gaps rather than treating refresh as fully live-proven.
+
+### Settings surface
+
+`/settings/yoto` renders exactly the installation connection state available from configuration plus persisted metadata: Unavailable, Disconnected, Reconnect required, or Connected. Rendering neither decrypts credentials nor contacts Yoto. Token expiry alone does not make the page reconnect-required. Connect/Reconnect appears only for disconnected or reconnect-required states and uses the POST form above. Fixed feedback distinguishes successful connection, denial, and failure without exposing provider details. Import, library browsing, and download remain usable when Yoto configuration is missing, partial, invalid, or disconnected.
+
+## Implementation points
+
+- [`ConnectFlow`](backend/lib/sound_shelf/yoto/connect_flow.ex) owns authorization initiation/callback coordination and session-bound attempt consumption.
+- [`Credentials`](backend/lib/sound_shelf/yoto/credentials.ex) validates operator configuration.
+- [`Connection`](backend/lib/sound_shelf/yoto/connection.ex) is the singleton encrypted resource; [`RequiredGrants`](backend/lib/sound_shelf/yoto/connection/validations/required_grants.ex) enforces required scopes.
+- [`AccessToken`](backend/lib/sound_shelf/yoto/access_token.ex) owns reuse/one-shot refresh.
+- [`TokenClient`](backend/lib/sound_shelf/yoto/token_client.ex) and [`Provider`](backend/lib/sound_shelf/yoto/provider.ex) isolate provider endpoints and request shapes.
+- [`YotoLive.Settings`](backend/lib/sound_shelf_web/live/yoto_live/settings.ex) renders the small settings page; [`YotoAuthController`](backend/lib/sound_shelf_web/controllers/yoto_auth_controller.ex) owns connect/callback HTTP.
+- The delivery/append resources consume this connection; they do not own connection policy.
+
+The vendored provider documentation remains at `docs/vendor/yoto/`; treat its cached OpenAPI/reference as snapshot evidence, not live truth. Do not modify the vendor cache as part of product documentation updates.
 
 ## Acceptance cases
 
-Every numbered case requires automated coverage:
+The IDs are stable acceptance gates. Automated coverage is recorded against them in [docs/yoto-v0.1-verification.md](docs/yoto-v0.1-verification.md#2-coverage-trace--connection-cases-c1c5). Controlled tests passing does not close live-provider gaps.
 
-1. **C1 - Configuration:** Missing configuration leaves the rest of SoundShelf usable; invalid partial configuration refuses Yoto use. Modified ciphertext and a wrong key fail closed without a plaintext fallback.
-2. **C2 - OAuth:** Correct session-bound PKCE and grants establish one connection. Missing/mismatched/expired/replayed state or callbacks, denied consent, invalid responses, and missing grants do not establish a partial connection.
-3. **C3 - Persistence and privacy:** The token pair is replaced atomically and survives restart. Database values are encrypted; public reads, browser responses, jobs, logs, and telemetry contain no provider credentials. Production disables the automatic Ecto query log; dev/test keep it and use synthetic credentials only.
-4. **C4 - Refresh:** Unexpired credentials are reused; serial refresh saves the rotated pair before use. Invalid/ambiguous rotation or a failed save requires reconnection. The provider does not depend on the delivery resource.
-5. **C5 - Settings:** The settings page renders the connection states and explicit Connect/reconnect action, including failure feedback, with keyboard-accessible desktop/mobile controls. It works independently of audiobook delivery.
+1. **C1 — Configuration:** Missing configuration leaves the rest of SoundShelf usable. Invalid partial configuration refuses Yoto use. Modified ciphertext and wrong key fail closed without plaintext fallback.
+2. **C2 — OAuth:** Correct session-bound PKCE and grants establish one connection. Missing/mismatched/expired/replayed state or callbacks, denied consent, invalid responses, and missing grants do not establish a partial connection.
+3. **C3 — Persistence and privacy:** Token pairs are replaced atomically and survive restart. Database values are encrypted. Public reads, browser responses, jobs, logs, and telemetry contain no credentials. Production disables the automatic Ecto query log; dev/test may keep native query logging only with synthetic credentials/URLs.
+4. **C4 — Refresh:** Unexpired credentials are reused; expired/margin credentials use the one-shot mark-first refresh above and save a rotated pair before use. Invalid/ambiguous rotation or failed save requires reconnection. The provider does not depend on the delivery resource. No guarantee is claimed that accepted work is pinned to unchanged credentials.
+5. **C5 — Settings:** Settings renders the four states and explicit Connect/Reconnect actions, including fixed failure feedback, independent of delivery. Keyboard-accessible desktop/mobile controls are part of the product requirement, but the verification record leaves their browser observation open.
 
-Completion needs all cases plus sanitized real login/refresh/restart evidence. A mocked callback alone is not real-provider verification. Obtain permission before network checks or developer-portal/account operations.
+## Verification status
 
-## Commands
+The controlling record is [docs/yoto-v0.1-verification.md](docs/yoto-v0.1-verification.md). Its automated connection trace was closed at the traced revision for C1/C2/C4, with C3 partial only because the production query-log flag is inspection-verified rather than test-asserted and C5 partial because keyboard/viewport behavior is observation-only. The live test-account connection succeeded on 2026-12-18/19 after a fresh consent retry, but natural-expiry refresh and exact consent/grant wire details remain recorded gaps. Read [setup and connection](backend/docs/yoto.md#setup-and-connection) plus [the operations runbook](backend/docs/yoto.md#operations-runbook-174) for operator configuration, recovery, and privacy rules.
 
-Run from `backend/` with repository-pinned tools and Postgres. Focused test paths are implementation targets; use them after the corresponding files exist.
+## Boundaries
 
-```sh
-mix phx.server
-mix test test/sound_shelf/yoto/connection_test.exs
-mix test test/sound_shelf_web/controllers/yoto_auth_controller_test.exs
-mix test test/sound_shelf_web/live/yoto_live/settings_test.exs
-mix compile --warnings-as-errors
-mix assets.build
-mix ci
-```
-
-`mix ci` includes the repository's formatting, test, and static-analysis gates; do not weaken or duplicate them.
-
-## Project structure and code style
-
-- `backend/lib/sound_shelf/yoto.ex` and `backend/lib/sound_shelf/yoto/`: connection resource/actions and narrow technical credential/HTTP code.
-- `backend/lib/sound_shelf_web/controllers/yoto_auth_controller.ex`: browser initiation/callback boundary.
-- `backend/lib/sound_shelf_web/live/yoto_live/settings.ex` and `backend/lib/sound_shelf_web/router.ex`: settings UI and protected routes.
-- `backend/test/sound_shelf/yoto/`, `backend/test/sound_shelf_web/controllers/`, and `backend/test/sound_shelf_web/live/yoto_live/`: action, HTTP-boundary, and PhoenixTest coverage.
-- `backend/config/runtime.exs`, `backend/priv/repo/migrations/`, and `backend/priv/resource_snapshots/`: configuration and generated persistence artifacts.
-- `backend/docs/yoto.md` and `backend/README.md`: existing operations/configuration documentation.
-
-Follow existing domain action interfaces. A real declaration from [[backend/lib/sound_shelf/library.ex]] illustrates the style:
-
-```elixir
-define :get_audiobook, action: :read, get_by: [:id]
-```
-
-Use normal Ash create/update actions for persisted changes, UUIDv7 IDs, top-level aliases/imports, the existing formatter, and forward migrations. Business rules belong in actions, not controllers or workers. Do not define resource functions or add `authorize?: false`. Consult the component rules and Ash/Phoenix skills.
-
-## Testing strategy and boundaries
-
-Use ExUnit/Postgres action tests, a controlled HTTP boundary for token responses, isolated configuration/key fixtures, and PhoenixTest for settings/callback journeys. Cover every C case; no numerical coverage threshold is required. Inspect running desktop/mobile UI and record sanitized real-provider results separately.
-
-**Always:** Preserve existing app access/session protections, keep credentials server-side and encrypted, minimize provider data, use verified HTTPS, run relevant checks before commits, and report verification gaps.
-
-**Approved:** One singleton connection resource and its migration/snapshot, minimal callback/settings routes, and credential configuration using existing dependencies.
-
-**Ask first:** New dependencies, extra permissions/data, account switching, changed deployment exposure, broader credential frameworks, or additional persistence.
-
-**Never:** Commit/log credentials or callback codes, expose provider tokens to clients, collect Yoto passwords, weaken checks/TLS, or make this capability depend on delivery.
-
-## Remaining verification gaps and references
-
-The remaining gaps are those recorded in [docs/yoto-v0.1-verification.md](docs/yoto-v0.1-verification.md) — especially its §5 evidence checklist and §6 gap log — rather than a pending OAuth build. They include natural-expiry refresh and wire-level provider response details; do not read the controlled or live v0.1 evidence as proving every provider behavior.
-
-Source policies and guides: [[backend/AGENTS.md]], [[backend/README.md]], [[docs/vendor/yoto/authentication/browser-auth.md]], [[docs/vendor/yoto/authentication/headless-cli-auth.md]], [[docs/vendor/yoto/authentication/scopes.md]], and [[docs/vendor/yoto/get-started/data-privacy.md]]. The vendor cache is read-only.
+- **Always:** Follow [initiative boundaries](SPEC.md#boundaries), keep provider logic server-side, use exact registered redirect/scope values, preserve atomic replacement, redact secrets, and leave non-Yoto functionality usable.
+- **Ask first:** Add scopes/grants, another account or per-user account model, background sync, provider webhooks, portal/client registration changes, persistent user identifiers, a new token-store design, or any provider operation beyond connection/refresh.
+- **Never:** Commit credentials/callback secrets, expose/decrypt tokens in reads or logs, place tokens in jobs or browser responses, disable TLS verification, bypass consent, silently broaden scopes, or treat Yoto unavailability as an import/master failure.

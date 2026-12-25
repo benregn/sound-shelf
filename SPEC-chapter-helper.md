@@ -1,16 +1,48 @@
 # Spec: Chapter helper
 
-Status: Reviewed v0.3 scope; phase-4 verification passed and the phase is complete. This is a local library capability; it depends on the ready master, not the Yoto connection. See the [verification record](docs/chapter-helper-verification.md).
+- Module id: `chapter-helper`
+- Status: Approved product contract; implemented with the controlled verification and limits linked below
+- Depends on: `audiobook-backend` and the web library's owned ready-master access
+- Initiative: [SPEC.md](SPEC.md)
 
 ## Objective
 
 Help the SoundShelf user find and mark real chapter starts in a ready book that has no embedded chapters. The result is one audio file in the existing library folder, with chapters that a compatible player can read. No Yoto account is needed to do this.
 
+This is a local library capability. It depends on the owned ready master, not the Yoto connection. The phased implementation record is [tasks/chapter-helper-plan.md](tasks/chapter-helper-plan.md), and the dated verification record is [docs/chapter-helper-verification.md](docs/chapter-helper-verification.md).
+
 ## What the user can do
 
-1. **Find and listen.** Open the chapter helper from an eligible book. SoundShelf suggests quiet gaps, not inferred chapter names or guaranteed boundaries. Play short audio around a suggestion without listening through the whole book. Use the same player to mark a start the scan missed, including the beginning. An empty or failed scan does not erase marks or prevent manual marking.
+1. **Find and listen.** Open the chapter helper from an eligible book at `/audiobooks/:id/chapters`. SoundShelf suggests quiet gaps, not inferred chapter names or guaranteed boundaries. Play short audio around a suggestion without listening through the whole book. Use the same player to mark a start the scan missed, including the beginning. An empty or failed scan does not erase marks or prevent manual marking.
 2. **Mark and resume.** Mark or unmark a start. Only marked starts receive sequential `Chapter 1`, `Chapter 2`, … labels, in playback order. Each acknowledged change is already stored by SoundShelf; a reload or restart restores the marks and numbering. A failed write is visible and never reported as saved. Marks are drafts until explicitly written to the file, and they become editable drafts again if the original file is restored.
 3. **Review, write, and restore chapters.** Review the marked starts before choosing **Save chapters to file**. Warn before writing that the library file is replaced in place and that the untouched original master is kept as a private backup for at least 30 days. Keep the existing library file's path, audio, supported non-chapter tags and artwork. Do not re-encode or drop the audio before the first mark. On MP3, preserve a first mark after 0:00. On AAC/M4A, chapter 1 starts at 0:00 even if the first mark is later; show that saved start before confirmation and preserve all later marks. Do not insert an extra chapter. After success, downloads and other apps see the same chaptered file, and SoundShelf shows the chapter starts written to the file as read-only while those chapters are in the file. While the backup remains, offer **Restore original file**. Restoring verifies the backup as the preserved original, replaces the chaptered file with it, consumes that backup, and returns the stored marks to an editable draft. Once the backup has expired or been consumed, the written chapter list stays read-only here. On failure before replacement, the original stays intact and the marks are still available. If interrupted after replacement, check the chapters in the actual file before reporting success or allowing another write or restore.
+
+## Implemented write/restore boundary
+
+The shared preview/write derivation is [`Library.ChapterWrite`](backend/lib/sound_shelf/library/chapter_write.ex) and [`Media.chapter_plan`](backend/lib/sound_shelf/media/chapters.ex). The durable operation is [`ChapterWriteWorker`](backend/lib/sound_shelf/library/chapter_write_worker.ex), and the actual file operations are [`Media.write_chapters`](backend/lib/sound_shelf/media.ex) and [`Media.restore_original_master`](backend/lib/sound_shelf/media.ex).
+
+The write uses a verified stream-copy remux, not a lossy re-encode. The compressed audio stream, supported non-chapter tags, and supported artwork are compared with the current input under Media's preservation contract; the intended chapter change is the only allowed difference. Storage then replaces the master at the same path through an atomic rename. Before that rename, the untouched original is hard-linked into the book's private `.pre-chapters` namespace as its chapter backup.
+
+Restore verifies that the backup is the preserved original before replacing the chaptered file. An accepted restore makes a fresh hard-link claim before use, so backup expiry or the monthly sweep cannot destroy the in-flight original. A backup name is consumed only after successful replacement. An interrupted operation rechecks the actual file content: matching chapters finish an interrupted write without rewriting, foreign chapters are refused, and a chapterless master can finish an interrupted restore without renaming again.
+
+The monthly owned-tree sweep removes chapter backups only after the 30-day minimum and reaps day-old abandoned restore claims, replacement temporaries, stable views, and stale in-progress markers under strict ownership/liveness rules. It is a narrow chapter-artifact sweep, not intake-wide reconciliation, general import cleanup, or collection backup. See [`Storage.sweep_chapter_backups`](backend/lib/sound_shelf/storage.ex) and [`ChapterBackupSweepWorker`](backend/lib/sound_shelf/library/chapter_backup_sweep_worker.ex).
+
+Yoto delivery and append use Storage's stable-view hard link when reading a master for upload, so a chapter replacement cannot make one operation hash one version and upload another. That stable view is an internal file-consistency mechanism, not a public path or a cross-feature lock.
+
+## Verification status and evidence
+
+The controlling evidence is [docs/chapter-helper-verification.md#integrated-race-fix-re-verification](docs/chapter-helper-verification.md#integrated-race-fix-re-verification) and its linked evidence record. It covers the MP3/AAC behavior, browser/player checks, restore/write cycle, race/failure tests, and backend gates on the cited earlier integrated stack. It did not involve a live Yoto provider and is not a fresh verification run of later refactors. The automated references named by the implementation are:
+
+- [`backend/test/sound_shelf/media/chapter_plan_test.exs`](backend/test/sound_shelf/media/chapter_plan_test.exs)
+- [`backend/test/sound_shelf/media/chapter_write_test.exs`](backend/test/sound_shelf/media/chapter_write_test.exs)
+- [`backend/test/sound_shelf/storage/replace_master_test.exs`](backend/test/sound_shelf/storage/replace_master_test.exs)
+- [`backend/test/sound_shelf/storage/replace_candidate_test.exs`](backend/test/sound_shelf/storage/replace_candidate_test.exs)
+- [`backend/test/sound_shelf/storage/stable_view_test.exs`](backend/test/sound_shelf/storage/stable_view_test.exs)
+- [`backend/test/sound_shelf/storage/chapter_backup_sweep_test.exs`](backend/test/sound_shelf/storage/chapter_backup_sweep_test.exs)
+- [`backend/test/sound_shelf_web/controllers/audiobook_preview_test.exs`](backend/test/sound_shelf_web/controllers/audiobook_preview_test.exs)
+- [`backend/test/sound_shelf_web/live/audiobook_live/chapters_test.exs`](backend/test/sound_shelf_web/live/audiobook_live/chapters_test.exs)
+
+Use the verification record's narrow support statement: verified current master formats and observed players, not every player or input file.
 
 ## Acceptance checks
 
@@ -23,4 +55,4 @@ Help the SoundShelf user find and mark real chapter starts in a ready book that 
 
 - Keep one permanent master. Reuse Phoenix/LiveView, Ash/Postgres, Oban, and the pinned FFmpeg/FFprobe. Persist draft marks in SoundShelf; the finished chapter metadata belongs in the audio file. Use the existing owned-master access policy and never accept a browser-supplied path.
 - No waveform editor, chapter title editor, automatic marking or publishing, direct editing of embedded chapters, new public API, or extension change. Changing written chapters means restoring the original first. Format support is for verified current master formats, not a promise about every player or input format.
-- No wider Yoto eligibility, automatic length-based chunks, modifying existing playlists, or other Yoto account writes. Chapter-aware long-book delivery remains separate future work. Whole-book addition to an existing playlist is owned by the separate [Yoto append capability](SPEC-yoto-append.md); the chapter helper itself performs no Yoto writes. The confirmed chapter-first order takes precedence over the earlier future-milestone order in [the Yoto delivery spec](SPEC-yoto-delivery.md); v0.1 policy stays unchanged.
+- Delivery to existing playlists is the separate implemented append capability in [SPEC-yoto-append.md](SPEC-yoto-append.md), not part of this helper. Chapter-aware or marked-chapter delivery of longer books remains separate and unimplemented. No wider Yoto eligibility, automatic length-based chunks, or other Yoto account writes are authorized here.

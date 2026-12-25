@@ -1,187 +1,116 @@
-# Spec: Deliver prepared audiobooks to Yoto
+# Spec: Yoto delivery v0.1
 
-Module id: `yoto-delivery`.
+- Module id: `yoto-delivery`
+- Status: Approved product contract; v0.1 delivery is implemented and delivered once live on the authorized test account, with the recorded gaps linked below
+- Depends on: `audiobook-backend`, `web-library`, `yoto-connection`
+- Consumed by: no other product capability
+- Initiative: [SPEC.md](SPEC.md)
 
-Status: Approved product scope, separated from connection at the user's request after spec review. The explicit KISS constraint on durable duplicate prevention remains. v0.1 delivery including the #175 cover slice is implemented with green automated coverage traced in [docs/yoto-v0.1-verification.md](docs/yoto-v0.1-verification.md). The v0.1 live gate is closed there under operator-approved amended criteria after successful end-to-end delivery and operator-confirmed playback; §5–§6 record the residual contract and coverage gaps. Do not read this spec as establishing live evidence beyond that record.
+## Objective
 
-## Objective and scope
+Let the SoundShelf user send one eligible finished audiobook to the installation's connected Yoto account as one new playlist containing one chapter with one audio track. Delivery is durable, serial, duplicate-safe, and explicitly user-initiated. It does not change the library item, master, import state, metadata, or storage contract.
 
-From a ready audiobook in SoundShelf, explicitly send the book to the connected Yoto account. SoundShelf creates one new Make Your Own (MYO) playlist containing that book, remembers the association, and prevents another click from creating a duplicate.
+This spec authorizes only the v0.1 operation shape described here, and only after the separate operator authorization required by the initiative. It does not authorize deletion, updates, automatic sync, chapter-aware splitting, multiple destination accounts, playlist editing, physical-card linking, player control, a new public delivery API, or appending to an existing playlist. Existing-playlist append is the separate capability in [SPEC-yoto-append.md](SPEC-yoto-append.md).
 
-There is no delivery-progress display. The user sees acceptance, a disabled send control while the request is outstanding, and the final result. Delivery does not depend on keeping the browser open.
+## Product contract
 
-This capability depends on `audiobook-backend` for owned ready media and on `yoto-connection` for connection status and trusted credentials. The [capability map](SPEC.md) owns that dependency direction. The [connection spec](SPEC-yoto-connection.md) owns OAuth, encrypted tokens, refresh, the settings page, and its consumer contract; delivery must not reimplement them. Both capabilities remain ordinary modules in one application/domain. The import pipeline, ready-state rules, downloads, and preserved master remain unchanged.
+### Eligibility and acceptance
 
-### Agreed release sequence
+- Explicit **Send to Yoto** on the audiobook detail page is the only delivery trigger. Import completion never enqueues delivery.
+- The input is one audiobook ID. Callers never supply paths, filenames, roots, checksums, provider IDs, titles, or credentials.
+- The book must exist, be ready, and have an owned, safe, positive-size master. Unsafe ownership, symlinks, missing/unreadable files, empty files, unknown size, or failed probes are refused.
+- Size must be no more than exactly 100,000,000 bytes; duration must be finite, positive, and strictly shorter than 3,600 seconds. Exactly one hour is too long. No rounding accepts a boundary violation. [`MediaLimits.source_duration/1`](backend/lib/sound_shelf/yoto/media_limits.ex) is the one policy shared by acceptance and the worker's exact stable-view recheck.
+- The connection must exist and not be reconnect-required. Missing or reconnection-required connection refuses acceptance before a row/job commits. Configuration/vault unavailability is a bounded unavailable outcome.
+- One durable `yoto_deliveries` row per audiobook is the delivery identity. Acceptance and the ID-only Oban insertion commit together or neither. Double clicks, concurrent tabs, repeated action calls, stale browser events, restarts, and replayed jobs cannot create competing delivery identities.
 
-- **v0.1:** One new playlist per book, with one chapter containing one audio track. Include the title; the available saved cover belongs to the #175 slice, not the first Send slice (#172). Connect one Yoto account and retain the connection across restarts. Store the completed playlist association and prevent duplicate sends. No progress display. (v0.1 originally also limited books to strictly under 60 minutes; that cutoff was SoundShelf's own gate, never a proven provider limit, and #240 removed it — see the eligibility policy below.)
-- **Existing-playlist append:** whole-book addition to existing playlists is the separate [Yoto append capability](SPEC-yoto-append.md), independent of the splitting milestones; it is not a playlist editor.
-- **v0.5:** Split longer books automatically at detected silence gaps into tracks within Yoto's limits. Leave the master unchanged.
-- **v1.0:** Reuse the silence-detection candidates and provide a simple UI to audition five seconds before and after a candidate and choose split points.
+### Delivery lifecycle
 
-The later milestones are roadmap commitments, not implementation-ready requirements. Their unresolved policies appear below.
+The row stores only durable state: audiobook identity, status, one bounded safe failure code, and the validated playlist association. It does not store credentials, signed URLs, local paths, checksums, upload IDs, raw provider responses, or a job ledger. Statuses are exactly `pending`, `creating`, `delivered`, `failed`, and `unknown`:
 
-### Not in v0.1
+- `pending`: accepted and waiting for, or owned by, a queued job.
+- `creating`: the atomic `pending → creating` transition has claimed the single playlist-create dispatch.
+- `delivered`: the returned playlist association was validated and committed.
+- `failed`: a terminal pre-create failure with one bounded safe failure code.
+- `unknown`: the outcome crossed the remote-create boundary or a local association write could not be confirmed; never retry blindly.
 
-No existing-playlist selection or editing, playlist deletion, physical-card linking, player control, multiple Yoto accounts, automatic delivery after import, splitting, silence analysis, audition UI, metadata editor, extension changes, or new public delivery API.
+Ordinary retry is permitted only from `failed`. It rechecks master eligibility and connection state, keeps the same row identity, and transactionally enqueues one replacement job. Terminal job history is not required for ordinary retry; an old active job still blocks it. `creating` and `unknown` are blocked from ordinary send/retry even when no active job remains.
 
-## Current system and evidence
+[`DeliveryWorker`](backend/lib/sound_shelf/yoto/delivery_worker.ex) is a thin Oban shell on the serial `yoto` queue with `max_attempts: 1`, a 45-minute worker timeout, and exactly `%{"delivery_id" => id}` as arguments. [`DeliveryOrchestrator`](backend/lib/sound_shelf/yoto/delivery_orchestrator.ex) owns the flow outside database transactions. Replaying a non-pending row is inert; only one caller can win the create claim. Oban/Lifeline announcements are invalidation hints carrying only IDs; readers reread persisted state.
 
-Phoenix owns the web interface; Ash owns persistent rules and actions; Postgres owns records; Oban owns durable jobs; local disk owns media. Keep this design: [[docs/system-design.md]].
+Delivery has no sweeper or automatic state repair. A crash or discard before the worker-owned failure/settlement write can leave a `pending` row whose job is gone, especially before the create claim. That row is not proof of safe replay or provider absence; the page has no separate stranded-pending presentation, ordinary retry refuses it because it is not `failed`, and the two recovery actions do not apply to `pending`. The approved operator posture is to inspect and leave the book blocked rather than reset or replay it by hand. This is a deliberate residual operational limitation, not an exactly-once or self-healing claim.
 
-- The detail page already reads a book and shows its import result and ready download: [[backend/lib/sound_shelf_web/live/audiobook_live/show.ex]].
-- `Library.master_download` resolves only a readable, owned ready master. Its path and media type are for trusted server code: [[backend/lib/sound_shelf/library/audiobook/actions/master_download.ex]].
-- `Library.cover_read` resolves saved, owned cover bytes without fetching the original cover URL again: [[backend/lib/sound_shelf/library/audiobook/actions/cover_read.ex]].
-- Import acceptance already connects an Ash action to transactional Oban insertion: [[backend/lib/sound_shelf/library/audiobook/changes/enqueue_import.ex]]. Reuse the pattern, not the import job or import lifecycle.
-- Browser routes retain session and CSRF protections: [[backend/lib/sound_shelf_web/router.ex]].
+### Media upload pipeline
 
-The read-only Yoto cache documents authorization code with PKCE, rotating single-use refresh tokens, and the `user:content:manage` and `offline_access` scopes. It also documents the upload/transcode/create flow, checksum reuse, and cover upload. See References.
+The delivery and append flows share [`MediaUpload`](backend/lib/sound_shelf/yoto/media_upload.ex):
 
-Yoto's [MYO support limits](https://support.yotoplay.com/en_gb/how-much-audio-fits-on-a-make-your-own-card-r1ssdFimfl.md), consulted on 2026-11-06, list 100 MB and 60 minutes per track, plus 100 tracks and 500 MB / five hours per card. The developer API separately describes a 1 GB upload ceiling; that does not establish MYO playback eligibility. The per-track 60-minute line is contradicted as a hard API limit by the owner's first-party website test (#240: a 61-minute book and roughly two-hour books, each under 100 MB, work on Yoto's own website), so SoundShelf no longer treats it as a delivery gate. The per-card totals remain documented MYO guidance that SoundShelf applies on append; they are not proven API rejections either. The exact byte-unit interpretation and provider application of the byte ceiling remain open live-contract gaps.
+1. Resolve the owned ready master through Library's server-owned `master_download` read.
+2. Acquire Storage's private stable-view hard link. The size check, source probe, SHA256 checksum, and PUT all read that one version. This prevents hashing one master version and uploading another when chapter replacement happens concurrently. The stable view is internal and never exposed.
+3. Recheck size and duration on the stable view; acceptance-time facts are not proof about the exact version being uploaded.
+4. Hash exactly the stable bytes as lowercase hexadecimal SHA256 with bounded-memory streaming.
+5. Fetch the current usable token through [`AccessToken.fetch/0`](backend/lib/sound_shelf/yoto/access_token.ex); do not pin or persist it.
+6. Request an upload URL with the checksum and safe filename. A null upload URL is checksum reuse and reuses the upload ID without a PUT.
+7. If a signed upload URL is returned, validate it before opening the master: HTTPS, nonempty host, no userinfo, no fragment, port absent or 443, bounded length. Do not follow redirects. Stream the exact original bytes with the trusted media type/content length and **no bearer token** to the signed host. Never convert or write the master.
+8. Poll the transcode with `loudnorm=false` until a present `transcodedSha256` completes the result or the finite 30-minute deadline is exhausted. Responses without the hash stay pending, including unrecognized pending shapes and a 404 while the provider creates the record. A non-null top-level or transcode-level `error` fails fast; a null error does not. 429, 5xx, and transport failure stay inside the bounded retry loop; other 4xx responses are rejected. Once the hash is present, validate duration strictly under one hour, integer file size in `1..100,000,000`, channels `mono`/`stereo` (accepting numeric `1`/`2` and mapping them to strings), and format. A format must be one of the supported values; the implementation also accepts and preserves a present empty string as a response-shape accommodation whose live meaning remains unverified, not as proof that blank format is provider-valid. Malformed ready values fail fast rather than occupying the serial queue.
+9. Use bounded backoff (1 second initial, doubling to a 15-second cap), honor valid integer/date Retry-After values within the deadline, and never accept a result after the deadline. API requests have a 30-second bounded timeout; token exchange/refresh uses a 15-second connect bound plus a 30-second receive bound; an audio PUT has a 10-minute timeout. This poll is the only provider retry loop; upload-url, PUT, and playlist-create are single-shot. All provider requests use verified HTTPS to fixed provider hosts with redirects disabled.
 
-## v0.1: Deliver an audiobook
+The byte-limit interpretation in the provider documentation remains unresolved; the implementation uses the conservative 100,000,000-byte limit. Do not infer decimal/binary or bit/byte meaning from the one small live fixture.
 
-**Current behavior:** An eligible ready book's detail page offers explicit Send to Yoto; delivery is never automatic after import. Acceptance disables another send, and the final result survives navigation and restarts. Success shows the associated playlist's title and Yoto `cardId`; the current page shows no external destination link.
+### Playlist creation and cover enrichment
 
-### Eligibility and media policy
+After successful transcoding, the delivery flow bounds the library title to at most 140 code points without splitting grapheme clusters; the library title itself is unchanged. It then creates exactly one new playlist with no `cardId`, one chapter, and one `audio` track:
 
-- Accept only an existing ready book with a readable owned master and a usable connection. The client supplies the audiobook ID, never a path, destination URL, token, or playlist ID.
-- Probe the master with the existing FFprobe facilities. Require a positive numeric duration; there is no maximum. Missing, zero, negative, or nonnumeric duration metadata is not eligible. Do not round the displayed duration to decide eligibility. (Before #240, exactly 3,600 seconds and longer were ineligible; that v0.1 cutoff is historical.)
-- Use the conservative byte ceiling of 100,000,000 bytes for both the source upload and the Yoto-transcoded track. Unknown or invalid size/duration is not eligible. The first real delivery did not resolve the provider's size interpretation; it remains an open live-contract gap, so this ceiling stays.
-- Upload the existing master as-is using its trusted media type. Do not split, normalize, compress, or re-encode it locally for v0.1. Oversized or unsupported files receive a clear refusal rather than a hidden conversion.
-- The job resolves the master again through `Library.master_download` before upload and probes the exact stable view it uploads, because the master may have been replaced after acceptance. The returned transcode (step 5 below) remains the final limit check for the transcoded track. Probes and remote calls remain outside database transactions.
-- **#175 cover slice:** Upload the saved cover when available; do not refetch the original cover URL. Missing, unreadable, or refused artwork is logged and falls back to an audio-only playlist; it never fails successful audio delivery and stores no warning.
-- Bound the derived Yoto playlist title to the documented 140-character maximum without changing SoundShelf's title. Use it for the chapter and track title. No additional metadata editing or icon upload is required.
+- `trackUrl` is `yoto:#` plus the validated transcoded hash;
+- the returned duration, file size, format, and channels are copied into the chapter/track/media metadata;
+- the title is the bounded audiobook title;
+- the create response's `cardId` must validate before it is stored.
 
-### Upload and playlist contract
+The exact controlled shape is asserted in tests, but the actual wire payload of the live successful delivery was never captured. Do not claim live confirmation of every field. See [docs/yoto-v0.1-verification.md](docs/yoto-v0.1-verification.md#62-open-live-run-comparison-items-contract-questions-to-answer-with-real-provider-evidence).
 
-1. Calculate the source file's SHA256 with bounded memory.
-2. Request `GET /media/transcode/audio/uploadUrl` with the checksum and safe filename.
-3. If `uploadUrl` is present, stream the file to it with PUT and the correct content type. If it is null, use the returned `uploadId` without another upload; this is documented checksum reuse.
-4. Poll `GET /media/upload/{uploadId}/transcoded?loudnorm=false` until the transcoded SHA256 and complete media information are available, or a finite deadline is reached. This route appears in the guide, not the cached OpenAPI paths. The guide's only completion criterion is a present `transcodedSha256`: a 200 response without one is not yet complete and stays pending within the deadline, whatever its shape — subject to one affirmative exception: a non-null `error` value at the top level or inside the transcode object fails fast, while a null `error` is no error and stays pending like any other hash-less body. Among non-200 responses, a 404 stays pending rather than rejected, in case the provider creates the transcode record only asynchronously after the upload completes (that creation behavior is unobserved, so the 404 tolerance covers a possibility, not a verified provider behavior); a 429 is retried within the deadline, respecting `Retry-After`; any other 4xx fails fast. Once the hash is present the result is final, so malformed hashes or invalid media values are permanent and fail fast rather than consuming the queue until the deadline.
-5. Validate the returned track as positive-duration media within the byte ceiling. Use the returned format, duration, size, and documented channel representation, not assumptions from the source master. The duration itself carries no upper bound.
-6. **#175 cover slice:** If a saved cover is available, POST its bytes to `/media/coverImage/user/me/upload?autoconvert=true&coverType=default`. Use the returned media URL as `metadata.cover.imageL`. The first Send slice (#172) created the audio-only playlist without this step.
-7. POST `/content` without `cardId`, with one chapter and one `audio` track whose URL is `yoto:#<transcodedSha256>`. No stream track, public SoundShelf audio URL, or physical-card operation is used.
-8. Validate the returned `card.cardId` and save the association before reporting success.
+If the book has an owned saved cover, the worker uploads those saved bytes once to the fixed cover endpoint with `autoconvert=true&coverType=default`, using the backend-allowlisted saved media type and bearer authentication. The returned media URL is validated and becomes `metadata.cover.imageL` on the same single playlist create. The original cover URL is never fetched here. An absent, unreadable, disallowed, malformed, or refused cover degrades to an audio-only delivery with one bounded log warning: it does not fail delivery, consume an audio retry, create a stored failure/warning, or alter the library's cover state.
 
-Use a dedicated Req client with ordinary TLS certificate and hostname verification. API and token hosts are fixed. Treat signed upload URLs as private provider capabilities: require HTTPS on port 443 with no userinfo, never log them, and never send the Yoto bearer token to them. They arrive from the authenticated API over verified TLS, so no hostname allowlist is needed. Disable redirects and automatic retry of playlist creation and token exchange/refresh. Do not alter the HLS or supplied-cover fetch policies.
+Every create outcome without a validated success response — including 4xx, 5xx, redirect, timeout, transport failure, malformed success body, or invalid returned card ID — is ambiguous and never retried automatically. The worker marks `unknown` when its guarded update commits; otherwise `creating` remains. Neither state may be retried blindly. A valid create followed by a failed local association update is also uncertain. Completion stores only the validated card ID and bounded playlist title.
 
-The finite execution bounds are 30 seconds for API/token requests, 10 minutes for an audio PUT, and 30 minutes total for transcode polling. Poll with bounded backoff, respecting `Retry-After`, rather than the guide's tight half-second loop.
+### Operator recovery
 
-### Durable association and duplicate prevention
+The two recovery actions are operator-only documented procedures, not ordinary UI controls:
 
-Use a separate Ash-backed delivery resource, not new import states on `Audiobook`. Store the audiobook ID, status, any safe failure code, and the returned playlist ID/title. Tokens, signed URLs, local absolute paths, checksums, and raw provider responses are not delivery attributes.
+- `attach_confirmed_playlist`: from `creating`/`unknown`, after positive confirmation that the playlist exists, write the exact confirmed association without a provider call or job. It refuses active jobs, existing associations, stale rows, and races.
+- `retry_after_confirmed_absence`: from `creating`/`unknown`, only with explicit `confirm_no_playlist: true`, validate the same master/connection rules and commit one replacement job on the same row. It refuses active jobs and inconclusive observations.
 
-For v0.1, a database uniqueness constraint permits only one delivery identity per audiobook. Retrying a known-safe failure reuses it. A successful association prevents another send even after refresh or restart. This narrow v0.1 constraint may change through a forward migration when delivery to existing playlists is specified; do not build a destination registry now.
+The tested procedure is in [backend/docs/yoto.md#operations-runbook-174](backend/docs/yoto.md#operations-runbook-174). It requires positive facts, a verifiably terminal original worker, and separate operator approval for resulting writes. Never edit provider state, job rows, or delivery rows by hand outside these actions.
 
-Acceptance refuses when the connection status is missing or reconnect-required, then creates the row and inserts one Oban job in the same short transaction through Ash actions, using the existing transaction-hook pattern. Job arguments contain only the delivery ID. Use a separate `yoto` queue with one consumer on the single queue-consuming application node; slow delivery must not occupy the imports queue. Persistent transition guards, not the disabled button or Oban uniqueness alone, enforce duplicate prevention.
+### Detail-page presentation
 
-Keep duplicate prevention to one unique delivery row per book, its nullable playlist ID, and one status field: `pending`, `creating`, `delivered`, `failed`, or `unknown`. These are correctness data, not a user-facing progress model. An atomic `pending -> creating` update is the create-dispatch guard; only the worker whose update succeeds may POST `/content`. Do not add a separate guard field, lock table, attempt ledger, lease, fencing-token system, or generalized idempotency layer.
+The panel is fixed and bounded, with exactly one presentation at a time:
 
-- Use one Oban attempt per accepted send in v0.1. Before playlist creation could have been sent, ordinary failures become `failed`; an explicit safe retry changes the same row back to `pending` and inserts one job transactionally, only when its previous job is no longer active. Refresh failures that need a new login stop and ask for reconnection.
-- After a documented, definite create rejection, report failure; permit retry only when it is known no playlist was created.
-- If creation may have reached Yoto but the reply or local association write is lost, retain `creating` or record `unknown` and keep the send blocked. A restarted or replayed job must not issue another create request. This includes a crash after the status transition but before the request; safety takes precedence over automatic recovery.
-- Without a documented provider idempotency guarantee, do not promise exactly-once delivery. Document a short operator procedure to check the Yoto app and either attach the confirmed playlist ID or authorize retry after confirming no playlist exists and the original worker has stopped. Abrupt crashes may also require operator handling of a stranded `pending` row. No automatic reconciliation, title matching, sweeper, or new recovery UI.
+- no row or eligible input: Send control;
+- `pending`, or `creating` with active queue ownership: accepted/in-flight presentation with no progress stages;
+- failed: fixed bounded reason plus Retry only when the domain read permits it;
+- `creating` with observably gone job or `unknown`: uncertain explanation with no Send/Retry control;
+- delivered: escaped stored playlist association and no Send/Retry control.
 
-### User-facing behavior
+Send/Retry controls disable while a click is in flight. Acceptance rechecks current master/connection state. Reopen/reload rebuilds from the database, and broadcasts for another audiobook cannot change this page. There is no percentage, elapsed-time display, stage progression, or separate progress screen. Keyboard-accessible desktop/mobile behavior is required by the product contract but remains an open observation-only verification gap.
 
-Show only connection/eligibility notices, acceptance, final failure or unknown outcome, and the completed playlist association. While outstanding, disable Send to Yoto without percentages, elapsed time, stage labels, or a delivery activity screen. Refresh/reopen must rebuild the same control state from persisted data.
+## Acceptance cases
 
-Use an ID-only notification and a fresh domain read to show a terminal result on an open detail page. A reopened page reads the result even if the notification was missed. No progress-polling subsystem is required.
+The IDs are stable acceptance gates. Automated coverage is traced in [docs/yoto-v0.1-verification.md](docs/yoto-v0.1-verification.md#3-coverage-trace--delivery-cases-d1d9). A controlled pass is not a live-provider claim.
 
-Delivery failures never call import retry, change audiobook readiness, remove a master, or hide its download. Linking the finished playlist to a physical MYO card remains in Yoto's own app.
+1. **D1 — Eligibility:** Ready owned supported masters within exact duration/size boundaries are accepted; processing/failed/missing books, unsafe/unavailable/foreign-owned/symlinked/empty masters, corrupt/unsupported media, unknown/nonpositive/one-hour-or-longer durations, and oversized files are refused. The worker rechecks the exact stable version before upload.
+2. **D2 — Durable acceptance:** Record and ID-only job commit together; missing/reconnect-required connection refuses acceptance; double clicks, concurrent tabs, repeated action calls, browser closure, restarts, and replayed jobs cannot duplicate or compete with the one delivery identity. No credentials are pinned.
+3. **D3 — Media upload:** Upload-URL requests carry the exact stable-view SHA256 and safe filename; PUT streams exact bytes with type/length and no bearer to validated signed HTTPS destinations; checksum reuse skips PUT; TLS checks remain enabled; no local conversion occurs.
+4. **D4 — Transcoding:** `loudnorm=false` is supplied; incomplete responses remain inside the bounded poll; ready values are validated; malformed/rejected/over-limit results fail closed; deadline expiry is terminal before create.
+5. **D5 — Playlist creation:** Exactly one create without `cardId` creates one chapter with one `audio` track and the validated transcode media facts. Returned card IDs are validated before being stored. Malformed/ambiguous create outcomes are never retried automatically. Titles are bounded without changing library metadata.
+6. **D6 — Cover:** A saved owned cover is uploaded once as bytes and enriches the same create. The original URL is never refetched. Cover absence/failure degrades to audio-only success without stored failure or audio retry.
+7. **D7 — Duplicate safety and recovery:** Active/delivered identity cannot resend; failed rows retry only through the same row; create-boundary ambiguity blocks blind retry. The two controlled-provider recovery rehearsals pass. Attach and confirmed-absence retry cannot race into duplicate outcomes. A pre-settlement crash can strand a pending row without automatic repair; that limitation is documented rather than silently replayed.
+8. **D8 — Detail page:** Acceptance disables duplicate sends; persisted state is rebuilt after reopen; fixed states and failure copy are bounded; no progress UI exists. Keyboard/viewport behavior remains observation-only in the verification record.
+9. **D9 — Isolation:** Delivery outcomes leave library/master/download/import unchanged. Delivery uses its own serial queue. No import completion automatically enqueues delivery.
 
-## Later milestones: open questions only
+## Verification status
 
-Nothing below is built in v0.1. Each milestone gets its own spec when it starts; these are the questions that spec must answer.
+The controlling record is [docs/yoto-v0.1-verification.md](docs/yoto-v0.1-verification.md). Its automated gate closed at the cited traced revision except the recorded inspection/observation items. The operator-approved live run delivered end-to-end on 2026-12-19, with operator-confirmed audible playback, restart persistence, UI-blocked repeat, and unchanged master checksum. The live gate was closed only under amended v0.1 criteria. The same record keeps these gaps open: live-wire transcode response/create payload, natural-expiry refresh, exact one-chapter structure and cover identity, independently authenticated pre-delivery remote baseline, import-job invariance in the live run, keyboard/viewport observation, byte-limit interpretation, channel representation, and generalization beyond the one MP3 fixture. Do not erase those gaps when summarizing the feature as implemented.
 
-- **v0.5 silence splitting:** chunk length, silence thresholds, fallback when no gap fits, short trailing chunks, chapters versus tracks, and books over the whole-card limit (no silent multi-playlist delivery). Temporary per-destination files only; the master is preserved and every interval appears once, in order.
-- **v1.0 split review:** how candidates are presented and persisted, and whether five-second previews play the master or temporary snippets. Reuse the v0.5 candidates; no second detector or waveform editor.
+## Boundaries
 
-## v0.1 acceptance cases
-
-Every numbered case requires automated coverage; real-provider checks supplement it. Connection cases C1-C5 belong to the provider spec rather than being duplicated here.
-
-1. **D1 - Eligibility:** A ready, owned, supported master of any positive duration within the byte ceiling can be accepted, including books of exactly one hour and longer. Processing, failed, missing, unreadable, malformed, oversized, and unknown-duration books cannot be delivered. The worker rechecks the file before upload. (Before #240, exactly-3,600-second and longer books were also refused.)
-2. **D2 - Durable acceptance:** The delivery row and its job commit together or neither commits; a missing or reconnect-required connection refuses acceptance. Double clicks, concurrent tabs, direct repeated action calls, restarts, and replayed jobs cannot create competing deliveries. Browser closure does not stop the accepted job.
-3. **D3 - Media upload:** The client streams the correct owned file with its checksum and media type. Null upload URLs reuse the returned upload ID without PUT. No local conversion occurs, TLS checks remain enabled, and bearer credentials are never forwarded to the signed upload host.
-4. **D4 - Transcoding:** Pending, ready, rejected, malformed, rate-limited, and timed-out results are handled within finite bounds. `loudnorm=false` is supplied. Invalid or byte-over-limit returned media information prevents playlist creation; over-hour returned durations are ordinary valid media.
-5. **D5 - Playlist creation:** Create sends no `cardId`, contains exactly one chapter and one audio track, uses the transcoded reference and metadata, and saves the returned playlist association. Long titles receive a valid bounded destination title without changing library metadata.
-6. **D6 - Cover (#175):** An available saved cover is uploaded and referenced. Absent, unreadable, or refused cover yields a usable audio-only playlist, without refetching the original URL or retrying successful audio. This case was not part of the first Send slice (#172).
-7. **D7 - Duplicate safety:** An active or delivered identity cannot be sent again. A safe pre-create failure can retry using the same identity. A timeout, crash, or local write failure across the create boundary blocks blind retry; a replayed worker never clears the dispatch guard or creates another playlist.
-8. **D8 - Detail page:** Acceptance disables Send to Yoto, success shows the stored association, and failure/unknown results show bounded actionable text. Navigation and reload restore the persisted behavior. No percentage, stage, elapsed-time display, or progress screen appears.
-9. **D9 - Isolation:** Every delivery outcome leaves the audiobook's metadata, ready state, master bytes, download, and import execution unchanged. Delivery uses its own queue, and no import completion automatically enqueues it.
-
-## Implementation conventions
-
-Extend the existing application; do not regenerate it. Technical HTTP and media operations return results; Ash actions own delivery acceptance, transition guards, associations, and retry eligibility. Controllers, LiveViews, and workers do not own a parallel business workflow. Credential writes belong to `yoto-connection`.
-
-Project structure:
-
-- `backend/lib/sound_shelf/yoto.ex` and `backend/lib/sound_shelf/yoto/`: shared Yoto domain, delivery resource/actions/worker and narrow technical client.
-- `backend/lib/sound_shelf_web/live/audiobook_live/show.ex`: Send and final-result controls; connection settings are owned by the provider spec.
-- `backend/test/sound_shelf/yoto/` and `backend/test/sound_shelf_web/live/audiobook_live/`: action/worker/media and PhoenixTest coverage.
-- `backend/config/config.exs`, `backend/priv/repo/migrations/`, and `backend/priv/resource_snapshots/`: queue configuration and generated persistence artifacts.
-- `backend/docs/yoto.md`, `backend/README.md`, and `docs/yoto-v0.1-verification.md`: operations, configuration references, and sanitized runtime evidence.
-
-### Code style
-
-Use the existing action-interface style, for example the current trusted ready-master read:
-
-```elixir
-Library.master_download(audiobook_id,
-  private_arguments: StorageRoot.private_arguments(conn)
-)
-```
-
-This illustrates existing style, not a proposed web-to-worker argument contract. Production workers use server-owned configuration, never storage parameters from a request.
-
-Use normal Ash create/update actions for persisted changes, short transactions, `after_action` hooks for transactional enqueue, UUIDv7 resource IDs, forward migrations and resource snapshots, top-level aliases/imports, and the existing formatter and quality gates. Do not add `authorize?: false`. Consult the Ash and Phoenix project skills when implementing.
-
-### Testing strategy and commands
-
-Use `backend/test/sound_shelf/yoto/` for delivery actions, persistence, and workers and `backend/test/sound_shelf_web/live/audiobook_live/` for its PhoenixTest coverage. OAuth/settings tests belong to the connection spec. Use ExUnit/Postgres, Oban test helpers, isolated temporary storage, real short audio fixtures, and a controlled HTTP test boundary.
-
-Run these commands from `backend/` during implementation. Focused test paths are implementation targets; use them after the corresponding files exist:
-
-```sh
-mix phx.server
-mix test test/sound_shelf/yoto
-mix test test/sound_shelf_web/live/audiobook_live/show_test.exs
-mix compile --warnings-as-errors
-mix assets.build
-mix ci
-```
-
-Media prerequisites are `ffmpeg -version` and `ffprobe -version`. Record sanitized real-provider evidence for login, refresh, a short delivery, the correct playlist structure, saved association after restart, repeat-click prevention, unchanged master checksum, and audible playback. Verify desktop and mobile browser controls. Actual playback/card linking may require the operator's Yoto app or player; report that gap if unavailable.
-
-Mocks and a successful POST alone do not establish listening-ready delivery. Do not claim implementation checks passed while only drafting this spec.
-
-## Boundaries and approval
-
-**Always:** Preserve the master and import lifecycle; validate through Ash; retain Phoenix protections and the private LAN/Tailscale access boundary; use ordinary verified HTTPS for Yoto; minimize retained provider data; keep vendor docs read-only; report verification gaps.
-
-**Approved scope:** One delivery resource and its forward migration/snapshot, a serial delivery queue, and minimal detail-page controls, consuming the separately specified connection capability. Approval does not authorize unrelated dependencies, a general settings system, or other roadmap milestones.
-
-**Ask first:** Change delivery limits, add dependencies, weaken TLS or destination policies, build existing-playlist management/splitting, add account switching, change deployment exposure, or add automated reconciliation. Obtain explicit confirmation for each real remote upload/create/update operation; approving the spec is not blanket permission to modify the Yoto account.
-
-**Never:** Commit credentials/private signed URLs, log provider secrets or callback codes, accept a client path, automatically deliver imported books, overwrite an existing playlist in v0.1, blindly retry uncertain creation, modify the master, or weaken existing checks.
-
-### Implementation status and remaining gates
-
-End-to-end v0.1 delivery succeeded on the real test account and the operator confirmed playback; the live gate closed under the amended criteria. Sections 5–6 of [the verification record](docs/yoto-v0.1-verification.md) are the authority for what remains unresolved, including the MYO byte-limit interpretation, exact transcode response shape, channel representation, file-size units, actual create payload and field/cover identity, natural-expiry refresh, independently authenticated pre-delivery remote baseline, import-job invariance, and keyboard/viewport observation. Section 7 links the operator-run procedure. Do not guess permissive answers from the cache's schema, examples, and upload guide where they disagree.
-
-Real remote writes still require separate permission; v0.1 remains create-only. The [v0.1 verification record](docs/yoto-v0.1-verification.md) links the completed evidence and residual gaps, and [backend/docs/yoto.md](backend/docs/yoto.md) is the current operations document.
-
-## References
-
-- [[SPEC.md]] and [[docs/system-design.md]]: current scope, boundaries, and architecture.
-- [[SPEC-yoto-connection.md]]: provider-owned connection/credential contract.
-- [[backend/AGENTS.md]] and [[backend/README.md]]: implementation rules and checks.
-- [[docs/vendor/yoto/authentication/browser-auth.md]] and [[docs/vendor/yoto/authentication/headless-cli-auth.md]]: PKCE and rotating refresh tokens.
-- [[docs/vendor/yoto/authentication/scopes.md]]: permission scope definitions.
-- [[docs/vendor/yoto/myo/uploading-to-cards.md]]: upload, transcode, and create sequence.
-- [[docs/vendor/yoto/myo/how-playlists-work.md]] and [[docs/vendor/yoto/reference/card-content-schema.md]]: chapter/track structure.
-- [[docs/vendor/yoto/myo/uploading-cover-images.md]]: saved-cover upload.
-- [[docs/vendor/yoto/openapi.json]]: inspect specific operations with `jq`, not the entire file.
-- [[docs/vendor/yoto/get-started/data-privacy.md]] and [[docs/vendor/yoto/reference/terms-and-conditions.md]]: credential, privacy, content-rights, and service restrictions.
+- **Always:** Follow [initiative boundaries](SPEC.md#boundaries), preserve duplicate/uncertainty guards, stream the owned stable master unchanged, keep provider operations server-side, use fixed bounded UI copy, and record real-provider gaps honestly.
+- **Ask first:** Add/update/delete provider operations, automatic sync, chapter splitting, multiple tracks/chapters, new accounts, changed media limits, background reconciliation, cleanup of remote playlists, or any new UI workflow.
+- **Never:** Retry a possibly ambiguous create, put credentials or signed URLs in jobs/logs/errors, follow signed-url redirects, expose paths, modify the master for delivery, treat cover failure as audio failure, or infer verified contract details from indirect provider acceptance.

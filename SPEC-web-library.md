@@ -1,7 +1,7 @@
 # Spec: Web audiobook library
 
 - Module id: `web-library`
-- Status: Approved by the user
+- Status: Approved product contract; implemented behavior and verification status are stated separately below
 - Depends on: `audiobook-backend`
 - Initiative: [SPEC.md](SPEC.md)
 
@@ -19,8 +19,11 @@ Consume the domain operations and master route defined in [the backend spec](SPE
 
 - `/imports/new`: HLS or single local-file import form. Let the user review/edit required title and author, optional series, optional source-details URL, and optional cover URL. HLS requires a separate playlist URL. Upload guidance and file-picker restrictions use the [backend-owned MP3/M4A format list](SPEC-audiobook-backend.md#upload-formats); server-side content validation remains authoritative.
 - `/audiobooks`: Bounded, newest-first paginated library showing each book's title/author and truthful processing, ready, or failed status. Preserve access to previous imports without an advanced search/catalogue feature.
-- `/audiobooks/:id`: Approved metadata, current status/activity, actionable audio error, separate cover warning, failed-item retry, and ready-item download.
+- `/audiobooks/:id`: Approved metadata, current status/activity, actionable audio error, separate cover warning, failed-item retry, ready-item download, and the optional chapter/Yoto controls owned by their own specs.
 - `/audiobooks/:id/download`: Consume the backend-owned ready-master route; do not reimplement file-path handling in the view.
+- `/audiobooks/:id/preview`: The same owned ready master inline, with single byte ranges for the chapter preview player. It is not a public file store or a JSON API.
+- `/audiobooks/:id/chapters`: The chapter-helper page owned by [SPEC-chapter-helper.md](SPEC-chapter-helper.md). This spec does not duplicate its behavior.
+- `/settings/yoto` and the detail-page Yoto panel are owned by [SPEC-yoto-connection.md](SPEC-yoto-connection.md), [SPEC-yoto-delivery.md](SPEC-yoto-delivery.md), and [SPEC-yoto-append.md](SPEC-yoto-append.md). They are optional detail-page features, not public JSON routes.
 
 ### Approval and asynchronous work
 
@@ -34,11 +37,16 @@ Required title/author may not remain blank even though the existing extension ex
 
 Show labels rather than percentages or estimated completion times: waiting in queue, acquiring audio, preparing master, verifying master, waiting for automatic retry, ready, and failed. Backend lifecycle remains `processing`, `ready`, or `failed`; queue/activity labels are presentation, not new persistent states or recovery checkpoints.
 
-Refresh status without requiring a manual page reload. Choose a simple LiveView update mechanism; reconnect/reload uses backend data rather than cached activity. A stale activity value must never claim a worker is still running. If no running, queued, or retry-scheduled job remains but the item is still processing, show that it is not currently running and may need operator attention. Do not add a recovery dashboard or reconciliation subsystem.
+There are two distinct implemented refresh paths:
+
+1. **Detail page** ([`audiobook_live/show.ex`](backend/lib/sound_shelf_web/live/audiobook_live/show.ex)): subscribes to the book-specific topic before reading, handles only broadcasts whose payload audiobook ID matches the displayed book, and then rereads that book and its execution status. While the book is processing, a 2-second poll is the fallback; the same bounded poll mechanism also performs at most three recovery reads after an announcement whose reread failed. A ready or failed book stops ordinary processing polling.
+2. **Library list** ([`audiobook_live/index.ex`](backend/lib/sound_shelf_web/live/audiobook_live/index.ex)): subscribes to the shared library topic and refreshes the current Cinder collection page when that topic broadcasts. It also refreshes the current page when its 15-second timer fires. It does not filter announcements by a payload audiobook ID.
+
+Announcements are invalidation hints only; backend rereads are truth. Reconnect/reload uses backend data rather than cached activity. A stale activity value must never claim a worker is still running. If no running, queued, or retry-scheduled job remains but the item is still processing, show that it is not currently running and may need operator attention. Do not add a recovery dashboard or reconciliation subsystem.
 
 Only failed items offer manual retry. During retry acceptance prevent repeated activation; show a conflict/error if another execution already started. Retry reuses the same item and approved metadata. Cover warnings do not replace audio success and do not offer whole-import retry on a ready item.
 
-Only ready items offer download. Handle a disappeared/unreadable master as an unavailable file, not a successful download. Unknown audiobook IDs produce a clear not-found response.
+Only ready items offer download or inline preview. The server-owned ready-media read is [`master_download`](backend/lib/sound_shelf/library/audiobook/actions/master_download.ex), with the related trusted reads [`ready_master`](backend/lib/sound_shelf/library/audiobook/actions/ready_master.ex), [`probed_master`](backend/lib/sound_shelf/library/audiobook/actions/probed_master.ex), and [`MasterProbeGate`](backend/lib/sound_shelf/library/master_probe_gate.ex). The client never supplies a path. Download stays an attachment; preview is the same owned master inline with single byte ranges. [`audiobook_download_controller.ex`](backend/lib/sound_shelf_web/controllers/audiobook_download_controller.ex) returns 404 for an unknown/malformed ID, 409 for a non-ready audiobook, and 503 for an unavailable ready master; unavailable ready media is not success.
 
 ### Usability and request protection
 
@@ -60,7 +68,14 @@ Automated coverage is required for each case:
 6. **W6 — Files and covers:** Ready items expose the correct master download; other states do not. Missing masters fail clearly. A ready audiobook with a cover warning or leftover staging files remains usable/downloadable without presenting whole-import failure.
 7. **W7 — Safe accessible UI:** Untrusted metadata is escaped; browser protections reject unsafe mutations. Form errors, busy/status feedback, and controls are accessible, with automated markup/interaction assertions and no long-content overflow in the tested layouts.
 
-Also perform real-browser HLS and upload flows, close/reopen the browser during processing, observe live progress and retry/error behavior, download/play a finished master, and check keyboard operation, narrow/desktop layout, console errors, and network failures. Capture secret-free evidence.
+Tracked browser evidence is narrower than the full acceptance text:
+
+- [backend/docs/web-import-verification.md](backend/docs/web-import-verification.md) records dated form behavior, acceptance observations, keyboard/focus/layout observations, and explicit unverified items. In particular, that record does not establish a real end-to-end HLS import, screen-reader announcements, or browser-independent backend continuation.
+- [backend/docs/local-media.md#u14-real-browser-evidence-and-limits](backend/docs/local-media.md#u14-real-browser-evidence-and-limits) records generated/representative upload completion, browser close/reopen during processing, guarded retry, download, and native browser playback as documented there. It is technical playback evidence, not human listening quality evidence.
+- [backend/docs/local-media.md#observed-result-on-the-authorized-recording](backend/docs/local-media.md#observed-result-on-the-authorized-recording) records historical standalone HLS acquisition only; it is not a browser/import completion claim.
+- [backend/docs/local-media.md#the-hls-import-path](backend/docs/local-media.md#the-hls-import-path) records controlled HLS fixture execution through publication, not a live public-source browser journey.
+
+Do not mark live HLS, accessibility, or browser requirements complete where those records leave them open.
 
 ## Boundaries
 

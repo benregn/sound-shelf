@@ -1,8 +1,8 @@
 # Spec: helsbib.dk audiobook grabber
 
-Status: Approved by the user.
+Status: Approved product contract; extraction and review behavior are implemented, with verification status summarized below.
 
-The [extension submission spec](../SPEC-extension-import.md) owns the approved addition of metadata review and explicit backend submission, including source-page/cover-URL extraction, the primary Import action, and its minimal backend configuration/permission exception. The popup no longer shows a suggested filename or playlist URL; Copy URL remains available as a small secondary button. Player extraction safeguards remain unchanged, and playlist/media requests remain prohibited.
+The [extension submission spec](../SPEC-extension-import.md) owns the approved addition of metadata review and explicit backend submission, including source-page/cover-URL extraction, the primary Import action, and its minimal backend configuration/permission exception. This file remains the narrower extraction/player/result contract. The popup no longer shows a suggested filename or playlist URL; Copy URL remains available as a small secondary button. Player extraction safeguards remain unchanged, and playlist/media requests remain prohibited.
 
 ## Objective
 
@@ -82,7 +82,7 @@ This URL is derived from the DOM. Extraction success does not establish that the
 - Trim text and collapse excess whitespace.
 - Series is optional. Missing elements or a missing numeric match must not throw; retain a series name if available and omit the number if unavailable.
 - Verify representative materials, including a no-series page. If unrelated numbers or selector mismatches appear, report them before broadening the approved parsing rule.
-- Source-page URL: retain the current book-details URL, excluding transient player-modal state, and keep it distinct from the generated playlist URL.
+- Source-page URL: retain the current book-details URL with the transient `modal` parameter removed and query parameters sorted, and keep it distinct from the generated playlist URL.
 - Cover URL: extract the current book's cover when unambiguously identifiable in the page. Resolve relative image references against the source page. Missing, malformed, or ambiguous cover data leaves the optional field blank and must not fail extraction. Do not fetch images or introduce broader page crawling. Verify the selector against a representative authorized material page during implementation.
 - Source-page and cover metadata share the existing material-binding, cancellation, and final revalidation safeguards. Do not combine a prior book's cover or source URL with a new player's UUID.
 
@@ -124,13 +124,17 @@ The approved extraction design uses a popup connection to the top-frame content 
 - Use only authorized material pages and signed-in test sessions; do not inspect unrelated tabs, credentials, or tokens or commit authenticated captures. Request representative/no-series materials when needed. Record each acceptance case as automated, browser-observed, or still unverified. If checks find defects, add regression evidence for that behavior rather than marking browser-dependent criteria complete from fixtures.
 - Before declaring completion, review all 11 acceptance cases and perform a final scope/security review without suppressions or test removal.
 
-No numerical coverage threshold is proposed for this small personal extension; each acceptance case must have automated or documented browser verification.
+No numerical coverage threshold is required for this small personal extension; each acceptance case must have automated or documented browser verification.
 
 ## Boundaries
 
 - Always: validate DOM-derived identifiers, render page text as text rather than HTML, keep permissions minimal, clean up waiting timers/observers, and show actionable errors.
 - Ask first: add dependencies, expand supported domains, store extracted data, add network requests beyond the approved backend-submission capability, or introduce download functionality.
 - Never: bypass authentication/access restrictions, commit secrets or private session data, fetch audio automatically, suppress checks to obtain a green build, or silently expand scope.
+
+## Verification status
+
+The controlling record is [docs/verification.md](docs/verification.md). It separates historical automated evidence, real Chrome extraction checks, the 2026-11-05 review-popup run, the [2026-11-06 installed-extension submission run](docs/verification.md#installed-extension-end-to-end-same-day-authorized-run), and the separate [toolbar action/keyboard/copy record](docs/verification.md#toolbar-action-popup--keyboard--copy-url-operator-assisted). Representative-page extraction, editable fields, copy behavior, focus order, narrow layout, and one authorized backend acceptance have real browser evidence. A no-series page, exact clipboard equality in the latest run, screen-reader announcements, cancellation/quarantine timing in a real browser, Firefox, toolbar-popup submission, enabled-Import keyboard activation, and completion of a real HLS import remain limited or unverified exactly as that record states. Do not use this spec's implementation status to erase those limits.
 
 ## Acceptance criteria
 
