@@ -55,11 +55,14 @@ defmodule SoundShelf.Library.HLSImportWorkerFailureTest do
     assert :ok = drain_requests()
     encoded = lossy_encode_count(log)
 
+    identity = %{job_id: 42, attempt: 2, attempted_at: DateTime.utc_now(:microsecond)}
+
     assert :ok =
              ImportWorker.import_audiobook(audiobook.id,
                root: storage_root,
                media_opts: [executable: capture],
-               hls_opts: [ffmpeg: capture]
+               hls_opts: [ffmpeg: capture],
+               import_identity: identity
              )
 
     # the rerun acquired nothing and encoded nothing
@@ -70,6 +73,9 @@ defmodule SoundShelf.Library.HLSImportWorkerFailureTest do
     assert ready.state == :ready
     assert ready.master_path == reservation.storage_directory <> "/The Long Book.mp3"
     assert ready.upload_path == nil
+    assert ready.import_stage["stage"] == "checking_existing"
+    assert ready.import_stage["job_id"] == 42
+    assert ready.import_stage["attempt"] == 2
 
     book = Path.join(storage_root, reservation.storage_directory)
     names = File.ls!(book)

@@ -353,10 +353,13 @@ defmodule SoundShelf.Library.ImportWorkerFailureTest do
 
     Repo.query!("ALTER TABLE audiobooks DROP CONSTRAINT blocked_ready")
 
+    identity = %{job_id: 42, attempt: 2, attempted_at: DateTime.utc_now(:microsecond)}
+
     assert :ok =
              ImportWorker.import_audiobook(audiobook.id,
                root: storage_root,
                media_opts: [executable: capture],
+               import_identity: identity,
                before_cleanup: fn ->
                  send(
                    test_pid,
@@ -381,6 +384,9 @@ defmodule SoundShelf.Library.ImportWorkerFailureTest do
     assert ready.master_path == master_reference
     assert ready.upload_path == nil
     refute source_exists?(storage_root, reference)
+    assert ready.import_stage["stage"] == "checking_existing"
+    assert ready.import_stage["job_id"] == 42
+    assert ready.import_stage["attempt"] == 2
 
     # the rerun verified and reused the published master; it never encoded again
     assert encode_count(log) == 1

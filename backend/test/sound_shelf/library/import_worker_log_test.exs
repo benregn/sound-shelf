@@ -87,6 +87,45 @@ defmodule SoundShelf.Library.ImportWorkerLogTest do
     assert source_exists?(storage_root, reference)
   end
 
+  test "logs a refused stage observation without raw values and still finishes", %{
+    tmp_dir: tmp_dir,
+    storage_root: storage_root
+  } do
+    {audiobook, _reference} =
+      accept_upload(tmp_dir, storage_root, MediaFixtures.mono_mp3(tmp_dir))
+
+    identity = %{job_id: 42, attempt: 1, attempted_at: DateTime.utc_now(:microsecond)}
+
+    writer = fn record, stage, checkpoint_identity ->
+      if stage == :checking_candidate do
+        {:error, :refused}
+      else
+        write_checkpoint(record, stage, checkpoint_identity)
+      end
+    end
+
+    log =
+      capture_log(fn ->
+        assert :ok =
+                 ImportWorker.import_audiobook(audiobook.id,
+                   root: storage_root,
+                   import_identity: identity,
+                   checkpoint_writer: writer
+                 )
+      end)
+
+    assert log =~ "import_stage_observation_refused"
+    assert log =~ "reason=refused"
+    assert log =~ audiobook.id
+    refute log =~ storage_root
+    refute log =~ "job_id"
+    refute log =~ DateTime.to_iso8601(identity.attempted_at)
+
+    ready = Library.get_audiobook!(audiobook.id)
+    assert ready.state == :ready
+    assert ready.import_stage["stage"] == "checking_published"
+  end
+
   test "verifies and reuses a master that another attempt published first", %{
     tmp_dir: tmp_dir,
     storage_root: storage_root
@@ -120,6 +159,13 @@ defmodule SoundShelf.Library.ImportWorkerLogTest do
     assert ready.master_path == master_reference
     assert ready.upload_path == nil
     refute source_exists?(storage_root, reference)
+  end
+
+  defp write_checkpoint(record, stage, identity) do
+    with {:ok, _record} <-
+           Library.record_import_stage(record, %{}, private_arguments: Map.put(identity, :stage, stage)) do
+      :ok
+    end
   end
 
   defp accept_upload(tmp_dir, storage_root, fixture) do

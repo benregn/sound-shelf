@@ -174,15 +174,34 @@ defmodule SoundShelf.Library.HLSImportWorkerTest do
     assert job.worker == "SoundShelf.Library.ImportWorker"
     assert job.queue == "imports"
 
+    job = claim_job(job)
+    test_pid = self()
+
     # The worker runs in this process: the test seam of the producer's client
     # is a per-process setting, so a separate process would leave the stub.
-    assert :ok = ImportWorker.perform(job, root: storage_root)
+    assert :ok =
+             ImportWorker.perform(job,
+               root: storage_root,
+               checkpoint_writer: checkpoint_writer(test_pid)
+             )
+
+    assert observed_stages() == [
+             :acquiring,
+             :preparing,
+             :encoding,
+             :checking_candidate,
+             :publishing,
+             :checking_published
+           ]
 
     ready = Library.get_audiobook!(audiobook.id)
 
     assert ready.state == :ready
     assert ready.master_path == reservation.storage_directory <> "/The Long Book.mp3"
     assert ready.upload_path == nil
+    assert ready.import_stage["stage"] == "checking_published"
+    assert ready.import_stage["job_id"] == job.id
+    assert ready.import_finished_at != nil
   end
 
   test "keeps the reservation and stays not ready when the acquisition fails", %{
@@ -308,16 +327,68 @@ defmodule SoundShelf.Library.HLSImportWorkerTest do
     assert :ok = drain_requests()
 
     # the second attempt reuses the recorded source: nothing is acquired again
-    assert :ok = ImportWorker.import_audiobook(audiobook.id, root: storage_root)
+    identity = %{job_id: 42, attempt: 2, attempted_at: DateTime.utc_now(:microsecond)}
+    test_pid = self()
+
+    assert :ok =
+             ImportWorker.import_audiobook(audiobook.id,
+               root: storage_root,
+               import_identity: identity,
+               checkpoint_writer: checkpoint_writer(test_pid)
+             )
+
+    assert observed_stages() == [
+             :preparing,
+             :encoding,
+             :checking_candidate,
+             :publishing,
+             :checking_published
+           ]
 
     refute_received {:requested, _path}
 
     ready = Library.get_audiobook!(audiobook.id)
     assert ready.state == :ready
     assert ready.upload_path == nil
+    assert ready.import_stage["stage"] == "checking_published"
+    assert ready.import_stage["job_id"] == 42
+    assert ready.import_stage["attempt"] == 2
   end
 
   # -- helpers ------------------------------------------------------------
+
+  # The performing claim of a committed job. Oban owns these fields when it
+  # runs the job; the worker must use exactly this persisted identity.
+  defp claim_job(job) do
+    attempted_at = DateTime.utc_now(:microsecond)
+
+    Oban.Job
+    |> where([row], row.id == ^job.id)
+    |> Repo.update_all(set: [state: "executing", attempt: 1, attempted_at: attempted_at])
+
+    %{job | state: "executing", attempt: 1, attempted_at: attempted_at}
+  end
+
+  # A checkpoint writer that delegates to the real private action while
+  # exposing the observation order to the test.
+  defp checkpoint_writer(test_pid) do
+    fn record, stage, identity ->
+      send(test_pid, {:observed_stage, stage})
+
+      with {:ok, _record} <-
+             Library.record_import_stage(record, %{}, private_arguments: Map.put(identity, :stage, stage)) do
+        :ok
+      end
+    end
+  end
+
+  defp observed_stages(acc \\ []) do
+    receive do
+      {:observed_stage, stage} -> observed_stages([stage | acc])
+    after
+      0 -> Enum.reverse(acc)
+    end
+  end
 
   # Accepts a real HLS import and returns the record and its reservation.
   defp accept_hls(storage_root, opts \\ []) do

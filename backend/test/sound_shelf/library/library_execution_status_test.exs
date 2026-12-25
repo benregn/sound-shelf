@@ -9,16 +9,48 @@ defmodule SoundShelf.Library.LibraryExecutionStatusTest do
 
   use SoundShelf.DataCase, async: true
 
+  import Ecto.Query
   import SoundShelf.Generator
 
   alias SoundShelf.Library
   alias SoundShelf.Library.Audiobook
   alias SoundShelf.Repo
 
+  require Ash.Query
+
   @master_path "A. Writer/The Long Book/The Long Book.m4a"
 
   # The ready record sits inside the first projection batch of every size.
   @ready_position 32
+
+  test "projects the matching recorded activity of an executing attempt" do
+    audiobook = generate(audiobook())
+    attempted_at = DateTime.utc_now(:microsecond)
+    job = import_job(audiobook.id)
+
+    Oban.Job
+    |> where([row], row.id == ^job.id)
+    |> Repo.update_all(set: [state: "executing", attempt: 1, attempted_at: attempted_at])
+
+    {:ok, _observed} =
+      Library.record_import_stage(audiobook, %{},
+        private_arguments: %{
+          stage: :checking_published,
+          job_id: job.id,
+          attempt: 1,
+          attempted_at: attempted_at
+        }
+      )
+
+    [record] =
+      Audiobook
+      |> Ash.Query.filter(id == ^audiobook.id)
+      |> Ash.Query.load(:library_execution_status)
+      |> Ash.read!()
+
+    assert record.library_execution_status.status == :running
+    assert record.library_execution_status.activity == :verifying
+  end
 
   test "a 63-record read projects every record with one bounded job query" do
     assert_projected(63, 1)
@@ -114,6 +146,13 @@ defmodule SoundShelf.Library.LibraryExecutionStatusTest do
       queried_ids = params |> id_params() |> Enum.sort()
       assert queried_ids == Enum.sort(ids)
     end
+  end
+
+  # The job of an audiobook, as the queue holds it.
+  defp import_job(audiobook_id) do
+    Oban.Job
+    |> where([job], job.args["audiobook_id"] == ^audiobook_id)
+    |> Repo.one!()
   end
 
   # Runs fun and returns its result together with every oban_jobs query it

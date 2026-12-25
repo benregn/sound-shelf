@@ -59,6 +59,8 @@ defmodule SoundShelf.Library.ImportWorkerTest do
       assert ready.master_path == reference.storage_directory <> "/The Long Book." <> extension
       assert ready.upload_path == nil
       assert ready.last_error == nil
+      # the available job carries no performing claim, so it observes no stage
+      assert ready.import_stage == nil
 
       # the identity, the approved metadata and the directory did not change
       assert ready.id == audiobook.id
@@ -91,6 +93,77 @@ defmodule SoundShelf.Library.ImportWorkerTest do
       refute Repo.exists?(yoto_jobs)
       assert Repo.aggregate(Oban.Job, :count) == jobs + 1
     end
+  end
+
+  test "records each real upload milestone against the performing Oban attempt", %{
+    tmp_dir: tmp_dir,
+    storage_root: storage_root
+  } do
+    source = MediaFixtures.mono_mp3(tmp_dir)
+    {audiobook, _reference} = accept_upload(tmp_dir, storage_root, source)
+    job = committed_job(audiobook.id)
+    job = claim_job(job)
+    test_pid = self()
+
+    assert :ok =
+             ImportWorker.perform(job,
+               root: storage_root,
+               checkpoint_writer: checkpoint_writer(test_pid)
+             )
+
+    assert observed_stages() == [
+             :preparing,
+             :encoding,
+             :checking_candidate,
+             :publishing,
+             :checking_published
+           ]
+
+    ready = Library.get_audiobook!(audiobook.id)
+    assert ready.state == :ready
+    assert ready.import_finished_at != nil
+
+    job_id = job.id
+    attempt = job.attempt
+    attempted_at = DateTime.to_iso8601(job.attempted_at)
+
+    assert %{
+             "stage" => "checking_published",
+             "job_id" => ^job_id,
+             "attempt" => ^attempt,
+             "attempted_at" => ^attempted_at,
+             "reached_at" => reached_at
+           } = ready.import_stage
+
+    assert {:ok, _time, _offset} = DateTime.from_iso8601(reached_at)
+  end
+
+  test "a refused checkpoint write does not change the media outcome or induce a retry", %{
+    tmp_dir: tmp_dir,
+    storage_root: storage_root
+  } do
+    source = MediaFixtures.mono_mp3(tmp_dir)
+    {audiobook, _reference} = accept_upload(tmp_dir, storage_root, source)
+    job = committed_job(audiobook.id)
+    job = claim_job(job)
+
+    writer = fn record, stage, identity ->
+      if stage == :checking_candidate do
+        {:error, :refused}
+      else
+        checkpoint_writer(self()).(record, stage, identity)
+      end
+    end
+
+    assert :ok =
+             ImportWorker.perform(job,
+               root: storage_root,
+               checkpoint_writer: writer
+             )
+
+    ready = Library.get_audiobook!(audiobook.id)
+    assert ready.state == :ready
+    assert ready.import_stage["stage"] == "checking_published"
   end
 
   test "keeps the upload path unchanged and acquires nothing", %{
@@ -582,13 +655,27 @@ defmodule SoundShelf.Library.ImportWorkerTest do
     master_path = write_master!(storage_root, reference, @title, other)
     master_bytes = File.read!(master_path)
 
+    identity = %{
+      job_id: 42,
+      attempt: 1,
+      attempted_at: DateTime.utc_now(:microsecond)
+    }
+
     assert {:error, :metadata_mismatch} =
-             ImportWorker.import_audiobook(audiobook.id, root: storage_root)
+             ImportWorker.import_audiobook(audiobook.id,
+               root: storage_root,
+               import_identity: identity
+             )
 
     # the master is untouched and the source is kept
     assert File.read!(master_path) == master_bytes
     assert source_exists?(storage_root, reference)
-    assert Library.get_audiobook!(audiobook.id).state == :processing
+
+    processing = Library.get_audiobook!(audiobook.id)
+    assert processing.state == :processing
+    assert processing.import_stage["stage"] == "checking_existing"
+    assert processing.import_stage["job_id"] == 42
+    assert processing.import_stage["attempt"] == 1
   end
 
   test "refuses a symlinked master and keeps the source", %{
@@ -602,13 +689,22 @@ defmodule SoundShelf.Library.ImportWorkerTest do
     foreign = MediaFixtures.mono_mp3(tmp_dir)
     File.ln_s!(foreign, master_path)
 
+    identity = %{job_id: 42, attempt: 1, attempted_at: DateTime.utc_now(:microsecond)}
+
     assert {:error, :unsafe_file} =
-             ImportWorker.import_audiobook(audiobook.id, root: storage_root)
+             ImportWorker.import_audiobook(audiobook.id,
+               root: storage_root,
+               import_identity: identity
+             )
 
     # the foreign master is untouched and the source is kept
     assert File.exists?(master_path)
     assert source_exists?(storage_root, reference)
-    assert Library.get_audiobook!(audiobook.id).state == :processing
+
+    processing = Library.get_audiobook!(audiobook.id)
+    assert processing.state == :processing
+    # the unsafe master was found before any checkpoint was entered
+    assert processing.import_stage == nil
   end
 
   test "does not process a failed audiobook", %{tmp_dir: tmp_dir, storage_root: storage_root} do
@@ -871,6 +967,8 @@ defmodule SoundShelf.Library.ImportWorkerTest do
     # publication finds a master that another attempt published first.
     capture = publishing_executable(tmp_dir, log, master_path)
 
+    identity = %{job_id: 42, attempt: 1, attempted_at: DateTime.utc_now(:microsecond)}
+
     # The raised candidate deletion is a bug: the ready commit already
     # landed and the source cleanup already ran, so the attempt fails with
     # the original exception and only the candidate attempt stays behind.
@@ -878,13 +976,18 @@ defmodule SoundShelf.Library.ImportWorkerTest do
       ImportWorker.import_audiobook(audiobook.id,
         root: storage_root,
         media_opts: [executable: capture],
-        deletion: raising_deletion(:candidate)
+        deletion: raising_deletion(:candidate),
+        import_identity: identity
       )
     end
 
     ready = Library.get_audiobook!(audiobook.id)
     assert ready.state == :ready
     assert ready.master_path == master_reference
+    # the publication race used the existing-master branch, not a fresh check
+    # of a master this attempt published
+    assert ready.import_stage["stage"] == "checking_existing"
+    assert ready.import_stage["job_id"] == 42
     assert ready.upload_path == nil
     refute source_exists?(storage_root, reference)
 
@@ -932,6 +1035,39 @@ defmodule SoundShelf.Library.ImportWorkerTest do
   end
 
   # -- helpers ------------------------------------------------------------
+
+  # The performing claim of a committed job. Oban owns these fields when it
+  # runs the job; the worker must use exactly this persisted identity.
+  defp claim_job(job) do
+    attempted_at = DateTime.utc_now(:microsecond)
+
+    Oban.Job
+    |> where([row], row.id == ^job.id)
+    |> Repo.update_all(set: [state: "executing", attempt: 1, attempted_at: attempted_at])
+
+    %{job | state: "executing", attempt: 1, attempted_at: attempted_at}
+  end
+
+  # A checkpoint writer that delegates to the real private action while
+  # exposing the observation order to the test.
+  defp checkpoint_writer(test_pid) do
+    fn record, stage, identity ->
+      send(test_pid, {:observed_stage, stage})
+
+      with {:ok, _record} <-
+             Library.record_import_stage(record, %{}, private_arguments: Map.put(identity, :stage, stage)) do
+        :ok
+      end
+    end
+  end
+
+  defp observed_stages(acc \\ []) do
+    receive do
+      {:observed_stage, stage} -> observed_stages([stage | acc])
+    after
+      0 -> Enum.reverse(acc)
+    end
+  end
 
   # Accepts a real staged upload and returns the record and its reference.
   defp accept_upload(tmp_dir, storage_root, fixture, opts \\ []) do
