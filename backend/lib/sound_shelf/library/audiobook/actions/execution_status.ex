@@ -29,6 +29,7 @@ defmodule SoundShelf.Library.Audiobook.Actions.ExecutionStatus do
   import Ecto.Query
 
   alias SoundShelf.Library.Audiobook
+  alias SoundShelf.Library.Audiobook.Changes.RecordImportStage
   alias SoundShelf.Library.ImportJobEvents
   alias SoundShelf.Repo
 
@@ -50,16 +51,9 @@ defmodule SoundShelf.Library.Audiobook.Actions.ExecutionStatus do
   @active_states ["available", "scheduled", "executing", "retryable", "suspended"]
 
   # The fixed stages an import worker may have observed. They are evidence
-  # for presentation only, never recovery checkpoints.
-  @stages [
-    :acquiring,
-    :preparing,
-    :encoding,
-    :checking_candidate,
-    :publishing,
-    :checking_published,
-    :checking_existing
-  ]
+  # for presentation only, never recovery checkpoints. The write side owns
+  # the list, so a stored stage is always one this read accepts.
+  @stages RecordImportStage.stages()
 
   @canonical_time_regex ~r/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[.][0-9]{6}Z$/
 

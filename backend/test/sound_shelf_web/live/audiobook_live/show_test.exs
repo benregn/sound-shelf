@@ -117,6 +117,7 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
       |> assert_has("#import-milestones", text: "Done: Upload staged")
       |> assert_has("#import-milestones", text: "Done: Source checked and measured")
       |> assert_has("#import-progress-time")
+      |> assert_has("#import-stage-note", text: "the work may already have advanced farther")
     end
 
     test "shows the last recorded verification stage of a running import", %{conn: conn} do
@@ -169,6 +170,8 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
       )
       |> assert_has("#import-milestones", text: "Done: Audio prepared")
       |> refute_has("#import-status", text: "Working")
+      # no work advances while the retry waits, so no running-work note
+      |> refute_has("#import-stage-note")
     end
 
     test "hides the prior attempt's stage as soon as the next attempt is claimed", %{conn: conn} do
@@ -202,6 +205,8 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
       |> assert_has("#import-status", text: "Last recorded stage: Checking an existing master")
       |> assert_has("#import-milestones", text: "Done: Existing master found")
       |> refute_has("#import-milestones", text: "Done: Audio prepared")
+      # nothing runs and nothing advances, so the history is not a running note
+      |> refute_has("#import-stage-note")
     end
 
     test "keeps a valid stage as history when the job is pruned", %{conn: conn} do
@@ -220,11 +225,12 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
       |> assert_has("#import-status", text: "Last recorded stage: Checking prepared audio")
       |> assert_has("#import-progress-time[datetime='#{observed.import_stage["reached_at"]}']")
       |> assert_has("#import-milestones", text: "Done: Audio prepared")
+      |> refute_has("#import-stage-note")
     end
 
     test "keeps the same observation time across polls and remounts", %{conn: conn} do
       book = generate(audiobook(title: "Stable Time Book"))
-      job = running_job(book.id)
+      job = book.id |> running_job() |> with_distinctive_identity()
       observed = record_stage(book, job, :checking_candidate)
       timestamp = observed.import_stage["reached_at"]
 
@@ -2721,6 +2727,18 @@ defmodule SoundShelfWeb.AudiobookLive.ShowTest do
 
     Repo.update_all(query, set: [state: "executing", attempt: 1, attempted_at: attempted_at])
     Repo.one!(query)
+  end
+
+  # A job identity that no rendered timestamp or UUID can contain, so an
+  # absence assertion can search the rendered text.
+  defp with_distinctive_identity(job) do
+    id = 7_000_000_000 + job.id
+
+    Oban.Job
+    |> where([row], row.id == ^job.id)
+    |> Repo.update_all(set: [id: id])
+
+    %{job | id: id}
   end
 
   defp record_stage(book, job, stage) do

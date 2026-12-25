@@ -13,7 +13,7 @@ defmodule SoundShelf.Library.Audiobook.Calculations.LibraryExecutionStatus do
 
   @impl Ash.Resource.Calculation
   def load(_query, _opts, _context),
-    do: [:state, :activity, :last_error, :import_stage, :import_finished_at]
+    do: [:state, :activity, :last_error, :import_stage]
 
   @impl Ash.Resource.Calculation
   def calculate(records, _opts, _context) do
