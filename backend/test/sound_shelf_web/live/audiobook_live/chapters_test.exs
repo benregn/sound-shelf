@@ -873,6 +873,57 @@ defmodule SoundShelfWeb.AudiobookLive.ChaptersTest do
       |> assert_has("#chapter-marks li", count: 3)
     end
 
+    test "another tab saving and restoring clears an earlier mark announcement", %{
+      conn: conn,
+      storage_root: storage_root,
+      input_root: input_root
+    } do
+      %{ready: ready} = chapterless_book(storage_root, input_root)
+
+      first =
+        conn
+        |> visit("/audiobooks/#{ready.id}/chapters")
+        |> mark_at(1_000)
+        |> assert_has("#chapter-write-status", text: "Marked the chapter start")
+
+      second =
+        conn
+        |> visit("/audiobooks/#{ready.id}/chapters")
+        |> click_button("#save-chapters-button", "Save chapters to file")
+        |> assert_has("#chapters-saving")
+
+      first |> invalidate_chapters(ready) |> assert_has("#chapters-saving")
+
+      assert :ok =
+               ChapterWriteWorker.perform(%Oban.Job{args: %{"audiobook_id" => ready.id}},
+                 root: storage_root
+               )
+
+      finish_chapter_jobs(ready)
+      first |> invalidate_chapters(ready) |> assert_has("#chapters-saved")
+
+      second
+      |> invalidate_chapters(ready)
+      |> click_button("#restore-original-button", "Restore original file")
+      |> assert_has("#chapters-restoring")
+
+      first |> invalidate_chapters(ready) |> assert_has("#chapters-restoring")
+
+      assert :ok =
+               ChapterWriteWorker.perform(
+                 %Oban.Job{args: %{"audiobook_id" => ready.id, "operation" => "restore"}},
+                 root: storage_root
+               )
+
+      finish_chapter_jobs(ready)
+
+      first
+      |> invalidate_chapters(ready)
+      |> assert_has("#chapter-helper")
+      |> assert_has("#chapter-marks li", count: 1)
+      |> refute_has("#chapter-write-status", text: "Marked the chapter start")
+    end
+
     test "a cancelled save after replacement reports the actual chaptered file", %{
       conn: conn,
       storage_root: storage_root,
@@ -1020,6 +1071,30 @@ defmodule SoundShelfWeb.AudiobookLive.ChaptersTest do
       |> refute_has("#restore-original-button")
     end
 
+    test "a terminal save with an unavailable master does not claim its state is known", %{
+      conn: conn,
+      storage_root: storage_root,
+      input_root: input_root
+    } do
+      %{ready: ready, absolute_master_path: path} = chapterless_book(storage_root, input_root)
+
+      session =
+        conn
+        |> visit("/audiobooks/#{ready.id}/chapters")
+        |> mark_at(1_000)
+        |> click_button("#save-chapters-button", "Save chapters to file")
+        |> assert_has("#chapters-saving")
+
+      set_chapter_job_state(chapter_job(ready), "cancelled")
+      File.rename!(path, path <> ".temporarily-unavailable")
+
+      session
+      |> invalidate_chapters(ready)
+      |> assert_has("#chapters-unavailable")
+      |> assert_has("#chapter-operation-failed", text: "file state could not be checked")
+      |> refute_has("#chapter-operation-failed", text: "file state shown here is the actual file")
+    end
+
     test "a terminal pre-replace save failure is shown on the editable draft", %{
       conn: conn,
       storage_root: storage_root,
@@ -1060,7 +1135,7 @@ defmodule SoundShelfWeb.AudiobookLive.ChaptersTest do
       storage_root: storage_root,
       input_root: input_root
     } do
-      %{ready: ready} = chapterless_book(storage_root, input_root)
+      %{ready: ready, absolute_master_path: path} = chapterless_book(storage_root, input_root)
 
       session =
         conn
@@ -1102,6 +1177,14 @@ defmodule SoundShelfWeb.AudiobookLive.ChaptersTest do
       |> assert_has("#chapter-operation-failed", text: "original file could not be restored")
       |> assert_has("#restore-original-button")
       |> refute_has("#chapters-restoring")
+
+      File.rename!(path, path <> ".temporarily-unavailable")
+
+      session
+      |> invalidate_chapters(ready)
+      |> assert_has("#chapters-unavailable")
+      |> assert_has("#chapter-operation-failed", text: "restore job was discarded")
+      |> assert_has("#chapter-operation-failed", text: "file state could not be checked")
     end
 
     test "an open page across the sweep stops offering the removed backup", %{
