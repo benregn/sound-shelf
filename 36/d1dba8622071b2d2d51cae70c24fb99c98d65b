@@ -1,0 +1,93 @@
+backend/test/sound_shelf_web/live/import_live/new_test.exs
+  s_101f84d2ee0fa5::t_8e63435c620722 381-383,445-447
+backend/test/sound_shelf_web/api/audiobook_test.exs
+  s_101f84d2ee0fa5::t_703230a57e0a9f 96
+  s_101f84d2ee0fa5::t_f90ccf4dd90faf 11,15,44-79
+  s_101f84d2ee0fa5::t_421ab243e6ab6c 195-198
+  s_b21eed4d082da0::t_20ec729d865140 80-81,199-200
+backend/test/sound_shelf/library/hls_import_worker_test.exs
+  s_101f84d2ee0fa5::t_63faf66f580a8b 177-179,182-195,202-204,360-377,381-391
+  s_101f84d2ee0fa5::t_c65bca956a3c96 330-346,353-355
+  s_101f84d2ee0fa5::t_ad15addf1bf88d 378-380
+  s_b21eed4d082da0::t_e4ade3393d1e26 392
+backend/test/sound_shelf/library/import_worker_log_test.exs
+  s_101f84d2ee0fa5::t_291275a94b4d03 90-128,164-167
+  s_101f84d2ee0fa5::t_48533ede8fc1ac 168-170
+backend/test/sound_shelf/library/hls_import_worker_failure_test.exs
+  s_101f84d2ee0fa5::t_119e24a8c9d881 58-59,64-65,76-78
+backend/test/sound_shelf/library/execution_status_test.exs
+  s_101f84d2ee0fa5::t_91cee26a553159 458-507,510-539
+  s_101f84d2ee0fa5::t_c06910705f7e06 89-109,119,280-436,441-449,451-452,455-457,542-556
+  s_101f84d2ee0fa5::t_c5fae09bc45c00 508-509
+  s_101f84d2ee0fa5::t_0be6b10d28f843 437-440,450,453-454,540,557,681-698
+  s_b21eed4d082da0::t_5776a8b1630f40 541,558,699
+backend/test/sound_shelf_web/live/audiobook_live/show_test.exs
+  s_101f84d2ee0fa5::t_9df1c1bbe46b23 719,729,731-734
+  s_101f84d2ee0fa5::t_ab69b847a17fba 2528-2529,2531,2534-2538,2540-2547
+  s_101f84d2ee0fa5::t_e6f6f3d49f8a03 75-87,89-107
+  s_101f84d2ee0fa5::t_b997d57b9d6350 265,666,675-676,678-681
+  s_101f84d2ee0fa5::t_3997c85d3b48d9 159-206,225-234,239-248
+  s_101f84d2ee0fa5::t_444659dd9fc0b5 207-224,235-238,249
+  s_101f84d2ee0fa5::t_6da45f262b1176 108-111,115-119,122,124-125,129-132
+  s_101f84d2ee0fa5::t_f0f37cfcf3f9e9 2539,2548-2549,2552-2553,2555-2562,2565
+  s_b21eed4d082da0::t_c98db6b7e6a443 250
+backend/test/sound_shelf/library/import_worker_test.exs
+  s_101f84d2ee0fa5::t_b431c9dd19ae89 62-63
+  s_101f84d2ee0fa5::t_8028c6302f7d60 98-125,130-131,135-168
+  s_101f84d2ee0fa5::t_b49c17c8d28e2a 1067-1070
+  s_101f84d2ee0fa5::t_677962d35a5720 126-129,132-134
+  s_101f84d2ee0fa5::t_10752e06a49b1c 970-971,979-980,987-990
+  s_101f84d2ee0fa5::t_15946c95f514a2 658-663,665-668,673-678
+  s_101f84d2ee0fa5::t_ef49ab6c492a36 1039-1056,1060-1066
+  s_101f84d2ee0fa5::t_a49236438d00bd 692-693,695-698,703-707
+  s_101f84d2ee0fa5::t_ce504970144174 1057-1059
+  s_b21eed4d082da0::t_ad8a5efcf60643 1071
+backend/test/sound_shelf/library/upload_import_worker_failure_test.exs
+  s_101f84d2ee0fa5::t_4246ea7e70cf41 356-357,362,387-389
+backend/test/sound_shelf/library/audiobook_test.exs
+  s_101f84d2ee0fa5::t_9091425098b150 1347-1379
+  s_101f84d2ee0fa5::t_e6fc4e5050fb72 1447-1467
+  s_101f84d2ee0fa5::t_561466ba0ee565 2245
+  s_101f84d2ee0fa5::t_0d56f895d7e5bb 2169,2192,2215
+  s_101f84d2ee0fa5::t_9b6fb17a5872fa 1300
+  s_101f84d2ee0fa5::t_5e7f4e25133adf 1251-1299,1301-1336,1338-1346,1380-1446,1468-1537,2159,2241-2244,2246-2248
+  s_101f84d2ee0fa5::t_a965cd7f2b532a 1337
+  s_b21eed4d082da0::t_f4163e3babe130 2249
+backend/test/sound_shelf_web/live/audiobook_live/import_progress_worker_test.exs
+  s_101f84d2ee0fa5::t_2dc515270c7de8 78-86
+  s_101f84d2ee0fa5::t_810cf0cdd5407c 1-31,35-77,87-99,103-159,161-174,177-186
+  s_101f84d2ee0fa5::t_4335f5f22ffef4 160
+  s_101f84d2ee0fa5::t_ef14a9baab1935 176
+  s_101f84d2ee0fa5::t_98783bb6f0a2bd 32-33,100-102,175
+  s_b21eed4d082da0::t_8b77adfae51ae7 34
+backend/test/sound_shelf_web/live/audiobook_live/index_test.exs
+  s_101f84d2ee0fa5::t_d26917d10d1fca 54,123,242
+backend/test/sound_shelf/library/library_execution_status_test.exs
+  s_101f84d2ee0fa5::t_f0f3eb6a20b16f 12,26-54,151-156
+  s_101f84d2ee0fa5::t_1ef12498ec9080 19
+  s_b21eed4d082da0::t_762ed1f0222fd6 20,157
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "36d1dba8622071b2d2d51cae70c24fb99c98d65b",
+  "prompts": {},
+  "sessions": {
+    "s_101f84d2ee0fa5": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a2aa66-2a6b-7184-aad2-d26bf521d46a",
+        "model": "swe-2-1"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_b21eed4d082da0": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a2aa68-1125-7474-ba09-cddc46fefb3e",
+        "model": "swe-2-1"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
