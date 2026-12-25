@@ -49,6 +49,20 @@ defmodule SoundShelf.Library.Audiobook.Actions.ExecutionStatus do
   # The states the queue still owns: the job of the audiobook is not over.
   @active_states ["available", "scheduled", "executing", "retryable", "suspended"]
 
+  # The fixed stages an import worker may have observed. They are evidence
+  # for presentation only, never recovery checkpoints.
+  @stages [
+    :acquiring,
+    :preparing,
+    :encoding,
+    :checking_candidate,
+    :publishing,
+    :checking_published,
+    :checking_existing
+  ]
+
+  @canonical_time_regex ~r/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[.][0-9]{6}Z$/
+
   @doc """
   Reads the execution status of one audiobook.
 
@@ -59,6 +73,15 @@ defmodule SoundShelf.Library.Audiobook.Actions.ExecutionStatus do
     with {:ok, record} <- Ash.get(Audiobook, audiobook_id) do
       active_job = if record.state == :processing, do: active_job(record.id)
       {:ok, status_for(record, active_job)}
+    end
+  end
+
+  @doc false
+  @spec progress(String.t()) :: {:ok, map()} | {:error, Ash.Error.t()}
+  def progress(audiobook_id) when is_binary(audiobook_id) do
+    with {:ok, record} <- Ash.get(Audiobook, audiobook_id) do
+      active_job = if record.state == :processing, do: active_job(record.id)
+      {:ok, progress_for(record, active_job)}
     end
   end
 
@@ -95,10 +118,11 @@ defmodule SoundShelf.Library.Audiobook.Actions.ExecutionStatus do
       nil ->
         status(:not_running, record)
 
-      %Oban.Job{state: "executing"} ->
-        # Only an executing job proves that the import runs. Its activity
-        # says what the worker is doing right now.
-        status(:running, record, record.activity)
+      %Oban.Job{state: "executing"} = job ->
+        # Only an executing job proves that the import runs. The nested
+        # legacy activity is the last milestone observed by exactly this
+        # attempt; untied legacy activity is never evidence.
+        status(:running, record, observation_activity(record, job))
 
       %Oban.Job{state: "available"} ->
         status(:queued, record)
@@ -111,6 +135,184 @@ defmodule SoundShelf.Library.Audiobook.Actions.ExecutionStatus do
         status(:not_running, record)
     end
   end
+
+  # The detailed private projection. It shares the record and newest-active
+  # job read of the compact projection, but returns only safe presentation
+  # facts: never the stored snapshot, the job row or the attempt identity.
+  defp progress_for(record, active_job) do
+    summary = status_for(record, active_job)
+
+    progress = %{
+      status: summary.status,
+      last_error: summary.last_error,
+      stage: nil,
+      timestamp: nil,
+      context: nil
+    }
+
+    case summary.status do
+      :ready ->
+        %{progress | context: :finished, timestamp: datetime_text(record.import_finished_at)}
+
+      :failed ->
+        %{progress | context: :failed, timestamp: datetime_text(record.import_finished_at)}
+
+      :queued ->
+        queued_progress(progress, active_job)
+
+      :running ->
+        running_progress(progress, record, active_job)
+
+      :retry_wait ->
+        retry_progress(progress, record, active_job)
+
+      :not_running ->
+        history_progress(progress, record)
+
+      _unknown ->
+        progress
+    end
+  end
+
+  defp queued_progress(progress, %Oban.Job{attempt: 0, inserted_at: inserted_at}) do
+    %{progress | context: :queued, timestamp: datetime_text(inserted_at)}
+  end
+
+  defp queued_progress(progress, _job), do: progress
+
+  defp running_progress(progress, record, %Oban.Job{} = job) do
+    case matching_observation(record, job) do
+      nil ->
+        %{progress | context: :started, timestamp: datetime_text(job.attempted_at)}
+
+      observation ->
+        %{
+          progress
+          | stage: observation.stage,
+            timestamp: observation.reached_at,
+            context: :last_recorded
+        }
+    end
+  end
+
+  defp running_progress(progress, _record, _job), do: progress
+
+  defp retry_progress(progress, record, %Oban.Job{} = job) do
+    case matching_observation(record, job) do
+      nil ->
+        progress
+
+      observation ->
+        %{
+          progress
+          | stage: observation.stage,
+            timestamp: observation.reached_at,
+            context: :before_retry
+        }
+    end
+  end
+
+  defp retry_progress(progress, _record, _job), do: progress
+
+  # With no running or queued job the observation is explicitly history of
+  # this book. It is not attributed to a current job, so no identity match is
+  # required here; this is the only unscoped use.
+  defp history_progress(progress, record) do
+    case valid_observation(record.import_stage) do
+      nil ->
+        progress
+
+      observation ->
+        %{
+          progress
+          | stage: observation.stage,
+            timestamp: observation.reached_at,
+            context: :no_work_history
+        }
+    end
+  end
+
+  # The nested public API keeps its old field and values. For an executing
+  # job it now means the last milestone observed by exactly that attempt.
+  defp observation_activity(record, job) do
+    case matching_observation(record, job) do
+      %{stage: :acquiring} ->
+        :acquiring
+
+      %{stage: stage} when stage in [:preparing, :encoding, :publishing] ->
+        :preparing
+
+      %{stage: stage}
+      when stage in [:checking_candidate, :checking_published, :checking_existing] ->
+        :verifying
+
+      _no_matching_observation ->
+        nil
+    end
+  end
+
+  defp matching_observation(record, %Oban.Job{} = job) do
+    with %{attempted_at: attempted_at} = observation <- valid_observation(record.import_stage),
+         job_time when is_binary(job_time) <- datetime_text(job.attempted_at),
+         true <- observation.job_id == job.id,
+         true <- observation.attempt == job.attempt,
+         true <- attempted_at == job_time do
+      observation
+    else
+      _no_exact_match -> nil
+    end
+  end
+
+  # Only the fixed JSON shape is evidence. A malformed or old snapshot is
+  # absent rather than a repair task or a diagnostic leak.
+  defp valid_observation(snapshot) when is_map(snapshot) do
+    with %{
+           "stage" => stage_text,
+           "job_id" => job_id,
+           "attempt" => attempt,
+           "attempted_at" => attempted_at,
+           "reached_at" => reached_at
+         } <- snapshot,
+         true <- is_integer(job_id) and job_id > 0,
+         true <- is_integer(attempt) and attempt > 0,
+         true <- canonical_time?(attempted_at),
+         true <- canonical_time?(reached_at),
+         {:ok, stage} <- stage_atom(stage_text) do
+      %{
+        stage: stage,
+        job_id: job_id,
+        attempt: attempt,
+        attempted_at: attempted_at,
+        reached_at: reached_at
+      }
+    else
+      _invalid -> nil
+    end
+  end
+
+  defp valid_observation(_snapshot), do: nil
+
+  defp stage_atom(stage_text) when is_binary(stage_text) do
+    case Enum.find(@stages, &(Atom.to_string(&1) == stage_text)) do
+      nil -> :error
+      stage -> {:ok, stage}
+    end
+  end
+
+  defp stage_atom(_stage), do: :error
+
+  defp canonical_time?(time) when is_binary(time) do
+    String.match?(time, @canonical_time_regex) and
+      match?({:ok, _time, 0}, DateTime.from_iso8601(time))
+  end
+
+  defp canonical_time?(_time), do: false
+
+  defp datetime_text(%DateTime{microsecond: {_microsecond, 6}, utc_offset: 0, std_offset: 0} = time) do
+    DateTime.to_iso8601(time)
+  end
+
+  defp datetime_text(_time), do: nil
 
   # The job the queue still owns for one audiobook. The newest active job
   # wins over the history of finished ones, and a pruned history simply

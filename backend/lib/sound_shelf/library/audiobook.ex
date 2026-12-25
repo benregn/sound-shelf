@@ -128,6 +128,7 @@ defmodule SoundShelf.Library.Audiobook do
   alias SoundShelf.Library.Audiobook.Changes.AcceptStagedUpload
   alias SoundShelf.Library.Audiobook.Changes.EnqueueImport
   alias SoundShelf.Library.Audiobook.Changes.RecordHlsSource
+  alias SoundShelf.Library.Audiobook.Changes.RecordImportStage
   alias SoundShelf.Library.Audiobook.Changes.ReserveHlsIdentity
   alias SoundShelf.Library.Audiobook.Validations.CoverImageURL
   alias SoundShelf.Library.Audiobook.Validations.MustBeProcessing
@@ -550,6 +551,39 @@ defmodule SoundShelf.Library.Audiobook do
       change set_attribute(:activity, arg(:activity))
     end
 
+    update :record_import_stage do
+      description "Records the import-stage milestone one trusted Oban attempt observed."
+
+      public? false
+
+      # The change validates exact primitive types itself: public input is
+      # already impossible, and typed arguments must not silently cast strings
+      # into trusted execution identity values.
+      argument :stage, :term do
+        allow_nil? false
+        public? false
+      end
+
+      argument :job_id, :term do
+        allow_nil? false
+        public? false
+      end
+
+      argument :attempt, :term do
+        allow_nil? false
+        public? false
+      end
+
+      argument :attempted_at, :term do
+        allow_nil? false
+        public? false
+      end
+
+      validate {MustBeProcessing, []}
+
+      change {RecordImportStage, []}
+    end
+
     update :mark_ready do
       description "Publishes a verified master and completes the import."
 
@@ -562,6 +596,7 @@ defmodule SoundShelf.Library.Audiobook do
       change set_attribute(:master_path, arg(:master_path))
       change set_attribute(:activity, nil)
       change set_attribute(:last_error, nil)
+      change set_attribute(:import_finished_at, &DateTime.utc_now/0)
       change transition_state(:ready)
     end
 
@@ -575,6 +610,7 @@ defmodule SoundShelf.Library.Audiobook do
 
       change set_attribute(:last_error, arg(:last_error))
       change set_attribute(:activity, nil)
+      change set_attribute(:import_finished_at, &DateTime.utc_now/0)
       change transition_state(:failed)
     end
 
@@ -586,6 +622,8 @@ defmodule SoundShelf.Library.Audiobook do
 
       change set_attribute(:last_error, nil)
       change set_attribute(:activity, nil)
+      change set_attribute(:import_stage, nil)
+      change set_attribute(:import_finished_at, nil)
       change transition_state(:processing)
 
       # The import job is started inside the retry transaction.
@@ -696,6 +734,26 @@ defmodule SoundShelf.Library.Audiobook do
 
       run fn input, _context ->
         ExecutionStatus.read(input.arguments.audiobook_id)
+      end
+    end
+
+    action :import_progress, :map do
+      description "Reads the detailed transient progress of an audiobook's import."
+
+      public? false
+
+      argument :audiobook_id, :string do
+        allow_nil? false
+
+        description """
+        The ID of the audiobook whose import progress is read. The projection
+        is transient and bounded; it never exposes the stored observation or
+        the job identity it was matched against.
+        """
+      end
+
+      run fn input, _context ->
+        ExecutionStatus.progress(input.arguments.audiobook_id)
       end
     end
 
@@ -1027,6 +1085,14 @@ defmodule SoundShelf.Library.Audiobook do
     attribute :activity, :atom do
       constraints one_of: [:acquiring, :preparing, :verifying]
       public? true
+    end
+
+    attribute :import_stage, SoundShelf.Library.Audiobook.ImportStage do
+      public? false
+    end
+
+    attribute :import_finished_at, :utc_datetime_usec do
+      public? false
     end
 
     attribute :last_error, :string do

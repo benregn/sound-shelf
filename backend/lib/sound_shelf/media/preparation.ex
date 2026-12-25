@@ -83,8 +83,29 @@ defmodule SoundShelf.Media.Preparation do
          {:ok, contract, source} <- Verification.SourceContract.build(reference, metadata, opts),
          {:ok, measurement} <-
            FFmpeg.calibrate_measurement(source, contract, contract.measurement, opts),
+         :ok <- before_encode(opts),
          {:ok, attempt} <- encode_candidate(reference, source, contract, measurement, opts) do
       {:ok, attempt, contract}
+    end
+  end
+
+  # The trusted per-call observation point after the source contract and
+  # optional calibration are complete and before the one lossy encode starts.
+  # It is application code supplied for this call only, never input.
+  defp before_encode(opts) do
+    case Keyword.get(opts, :before_encode) do
+      nil ->
+        :ok
+
+      callback when is_function(callback, 0) ->
+        case callback.() do
+          :ok -> :ok
+          {:error, reason} when is_atom(reason) -> {:error, reason}
+          _other -> {:error, :encode_callback_failed}
+        end
+
+      _invalid ->
+        {:error, :invalid_callback}
     end
   end
 

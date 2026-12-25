@@ -855,7 +855,7 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
   # read. A status that cannot be read is never reported as a stopped
   # import: the page says that the status is unavailable and keeps trying.
   defp read_status(socket, audiobook_id) do
-    case Library.execution_status(audiobook_id) do
+    case Library.import_progress(audiobook_id) do
       {:ok, status} ->
         socket |> assign(:status, status) |> assign(:status_unavailable, false)
 
@@ -1009,7 +1009,11 @@ defmodule SoundShelfWeb.AudiobookLive.Show do
         <AudiobookComponents.live_status
           :if={not @status_unavailable}
           status={@status.status}
-          activity={@status.activity}
+        />
+        <AudiobookComponents.import_progress
+          :if={not @status_unavailable}
+          progress={@status}
+          acquisition_kind={@audiobook.acquisition_kind}
         />
       </div>
 

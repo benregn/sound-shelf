@@ -12,7 +12,8 @@ defmodule SoundShelf.Library.Audiobook.Calculations.LibraryExecutionStatus do
   @batch_size 64
 
   @impl Ash.Resource.Calculation
-  def load(_query, _opts, _context), do: [:state, :activity, :last_error]
+  def load(_query, _opts, _context),
+    do: [:state, :activity, :last_error, :import_stage, :import_finished_at]
 
   @impl Ash.Resource.Calculation
   def calculate(records, _opts, _context) do
