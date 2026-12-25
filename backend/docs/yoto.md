@@ -111,11 +111,15 @@ exporter must be audited for this channel separately.
 
 Token refresh lives in `SoundShelf.Yoto.AccessToken.fetch/0`, the shared trusted
 server-side token consumer used by the serial `yoto` worker path and by server-side
-read-only append validation/recovery. Browser code does not call it. It marks the
-row reconnect-required, sends the refresh token once, and saves the rotated pair
-(clearing the mark) before returning the new access token. Any failure leaves the
-mark. There is no row lock or replacement guard and no cross-process refresh
-serialization claim; reconnect simply replaces the pair (see
+read-only append validation/recovery. Browser code does not call it. In one
+uncontended attempt it marks the row reconnect-required, sends the refresh token
+once, and saves the rotated pair (clearing the mark) before returning the new
+access token. There is no row lock, replacement guard, or cross-process refresh
+serialization. Concurrent trusted callers can both read the same unmarked expired
+connection and send the same refresh token; one caller's successful save can clear
+the mark before another caller fails, so a failed race does not necessarily leave
+the mark set. Treat that as a credential-invalidation/reconnect risk, not a
+one-shot guarantee. Reconnect simply replaces the pair (see
 `SPEC-yoto-connection.md`).
 
 ### Required Security Gates For #167
@@ -280,9 +284,11 @@ from a browser.
    `http://localhost:4000/settings/yoto/callback` for a local loopback server.
    HTTPS is required except for supported localhost/loopback HTTP. The URI must
    match exactly, including scheme, host, port and path.
-2. The required scopes are `user:content:manage`, `user:content:view` and
-   `offline_access`. Connections stored before `user:content:view` was added
-   must be reconnected; append reads fail closed without it.
+2. The implementation currently requires the scopes `user:content:manage`,
+   `user:content:view` and `offline_access`. Connections stored before
+   `user:content:view` was added must be reconnected; append reads fail closed
+   without it. The approved-scope divergence is documented in
+   `SPEC-yoto-connection.md`.
 3. Configure exactly these three variables and restart the application after
    changing any of them:
 
@@ -461,6 +467,14 @@ claimed. While an append to a playlist is in either state, further SoundShelf
 appends to that same playlist hold indefinitely; unrelated targets are not
 affected. There is no automatic or manual re-POST of an uncertain update.
 
+The approved product gates remain stricter than this implemented procedure:
+provider-backed proof that a stale/foreign write cannot write through, and
+provider-backed proof that an uncertain write never occurred and cannot still
+apply, are both still open. No tracked product decision relaxing them is recorded.
+Resolution B is the controlled mitigation for operator recovery, not evidence
+that those approved gates are satisfied; `SPEC-yoto-append.md` owns the exact
+divergence and residual risk.
+
 A maintenance sweep reconciles stranded rows every fifteen minutes, so most
 interruptions need no operator action at all: a `pending` row whose job is
 gone is re-enqueued — it never reached any write — and an `appending` row
@@ -613,9 +627,12 @@ Authorization request — `GET https://login.yotoplay.com/authorize`
   only). The 400 body is an OAuth error object `{error: <enum string>,
   error_description?, error_uri?}` — different from the media
   `{error:{code,message}}` shape.
-- Requested scopes [policy per spec]: `user:content:manage user:content:view offline_access`.
-  `user:content:view` is required for canonical playlist detail reads used by
-  append. [doc] `user:content:manage` permits view/create/edit/**delete** of MYO
+- Requested scopes [implemented divergence]: the implementation requests
+  `user:content:manage user:content:view offline_access`. The approved v0.1
+  contract was `user:content:manage offline_access`; no tracked product decision
+  approving the added required view grant is recorded. `user:content:view` is required for
+  canonical playlist detail reads used by append. [doc]
+  `user:content:manage` permits view/create/edit/**delete** of MYO
   content and includes `user:content:view` and `user:icons:manage`;
   `offline_access` yields refresh tokens. [doc]
   `vendor:authentication/scopes.md`. Requested ≠ granted — see granted-scope
