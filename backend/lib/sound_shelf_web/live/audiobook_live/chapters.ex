@@ -554,10 +554,14 @@ defmodule SoundShelfWeb.AudiobookLive.Chapters do
     |> assign(:master_duration_seconds, nil)
     |> observe_active_operation(job_state)
     |> assign_write_state(job_state)
+    |> clear_notice_outside_draft()
     |> reconcile_scan_state()
     |> assign_operation_state(job_state)
     |> manage_write_refresh()
   end
+
+  defp clear_notice_outside_draft(%{assigns: %{write_state: :draft}} = socket), do: socket
+  defp clear_notice_outside_draft(socket), do: assign(socket, :write_notice, nil)
 
   defp observe_active_operation(socket, job_state) do
     if job_state.active_operation && job_state.job_id do
@@ -824,6 +828,13 @@ defmodule SoundShelfWeb.AudiobookLive.Chapters do
         assigns.write_state
       )
     end
+  end
+
+  defp terminal_operation_message(operation, outcome, :unavailable) do
+    operation_text = if operation == :restore, do: "restore", else: "save"
+    outcome_text = if outcome == :cancelled, do: "was cancelled", else: "was discarded"
+
+    "The #{operation_text} job #{outcome_text}; the file state could not be checked."
   end
 
   defp terminal_operation_message(:write, outcome, :saved) do
