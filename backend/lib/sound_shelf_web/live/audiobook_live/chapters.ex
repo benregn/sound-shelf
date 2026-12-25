@@ -120,6 +120,7 @@ defmodule SoundShelfWeb.AudiobookLive.Chapters do
         {:ok, %{outcome: :started}} ->
           socket
           |> assign(:write_error, nil)
+          |> assign(:write_notice, nil)
           |> derive_write_state()
 
         {:ok, %{outcome: outcome}} ->
@@ -138,6 +139,7 @@ defmodule SoundShelfWeb.AudiobookLive.Chapters do
         {:ok, %{outcome: :started}} ->
           socket
           |> assign(:write_error, nil)
+          |> assign(:write_notice, nil)
           |> derive_write_state()
 
         {:ok, %{outcome: outcome}} ->
@@ -303,7 +305,7 @@ defmodule SoundShelfWeb.AudiobookLive.Chapters do
         |> push_scan_cache(normalized, run)
 
       true ->
-        scan_changed(socket)
+        refresh_changed_scan(socket)
     end
   end
 
@@ -316,14 +318,21 @@ defmodule SoundShelfWeb.AudiobookLive.Chapters do
         clear_scan_run(socket)
 
       reason == :audio_changed ->
-        scan_changed(socket)
+        refresh_changed_scan(socket)
 
       scan_identity_current?(socket, run) ->
         scan_failed(socket, reason)
 
       true ->
-        scan_changed(socket)
+        refresh_changed_scan(socket)
     end
+  end
+
+  defp refresh_changed_scan(socket) do
+    socket
+    |> scan_changed()
+    |> assign(:scan_result, nil)
+    |> derive_write_state()
   end
 
   defp current_scan_run?(socket, run) do
@@ -617,11 +626,9 @@ defmodule SoundShelfWeb.AudiobookLive.Chapters do
     end
   end
 
-  # The browser cache is bound to the file identity, never to a path. The
-  # device, inode, size and POSIX mtime are enough for a freshness hint:
-  # restoring the original deliberately preserves that inode through the
-  # backup hard link, while writing a replacement changes it. The digest is
-  # opaque and carries neither the path nor the master bytes.
+  # The original's inode and modification time survive backup and restore.
+  # Include subsecond mtime so ordinary same-second edits invalidate the cache;
+  # metadata deliberately preserved by an external editor can still collide.
   defp master_identity(path, media) do
     duration_seconds = media.duration
     duration_ms = round(duration_seconds * 1000)
@@ -636,18 +643,38 @@ defmodule SoundShelfWeb.AudiobookLive.Chapters do
   end
 
   defp file_identity_token(path) do
-    case File.lstat(path, time: :posix) do
-      {:ok, %File.Stat{type: :regular} = stat} ->
-        identity = {stat.major_device, stat.minor_device, stat.inode, stat.size, stat.mtime}
+    with {:ok, %File.Stat{type: :regular} = stat} <- File.lstat(path, time: :posix),
+         {:ok, mtime} <- precise_mtime(path),
+         {:ok, ^stat} <- File.lstat(path, time: :posix) do
+      identity = {stat.major_device, stat.minor_device, stat.inode, stat.size, mtime}
 
-        {:ok,
-         identity
-         |> :erlang.term_to_binary()
-         |> then(&:crypto.hash(:sha256, &1))
-         |> Base.encode16(case: :lower)}
+      {:ok,
+       identity
+       |> :erlang.term_to_binary()
+       |> then(&:crypto.hash(:sha256, &1))
+       |> Base.encode16(case: :lower)}
+    else
+      _missing_or_changed -> :error
+    end
+  end
 
-      _missing_or_not_regular ->
+  defp precise_mtime(path) do
+    command =
+      case :os.type() do
+        {:unix, :darwin} -> {"/usr/bin/stat", ["-f", "%.9Fm", "--", path]}
+        {:unix, :linux} -> {System.find_executable("stat"), ["-c", "%y", "--", path]}
+        _other -> {nil, []}
+      end
+
+    case command do
+      {nil, _args} ->
         :error
+
+      {executable, args} ->
+        case Audio.run(executable, args, timeout: 1_000, output_limit: 256) do
+          {:ok, %{stdout: mtime}} -> {:ok, String.trim(mtime)}
+          _error -> :error
+        end
     end
   end
 
@@ -703,8 +730,12 @@ defmodule SoundShelfWeb.AudiobookLive.Chapters do
 
   defp stale_scan_result?(nil, _identity), do: false
 
+  defp stale_scan_result?(_result, nil), do: false
+
+  defp stale_scan_result?(_result, %{token: nil}), do: false
+
   defp stale_scan_result?(result, identity) do
-    result.identity_token != (identity && identity.token)
+    result.identity_token != identity.token
   end
 
   defp stale_scan_run?(nil, _identity), do: false
@@ -793,6 +824,12 @@ defmodule SoundShelfWeb.AudiobookLive.Chapters do
         assigns.write_state
       )
     end
+  end
+
+  defp terminal_operation_message(:write, outcome, :saved) do
+    outcome_text = if outcome == :cancelled, do: "was cancelled", else: "was discarded"
+
+    "The save job #{outcome_text}; the file currently has embedded chapters."
   end
 
   defp terminal_operation_message(:write, outcome, _write_state) do
