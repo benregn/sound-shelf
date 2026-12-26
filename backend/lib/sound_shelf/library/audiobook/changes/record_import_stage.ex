@@ -7,11 +7,11 @@ defmodule SoundShelf.Library.Audiobook.Changes.RecordImportStage do
   presentation, never a recovery checkpoint or proof that the named work is
   still active.
 
-  The atomic update compares the persisted snapshot in the same write. An
-  identical observation of the same attempt is left untouched, while an
-  identity older than the stored one is refused. Only the identity orders
-  writes, so history whose identity is absent or malformed cannot block a
-  fresh trusted observation.
+  The atomic update compares the persisted snapshot in the same write. A
+  valid identical observation of the same attempt is left untouched, while an
+  identity older than the stored one is refused. Only a valid stored identity
+  orders writes, so absent or malformed history cannot block a fresh trusted
+  observation.
   """
 
   use Ash.Resource.Change
@@ -35,7 +35,7 @@ defmodule SoundShelf.Library.Audiobook.Changes.RecordImportStage do
   @doc "The stages an import observation may record."
   def stages, do: @stages
 
-  @canonical_time_shape "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[.][0-9]{6}Z$"
+  @canonical_time_shape "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9][.][0-9]{6}Z$"
 
   @impl Ash.Resource.Change
   def change(changeset, _opts, _context) do
@@ -57,6 +57,8 @@ defmodule SoundShelf.Library.Audiobook.Changes.RecordImportStage do
     end
   end
 
+  # PostgreSQL 18 soft timestamp validation:
+  # https://www.postgresql.org/docs/18/functions-info.html#FUNCTIONS-INFO-VALIDITY-TABLE
   @impl Ash.Resource.Change
   def atomic(changeset, _opts, _context) do
     with {:ok, identity} <- identity(changeset) do
@@ -69,7 +71,9 @@ defmodule SoundShelf.Library.Audiobook.Changes.RecordImportStage do
         import_stage:
           expr(
             fragment(
-              "CASE WHEN import_stage IS NOT NULL AND (import_stage->>'stage') = ? AND (import_stage->>'job_id') = ? AND (import_stage->>'attempt') = ? AND (import_stage->>'attempted_at') = ? THEN import_stage ELSE ?::jsonb END",
+              "CASE WHEN import_stage IS NOT NULL AND jsonb_typeof(import_stage->'job_id') = 'number' AND (import_stage->>'job_id') ~ '^[1-9][0-9]{0,17}$' AND jsonb_typeof(import_stage->'attempt') = 'number' AND (import_stage->>'attempt') ~ '^[1-9][0-9]{0,8}$' AND (import_stage->>'attempted_at') ~ ? AND pg_input_is_valid(import_stage->>'attempted_at', 'timestamptz') AND (import_stage->>'reached_at') ~ ? AND pg_input_is_valid(import_stage->>'reached_at', 'timestamptz') AND (import_stage->>'stage') = ? AND (import_stage->>'job_id') = ? AND (import_stage->>'attempt') = ? AND (import_stage->>'attempted_at') = ? THEN import_stage ELSE ?::jsonb END",
+              ^@canonical_time_shape,
+              ^@canonical_time_shape,
               ^stage,
               ^job_id,
               ^attempt,
@@ -183,11 +187,13 @@ defmodule SoundShelf.Library.Audiobook.Changes.RecordImportStage do
            "stage" => stage,
            "job_id" => job_id,
            "attempt" => attempt,
-           "attempted_at" => attempted_at
+           "attempted_at" => attempted_at,
+           "reached_at" => reached_at
          }
          when is_binary(stage) and is_integer(job_id) and job_id > 0 and is_integer(attempt) and
-                attempt > 0 and is_binary(attempted_at) <- stored,
-         true <- canonical_time?(attempted_at) do
+                attempt > 0 and is_binary(attempted_at) and is_binary(reached_at) <- stored,
+         true <- canonical_time?(attempted_at),
+         true <- canonical_time?(reached_at) do
       %{stage: stage, job_id: job_id, attempt: attempt, attempted_at: attempted_at}
     else
       _malformed -> nil
@@ -196,15 +202,15 @@ defmodule SoundShelf.Library.Audiobook.Changes.RecordImportStage do
 
   defp stored_identity(_stored), do: nil
 
-  defp canonical_time?(time) do
-    String.match?(time, Regex.compile!(@canonical_time_shape))
+  defp canonical_time?(time) when is_binary(time) do
+    String.match?(time, Regex.compile!(@canonical_time_shape)) and
+      match?({:ok, _time, 0}, DateTime.from_iso8601(time))
   end
 
-  # A persisted valid identity newer than the incoming one makes the write
-  # stale. Identical identities are not stale: a later real branch of the same
-  # attempt may record its own milestone, and the assignment expression keeps
-  # an exact duplicate untouched. Numbers are text compared only after their
-  # bounded positive shape is proven, so malformed JSON cannot raise in SQL.
+  # A persisted valid observation with a newer identity makes the write stale.
+  # Identical identities are not stale: a later real branch of the same attempt
+  # may record its own milestone, and the assignment expression keeps an exact
+  # valid duplicate untouched. Bounded shapes precede every numeric cast.
   defp stale_validation(identity) do
     job_id = identity.job_id
     attempt = identity.attempt
@@ -213,7 +219,8 @@ defmodule SoundShelf.Library.Audiobook.Changes.RecordImportStage do
     condition =
       expr(
         fragment(
-          "CASE WHEN import_stage IS NOT NULL AND (import_stage->>'job_id') ~ '^[1-9][0-9]{0,17}$' AND (import_stage->>'attempt') ~ '^[1-9][0-9]{0,8}$' AND (import_stage->>'attempted_at') ~ ? THEN ((import_stage->>'job_id')::bigint > ? OR ((import_stage->>'job_id')::bigint = ? AND (import_stage->>'attempt')::integer > ?) OR ((import_stage->>'job_id')::bigint = ? AND (import_stage->>'attempt')::integer = ? AND (import_stage->>'attempted_at') > ?)) ELSE FALSE END",
+          "CASE WHEN import_stage IS NOT NULL AND jsonb_typeof(import_stage->'job_id') = 'number' AND (import_stage->>'job_id') ~ '^[1-9][0-9]{0,17}$' AND jsonb_typeof(import_stage->'attempt') = 'number' AND (import_stage->>'attempt') ~ '^[1-9][0-9]{0,8}$' AND (import_stage->>'attempted_at') ~ ? AND pg_input_is_valid(import_stage->>'attempted_at', 'timestamptz') AND (import_stage->>'reached_at') ~ ? AND pg_input_is_valid(import_stage->>'reached_at', 'timestamptz') THEN ((import_stage->>'job_id')::bigint > ? OR ((import_stage->>'job_id')::bigint = ? AND (import_stage->>'attempt')::integer > ?) OR ((import_stage->>'job_id')::bigint = ? AND (import_stage->>'attempt')::integer = ? AND (import_stage->>'attempted_at') > ?)) ELSE FALSE END",
+          ^@canonical_time_shape,
           ^@canonical_time_shape,
           ^job_id,
           ^job_id,
