@@ -1,0 +1,30 @@
+SPEC-web-library.md
+  s_101f84d2ee0fa5::t_d0e5e0d78c2085 38,65-66
+  s_4a8b694ddc9583::t_7fe9625b2b5b45 45
+SPEC-audiobook-backend.md
+  s_101f84d2ee0fa5::t_31d15a47593b4e 130,135
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "76e43a60a98bcecb9305abbcacffeeddedf8330c",
+  "prompts": {},
+  "sessions": {
+    "s_101f84d2ee0fa5": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a2aa66-2a6b-7184-aad2-d26bf521d46a",
+        "model": "swe-2-1"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    },
+    "s_4a8b694ddc9583": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a2adf4-9ead-7799-836e-99459591d3fe",
+        "model": "deepseek-v4-1-flash-1017"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
