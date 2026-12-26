@@ -1344,9 +1344,74 @@ defmodule SoundShelf.Library.AudiobookTest do
       assert reload(audiobook).import_stage == original
     end
 
+    test "a duplicate observation replaces a malformed stored snapshot" do
+      audiobook = generate(audiobook())
+      attempted_at = DateTime.utc_now(:microsecond)
+      attempted_at_text = DateTime.to_iso8601(attempted_at)
+      identity = %{stage: :encoding, job_id: 42, attempt: 1, attempted_at: attempted_at}
+
+      malformed = [
+        %{
+          "stage" => "encoding",
+          "job_id" => "42",
+          "attempt" => "1",
+          "attempted_at" => attempted_at_text,
+          "reached_at" => "2024-01-02T03:04:05.123456Z"
+        },
+        %{
+          "stage" => "encoding",
+          "job_id" => 42,
+          "attempt" => 1,
+          "attempted_at" => attempted_at_text
+        },
+        %{
+          "stage" => "encoding",
+          "job_id" => 42,
+          "attempt" => 1,
+          "attempted_at" => attempted_at_text,
+          "reached_at" => "2026-02-30T12:00:00.123456Z"
+        },
+        %{
+          "stage" => "encoding",
+          "job_id" => 42,
+          "attempt" => 1,
+          "attempted_at" => attempted_at_text,
+          "reached_at" => "2016-12-31T23:59:60.000000Z"
+        },
+        %{
+          "stage" => "encoding",
+          "job_id" => 42,
+          "attempt" => 1,
+          "attempted_at" => attempted_at_text,
+          "reached_at" => "2026-01-01T24:00:00.000000Z"
+        }
+      ]
+
+      for snapshot <- malformed do
+        replace_import_stage(audiobook, snapshot)
+
+        assert {:ok, observed} =
+                 Library.record_import_stage(audiobook, %{}, private_arguments: identity)
+
+        assert observed.import_stage["job_id"] == 42
+        assert observed.import_stage["attempt"] == 1
+        assert is_binary(observed.import_stage["reached_at"])
+        assert {:ok, _reached_at, 0} = DateTime.from_iso8601(observed.import_stage["reached_at"])
+        assert reload(audiobook).import_stage == observed.import_stage
+
+        Oban.Job
+        |> where([job], job.args["audiobook_id"] == ^audiobook.id)
+        |> Repo.delete_all()
+
+        assert {:ok, progress} = Library.import_progress(audiobook.id)
+        assert progress.stage == :encoding
+      end
+    end
+
     test "malformed stored history never blocks or breaks a fresh observation" do
       audiobook = generate(audiobook())
       attempted_at = DateTime.utc_now(:microsecond)
+      attempted_at_text = DateTime.to_iso8601(attempted_at)
 
       malformed = [
         %{"stage" => "encoding", "job_id" => "not-a-number", "attempt" => 1},
@@ -1356,7 +1421,27 @@ defmodule SoundShelf.Library.AudiobookTest do
           "attempt" => [1],
           "attempted_at" => attempted_at
         },
-        %{"stage" => "encoding", "job_id" => 42, "attempt" => 1, "attempted_at" => 42}
+        %{"stage" => "encoding", "job_id" => 42, "attempt" => 1, "attempted_at" => 42},
+        %{
+          "stage" => "encoding",
+          "job_id" => "43",
+          "attempt" => "1",
+          "attempted_at" => attempted_at_text,
+          "reached_at" => attempted_at_text
+        },
+        %{
+          "stage" => "encoding",
+          "job_id" => 43,
+          "attempt" => 1,
+          "attempted_at" => "2026-02-30T12:00:00.123456Z",
+          "reached_at" => attempted_at_text
+        },
+        %{
+          "stage" => "encoding",
+          "job_id" => 43,
+          "attempt" => 1,
+          "attempted_at" => attempted_at_text
+        }
       ]
 
       for snapshot <- malformed do
