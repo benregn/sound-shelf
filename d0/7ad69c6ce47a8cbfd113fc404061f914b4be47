@@ -1,0 +1,25 @@
+backend/test/sound_shelf/library/audiobook_test.exs
+  s_b89387103596b0::t_1c39a24b7fc3d7 1373-1386
+  s_b89387103596b0::t_491d5f4b553120 1347-1372,1387-1410,1414,1424-1444
+backend/lib/sound_shelf/library/audiobook/changes/record_import_stage.ex
+  s_b89387103596b0::t_fedbf2c9958614 12-14,75-76,190-191,194-196,205-207,210-215,225
+  s_b89387103596b0::t_e07634afff7273 10-11
+  s_b89387103596b0::t_36c19588d5fb60 38
+  s_b89387103596b0::t_d88d59d3d466a4 60-61,74,224
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "d07ad69c6ce47a8cbfd113fc404061f914b4be47",
+  "prompts": {},
+  "sessions": {
+    "s_b89387103596b0": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "f740dbe1-e3f4-4ccf-8ac4-b1c453c85b6e",
+        "model": "mistral-5-flash"
+      },
+      "human_author": "Tomas Thor Jonsson <benregn@gmail.com>"
+    }
+  }
+}
